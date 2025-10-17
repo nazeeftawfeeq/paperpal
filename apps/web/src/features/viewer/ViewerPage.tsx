@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { useParams, Link } from "react-router-dom";
 import type { Document as DocType } from "../../lib/api";
 import { getDocument } from "../../lib/api";
@@ -23,6 +23,7 @@ export default function ViewerPage() {
   const [showNoteDialog, setShowNoteDialog] = useState(false);
   const [activeNote, setActiveNote] = useState<Annotation | null>(null);
   const [pdfLoaded, setPdfLoaded] = useState(false);
+  const renderTimerRef = useRef<number | null>(null);
 
   // Drawing state
   const [isDrawing, setIsDrawing] = useState(false);
@@ -59,45 +60,52 @@ export default function ViewerPage() {
     }
   }, [doc, loadAnnotations]);
 
-  // Render annotations when they change (after PDF is loaded)
-  useEffect(() => {
-    if (!pdfLoaded || annotations.length === 0) return;
-
-    const timer = setTimeout(() => {
-      renderAllAnnotations();
-    }, 100);
-
-    return () => clearTimeout(timer);
-  }, [annotations, pdfLoaded]);
-
-  // Update cursor styles when tool changes (without full re-render)
-  useEffect(() => {
-    if (!pdfLoaded) return;
-
-    // Update cursor for existing annotations
-    const annotationElements = document.querySelectorAll(
-      "[data-annotation-id]"
-    );
-    annotationElements.forEach((el: Element) => {
-      (el as HTMLElement).style.cursor =
-        selectedTool === "eraser" ? "pointer" : "default";
-    });
-  }, [selectedTool, pdfLoaded]);
-
-  // Render annotations when scrolling to new pages
+  // Monitor DOM for text layer changes (zoom, scroll, page changes)
   useEffect(() => {
     if (!pdfLoaded) return;
 
     const viewer = document.querySelector(".rpv-core__viewer");
     if (!viewer) return;
 
-    const handleScroll = () => {
-      setTimeout(renderAllAnnotations, 50);
+    // Debounced render function
+    const debouncedRender = () => {
+      if (renderTimerRef.current) {
+        clearTimeout(renderTimerRef.current);
+      }
+      renderTimerRef.current = setTimeout(() => {
+        renderAllAnnotations();
+      }, 150);
     };
 
+    // MutationObserver to detect when text layers are added/modified
+    const observer = new MutationObserver(() => {
+      debouncedRender();
+    });
+
+    observer.observe(viewer, {
+      childList: true,
+      subtree: true,
+    });
+
+    // Also listen to scroll and resize
+    const handleScroll = debouncedRender;
+    const handleResize = debouncedRender;
+
     viewer.addEventListener("scroll", handleScroll);
-    return () => viewer.removeEventListener("scroll", handleScroll);
-  }, [pdfLoaded, annotations]);
+    window.addEventListener("resize", handleResize);
+
+    // Initial render
+    debouncedRender();
+
+    return () => {
+      observer.disconnect();
+      viewer.removeEventListener("scroll", handleScroll);
+      window.removeEventListener("resize", handleResize);
+      if (renderTimerRef.current) {
+        window.clearTimeout(renderTimerRef.current);
+      }
+    };
+  }, [pdfLoaded, annotations, selectedTool]);
 
   // Prevent text selection when drawing
   useEffect(() => {
@@ -111,33 +119,6 @@ export default function ViewerPage() {
     }
   }, [selectedTool]);
 
-  // Wait for text layers to be ready, then render annotations
-  const waitForTextLayersAndRender = () => {
-    let attempts = 0;
-    const maxAttempts = 50; // Try for up to 5 seconds
-
-    const checkTextLayers = () => {
-      const textLayers = document.querySelectorAll(".rpv-core__text-layer");
-
-      if (textLayers.length > 0) {
-        // Text layers found! Render annotations
-        console.log("✅ Text layers ready, rendering annotations");
-        setTimeout(() => {
-          renderAllAnnotations();
-        }, 100);
-      } else if (attempts < maxAttempts) {
-        // Not ready yet, try again
-        attempts++;
-        setTimeout(checkTextLayers, 100);
-      } else {
-        console.warn("⚠️ Text layers not found after maximum attempts");
-      }
-    };
-
-    // Start checking
-    checkTextLayers();
-  };
-
   // Render all annotations
   const renderAllAnnotations = () => {
     // Clear existing annotations first
@@ -147,7 +128,7 @@ export default function ViewerPage() {
 
     if (annotations.length === 0) return;
 
-    console.log(`Rendering ${annotations.length} annotations`);
+    let renderedCount = 0;
 
     annotations.forEach((annotation) => {
       const textLayer = document.querySelector(
@@ -156,10 +137,15 @@ export default function ViewerPage() {
 
       if (textLayer) {
         renderAnnotation(textLayer, annotation);
-      } else {
-        console.warn(`Text layer not found for page ${annotation.pageIndex}`);
+        renderedCount++;
       }
     });
+
+    if (renderedCount > 0) {
+      console.log(
+        `✅ Rendered ${renderedCount}/${annotations.length} annotations`
+      );
+    }
   };
 
   // Render single annotation
@@ -201,7 +187,7 @@ export default function ViewerPage() {
 
       path.setAttribute("d", pathData);
       path.setAttribute("stroke", annotation.color || "#DC2626");
-      path.setAttribute("stroke-width", "3");
+      path.setAttribute("stroke-width", "4");
       path.setAttribute("fill", "none");
       path.setAttribute("stroke-linecap", "round");
       path.setAttribute("stroke-linejoin", "round");
@@ -252,7 +238,7 @@ export default function ViewerPage() {
       highlight.style.position = "absolute";
       highlight.style.inset = "0";
       highlight.style.backgroundColor = annotation.color || "#FFD700";
-      highlight.style.opacity = "0.5";
+      highlight.style.opacity = "0.8";
       highlight.style.pointerEvents = "none";
       annotationEl.appendChild(highlight);
     }
@@ -262,7 +248,7 @@ export default function ViewerPage() {
       noteOverlay.style.position = "absolute";
       noteOverlay.style.inset = "0";
       noteOverlay.style.backgroundColor = annotation.color || "#1E88E5";
-      noteOverlay.style.opacity = "0.35";
+      noteOverlay.style.opacity = "0.75";
       noteOverlay.style.pointerEvents = "none";
       annotationEl.appendChild(noteOverlay);
 
@@ -354,7 +340,7 @@ export default function ViewerPage() {
         setSelectionData(selData);
 
         if (selectedTool === "highlight") {
-          const newAnnotation = addAnnotation({
+          addAnnotation({
             documentId: Number(id),
             pageIndex,
             type: "highlight",
@@ -362,13 +348,6 @@ export default function ViewerPage() {
             position,
             color: "#FFD700",
           });
-
-          setTimeout(() => {
-            const textLayer = element as HTMLElement;
-            if (textLayer && newAnnotation) {
-              renderAnnotation(textLayer, newAnnotation);
-            }
-          }, 0);
 
           selection.removeAllRanges();
           setSelectedTool(null);
@@ -504,7 +483,7 @@ export default function ViewerPage() {
         pageHeight: drawingTextLayer.offsetHeight,
       };
 
-      const newAnnotation = addAnnotation({
+      addAnnotation({
         documentId: Number(id),
         pageIndex: drawingPageIndex,
         type: "draw",
@@ -513,12 +492,6 @@ export default function ViewerPage() {
         color: "#DC2626",
         drawingPath: currentDrawingPath,
       });
-
-      setTimeout(() => {
-        if (drawingTextLayer && newAnnotation) {
-          renderAnnotation(drawingTextLayer, newAnnotation);
-        }
-      }, 0);
 
       setIsDrawing(false);
       setCurrentDrawingPath([]);
@@ -565,7 +538,7 @@ export default function ViewerPage() {
       pageHeight: pageRect.height,
     };
 
-    const newAnnotation = addAnnotation({
+    addAnnotation({
       documentId: Number(id),
       pageIndex: selectionData.pageIndex,
       type: "note",
@@ -574,12 +547,6 @@ export default function ViewerPage() {
       position,
       color: "#1E88E5",
     });
-
-    setTimeout(() => {
-      if (textLayer && newAnnotation) {
-        renderAnnotation(textLayer, newAnnotation);
-      }
-    }, 0);
 
     setShowNoteDialog(false);
     setSelectionData(null);
@@ -624,10 +591,8 @@ export default function ViewerPage() {
             plugins={[layoutPluginInstance]}
             defaultScale={SpecialZoomLevel.PageWidth}
             onDocumentLoad={() => {
-              console.log("📄 PDF loaded, waiting for text layers...");
+              console.log("📄 PDF loaded");
               setPdfLoaded(true);
-              // Use the smart text layer detector
-              waitForTextLayersAndRender();
             }}
           />
         </Worker>
