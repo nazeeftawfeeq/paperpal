@@ -2,6 +2,7 @@ from rest_framework import viewsets, permissions, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.parsers import MultiPartParser, FormParser
+from rest_framework.exceptions import PermissionDenied  # Add this import
 from .models import Document, Annotation
 from .serializers import DocumentSerializer, AnnotationSerializer
 
@@ -91,7 +92,7 @@ class AnnotationViewSet(viewsets.ModelViewSet):
         # Verify user has access to the document
         document = serializer.validated_data['document']
         if document.owner != self.request.user:
-            raise permissions.PermissionDenied(
+            raise PermissionDenied(  # Changed from permissions.PermissionDenied
                 "You don't have permission to annotate this document"
             )
         
