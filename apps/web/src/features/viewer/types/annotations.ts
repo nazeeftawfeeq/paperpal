@@ -1,8 +1,11 @@
+export type AnnotationType = 'highlight' | 'note' | 'append' | 'draw';
+export type ToolType = 'highlight' | 'note' | 'append' | 'draw' | 'eraser' | null;
+
 export interface Annotation {
   id: string;
   documentId: number;
   pageIndex: number;
-  type: 'highlight' | 'note' | 'append';
+  type: AnnotationType;
   text: string;
   note?: string;
   position: {
@@ -14,6 +17,7 @@ export interface Annotation {
     pageHeight: number;
   };
   color?: string;
+  drawingPath?: { x: number; y: number }[]; // For draw annotations
   createdAt: string;
   updatedAt: string;
 }

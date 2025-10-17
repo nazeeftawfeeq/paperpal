@@ -1,9 +1,9 @@
 import { useState, useCallback, useEffect } from 'react';
-import type { Annotation } from '../types/annotations';
+import type { Annotation, ToolType } from '../types/annotations';
 
 export function useAnnotations(documentId: number) {
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
-  const [selectedTool, setSelectedTool] = useState<'highlight' | 'note' | 'append' | null>(null);
+  const [selectedTool, setSelectedTool] = useState<ToolType>(null);
   const [isLoading, setIsLoading] = useState(false);
 
   // Load annotations from localStorage on mount
