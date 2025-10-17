@@ -132,7 +132,7 @@ export default function ViewerPage() {
 
     annotations.forEach((annotation) => {
       const textLayer = document.querySelector(
-        `[data-testid="core__page-layer-${annotation.pageIndex}"] .rpv-core__text-layer`
+        `[data-testid="core__page-layer-${annotation.page_index}"] .rpv-core__text-layer` // Changed from pageIndex
       ) as HTMLElement;
 
       if (textLayer) {
@@ -158,7 +158,7 @@ export default function ViewerPage() {
     if (!pageWidth || !pageHeight) return;
 
     // Handle drawing annotations
-    if (annotation.type === "draw" && annotation.drawingPath) {
+    if (annotation.type === "draw" && annotation.drawing_path) {
       const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
       svg.style.position = "absolute";
       svg.style.left = "0";
@@ -177,7 +177,7 @@ export default function ViewerPage() {
         "http://www.w3.org/2000/svg",
         "path"
       );
-      const pathData = annotation.drawingPath
+      const pathData = annotation.drawing_path
         .map((point, index) => {
           const x = point.x * scaleX;
           const y = point.y * scaleY;
@@ -341,8 +341,8 @@ export default function ViewerPage() {
 
         if (selectedTool === "highlight") {
           addAnnotation({
-            documentId: Number(id),
-            pageIndex,
+            document: Number(id),
+            page_index: pageIndex,
             type: "highlight",
             text: selectedText,
             position,
@@ -484,13 +484,13 @@ export default function ViewerPage() {
       };
 
       addAnnotation({
-        documentId: Number(id),
-        pageIndex: drawingPageIndex,
+        document: Number(id),
+        page_index: drawingPageIndex,
         type: "draw",
         text: "Drawing",
         position,
         color: "#DC2626",
-        drawingPath: currentDrawingPath,
+        drawing_path: currentDrawingPath,
       });
 
       setIsDrawing(false);
@@ -539,15 +539,14 @@ export default function ViewerPage() {
     };
 
     addAnnotation({
-      documentId: Number(id),
-      pageIndex: selectionData.pageIndex,
+      document: Number(id),
+      page_index: selectionData.pageIndex,
       type: "note",
       text: selectionData.text,
       note,
       position,
       color: "#1E88E5",
     });
-
     setShowNoteDialog(false);
     setSelectionData(null);
     setSelectedTool(null);
