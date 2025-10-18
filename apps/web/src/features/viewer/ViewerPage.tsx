@@ -239,13 +239,13 @@ export default function ViewerPage() {
       svg.style.top = `${top}px`;
       svg.style.width = `${width}px`;
       svg.style.height = `${height}px`;
-      // Allow pointer events on the SVG so children can receive clicks. We
-      // guard deletion by checking selectedTool inside the click handler.
-      svg.style.pointerEvents = "auto";
+      // Allow pointer events on the SVG only when the eraser is active so
+      // it doesn't block selection/notes/highlight interactions otherwise.
+      svg.style.pointerEvents = selectedTool === "eraser" ? "auto" : "none";
       // Raise z-index to ensure drawing overlays sit above text layers and
-      // other annotations for reliable hit-testing.
+      // other annotations for reliable hit-testing when enabled.
       svg.style.zIndex = "1000";
-      svg.style.cursor = "default";
+      svg.style.cursor = selectedTool === "eraser" ? "default" : "auto";
       svg.setAttribute("data-annotation-id", annotation.id);
       svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
 
@@ -283,9 +283,13 @@ export default function ViewerPage() {
       invisiblePath.setAttribute("stroke-width", "16");
       // Use 'stroke' pointer-events to hit the stroke area. 'visibleStroke'
       // can be flaky with fully-transparent colors in some browsers.
-      invisiblePath.setAttribute("pointer-events", "stroke");
+      invisiblePath.setAttribute(
+        "pointer-events",
+        selectedTool === "eraser" ? "stroke" : "none"
+      );
       invisiblePath.setAttribute("fill", "none");
-      invisiblePath.style.cursor = "pointer";
+      invisiblePath.style.cursor =
+        selectedTool === "eraser" ? "pointer" : "default";
 
       // Make pointer interactions more reliable across browsers/devtools by
       // listening to pointerdown and guarding for the primary button.
