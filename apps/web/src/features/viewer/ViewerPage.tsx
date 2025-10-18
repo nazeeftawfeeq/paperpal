@@ -818,7 +818,7 @@ export default function ViewerPage() {
           <Viewer
             fileUrl={doc.file}
             plugins={[layoutPluginInstance]}
-            defaultScale={SpecialZoomLevel.PageWidth}
+            defaultScale={SpecialZoomLevel.ActualSize}
             onDocumentLoad={() => {
               console.log("📄 PDF loaded");
               setPdfLoaded(true);
