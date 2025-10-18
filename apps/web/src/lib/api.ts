@@ -29,6 +29,29 @@ export type Document = {
   updated_at: string;
 };
 
+export type Annotation = {
+  id: string;
+  document: number;
+  document_title: string;
+  user: string;
+  type: 'highlight' | 'note' | 'draw' | 'append';
+  page_index: number;
+  text: string;
+  note?: string;
+  position: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    pageWidth: number;
+    pageHeight: number;
+  };
+  drawing_path?: { x: number; y: number }[];
+  color?: string;
+  created_at: string;
+  updated_at: string;
+};
+
 export async function login(username: string, password: string) {
   const r = await api.post<{access:string; refresh:string}>("/accounts/token/", { username, password });
   localStorage.setItem("access", r.data.access);
@@ -67,4 +90,29 @@ export async function getDocument(id: number) {
 
 export async function deleteDocument(id: number) {
   await api.delete(`/library/documents/${id}/`);
+}
+
+// ============ ANNOTATION APIs ============
+
+export async function getAnnotations(documentId: number) {
+  const r = await api.get<Annotation[]>(`/library/documents/${documentId}/annotations/`);
+  return r.data;
+}
+
+export async function createAnnotation(data: Omit<Annotation, 'id' | 'document_title' | 'user' | 'created_at' | 'updated_at'>) {
+  const r = await api.post<Annotation>("/library/annotations/", data);
+  return r.data;
+}
+
+export async function updateAnnotation(id: string, data: Partial<Annotation>) {
+  const r = await api.patch<Annotation>(`/library/annotations/${id}/`, data);
+  return r.data;
+}
+
+export async function deleteAnnotation(id: string) {
+  await api.delete(`/library/annotations/${id}/`);
+}
+
+export async function bulkDeleteAnnotations(ids: string[]) {
+  await api.post("/library/annotations/bulk_delete/", { ids });
 }
