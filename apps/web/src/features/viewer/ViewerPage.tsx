@@ -67,18 +67,64 @@ export default function ViewerPage() {
     const viewer = document.querySelector(".rpv-core__viewer");
     if (!viewer) return;
 
-    // Debounced render function
+    // Track if we're currently rendering to prevent duplicate renders
+    let isRendering = false;
+
+    // Immediate render function
+    const renderImmediately = () => {
+      if (isRendering) return;
+      isRendering = true;
+      renderAllAnnotations();
+      // Reset after render completes
+      requestAnimationFrame(() => {
+        isRendering = false;
+      });
+    };
+
+    // Debounced render function (for scroll only)
     const debouncedRender = () => {
       if (renderTimerRef.current) {
         clearTimeout(renderTimerRef.current);
       }
       renderTimerRef.current = setTimeout(() => {
         renderAllAnnotations();
-      }, 150);
+      }, 100);
     };
 
-    // MutationObserver to detect when text layers are added/modified
-    const observer = new MutationObserver(() => {
+    // MutationObserver - smart detection
+    const observer = new MutationObserver((mutations) => {
+      // Check if text layers are being added/removed (zoom event)
+      const hasTextLayerChange = mutations.some((mutation) =>
+        Array.from(mutation.addedNodes).some(
+          (node) =>
+            node instanceof HTMLElement &&
+            (node.classList?.contains("rpv-core__text-layer") ||
+              node.querySelector(".rpv-core__text-layer"))
+        )
+      );
+
+      if (hasTextLayerChange) {
+        // Zoom detected - render immediately
+        console.log("🔍 Zoom detected - immediate render");
+        renderImmediately();
+        return;
+      }
+
+      // Check if it's our own annotation being added
+      const isOwnAnnotation = mutations.some((mutation) =>
+        Array.from(mutation.addedNodes).some(
+          (node) =>
+            node instanceof HTMLElement &&
+            node.hasAttribute("data-annotation-id")
+        )
+      );
+
+      if (isOwnAnnotation) {
+        // Our annotation - don't re-render
+        return;
+      }
+
+      // Everything else gets debounced
       debouncedRender();
     });
 
@@ -87,15 +133,17 @@ export default function ViewerPage() {
       subtree: true,
     });
 
-    // Also listen to scroll and resize
+    // Debounced scroll (can stay debounced)
     const handleScroll = debouncedRender;
-    const handleResize = debouncedRender;
+
+    // Immediate resize (user expects instant feedback)
+    const handleResize = renderImmediately;
 
     viewer.addEventListener("scroll", handleScroll);
     window.addEventListener("resize", handleResize);
 
     // Initial render
-    debouncedRender();
+    renderImmediately();
 
     return () => {
       observer.disconnect();
@@ -132,7 +180,7 @@ export default function ViewerPage() {
 
     annotations.forEach((annotation) => {
       const textLayer = document.querySelector(
-        `[data-testid="core__page-layer-${annotation.page_index}"] .rpv-core__text-layer` // Changed from pageIndex
+        `[data-testid="core__page-layer-${annotation.page_index}"] .rpv-core__text-layer`
       ) as HTMLElement;
 
       if (textLayer) {
@@ -159,30 +207,51 @@ export default function ViewerPage() {
 
     // Handle drawing annotations
     if (annotation.type === "draw" && annotation.drawing_path) {
-      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-      svg.style.position = "absolute";
-      svg.style.left = "0";
-      svg.style.top = "0";
-      svg.style.width = "100%";
-      svg.style.height = "100%";
-      svg.style.pointerEvents = "auto";
-      svg.style.zIndex = "2";
-      svg.style.cursor = selectedTool === "eraser" ? "pointer" : "default";
-      svg.setAttribute("data-annotation-id", annotation.id);
-
       const scaleX = pageWidth / annotation.position.pageWidth;
       const scaleY = pageHeight / annotation.position.pageHeight;
 
+      // Calculate the actual bounding box of the drawing
+      const scaledPath = annotation.drawing_path.map((point) => ({
+        x: point.x * scaleX,
+        y: point.y * scaleY,
+      }));
+
+      const xs = scaledPath.map((p) => p.x);
+      const ys = scaledPath.map((p) => p.y);
+      const minX = Math.min(...xs);
+      const minY = Math.min(...ys);
+      const maxX = Math.max(...xs);
+      const maxY = Math.max(...ys);
+
+      // Add padding for stroke width and click area
+      const padding = 20;
+      const left = Math.max(0, minX - padding);
+      const top = Math.max(0, minY - padding);
+      const width = Math.min(pageWidth - left, maxX - minX + padding * 2);
+      const height = Math.min(pageHeight - top, maxY - minY + padding * 2);
+
+      // Create SVG bounded to the drawing area only
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.style.position = "absolute";
+      svg.style.left = `${left}px`;
+      svg.style.top = `${top}px`;
+      svg.style.width = `${width}px`;
+      svg.style.height = `${height}px`;
+      svg.style.pointerEvents = selectedTool === "eraser" ? "auto" : "none";
+      svg.style.zIndex = "2";
+      svg.style.cursor = selectedTool === "eraser" ? "pointer" : "default";
+      svg.setAttribute("data-annotation-id", annotation.id);
+      svg.setAttribute("viewBox", `${left} ${top} ${width} ${height}`);
+
+      // Create the visible path
       const path = document.createElementNS(
         "http://www.w3.org/2000/svg",
         "path"
       );
-      const pathData = annotation.drawing_path
-        .map((point, index) => {
-          const x = point.x * scaleX;
-          const y = point.y * scaleY;
-          return `${index === 0 ? "M" : "L"} ${x} ${y}`;
-        })
+      const pathData = scaledPath
+        .map(
+          (point, index) => `${index === 0 ? "M" : "L"} ${point.x} ${point.y}`
+        )
         .join(" ");
 
       path.setAttribute("d", pathData);
@@ -192,15 +261,25 @@ export default function ViewerPage() {
       path.setAttribute("stroke-linecap", "round");
       path.setAttribute("stroke-linejoin", "round");
 
-      svg.appendChild(path);
+      // Invisible wider path for better click detection
+      const invisiblePath = path.cloneNode() as SVGPathElement;
+      invisiblePath.setAttribute("stroke", "transparent");
+      invisiblePath.setAttribute("stroke-width", "16");
+      invisiblePath.style.pointerEvents = "stroke";
+      invisiblePath.style.cursor = "pointer";
 
+      // Add click handler directly to SVG
       if (selectedTool === "eraser") {
         svg.onclick = (e) => {
           e.stopPropagation();
+          e.preventDefault();
+          console.log("🗑️ Deleting drawing annotation:", annotation.id);
           deleteAnnotation(annotation.id);
         };
       }
 
+      svg.appendChild(invisiblePath);
+      svg.appendChild(path);
       textLayer.appendChild(svg);
       return;
     }
@@ -229,6 +308,8 @@ export default function ViewerPage() {
     if (selectedTool === "eraser") {
       annotationEl.onclick = (e) => {
         e.stopPropagation();
+        e.preventDefault();
+        console.log("🗑️ Deleting annotation:", annotation.id);
         deleteAnnotation(annotation.id);
       };
     }
@@ -464,8 +545,7 @@ export default function ViewerPage() {
         return;
       }
 
-      const preview = drawingTextLayer.querySelector("#drawing-preview");
-      if (preview) preview.remove();
+      // DON'T remove preview immediately - keep it visible
 
       const xs = currentDrawingPath.map((p) => p.x);
       const ys = currentDrawingPath.map((p) => p.y);
@@ -483,6 +563,8 @@ export default function ViewerPage() {
         pageHeight: drawingTextLayer.offsetHeight,
       };
 
+      const textLayerRef = drawingTextLayer;
+
       addAnnotation({
         document: Number(id),
         page_index: drawingPageIndex,
@@ -491,6 +573,12 @@ export default function ViewerPage() {
         position,
         color: "#DC2626",
         drawing_path: currentDrawingPath,
+      }).then(() => {
+        // Remove preview AFTER annotation is added
+        setTimeout(() => {
+          const preview = textLayerRef?.querySelector("#drawing-preview");
+          if (preview) preview.remove();
+        }, 50);
       });
 
       setIsDrawing(false);
@@ -547,6 +635,7 @@ export default function ViewerPage() {
       position,
       color: "#1E88E5",
     });
+
     setShowNoteDialog(false);
     setSelectionData(null);
     setSelectedTool(null);
