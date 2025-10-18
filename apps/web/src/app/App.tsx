@@ -11,7 +11,7 @@ export default function App() {
   return (
     <div className="d-flex flex-column vh-100">
       <nav className="navbar navbar-light bg-light px-3 border-bottom">
-        <span className="navbar-brand">Papers-lite</span>
+        <span className="navbar-brand">PaperPal</span>
         <div className="ms-auto d-flex gap-2">
           <Link className="btn btn-outline-secondary btn-sm" to="/library">
             Library

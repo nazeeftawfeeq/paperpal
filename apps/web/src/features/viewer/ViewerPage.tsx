@@ -210,7 +210,7 @@ export default function ViewerPage() {
       const scaleX = pageWidth / annotation.position.pageWidth;
       const scaleY = pageHeight / annotation.position.pageHeight;
 
-      // Calculate the actual bounding box of the drawing
+      // Calculate the actual bounding box of the drawing (in page coords)
       const scaledPath = annotation.drawing_path.map((point) => ({
         x: point.x * scaleX,
         y: point.y * scaleY,
@@ -230,56 +230,86 @@ export default function ViewerPage() {
       const width = Math.min(pageWidth - left, maxX - minX + padding * 2);
       const height = Math.min(pageHeight - top, maxY - minY + padding * 2);
 
-      // Create SVG bounded to the drawing area only
+      // Create SVG bounded to the drawing area only. Use a 0-origin viewBox
+      // and convert path coordinates to be relative to that box so hit-testing
+      // is deterministic.
       const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
       svg.style.position = "absolute";
       svg.style.left = `${left}px`;
       svg.style.top = `${top}px`;
       svg.style.width = `${width}px`;
       svg.style.height = `${height}px`;
+      // Allow pointer events on the SVG only when the eraser is active so
+      // it doesn't block selection/notes/highlight interactions otherwise.
       svg.style.pointerEvents = selectedTool === "eraser" ? "auto" : "none";
-      svg.style.zIndex = "2";
-      svg.style.cursor = selectedTool === "eraser" ? "pointer" : "default";
+      // Raise z-index to ensure drawing overlays sit above text layers and
+      // other annotations for reliable hit-testing when enabled.
+      svg.style.zIndex = "1000";
+      svg.style.cursor = selectedTool === "eraser" ? "default" : "auto";
       svg.setAttribute("data-annotation-id", annotation.id);
-      svg.setAttribute("viewBox", `${left} ${top} ${width} ${height}`);
+      svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
 
-      // Create the visible path
+      // Create the visible path using coordinates relative to the svg box
+      const relPath = scaledPath.map((p) => ({ x: p.x - left, y: p.y - top }));
       const path = document.createElementNS(
         "http://www.w3.org/2000/svg",
         "path"
       );
-      const pathData = scaledPath
+      const pathData = relPath
         .map(
           (point, index) => `${index === 0 ? "M" : "L"} ${point.x} ${point.y}`
         )
         .join(" ");
 
       path.setAttribute("d", pathData);
+      // Ensure the visible path does not capture pointer events so the
+      // invisible (wider) path can reliably receive hits.
+      path.setAttribute("pointer-events", "none");
       path.setAttribute("stroke", annotation.color || "#DC2626");
       path.setAttribute("stroke-width", "4");
       path.setAttribute("fill", "none");
       path.setAttribute("stroke-linecap", "round");
       path.setAttribute("stroke-linejoin", "round");
 
-      // Invisible wider path for better click detection
+      // Invisible wider path for better click detection. Use SVG attribute
+      // for pointer-events which is more reliable than CSS on SVG children.
       const invisiblePath = path.cloneNode() as SVGPathElement;
-      invisiblePath.setAttribute("stroke", "transparent");
+      // Use an actual stroke color with zero opacity instead of 'transparent'.
+      // Some browsers ignore pointer-events on elements with 'transparent'
+      // color. Using stroke-opacity=0 keeps the stroke visually invisible but
+      // still hittable by pointer-events='stroke'.
+      invisiblePath.setAttribute("stroke", "black");
+      invisiblePath.setAttribute("stroke-opacity", "0");
       invisiblePath.setAttribute("stroke-width", "16");
-      invisiblePath.style.pointerEvents = "stroke";
-      invisiblePath.style.cursor = "pointer";
+      // Use 'stroke' pointer-events to hit the stroke area. 'visibleStroke'
+      // can be flaky with fully-transparent colors in some browsers.
+      invisiblePath.setAttribute(
+        "pointer-events",
+        selectedTool === "eraser" ? "stroke" : "none"
+      );
+      invisiblePath.setAttribute("fill", "none");
+      invisiblePath.style.cursor =
+        selectedTool === "eraser" ? "pointer" : "default";
 
-      // Add click handler directly to SVG
-      if (selectedTool === "eraser") {
-        svg.onclick = (e) => {
-          e.stopPropagation();
-          e.preventDefault();
+      // Make pointer interactions more reliable across browsers/devtools by
+      // listening to pointerdown and guarding for the primary button.
+      // Also ensure the svg doesn't block touch/pointer handling.
+      svg.style.touchAction = "none";
+      invisiblePath.addEventListener("pointerdown", (e: PointerEvent) => {
+        // Only handle primary (usually left) button
+        if ((e as PointerEvent).button !== 0) return;
+        e.stopPropagation();
+        e.preventDefault();
+        if (selectedTool === "eraser") {
           console.log("🗑️ Deleting drawing annotation:", annotation.id);
           deleteAnnotation(annotation.id);
-        };
-      }
+        }
+      });
 
-      svg.appendChild(invisiblePath);
+      // Append the visible path first, then the invisible hit-target so the
+      // invisible path sits above it and receives pointer events.
       svg.appendChild(path);
+      svg.appendChild(invisiblePath);
       textLayer.appendChild(svg);
       return;
     }
@@ -606,6 +636,117 @@ export default function ViewerPage() {
     addAnnotation,
   ]);
 
+  // Robust eraser hit-testing: when eraser is selected, listen for pointer
+  // events on the viewer and perform geometric hit-testing against stored
+  // drawing paths. This avoids relying on SVG hit-testing which can be
+  // flaky across browsers / devtools modes.
+  useEffect(() => {
+    if (selectedTool !== "eraser") return;
+    const viewer = document.querySelector(".rpv-core__viewer");
+    if (!viewer) return;
+
+    const pointToSegmentDist = (
+      px: number,
+      py: number,
+      x1: number,
+      y1: number,
+      x2: number,
+      y2: number
+    ) => {
+      // compute squared distance from point to segment
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      if (dx === 0 && dy === 0) {
+        const vx = px - x1;
+        const vy = py - y1;
+        return Math.hypot(vx, vy);
+      }
+      const t = ((px - x1) * dx + (py - y1) * dy) / (dx * dx + dy * dy);
+      const tt = Math.max(0, Math.min(1, t));
+      const cx = x1 + dx * tt;
+      const cy = y1 + dy * tt;
+      return Math.hypot(px - cx, py - cy);
+    };
+
+    const handler = (evt: Event) => {
+      const e = evt as PointerEvent;
+      // Only handle primary button
+      if (e.button !== 0) return;
+
+      const el = document.elementFromPoint(
+        e.clientX,
+        e.clientY
+      ) as HTMLElement | null;
+      if (!el) return;
+
+      const textLayer = el.closest(
+        ".rpv-core__text-layer"
+      ) as HTMLElement | null;
+      if (!textLayer) return;
+
+      // find page index
+      let pageContainer = textLayer.parentElement;
+      while (pageContainer && !pageContainer.hasAttribute("data-testid")) {
+        pageContainer = pageContainer.parentElement;
+      }
+      if (!pageContainer) return;
+      const testId = pageContainer.getAttribute("data-testid") || "";
+      const match = testId.match(/core__page-layer-(\d+)/);
+      if (!match) return;
+      const pageIndex = parseInt(match[1]);
+
+      // coords relative to text layer
+      const rect = textLayer.getBoundingClientRect();
+      const px = e.clientX - rect.left;
+      const py = e.clientY - rect.top;
+
+      // check all draw annotations on this page
+      const pageDraws = annotations.filter(
+        (a) => a.type === "draw" && a.page_index === pageIndex && a.drawing_path
+      );
+
+      for (const ann of pageDraws) {
+        const scaleX = textLayer.offsetWidth / ann.position.pageWidth;
+        const scaleY = textLayer.offsetHeight / ann.position.pageHeight;
+        const pts = ann.drawing_path!.map((p) => ({
+          x: p.x * scaleX,
+          y: p.y * scaleY,
+        }));
+
+        // compute min distance to any segment
+        let minDist = Infinity;
+        for (let i = 0; i < pts.length - 1; i++) {
+          const d = pointToSegmentDist(
+            px,
+            py,
+            pts[i].x,
+            pts[i].y,
+            pts[i + 1].x,
+            pts[i + 1].y
+          );
+          if (d < minDist) minDist = d;
+        }
+
+        const THRESHOLD = 12; // pixels
+        if (minDist <= THRESHOLD) {
+          e.stopPropagation();
+          e.preventDefault();
+          console.log(
+            "🗑️ Eraser hit-test deleting drawing annotation:",
+            ann.id,
+            "dist=",
+            minDist
+          );
+          deleteAnnotation(ann.id);
+          return;
+        }
+      }
+    };
+
+    viewer.addEventListener("pointerdown", handler);
+    return () => viewer.removeEventListener("pointerdown", handler);
+  }, [selectedTool, annotations, deleteAnnotation]);
+
   const handleSaveNote = (note: string) => {
     if (!selectionData) return;
 
@@ -677,7 +818,7 @@ export default function ViewerPage() {
           <Viewer
             fileUrl={doc.file}
             plugins={[layoutPluginInstance]}
-            defaultScale={SpecialZoomLevel.PageWidth}
+            defaultScale={SpecialZoomLevel.ActualSize}
             onDocumentLoad={() => {
               console.log("📄 PDF loaded");
               setPdfLoaded(true);

@@ -36,7 +36,7 @@ export function AnnotationLayer({
       {annotations.map((annotation) => {
         // Find the page using react-pdf-viewer's structure
         const pageElement = document.querySelector(
-          `[data-testid="core__page-layer-${annotation.pageIndex}"]`
+          `[data-testid="core__page-layer-${annotation.page_index}"]`
         );
 
         if (!pageElement) {
