@@ -25,6 +25,9 @@ export default function ViewerPage() {
   const [pdfLoaded, setPdfLoaded] = useState(false);
   const renderTimerRef = useRef<number | null>(null);
 
+  // Block renders for a short window to avoid tearing UI during clicks
+  const suppressRenderUntil = useRef<number>(0);
+
   // Drawing state
   const [isDrawing, setIsDrawing] = useState(false);
   const [currentDrawingPath, setCurrentDrawingPath] = useState<
@@ -68,14 +71,20 @@ export default function ViewerPage() {
 
   // ---------- Rendering helpers ----------
   const renderAllAnnotations = () => {
-    // If text layers aren't ready (e.g., mid-zoom), try again shortly
+    // Respect the suppression window
+    if (Date.now() < suppressRenderUntil.current) {
+      // reschedule just after the window
+      const delay = suppressRenderUntil.current - Date.now() + 1;
+      window.setTimeout(scheduleRender, Math.max(0, delay));
+      return;
+    }
+
     const anyTextLayer = document.querySelector(".rpv-core__text-layer");
     if (!anyTextLayer) {
       setTimeout(() => scheduleRender(), 60);
       return;
     }
 
-    // Clear existing overlays
     document
       .querySelectorAll("[data-annotation-id]")
       .forEach((el) => el.remove());
@@ -107,13 +116,13 @@ export default function ViewerPage() {
     for (let i = 1; i <= passes; i++) setTimeout(scheduleRender, i * delay);
   };
 
-  // Rebuild overlays when tool changes (so eraser handlers attach)
+  // Rebuild overlays when tool changes (so handlers attach)
   useEffect(() => {
     requestAnimationFrame(() => renderAllAnnotations());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedTool]);
 
-  // Also repaint when data changes (without rebuilding listeners)
+  // Also repaint when data changes
   useEffect(() => {
     scheduleRender();
   }, [annotations]);
@@ -144,7 +153,6 @@ export default function ViewerPage() {
     };
 
     const observer = new MutationObserver(() => {
-      // During zoom/class/transform changes, defer a little
       debounceTo(() => scheduleAfterLayout(1, 0), 80);
     });
 
@@ -152,7 +160,7 @@ export default function ViewerPage() {
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ["style", "class"], // catch transform/scale changes
+      attributeFilter: ["style", "class"],
     });
 
     const handleScroll = () => debounceTo(() => scheduleAfterLayout(1, 0), 80);
@@ -161,7 +169,6 @@ export default function ViewerPage() {
     viewer.addEventListener("scroll", handleScroll, { passive: true });
     window.addEventListener("resize", handleResize);
 
-    // Initial pass (after pdf.js lays out)
     setTimeout(schedule, 0);
 
     return () => {
@@ -174,7 +181,7 @@ export default function ViewerPage() {
       }
       if (rafId) cancelAnimationFrame(rafId);
     };
-  }, [pdfLoaded]); // stable; not tied to annotations
+  }, [pdfLoaded]);
 
   // Prevent text selection when drawing
   useEffect(() => {
@@ -258,7 +265,6 @@ export default function ViewerPage() {
         selectedTool === "eraser" ? "stroke" : "none"
       );
       hit.setAttribute("fill", "none");
-
       hit.addEventListener("pointerdown", (e: PointerEvent) => {
         if (e.button !== 0) return;
         e.stopPropagation();
@@ -289,7 +295,7 @@ export default function ViewerPage() {
     el.style.width = `${width}px`;
     el.style.height = `${height}px`;
     el.style.pointerEvents = "auto";
-    el.style.zIndex = "1";
+    el.style.zIndex = "1000";
     el.style.cursor = selectedTool === "eraser" ? "pointer" : "default";
     el.setAttribute("data-annotation-id", annotation.id);
 
@@ -324,6 +330,7 @@ export default function ViewerPage() {
       el.appendChild(overlay);
 
       const noteBtn = document.createElement("button");
+      noteBtn.type = "button";
       noteBtn.className = "btn btn-primary btn-sm rounded-circle p-1 shadow";
       noteBtn.style.position = "absolute";
       noteBtn.style.right = "-32px";
@@ -334,12 +341,24 @@ export default function ViewerPage() {
       noteBtn.style.display = "flex";
       noteBtn.style.alignItems = "center";
       noteBtn.style.justifyContent = "center";
+      noteBtn.style.zIndex = "1001"; // above overlay
+
       noteBtn.innerHTML =
         '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>';
-      noteBtn.onclick = (e) => {
-        e.stopPropagation();
-        setActiveNote(annotation);
-      };
+
+      // Use pointerdown (earlier than click) and freeze renders briefly
+      noteBtn.addEventListener(
+        "pointerdown",
+        (e) => {
+          e.stopPropagation();
+          e.preventDefault();
+          // freeze renders for a short window to avoid MutationObserver rerender race
+          suppressRenderUntil.current = Date.now() + 200;
+          setActiveNote(annotation);
+        },
+        { capture: true }
+      );
+
       el.appendChild(noteBtn);
     }
 
@@ -579,7 +598,7 @@ export default function ViewerPage() {
     addAnnotation,
   ]);
 
-  // Robust eraser hit-testing (for draw paths)
+  // Robust eraser hit-testing (draw paths + highlight/note rectangles)
   useEffect(() => {
     if (selectedTool !== "eraser") return;
     const viewer = document.querySelector(".rpv-core__viewer");
@@ -632,10 +651,12 @@ export default function ViewerPage() {
       const px = e.clientX - layerRect.left;
       const py = e.clientY - layerRect.top;
 
-      const pageDraws = annRef.current.filter(
+      const anns = annRef.current;
+
+      // 1) drawings
+      const pageDraws = anns.filter(
         (a) => a.type === "draw" && a.page_index === pageIndex && a.drawing_path
       );
-
       for (const ann of pageDraws) {
         const scaleX = layerRect.width / ann.position.pageWidth;
         const scaleY = layerRect.height / ann.position.pageHeight;
@@ -665,10 +686,42 @@ export default function ViewerPage() {
           return;
         }
       }
+
+      // 2) rectangle (highlight/note)
+      const pageRects = anns.filter(
+        (a) =>
+          (a.type === "highlight" || a.type === "note") &&
+          a.page_index === pageIndex
+      );
+      for (const ann of pageRects) {
+        const scaleX = layerRect.width / ann.position.pageWidth;
+        const scaleY = layerRect.height / ann.position.pageHeight;
+        const left = ann.position.x * scaleX;
+        const top = ann.position.y * scaleY;
+        const width = ann.position.width * scaleX;
+        const height = ann.position.height * scaleY;
+
+        const MARGIN = 3;
+        const inside =
+          px >= left - MARGIN &&
+          px <= left + width + MARGIN &&
+          py >= top - MARGIN &&
+          py <= top + height + MARGIN;
+
+        if (inside) {
+          e.stopPropagation();
+          e.preventDefault();
+          deleteAnnotation(ann.id).then(() => scheduleRender());
+          return;
+        }
+      }
     };
 
-    viewer.addEventListener("pointerdown", handler);
-    return () => viewer.removeEventListener("pointerdown", handler);
+    viewer.addEventListener("pointerdown", handler, { capture: true });
+    return () =>
+      viewer.removeEventListener("pointerdown", handler, {
+        capture: true,
+      } as any);
   }, [selectedTool, deleteAnnotation]);
 
   const handleSaveNote = (note: string) => {
