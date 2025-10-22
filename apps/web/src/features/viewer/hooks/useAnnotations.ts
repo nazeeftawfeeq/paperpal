@@ -1,10 +1,10 @@
 import { useState, useCallback, useEffect } from 'react';
 import type { Annotation, ToolType } from '../types/annotations';
-import {
-  getAnnotations,
-  createAnnotation,
-  updateAnnotation,
-  deleteAnnotation,
+import { 
+  getAnnotations, 
+  createAnnotation, 
+  updateAnnotation, 
+  deleteAnnotation 
 } from '../../../lib/api';
 
 export function useAnnotations(documentId: number) {
@@ -13,27 +13,26 @@ export function useAnnotations(documentId: number) {
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Load annotations from backend on mount / doc change
+  // Load annotations from backend on mount
+  useEffect(() => {
+    loadAnnotations();
+  }, [documentId]);
+
   const loadAnnotations = useCallback(async () => {
     setIsLoading(true);
     setError(null);
     try {
       const data = await getAnnotations(documentId);
-      setAnnotations(() => {
-        // single source of truth; mirror to localStorage
-        localStorage.setItem(`annotations_${documentId}`, JSON.stringify(data));
-        return data;
-      });
+      setAnnotations(data);
     } catch (err: any) {
       console.error('Failed to load annotations:', err);
-      setError(err?.response?.data?.detail || 'Failed to load annotations');
-
+      setError(err.response?.data?.detail || 'Failed to load annotations');
+      
       // Fallback to localStorage if API fails (for development)
       try {
         const stored = localStorage.getItem(`annotations_${documentId}`);
         if (stored) {
-          const parsed: Annotation[] = JSON.parse(stored);
-          setAnnotations(parsed);
+          setAnnotations(JSON.parse(stored));
         }
       } catch (storageErr) {
         console.error('LocalStorage fallback failed:', storageErr);
@@ -43,18 +42,13 @@ export function useAnnotations(documentId: number) {
     }
   }, [documentId]);
 
-  useEffect(() => {
-    loadAnnotations();
-  }, [documentId, loadAnnotations]);
-
   const addAnnotation = useCallback(async (
     annotation: Omit<Annotation, 'id' | 'document_title' | 'user' | 'created_at' | 'updated_at'>
   ): Promise<Annotation | null> => {
-    const tempId = `temp_${Date.now()}`;
-
-    // Optimistic add
-    setAnnotations(prev => {
-      const temp: Annotation = {
+    try {
+      // Optimistic update - add to UI immediately
+      const tempId = `temp_${Date.now()}`;
+      const tempAnnotation: Annotation = {
         ...annotation,
         id: tempId,
         document_title: '',
@@ -62,77 +56,80 @@ export function useAnnotations(documentId: number) {
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       };
-      const next = [...prev, temp];
-      localStorage.setItem(`annotations_${documentId}`, JSON.stringify(next));
-      return next;
-    });
+      
+      setAnnotations(prev => [...prev, tempAnnotation]);
 
-    try {
-      const saved = await createAnnotation(annotation);
+      // Save to backend
+      const savedAnnotation = await createAnnotation(annotation);
 
-      // Replace temp with real one; keep localStorage in sync
-      setAnnotations(prev => {
-        const next = prev.map(a => (a.id === tempId ? saved : a));
-        localStorage.setItem(`annotations_${documentId}`, JSON.stringify(next));
-        return next;
-      });
+      // Replace temp annotation with real one
+      setAnnotations(prev =>
+        prev.map(ann => ann.id === tempId ? savedAnnotation : ann)
+      );
 
-      return saved;
+      // Also save to localStorage as backup
+      const allAnnotations = annotations.filter(a => a.id !== tempId).concat(savedAnnotation);
+      localStorage.setItem(`annotations_${documentId}`, JSON.stringify(allAnnotations));
+
+      return savedAnnotation;
     } catch (err: any) {
       console.error('Failed to create annotation:', err);
-      setError(err?.response?.data?.detail || 'Failed to create annotation');
-
-      // Drop temp on error
-      setAnnotations(prev => {
-        const next = prev.filter(a => a.id !== tempId);
-        localStorage.setItem(`annotations_${documentId}`, JSON.stringify(next));
-        return next;
-      });
-
+      setError(err.response?.data?.detail || 'Failed to create annotation');
+      
+      // Remove optimistic update on error
+      setAnnotations(prev => prev.filter(ann => !ann.id.startsWith('temp_')));
+      
       return null;
     }
-  }, [documentId]);
+  }, [documentId, annotations]);
 
   const updateAnnotationFn = useCallback(async (id: string, updates: Partial<Annotation>) => {
-    // Optimistic update
-    setAnnotations(prev => {
-      const next = prev.map(a =>
-        a.id === id ? { ...a, ...updates, updated_at: new Date().toISOString() } : a
-      );
-      localStorage.setItem(`annotations_${documentId}`, JSON.stringify(next));
-      return next;
-    });
-
     try {
+      // Optimistic update
+      setAnnotations(prev =>
+        prev.map(ann =>
+          ann.id === id
+            ? { ...ann, ...updates, updated_at: new Date().toISOString() }
+            : ann
+        )
+      );
+
+      // Update backend
       await updateAnnotation(id, updates);
-      // (No-op here; state already updated optimistically)
+
+      // Update localStorage backup
+      const updated = annotations.map(ann =>
+        ann.id === id ? { ...ann, ...updates } : ann
+      );
+      localStorage.setItem(`annotations_${documentId}`, JSON.stringify(updated));
     } catch (err: any) {
       console.error('Failed to update annotation:', err);
-      setError(err?.response?.data?.detail || 'Failed to update annotation');
-
-      // Re-sync from server to revert optimistic change
+      setError(err.response?.data?.detail || 'Failed to update annotation');
+      
+      // Revert optimistic update
       loadAnnotations();
     }
-  }, [documentId, loadAnnotations]);
+  }, [documentId, annotations, loadAnnotations]);
 
   const deleteAnnotationFn = useCallback(async (id: string) => {
-    // Optimistic delete
-    setAnnotations(prev => {
-      const next = prev.filter(a => a.id !== id);
-      localStorage.setItem(`annotations_${documentId}`, JSON.stringify(next));
-      return next;
-    });
-
     try {
+      // Optimistic delete
+      setAnnotations(prev => prev.filter(ann => ann.id !== id));
+
+      // Delete from backend
       await deleteAnnotation(id);
-      // (No-op; state already reflects deletion)
+
+      // Update localStorage backup
+      const updated = annotations.filter(ann => ann.id !== id);
+      localStorage.setItem(`annotations_${documentId}`, JSON.stringify(updated));
     } catch (err: any) {
       console.error('Failed to delete annotation:', err);
-      setError(err?.response?.data?.detail || 'Failed to delete annotation');
-      // Revert by reloading truth
+      setError(err.response?.data?.detail || 'Failed to delete annotation');
+      
+      // Revert optimistic delete
       loadAnnotations();
     }
-  }, [documentId, loadAnnotations]);
+  }, [documentId, annotations, loadAnnotations]);
 
   return {
     annotations,
