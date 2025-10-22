@@ -52,8 +52,9 @@ export function AnnotationLayer({
         }
 
         // Calculate scaled position
-        const currentPageWidth = textLayer.offsetWidth;
-        const currentPageHeight = textLayer.offsetHeight;
+        const pageRect = textLayer.getBoundingClientRect();
+        const currentPageWidth = pageRect.width;
+        const currentPageHeight = pageRect.height;
 
         const scaleX = currentPageWidth / annotation.position.pageWidth;
         const scaleY = currentPageHeight / annotation.position.pageHeight;
