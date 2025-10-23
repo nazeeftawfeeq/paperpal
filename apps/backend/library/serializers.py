@@ -1,5 +1,5 @@
 from rest_framework import serializers
-from .models import Document, Annotation
+from .models import Document, Annotation, Folder
 
 class DocumentSerializer(serializers.ModelSerializer):
     owner = serializers.ReadOnlyField(source="owner.username")
@@ -9,7 +9,7 @@ class DocumentSerializer(serializers.ModelSerializer):
         model = Document
         fields = [
             "id", "title", "file", "file_url", "mime", "size_bytes",
-            "page_count", "owner", "created_at", "updated_at"
+            "page_count", "owner", "created_at", "updated_at", "folder",
         ]
         read_only_fields = ["mime", "size_bytes", "page_count", "owner", "created_at", "updated_at"]
 
@@ -63,3 +63,15 @@ class AnnotationSerializer(serializers.ModelSerializer):
             })
         
         return data
+    
+class FolderSerializer(serializers.ModelSerializer):
+    owner = serializers.ReadOnlyField(source="owner.username")
+    children_count = serializers.SerializerMethodField()
+    documents_count = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Folder
+        fields = ["id", "name", "parent", "path", "owner", "children_count", "documents_count"]
+
+    def get_children_count(self, obj): return obj.children.count()
+    def get_documents_count(self, obj): return obj.documents.count()
