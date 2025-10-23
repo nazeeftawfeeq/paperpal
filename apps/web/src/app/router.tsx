@@ -1,3 +1,4 @@
+// router.tsx
 import { createBrowserRouter, Navigate, Outlet } from "react-router-dom";
 import App from "./App";
 
@@ -22,6 +23,8 @@ const router = createBrowserRouter([
         children: [
           { path: "/", element: <Navigate to="/library" replace /> },
           { path: "/library", element: <LibraryPage /> },
+          // NEW: folder-scoped library view
+          { path: "/library/f/:folderId", element: <LibraryPage /> },
           { path: "/doc/:id", element: <ViewerPage /> },
         ],
       },
