@@ -162,6 +162,11 @@ export async function deleteFolder(id: number) {
   await api.delete(`/library/folders/${id}/`);
 }
 
+export async function getFolder(id: number) {
+  const r = await api.get<Folder>(`/library/folders/${id}/`);
+  return r.data;
+}
+
 // ---- Documents by folder
 export async function listDocumentsByFolder(folderId?: number | null) {
   const folder = folderId === null ? "null" : folderId?.toString() ?? undefined;

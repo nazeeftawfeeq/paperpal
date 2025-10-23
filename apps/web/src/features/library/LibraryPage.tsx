@@ -9,6 +9,7 @@ import {
   renameFolder,
   deleteFolder,
   bulkUpload,
+  getFolder,
 } from "../../lib/api";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
@@ -18,13 +19,13 @@ export default function LibraryPage() {
   const { folderId } = useParams();
   const navigate = useNavigate();
   const currentFolderId = folderId ? Number(folderId) : null;
+  const [crumbs, setCrumbs] = useState<Folder[]>([]);
 
   const [docs, setDocs] = useState<Document[]>([]);
   const [folders, setFolders] = useState<Folder[]>([]);
   const [sel, setSel] = useState<Document | null>(null);
   const [q, setQ] = useState("");
   const [uploading, setUploading] = useState(false);
-
   const filesInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -50,7 +51,15 @@ export default function LibraryPage() {
   }
 
   useEffect(() => {
-    load();
+    let alive = true;
+    (async () => {
+      await load();
+      if (!alive) return;
+      await loadBreadcrumb();
+    })();
+    return () => {
+      alive = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [folderId]);
 
@@ -109,6 +118,24 @@ export default function LibraryPage() {
     }
   };
 
+  async function loadBreadcrumb() {
+    if (currentFolderId === null) {
+      setCrumbs([]);
+      return;
+    }
+    const chain: Folder[] = [];
+    let cur: number | null = currentFolderId;
+
+    // Walk up parents: current -> ... -> root (null)
+    while (cur !== null) {
+      const f = await getFolder(cur);
+      chain.push(f);
+      cur = (f.parent as unknown as number) ?? null;
+    }
+    chain.reverse(); // root-most first
+    setCrumbs(chain);
+  }
+
   const removeDoc = async (id: number) => {
     if (!confirm("Delete this document?")) return;
     await deleteDocument(id);
@@ -151,11 +178,23 @@ export default function LibraryPage() {
             >
               📁 Root
             </button>
-            {/* simple one-level crumb; expand if you add ancestors API */}
-            {currentFolderId !== null && (
-              <span className="btn btn-sm btn-light disabled">/ Current</span>
-            )}
+
+            {crumbs.map((f, idx) => {
+              const isLast = idx === crumbs.length - 1;
+              return (
+                <button
+                  key={f.id}
+                  className={`btn btn-sm ${
+                    isLast ? "btn-light disabled" : "btn-outline-secondary"
+                  }`}
+                  onClick={() => !isLast && navigate(`/library/f/${f.id}`)}
+                >
+                  / {f.name}
+                </button>
+              );
+            })}
           </div>
+
           <div className="btn-group">
             <button
               className="btn btn-sm btn-outline-primary"
