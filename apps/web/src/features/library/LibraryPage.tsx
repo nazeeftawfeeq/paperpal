@@ -219,7 +219,7 @@ export default function LibraryPage() {
               </tr>
             </thead>
             <tbody>
-              {rows.map((r, i) =>
+              {rows.map((r) =>
                 r.kind === "folder" ? (
                   <tr key={`f-${r.folder.id}`} style={{ cursor: "pointer" }}>
                     <td>📁</td>
@@ -268,6 +268,7 @@ export default function LibraryPage() {
                         <Link
                           className="btn btn-primary"
                           to={`/doc/${r.doc.id}`}
+                          state={{ folderId: currentFolderId ?? null }}
                         >
                           Open
                         </Link>
@@ -314,7 +315,11 @@ export default function LibraryPage() {
             </div>
 
             <div className="vstack gap-2 mb-3">
-              <Link className="btn btn-primary" to={`/doc/${sel.id}`}>
+              <Link
+                className="btn btn-primary"
+                to={`/doc/${sel.id}`}
+                state={{ folderId: currentFolderId ?? null }}
+              >
                 Open
               </Link>
               <button className="btn btn-outline-secondary" disabled>
