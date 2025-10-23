@@ -25,6 +25,9 @@ export default function ViewerPage() {
   const [pdfLoaded, setPdfLoaded] = useState(false);
   const renderTimerRef = useRef<number | null>(null);
 
+  // Block renders for a short window to avoid tearing UI during clicks
+  const suppressRenderUntil = useRef<number>(0);
+
   // Drawing state
   const [isDrawing, setIsDrawing] = useState(false);
   const [currentDrawingPath, setCurrentDrawingPath] = useState<
@@ -44,6 +47,12 @@ export default function ViewerPage() {
     deleteAnnotation,
   } = useAnnotations(Number(id));
 
+  // Keep latest annotations for renderer (avoid stale closure)
+  const annRef = useRef<Annotation[]>([]);
+  useEffect(() => {
+    annRef.current = annotations;
+  }, [annotations]);
+
   const layoutPluginInstance = defaultLayoutPlugin();
 
   useEffect(() => {
@@ -60,100 +69,119 @@ export default function ViewerPage() {
     }
   }, [doc, loadAnnotations]);
 
+  // ---------- Rendering helpers ----------
+  const renderAllAnnotations = () => {
+    // Respect the suppression window
+    if (Date.now() < suppressRenderUntil.current) {
+      // reschedule just after the window
+      const delay = suppressRenderUntil.current - Date.now() + 1;
+      window.setTimeout(scheduleRender, Math.max(0, delay));
+      return;
+    }
+
+    const anyTextLayer = document.querySelector(".rpv-core__text-layer");
+    if (!anyTextLayer) {
+      setTimeout(() => scheduleRender(), 60);
+      return;
+    }
+
+    document
+      .querySelectorAll("[data-annotation-id]")
+      .forEach((el) => el.remove());
+
+    const anns = annRef.current;
+    if (!anns || anns.length === 0) return;
+
+    let renderedCount = 0;
+    anns.forEach((annotation) => {
+      const textLayer = document.querySelector(
+        `[data-testid="core__page-layer-${annotation.page_index}"] .rpv-core__text-layer`
+      ) as HTMLElement | null;
+      if (textLayer) {
+        renderAnnotation(textLayer, annotation);
+        renderedCount++;
+      }
+    });
+
+    if (renderedCount > 0) {
+      console.log(`✅ Rendered ${renderedCount}/${anns.length} annotations`);
+    }
+  };
+
+  const scheduleRender = () =>
+    requestAnimationFrame(() => renderAllAnnotations());
+
+  // Wait a bit after zoom/page changes so pdf.js finishes layout
+  const scheduleAfterLayout = (passes = 3, delay = 100) => {
+    for (let i = 1; i <= passes; i++) setTimeout(scheduleRender, i * delay);
+  };
+
+  // Rebuild overlays when tool changes (so handlers attach)
+  useEffect(() => {
+    requestAnimationFrame(() => renderAllAnnotations());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedTool]);
+
+  // Also repaint when data changes
+  useEffect(() => {
+    scheduleRender();
+  }, [annotations]);
+
   // Monitor DOM for text layer changes (zoom, scroll, page changes)
   useEffect(() => {
     if (!pdfLoaded) return;
 
-    const viewer = document.querySelector(".rpv-core__viewer");
+    const viewer =
+      (document.querySelector(".rpv-core__inner-pages") as HTMLElement) ||
+      (document.querySelector(".rpv-core__viewer") as HTMLElement);
     if (!viewer) return;
 
-    // Track if we're currently rendering to prevent duplicate renders
-    let isRendering = false;
+    let rafId: number | null = null;
+    const timerRef = renderTimerRef;
 
-    // Immediate render function
-    const renderImmediately = () => {
-      if (isRendering) return;
-      isRendering = true;
-      renderAllAnnotations();
-      // Reset after render completes
-      requestAnimationFrame(() => {
-        isRendering = false;
+    const schedule = () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        renderAllAnnotations();
+        rafId = null;
       });
     };
 
-    // Debounced render function (for scroll only)
-    const debouncedRender = () => {
-      if (renderTimerRef.current) {
-        clearTimeout(renderTimerRef.current);
-      }
-      renderTimerRef.current = setTimeout(() => {
-        renderAllAnnotations();
-      }, 100);
+    const debounceTo = (fn: () => void, delay = 80) => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+      timerRef.current = window.setTimeout(fn, delay) as unknown as number;
     };
 
-    // MutationObserver - smart detection
-    const observer = new MutationObserver((mutations) => {
-      // Check if text layers are being added/removed (zoom event)
-      const hasTextLayerChange = mutations.some((mutation) =>
-        Array.from(mutation.addedNodes).some(
-          (node) =>
-            node instanceof HTMLElement &&
-            (node.classList?.contains("rpv-core__text-layer") ||
-              node.querySelector(".rpv-core__text-layer"))
-        )
-      );
-
-      if (hasTextLayerChange) {
-        // Zoom detected - render immediately
-        console.log("🔍 Zoom detected - immediate render");
-        renderImmediately();
-        return;
-      }
-
-      // Check if it's our own annotation being added
-      const isOwnAnnotation = mutations.some((mutation) =>
-        Array.from(mutation.addedNodes).some(
-          (node) =>
-            node instanceof HTMLElement &&
-            node.hasAttribute("data-annotation-id")
-        )
-      );
-
-      if (isOwnAnnotation) {
-        // Our annotation - don't re-render
-        return;
-      }
-
-      // Everything else gets debounced
-      debouncedRender();
+    const observer = new MutationObserver(() => {
+      debounceTo(() => scheduleAfterLayout(1, 0), 80);
     });
 
     observer.observe(viewer, {
       childList: true,
       subtree: true,
+      attributes: true,
+      attributeFilter: ["style", "class"],
     });
 
-    // Debounced scroll (can stay debounced)
-    const handleScroll = debouncedRender;
+    const handleScroll = () => debounceTo(() => scheduleAfterLayout(1, 0), 80);
+    const handleResize = () => scheduleAfterLayout(2, 80);
 
-    // Immediate resize (user expects instant feedback)
-    const handleResize = renderImmediately;
-
-    viewer.addEventListener("scroll", handleScroll);
+    viewer.addEventListener("scroll", handleScroll, { passive: true });
     window.addEventListener("resize", handleResize);
 
-    // Initial render
-    renderImmediately();
+    setTimeout(schedule, 0);
 
     return () => {
       observer.disconnect();
       viewer.removeEventListener("scroll", handleScroll);
       window.removeEventListener("resize", handleResize);
-      if (renderTimerRef.current) {
-        window.clearTimeout(renderTimerRef.current);
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null as unknown as number;
       }
+      if (rafId) cancelAnimationFrame(rafId);
     };
-  }, [pdfLoaded, annotations, selectedTool]);
+  }, [pdfLoaded]);
 
   // Prevent text selection when drawing
   useEffect(() => {
@@ -167,50 +195,20 @@ export default function ViewerPage() {
     }
   }, [selectedTool]);
 
-  // Render all annotations
-  const renderAllAnnotations = () => {
-    // Clear existing annotations first
-    document
-      .querySelectorAll("[data-annotation-id]")
-      .forEach((el) => el.remove());
-
-    if (annotations.length === 0) return;
-
-    let renderedCount = 0;
-
-    annotations.forEach((annotation) => {
-      const textLayer = document.querySelector(
-        `[data-testid="core__page-layer-${annotation.page_index}"] .rpv-core__text-layer`
-      ) as HTMLElement;
-
-      if (textLayer) {
-        renderAnnotation(textLayer, annotation);
-        renderedCount++;
-      }
-    });
-
-    if (renderedCount > 0) {
-      console.log(
-        `✅ Rendered ${renderedCount}/${annotations.length} annotations`
-      );
-    }
-  };
-
-  // Render single annotation
+  // ---------- Render single annotation ----------
   const renderAnnotation = (textLayer: HTMLElement, annotation: Annotation) => {
     if (!textLayer) return;
 
-    const pageWidth = textLayer.offsetWidth;
-    const pageHeight = textLayer.offsetHeight;
-
+    const pageRect = textLayer.getBoundingClientRect();
+    const pageWidth = pageRect.width;
+    const pageHeight = pageRect.height;
     if (!pageWidth || !pageHeight) return;
 
-    // Handle drawing annotations
+    // Drawing
     if (annotation.type === "draw" && annotation.drawing_path) {
       const scaleX = pageWidth / annotation.position.pageWidth;
       const scaleY = pageHeight / annotation.position.pageHeight;
 
-      // Calculate the actual bounding box of the drawing (in page coords)
       const scaledPath = annotation.drawing_path.map((point) => ({
         x: point.x * scaleX,
         y: point.y * scaleY,
@@ -223,47 +221,34 @@ export default function ViewerPage() {
       const maxX = Math.max(...xs);
       const maxY = Math.max(...ys);
 
-      // Add padding for stroke width and click area
       const padding = 20;
       const left = Math.max(0, minX - padding);
       const top = Math.max(0, minY - padding);
       const width = Math.min(pageWidth - left, maxX - minX + padding * 2);
       const height = Math.min(pageHeight - top, maxY - minY + padding * 2);
 
-      // Create SVG bounded to the drawing area only. Use a 0-origin viewBox
-      // and convert path coordinates to be relative to that box so hit-testing
-      // is deterministic.
       const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
       svg.style.position = "absolute";
       svg.style.left = `${left}px`;
       svg.style.top = `${top}px`;
       svg.style.width = `${width}px`;
       svg.style.height = `${height}px`;
-      // Allow pointer events on the SVG only when the eraser is active so
-      // it doesn't block selection/notes/highlight interactions otherwise.
       svg.style.pointerEvents = selectedTool === "eraser" ? "auto" : "none";
-      // Raise z-index to ensure drawing overlays sit above text layers and
-      // other annotations for reliable hit-testing when enabled.
       svg.style.zIndex = "1000";
       svg.style.cursor = selectedTool === "eraser" ? "default" : "auto";
       svg.setAttribute("data-annotation-id", annotation.id);
       svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+      svg.style.touchAction = "none";
 
-      // Create the visible path using coordinates relative to the svg box
       const relPath = scaledPath.map((p) => ({ x: p.x - left, y: p.y - top }));
       const path = document.createElementNS(
         "http://www.w3.org/2000/svg",
         "path"
       );
-      const pathData = relPath
-        .map(
-          (point, index) => `${index === 0 ? "M" : "L"} ${point.x} ${point.y}`
-        )
-        .join(" ");
-
-      path.setAttribute("d", pathData);
-      // Ensure the visible path does not capture pointer events so the
-      // invisible (wider) path can reliably receive hits.
+      path.setAttribute(
+        "d",
+        relPath.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x} ${p.y}`).join(" ")
+      );
       path.setAttribute("pointer-events", "none");
       path.setAttribute("stroke", annotation.color || "#DC2626");
       path.setAttribute("stroke-width", "4");
@@ -271,99 +256,81 @@ export default function ViewerPage() {
       path.setAttribute("stroke-linecap", "round");
       path.setAttribute("stroke-linejoin", "round");
 
-      // Invisible wider path for better click detection. Use SVG attribute
-      // for pointer-events which is more reliable than CSS on SVG children.
-      const invisiblePath = path.cloneNode() as SVGPathElement;
-      // Use an actual stroke color with zero opacity instead of 'transparent'.
-      // Some browsers ignore pointer-events on elements with 'transparent'
-      // color. Using stroke-opacity=0 keeps the stroke visually invisible but
-      // still hittable by pointer-events='stroke'.
-      invisiblePath.setAttribute("stroke", "black");
-      invisiblePath.setAttribute("stroke-opacity", "0");
-      invisiblePath.setAttribute("stroke-width", "16");
-      // Use 'stroke' pointer-events to hit the stroke area. 'visibleStroke'
-      // can be flaky with fully-transparent colors in some browsers.
-      invisiblePath.setAttribute(
+      const hit = path.cloneNode() as SVGPathElement;
+      hit.setAttribute("stroke", "black");
+      hit.setAttribute("stroke-opacity", "0");
+      hit.setAttribute("stroke-width", "16");
+      hit.setAttribute(
         "pointer-events",
         selectedTool === "eraser" ? "stroke" : "none"
       );
-      invisiblePath.setAttribute("fill", "none");
-      invisiblePath.style.cursor =
-        selectedTool === "eraser" ? "pointer" : "default";
-
-      // Make pointer interactions more reliable across browsers/devtools by
-      // listening to pointerdown and guarding for the primary button.
-      // Also ensure the svg doesn't block touch/pointer handling.
-      svg.style.touchAction = "none";
-      invisiblePath.addEventListener("pointerdown", (e: PointerEvent) => {
-        // Only handle primary (usually left) button
-        if ((e as PointerEvent).button !== 0) return;
+      hit.setAttribute("fill", "none");
+      hit.addEventListener("pointerdown", (e: PointerEvent) => {
+        if (e.button !== 0) return;
         e.stopPropagation();
         e.preventDefault();
         if (selectedTool === "eraser") {
-          console.log("🗑️ Deleting drawing annotation:", annotation.id);
-          deleteAnnotation(annotation.id);
+          deleteAnnotation(annotation.id).then(() => scheduleRender());
         }
       });
 
-      // Append the visible path first, then the invisible hit-target so the
-      // invisible path sits above it and receives pointer events.
       svg.appendChild(path);
-      svg.appendChild(invisiblePath);
+      svg.appendChild(hit);
       textLayer.appendChild(svg);
       return;
     }
 
-    // Handle highlight and note annotations
+    // Highlight / Note
     const scaleX = pageWidth / annotation.position.pageWidth;
     const scaleY = pageHeight / annotation.position.pageHeight;
-
     const left = annotation.position.x * scaleX;
     const top = annotation.position.y * scaleY;
     const width = annotation.position.width * scaleX;
     const height = annotation.position.height * scaleY;
 
-    const annotationEl = document.createElement("div");
-    annotationEl.style.position = "absolute";
-    annotationEl.style.left = `${left}px`;
-    annotationEl.style.top = `${top}px`;
-    annotationEl.style.width = `${width}px`;
-    annotationEl.style.height = `${height}px`;
-    annotationEl.style.pointerEvents = "auto";
-    annotationEl.style.zIndex = "1";
-    annotationEl.style.cursor =
-      selectedTool === "eraser" ? "pointer" : "default";
-    annotationEl.setAttribute("data-annotation-id", annotation.id);
+    const el = document.createElement("div");
+    el.style.position = "absolute";
+    el.style.left = `${left}px`;
+    el.style.top = `${top}px`;
+    el.style.width = `${width}px`;
+    el.style.height = `${height}px`;
+    el.style.pointerEvents = "auto";
+    el.style.zIndex = "1000";
+    el.style.cursor = selectedTool === "eraser" ? "pointer" : "default";
+    el.setAttribute("data-annotation-id", annotation.id);
 
     if (selectedTool === "eraser") {
-      annotationEl.onclick = (e) => {
+      el.onpointerdown = (e) => {
+        if ((e as PointerEvent).button !== 0) return;
         e.stopPropagation();
         e.preventDefault();
-        console.log("🗑️ Deleting annotation:", annotation.id);
-        deleteAnnotation(annotation.id);
+        deleteAnnotation(annotation.id).then(() => scheduleRender());
       };
+    } else {
+      el.onpointerdown = null;
     }
 
     if (annotation.type === "highlight") {
-      const highlight = document.createElement("div");
-      highlight.style.position = "absolute";
-      highlight.style.inset = "0";
-      highlight.style.backgroundColor = annotation.color || "#FFD700";
-      highlight.style.opacity = "0.8";
-      highlight.style.pointerEvents = "none";
-      annotationEl.appendChild(highlight);
+      const hl = document.createElement("div");
+      hl.style.position = "absolute";
+      hl.style.inset = "0";
+      hl.style.backgroundColor = annotation.color || "#FFD700";
+      hl.style.opacity = "0.8";
+      hl.style.pointerEvents = "none";
+      el.appendChild(hl);
     }
 
     if (annotation.type === "note") {
-      const noteOverlay = document.createElement("div");
-      noteOverlay.style.position = "absolute";
-      noteOverlay.style.inset = "0";
-      noteOverlay.style.backgroundColor = annotation.color || "#1E88E5";
-      noteOverlay.style.opacity = "0.75";
-      noteOverlay.style.pointerEvents = "none";
-      annotationEl.appendChild(noteOverlay);
+      const overlay = document.createElement("div");
+      overlay.style.position = "absolute";
+      overlay.style.inset = "0";
+      overlay.style.backgroundColor = annotation.color || "#1E88E5";
+      overlay.style.opacity = "0.75";
+      overlay.style.pointerEvents = "none";
+      el.appendChild(overlay);
 
       const noteBtn = document.createElement("button");
+      noteBtn.type = "button";
       noteBtn.className = "btn btn-primary btn-sm rounded-circle p-1 shadow";
       noteBtn.style.position = "absolute";
       noteBtn.style.right = "-32px";
@@ -374,16 +341,28 @@ export default function ViewerPage() {
       noteBtn.style.display = "flex";
       noteBtn.style.alignItems = "center";
       noteBtn.style.justifyContent = "center";
+      noteBtn.style.zIndex = "1001"; // above overlay
+
       noteBtn.innerHTML =
         '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>';
-      noteBtn.onclick = (e) => {
-        e.stopPropagation();
-        setActiveNote(annotation);
-      };
-      annotationEl.appendChild(noteBtn);
+
+      // Use pointerdown (earlier than click) and freeze renders briefly
+      noteBtn.addEventListener(
+        "pointerdown",
+        (e) => {
+          e.stopPropagation();
+          e.preventDefault();
+          // freeze renders for a short window to avoid MutationObserver rerender race
+          suppressRenderUntil.current = Date.now() + 200;
+          setActiveNote(annotation);
+        },
+        { capture: true }
+      );
+
+      el.appendChild(noteBtn);
     }
 
-    textLayer.appendChild(annotationEl);
+    textLayer.appendChild(el);
   };
 
   // Handle text selection for highlight and note
@@ -410,10 +389,8 @@ export default function ViewerPage() {
           }
           element = element.parentElement as HTMLElement;
         }
-
-        if (!element || !element.classList.contains("rpv-core__text-layer")) {
+        if (!element || !element.classList.contains("rpv-core__text-layer"))
           return;
-        }
 
         let pageContainer = element.parentElement;
         while (pageContainer && !pageContainer.hasAttribute("data-testid")) {
@@ -424,9 +401,7 @@ export default function ViewerPage() {
         if (pageContainer) {
           const testId = pageContainer.getAttribute("data-testid") || "";
           const match = testId.match(/core__page-layer-(\d+)/);
-          if (match) {
-            pageIndex = parseInt(match[1]);
-          }
+          if (match) pageIndex = parseInt(match[1]);
         }
 
         const pageRect = element.getBoundingClientRect();
@@ -458,7 +433,7 @@ export default function ViewerPage() {
             text: selectedText,
             position,
             color: "#FFD700",
-          });
+          }).then(() => scheduleRender());
 
           selection.removeAllRanges();
           setSelectedTool(null);
@@ -479,7 +454,6 @@ export default function ViewerPage() {
     const handleMouseDown = (e: MouseEvent) => {
       const target = e.target as HTMLElement;
       const textLayer = target.closest(".rpv-core__text-layer") as HTMLElement;
-
       if (!textLayer) return;
 
       e.preventDefault();
@@ -493,9 +467,7 @@ export default function ViewerPage() {
       if (pageContainer) {
         const testId = pageContainer.getAttribute("data-testid") || "";
         const match = testId.match(/core__page-layer-(\d+)/);
-        if (match) {
-          pageIndex = parseInt(match[1]);
-        }
+        if (match) pageIndex = parseInt(match[1]);
       }
 
       const rect = textLayer.getBoundingClientRect();
@@ -510,7 +482,6 @@ export default function ViewerPage() {
 
     const handleMouseMove = (e: MouseEvent) => {
       if (!isDrawing || !drawingTextLayer) return;
-
       e.preventDefault();
 
       const rect = drawingTextLayer.getBoundingClientRect();
@@ -521,9 +492,7 @@ export default function ViewerPage() {
 
       const existingPreview =
         drawingTextLayer.querySelector("#drawing-preview");
-      if (existingPreview) {
-        existingPreview.remove();
-      }
+      if (existingPreview) existingPreview.remove();
 
       const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
       svg.id = "drawing-preview";
@@ -540,11 +509,8 @@ export default function ViewerPage() {
         "path"
       );
       const pathData = [...currentDrawingPath, { x, y }]
-        .map(
-          (point, index) => `${index === 0 ? "M" : "L"} ${point.x} ${point.y}`
-        )
+        .map((p, i) => `${i === 0 ? "M" : "L"} ${p.x} ${p.y}`)
         .join(" ");
-
       path.setAttribute("d", pathData);
       path.setAttribute("stroke", "#DC2626");
       path.setAttribute("stroke-width", "3");
@@ -566,16 +532,11 @@ export default function ViewerPage() {
         setIsDrawing(false);
         setCurrentDrawingPath([]);
         setDrawingPageIndex(null);
+        const preview = drawingTextLayer?.querySelector("#drawing-preview");
+        if (preview) preview.remove();
         setDrawingTextLayer(null);
-
-        if (drawingTextLayer) {
-          const preview = drawingTextLayer.querySelector("#drawing-preview");
-          if (preview) preview.remove();
-        }
         return;
       }
-
-      // DON'T remove preview immediately - keep it visible
 
       const xs = currentDrawingPath.map((p) => p.x);
       const ys = currentDrawingPath.map((p) => p.y);
@@ -584,13 +545,14 @@ export default function ViewerPage() {
       const maxX = Math.max(...xs);
       const maxY = Math.max(...ys);
 
+      const layerRect = drawingTextLayer.getBoundingClientRect();
       const position = {
         x: minX,
         y: minY,
         width: maxX - minX,
         height: maxY - minY,
-        pageWidth: drawingTextLayer.offsetWidth,
-        pageHeight: drawingTextLayer.offsetHeight,
+        pageWidth: layerRect.width,
+        pageHeight: layerRect.height,
       };
 
       const textLayerRef = drawingTextLayer;
@@ -604,7 +566,7 @@ export default function ViewerPage() {
         color: "#DC2626",
         drawing_path: currentDrawingPath,
       }).then(() => {
-        // Remove preview AFTER annotation is added
+        scheduleRender();
         setTimeout(() => {
           const preview = textLayerRef?.querySelector("#drawing-preview");
           if (preview) preview.remove();
@@ -636,10 +598,7 @@ export default function ViewerPage() {
     addAnnotation,
   ]);
 
-  // Robust eraser hit-testing: when eraser is selected, listen for pointer
-  // events on the viewer and perform geometric hit-testing against stored
-  // drawing paths. This avoids relying on SVG hit-testing which can be
-  // flaky across browsers / devtools modes.
+  // Robust eraser hit-testing (draw paths + highlight/note rectangles)
   useEffect(() => {
     if (selectedTool !== "eraser") return;
     const viewer = document.querySelector(".rpv-core__viewer");
@@ -653,14 +612,9 @@ export default function ViewerPage() {
       x2: number,
       y2: number
     ) => {
-      // compute squared distance from point to segment
       const dx = x2 - x1;
       const dy = y2 - y1;
-      if (dx === 0 && dy === 0) {
-        const vx = px - x1;
-        const vy = py - y1;
-        return Math.hypot(vx, vy);
-      }
+      if (dx === 0 && dy === 0) return Math.hypot(px - x1, py - y1);
       const t = ((px - x1) * dx + (py - y1) * dy) / (dx * dx + dy * dy);
       const tt = Math.max(0, Math.min(1, t));
       const cx = x1 + dx * tt;
@@ -670,7 +624,6 @@ export default function ViewerPage() {
 
     const handler = (evt: Event) => {
       const e = evt as PointerEvent;
-      // Only handle primary button
       if (e.button !== 0) return;
 
       const el = document.elementFromPoint(
@@ -684,7 +637,6 @@ export default function ViewerPage() {
       ) as HTMLElement | null;
       if (!textLayer) return;
 
-      // find page index
       let pageContainer = textLayer.parentElement;
       while (pageContainer && !pageContainer.hasAttribute("data-testid")) {
         pageContainer = pageContainer.parentElement;
@@ -695,25 +647,24 @@ export default function ViewerPage() {
       if (!match) return;
       const pageIndex = parseInt(match[1]);
 
-      // coords relative to text layer
-      const rect = textLayer.getBoundingClientRect();
-      const px = e.clientX - rect.left;
-      const py = e.clientY - rect.top;
+      const layerRect = textLayer.getBoundingClientRect();
+      const px = e.clientX - layerRect.left;
+      const py = e.clientY - layerRect.top;
 
-      // check all draw annotations on this page
-      const pageDraws = annotations.filter(
+      const anns = annRef.current;
+
+      // 1) drawings
+      const pageDraws = anns.filter(
         (a) => a.type === "draw" && a.page_index === pageIndex && a.drawing_path
       );
-
       for (const ann of pageDraws) {
-        const scaleX = textLayer.offsetWidth / ann.position.pageWidth;
-        const scaleY = textLayer.offsetHeight / ann.position.pageHeight;
+        const scaleX = layerRect.width / ann.position.pageWidth;
+        const scaleY = layerRect.height / ann.position.pageHeight;
         const pts = ann.drawing_path!.map((p) => ({
           x: p.x * scaleX,
           y: p.y * scaleY,
         }));
 
-        // compute min distance to any segment
         let minDist = Infinity;
         for (let i = 0; i < pts.length - 1; i++) {
           const d = pointToSegmentDist(
@@ -727,25 +678,51 @@ export default function ViewerPage() {
           if (d < minDist) minDist = d;
         }
 
-        const THRESHOLD = 12; // pixels
+        const THRESHOLD = 12; // px
         if (minDist <= THRESHOLD) {
           e.stopPropagation();
           e.preventDefault();
-          console.log(
-            "🗑️ Eraser hit-test deleting drawing annotation:",
-            ann.id,
-            "dist=",
-            minDist
-          );
-          deleteAnnotation(ann.id);
+          deleteAnnotation(ann.id).then(() => scheduleRender());
+          return;
+        }
+      }
+
+      // 2) rectangle (highlight/note)
+      const pageRects = anns.filter(
+        (a) =>
+          (a.type === "highlight" || a.type === "note") &&
+          a.page_index === pageIndex
+      );
+      for (const ann of pageRects) {
+        const scaleX = layerRect.width / ann.position.pageWidth;
+        const scaleY = layerRect.height / ann.position.pageHeight;
+        const left = ann.position.x * scaleX;
+        const top = ann.position.y * scaleY;
+        const width = ann.position.width * scaleX;
+        const height = ann.position.height * scaleY;
+
+        const MARGIN = 3;
+        const inside =
+          px >= left - MARGIN &&
+          px <= left + width + MARGIN &&
+          py >= top - MARGIN &&
+          py <= top + height + MARGIN;
+
+        if (inside) {
+          e.stopPropagation();
+          e.preventDefault();
+          deleteAnnotation(ann.id).then(() => scheduleRender());
           return;
         }
       }
     };
 
-    viewer.addEventListener("pointerdown", handler);
-    return () => viewer.removeEventListener("pointerdown", handler);
-  }, [selectedTool, annotations, deleteAnnotation]);
+    viewer.addEventListener("pointerdown", handler, { capture: true });
+    return () =>
+      viewer.removeEventListener("pointerdown", handler, {
+        capture: true,
+      } as any);
+  }, [selectedTool, deleteAnnotation]);
 
   const handleSaveNote = (note: string) => {
     if (!selectionData) return;
@@ -775,7 +752,7 @@ export default function ViewerPage() {
       note,
       position,
       color: "#1E88E5",
-    });
+    }).then(() => scheduleRender());
 
     setShowNoteDialog(false);
     setSelectionData(null);
@@ -820,9 +797,11 @@ export default function ViewerPage() {
             plugins={[layoutPluginInstance]}
             defaultScale={SpecialZoomLevel.ActualSize}
             onDocumentLoad={() => {
-              console.log("📄 PDF loaded");
               setPdfLoaded(true);
+              setTimeout(scheduleRender, 0);
             }}
+            onZoom={() => scheduleAfterLayout(3, 100)}
+            onPageChange={() => scheduleAfterLayout(2, 80)}
           />
         </Worker>
       </div>
@@ -890,7 +869,7 @@ export default function ViewerPage() {
               <button
                 className="btn btn-sm btn-danger"
                 onClick={() => {
-                  deleteAnnotation(activeNote.id);
+                  deleteAnnotation(activeNote.id).then(() => scheduleRender());
                   setActiveNote(null);
                 }}
               >
