@@ -1,5 +1,4 @@
 import { useEffect, useState, useRef } from "react";
-import { useParams, Link } from "react-router-dom";
 import type { Document as DocType } from "../../lib/api";
 import { getDocument } from "../../lib/api";
 
@@ -13,7 +12,7 @@ import { AnnotationToolbar } from "./components/AnnotationToolbar";
 import { NoteDialog } from "./components/NoteDialog";
 import type { SelectionData, Annotation } from "./types/annotations";
 import { MessageSquare } from "lucide-react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useParams, useLocation, useNavigate } from "react-router-dom";
 
 export default function ViewerPage() {
   const { id } = useParams();
