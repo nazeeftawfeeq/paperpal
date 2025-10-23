@@ -1,4 +1,3 @@
-// features/library/LibraryPage.tsx
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Document, Folder } from "../../lib/api";
 import {
@@ -13,18 +12,18 @@ import {
 } from "../../lib/api";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
+type Row = { kind: "folder"; folder: Folder } | { kind: "doc"; doc: Document };
+
 export default function LibraryPage() {
   const { folderId } = useParams();
   const navigate = useNavigate();
   const currentFolderId = folderId ? Number(folderId) : null;
 
   const [docs, setDocs] = useState<Document[]>([]);
+  const [folders, setFolders] = useState<Folder[]>([]);
   const [sel, setSel] = useState<Document | null>(null);
   const [q, setQ] = useState("");
   const [uploading, setUploading] = useState(false);
-
-  const [childFolders, setChildFolders] = useState<Folder[]>([]);
-  const [currentFolder, setCurrentFolder] = useState<Folder | null>(null);
 
   const filesInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
@@ -41,22 +40,13 @@ export default function LibraryPage() {
   };
 
   async function load() {
-    // documents in current folder
+    // IMPORTANT: pass null at root so API filters to root docs only
     const d = await listDocumentsByFolder(currentFolderId ?? null);
+    const f = await listFolders(currentFolderId ?? null);
     setDocs(d);
+    setFolders(f);
     if (d.length && !sel) setSel(d[0]);
-    // subfolders of current folder
-    const f = await listFolders(currentFolderId ?? undefined);
-    setChildFolders(f);
-    // naive current folder info (optional: backend endpoint could provide ancestors)
-    if (currentFolderId == null) {
-      setCurrentFolder(null);
-    } else {
-      // try to find it among children of root (fallback minimal info)
-      const rootKids = await listFolders(null);
-      const found = rootKids.find((x) => x.id === currentFolderId) || null;
-      setCurrentFolder(found);
-    }
+    if (!d.length) setSel(null);
   }
 
   useEffect(() => {
@@ -64,10 +54,17 @@ export default function LibraryPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [folderId]);
 
-  const filtered = useMemo(() => {
-    const x = q.trim().toLowerCase();
-    return x ? docs.filter((d) => d.title.toLowerCase().includes(x)) : docs;
-  }, [docs, q]);
+  // Mixed rows view (folders first)
+  const rows: Row[] = useMemo(() => {
+    const qx = q.trim().toLowerCase();
+    const folderRows: Row[] = folders
+      .filter((f) => !qx || f.name.toLowerCase().includes(qx))
+      .map((folder) => ({ kind: "folder", folder }));
+    const docRows: Row[] = docs
+      .filter((d) => !qx || d.title.toLowerCase().includes(qx))
+      .map((doc) => ({ kind: "doc", doc }));
+    return [...folderRows, ...docRows];
+  }, [folders, docs, q]);
 
   const onUploadFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const fileList = Array.from(e.target.files || []);
@@ -97,13 +94,14 @@ export default function LibraryPage() {
     const files = Array.from(e.target.files || []);
     if (!files.length) return;
     const pdfs = files.filter(
+      // @ts-ignore webkitRelativePath is non-standard but present
       (f: any) =>
         f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf")
     );
     const paths = pdfs.map((f: any) => f.webkitRelativePath || f.name);
     setUploading(true);
     try {
-      await bulkUpload(pdfs, paths, currentFolderId);
+      await bulkUpload(pdfs as File[], paths, currentFolderId);
       await load();
     } finally {
       setUploading(false);
@@ -111,7 +109,7 @@ export default function LibraryPage() {
     }
   };
 
-  const remove = async (id: number) => {
+  const removeDoc = async (id: number) => {
     if (!confirm("Delete this document?")) return;
     await deleteDocument(id);
     setSel((s) => (s?.id === id ? null : s));
@@ -133,22 +131,19 @@ export default function LibraryPage() {
   };
 
   const onDeleteFolder = async (f: Folder) => {
-    if (!confirm(`Delete folder "${f.name}" and all its contents?`)) return;
+    if (!confirm(`Delete folder "${f.name}" and ALL of its contents?`)) return;
     await deleteFolder(f.id);
-    // If we deleted the folder we were viewing, go to parent/root
-    if (currentFolderId === f.id) {
-      navigate("/library");
-    } else {
-      await load();
-    }
+    // If we deleted what we're looking at, go up a level
+    if (currentFolderId === f.id) navigate("/library");
+    else await load();
   };
 
   return (
     <div className="h-100 d-flex">
-      {/* LEFT: list/table + folders */}
-      <div className="flex-grow-1 p-3 border-end" style={{ minWidth: 520 }}>
-        {/* Toolbar */}
-        <div className="d-flex align-items-center gap-2 mb-2">
+      {/* LEFT: mixed table */}
+      <div className="flex-grow-1 p-3 border-end" style={{ minWidth: 600 }}>
+        {/* Breadcrumbs + actions */}
+        <div className="d-flex align-items-center justify-content-between mb-2">
           <div className="btn-group">
             <button
               className="btn btn-outline-secondary btn-sm"
@@ -156,14 +151,12 @@ export default function LibraryPage() {
             >
               📁 Root
             </button>
-            {currentFolder && (
-              <span className="btn btn-sm btn-light disabled">
-                / {currentFolder.name}
-              </span>
+            {/* simple one-level crumb; expand if you add ancestors API */}
+            {currentFolderId !== null && (
+              <span className="btn btn-sm btn-light disabled">/ Current</span>
             )}
           </div>
-
-          <div className="btn-group ms-auto">
+          <div className="btn-group">
             <button
               className="btn btn-sm btn-outline-primary"
               onClick={onCreateFolder}
@@ -188,7 +181,7 @@ export default function LibraryPage() {
                 ref={folderInputRef}
                 type="file"
                 className="d-none"
-                // @ts-ignore - non-standard but supported in Chromium
+                // @ts-ignore
                 webkitdirectory="true"
                 multiple
                 accept="application/pdf,.pdf"
@@ -199,55 +192,8 @@ export default function LibraryPage() {
           </div>
         </div>
 
-        {/* Subfolders */}
-        <div className="mb-3">
-          <div className="d-flex align-items-center justify-content-between">
-            <strong>Folders</strong>
-            {childFolders.length > 0 && (
-              <span className="text-muted small">{childFolders.length}</span>
-            )}
-          </div>
-          {childFolders.length === 0 ? (
-            <div className="text-muted small">No subfolders</div>
-          ) : (
-            <div className="row row-cols-2 row-cols-md-3 g-2 mt-1">
-              {childFolders.map((f) => (
-                <div className="col" key={f.id}>
-                  <div className="card card-body py-2">
-                    <div className="d-flex align-items-center justify-content-between">
-                      <button
-                        className="btn btn-link text-decoration-none p-0"
-                        onClick={() => navigate(`/library/f/${f.id}`)}
-                      >
-                        📁 {f.name}
-                      </button>
-                      <div className="btn-group btn-group-sm">
-                        <button
-                          className="btn btn-outline-secondary"
-                          onClick={() => onRenameFolder(f)}
-                        >
-                          Rename
-                        </button>
-                        <button
-                          className="btn btn-outline-danger"
-                          onClick={() => onDeleteFolder(f)}
-                        >
-                          Delete
-                        </button>
-                      </div>
-                    </div>
-                    <div className="text-muted small">
-                      {f.children_count} folders · {f.documents_count} docs
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
         {/* Search */}
-        <div className="d-flex align-items-center gap-2 mb-2">
+        <div className="mb-2">
           <input
             className="form-control"
             placeholder="Search within this folder..."
@@ -256,42 +202,91 @@ export default function LibraryPage() {
           />
         </div>
 
-        {/* Docs table */}
+        {/* Mixed table */}
         <div
           className="table-responsive"
-          style={{ maxHeight: "calc(100vh - 240px)", overflow: "auto" }}
+          style={{ maxHeight: "calc(100vh - 220px)", overflow: "auto" }}
         >
           <table className="table table-hover align-middle">
             <thead className="table-light position-sticky top-0">
               <tr>
-                <th style={{ width: 32 }}></th>
+                <th style={{ width: 36 }}></th>
                 <th>Title</th>
-                <th style={{ width: 150 }}>Type</th>
+                <th style={{ width: 140 }}>Type</th>
                 <th style={{ width: 120 }}>Size</th>
                 <th style={{ width: 180 }}>Date Added</th>
+                <th style={{ width: 160 }}></th>
               </tr>
             </thead>
             <tbody>
-              {filtered.map((d) => (
-                <tr
-                  key={d.id}
-                  className={sel?.id === d.id ? "table-primary" : ""}
-                  onClick={() => setSel(d)}
-                  style={{ cursor: "pointer" }}
-                >
-                  <td>📄</td>
-                  <td className="text-truncate" style={{ maxWidth: 520 }}>
-                    {d.title}
-                  </td>
-                  <td>{d.mime?.split("/")[1]?.toUpperCase() || "PDF"}</td>
-                  <td>{humanSize(d.size_bytes)}</td>
-                  <td>{new Date(d.created_at).toLocaleString()}</td>
-                </tr>
-              ))}
-              {!filtered.length && (
+              {rows.map((r, i) =>
+                r.kind === "folder" ? (
+                  <tr key={`f-${r.folder.id}`} style={{ cursor: "pointer" }}>
+                    <td>📁</td>
+                    <td
+                      className="text-truncate"
+                      onClick={() => navigate(`/library/f/${r.folder.id}`)}
+                    >
+                      {r.folder.name}
+                    </td>
+                    <td>FOLDER</td>
+                    <td>-</td>
+                    <td>-</td>
+                    <td className="text-end">
+                      <div className="btn-group btn-group-sm">
+                        <button
+                          className="btn btn-outline-secondary"
+                          onClick={() => onRenameFolder(r.folder)}
+                        >
+                          Rename
+                        </button>
+                        <button
+                          className="btn btn-outline-danger"
+                          onClick={() => onDeleteFolder(r.folder)}
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ) : (
+                  <tr
+                    key={`d-${r.doc.id}`}
+                    className={sel?.id === r.doc.id ? "table-primary" : ""}
+                    style={{ cursor: "pointer" }}
+                    onClick={() => setSel(r.doc)}
+                  >
+                    <td>📄</td>
+                    <td className="text-truncate" style={{ maxWidth: 520 }}>
+                      {r.doc.title}
+                    </td>
+                    <td>{r.doc.mime?.split("/")[1]?.toUpperCase() || "PDF"}</td>
+                    <td>{humanSize(r.doc.size_bytes)}</td>
+                    <td>{new Date(r.doc.created_at).toLocaleString()}</td>
+                    <td className="text-end">
+                      <div className="btn-group btn-group-sm">
+                        <Link
+                          className="btn btn-primary"
+                          to={`/doc/${r.doc.id}`}
+                        >
+                          Open
+                        </Link>
+                        <button
+                          className="btn btn-outline-danger"
+                          onClick={() => removeDoc(r.doc.id)}
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                )
+              )}
+
+              {!rows.length && (
                 <tr>
-                  <td colSpan={5} className="text-muted py-5 text-center">
-                    No documents
+                  <td colSpan={6} className="text-muted py-5 text-center">
+                    Empty
                   </td>
                 </tr>
               )}
@@ -300,7 +295,7 @@ export default function LibraryPage() {
         </div>
       </div>
 
-      {/* RIGHT: details panel */}
+      {/* RIGHT: details */}
       <div className="p-3" style={{ width: 360 }}>
         {sel ? (
           <>
@@ -308,7 +303,7 @@ export default function LibraryPage() {
               <h5 className="mb-2">{sel.title}</h5>
               <button
                 className="btn btn-sm btn-outline-danger"
-                onClick={() => remove(sel.id)}
+                onClick={() => removeDoc(sel.id)}
               >
                 Delete
               </button>
