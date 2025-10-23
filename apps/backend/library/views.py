@@ -6,6 +6,7 @@ from rest_framework.exceptions import PermissionDenied  # Add this import
 from .models import Document, Annotation, Folder
 from .serializers import DocumentSerializer, AnnotationSerializer, FolderSerializer
 from pathlib import Path
+from django.db import transaction
 
 
 class IsOwner(permissions.BasePermission):
@@ -64,28 +65,82 @@ class DocumentViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=["post"], parser_classes=[MultiPartParser, FormParser])
     def bulk_upload(self, request):
         files = request.FILES.getlist("files")
-        paths = request.data.getlist("paths")  # same length
+        paths = request.data.getlist("paths")  # same length as files (from webkitdirectory)
         root_id = request.data.get("root_folder_id")
+
+        if not files:
+            return Response(
+                {"detail": "No files uploaded. Use 'files[]' and 'paths[]' in FormData."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         root_folder = None
         if root_id and root_id != "null":
             root_folder = Folder.objects.filter(id=root_id, owner=request.user).first()
+            if not root_folder:
+                return Response(
+                    {"detail": "root_folder_id not found or not owned by you."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
 
         created = []
-        for i, f in enumerate(files):
-            rel_path = (paths[i] if i < len(paths) else f.name) or f.name
-            # Build (or fetch) nested folders by splitting rel_path dirs
-            parts = Path(rel_path).parts
-            *dirs, filename = parts
-            parent = root_folder
-            for d in dirs:
-                folder, _ = Folder.objects.get_or_create(owner=request.user, name=d, parent=parent)
-                parent = folder
-            doc = Document(owner=request.user, folder=parent, title=Path(filename).stem)
-            doc.file.save(filename, f)      # triggers R2 upload via storages
-            doc.save()
-            created.append(doc.id)
+        skipped = []
 
-        return Response({"created_ids": created}, status=201)
+        # Optional: cap number of files to prevent accidental huge uploads
+        MAX_FILES = 500
+        if len(files) > MAX_FILES:
+            return Response(
+                {"detail": f"Too many files. Max allowed is {MAX_FILES}."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # Process each file (continue on error so you get partial success)
+        for i, f in enumerate(files):
+            # Only PDFs
+            if f.content_type != "application/pdf" and not str(f.name).lower().endswith(".pdf"):
+                skipped.append({"name": f.name, "reason": "Not a PDF"})
+                continue
+
+            rel_path = (paths[i] if i < len(paths) else f.name) or f.name
+            try:
+                parts = Path(rel_path).parts
+                *dirs, filename = parts
+                parent = root_folder
+
+                # Build/find nested folders
+                for d in dirs:
+                    if not d or d in (".", ".."):
+                        continue
+                    parent, _ = Folder.objects.get_or_create(
+                        owner=request.user, name=d, parent=parent
+                    )
+
+                with transaction.atomic():
+                    doc = Document(owner=request.user, folder=parent, title=Path(filename).stem)
+                    # This will upload to R2 via django-storages
+                    doc.file.save(filename, f)
+                    doc.save()
+
+                created.append({
+                    "id": doc.id,
+                    "title": doc.title,
+                    "folder": parent.id if parent else None,
+                })
+
+            except Exception as e:
+                skipped.append({"name": f.name, "reason": str(e)})
+
+        if not created and skipped:
+            # All rejected — treat as a client error
+            return Response(
+                {"detail": "No valid PDFs were uploaded.", "skipped": skipped},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        return Response(
+            {"created": created, "skipped": skipped, "count": len(created)},
+            status=status.HTTP_201_CREATED,
+        )
 
 
 class AnnotationViewSet(viewsets.ModelViewSet):
