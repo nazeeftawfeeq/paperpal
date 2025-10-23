@@ -3,6 +3,8 @@ from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from pathlib import Path
 import mimetypes
+from django.db.models.signals import post_delete
+from django.dispatch import receiver
 
 User = get_user_model()
 
@@ -81,9 +83,8 @@ def doc_upload_to(instance, filename: str):
 
 class Document(models.Model):
     owner = models.ForeignKey(User, on_delete=models.CASCADE, related_name="documents")
-    folder = models.ForeignKey(
-        Folder, null=True, blank=True, on_delete=models.SET_NULL, related_name="documents"
-    )
+    folder = models.ForeignKey("Folder", null=True, blank=True,
+                               on_delete=models.CASCADE, related_name="documents")
     title = models.CharField(max_length=255)
     file = models.FileField(upload_to=doc_upload_to)
     mime = models.CharField(max_length=100, blank=True)
@@ -167,3 +168,13 @@ class Annotation(models.Model):
 
     def __str__(self) -> str:
         return f"{self.get_type_display()} on {self.document.title} (Page {self.page_index + 1})"
+    
+@receiver(post_delete, sender=Document)
+def delete_document_file_from_storage(sender, instance: Document, **kwargs):
+    # Remove the object from R2 when a Document is deleted
+    try:
+        if instance.file:
+            instance.file.delete(save=False)
+    except Exception:
+        # R2 hiccups shouldn't break delete, swallow silently
+        pass
