@@ -32,14 +32,19 @@ class DocumentViewSet(viewsets.ModelViewSet):
     parser_classes = [MultiPartParser, FormParser]
 
     def get_queryset(self):
-        qs = Document.objects.filter(owner=self.request.user).order_by("-created_at")
-        folder = self.request.query_params.get("folder")
+        qs = Document.objects.filter(owner=self.request.user)
+
+        folder = self.request.query_params.get("folder", "__MISSING__")
         if folder == "null":
             qs = qs.filter(folder__isnull=True)
-        elif folder:
+        elif folder != "__MISSING__":
             qs = qs.filter(folder_id=folder)
-        return qs
+        else:
+            # DEFAULT: show only ROOT docs when no folder param is provided
+            qs = qs.filter(folder__isnull=True)
 
+        return qs.order_by("-created_at")
+    
     def perform_create(self, serializer):
         serializer.save(owner=self.request.user)
 

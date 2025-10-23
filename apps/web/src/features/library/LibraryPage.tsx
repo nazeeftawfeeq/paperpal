@@ -42,7 +42,7 @@ export default function LibraryPage() {
 
   async function load() {
     // documents in current folder
-    const d = await listDocumentsByFolder(currentFolderId ?? undefined);
+    const d = await listDocumentsByFolder(currentFolderId ?? null);
     setDocs(d);
     if (d.length && !sel) setSel(d[0]);
     // subfolders of current folder
