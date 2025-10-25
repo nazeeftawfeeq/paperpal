@@ -214,7 +214,7 @@ export default function LibraryPage() {
                 disabled={uploading}
               />
             </label>
-            <label className="btn btn-sm btn-outline-secondary mb-0">
+            <label className="btn btn-sm btn-outline-primary mb-0">
               Upload folder
               <input
                 ref={folderInputRef}
