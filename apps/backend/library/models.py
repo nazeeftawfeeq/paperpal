@@ -71,14 +71,21 @@ class Folder(models.Model):
                 Folder.objects.filter(pk=child.pk).update(path=child_new_path)
 
 
+
+
 def doc_upload_to(instance, filename: str):
     """
-    Put documents under user + folder path so R2 mirrors the logical structure.
-    e.g. documents/user_1/Research/AI/paper.pdf  (or .../root/paper.pdf if no folder)
+    R2 key layout:
+      - No folder: documents/user_<id>/<file>
+      - In folder: documents/user_<id>/<folder_path>/<file>
+    (No literal 'root/' prefix)
     """
-    folder_path = instance.folder.path if instance.folder_id else "root"
-    safe = Path(filename).name
-    return f"documents/user_{instance.owner_id}/{folder_path}/{safe}"
+    base = f"documents/user_{instance.owner_id}"
+    safe = Path(filename).name  # sanitize
+    if instance.folder_id and instance.folder and instance.folder.path:
+        return f"{base}/{instance.folder.path}/{safe}"
+    return f"{base}/{safe}"
+
 
 
 class Document(models.Model):
