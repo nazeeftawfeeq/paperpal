@@ -179,6 +179,12 @@ export async function moveDocument(id: number, folderId: number | null) {
   return r.data;
 }
 
+export async function renameDocument(id: number, title: string) {
+  const r = await api.patch<Document>(`/library/documents/${id}/`, { title });
+  return r.data;
+}
+
+
 // ---- Bulk upload (folder)
 export async function bulkUpload(files: File[], paths: string[], rootFolderId: number | null) {
   const form = new FormData();

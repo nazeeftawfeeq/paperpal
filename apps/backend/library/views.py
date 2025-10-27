@@ -1,7 +1,7 @@
 from rest_framework import viewsets, permissions, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
-from rest_framework.parsers import MultiPartParser, FormParser
+from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 from rest_framework.exceptions import PermissionDenied  # Add this import
 from .models import Document, Annotation, Folder
 from .serializers import DocumentSerializer, AnnotationSerializer, FolderSerializer
@@ -29,7 +29,7 @@ class DocumentViewSet(viewsets.ModelViewSet):
     """
     serializer_class = DocumentSerializer
     permission_classes = [permissions.IsAuthenticated, IsOwner]
-    parser_classes = [MultiPartParser, FormParser]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
 
     def get_queryset(self):
         base = Document.objects.filter(owner=self.request.user)

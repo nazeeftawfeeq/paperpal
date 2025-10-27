@@ -6,15 +6,15 @@ import {
   Trash2,
   FileText,
 } from "lucide-react";
-import { Link } from "react-router-dom";
+import { Link, type To } from "react-router-dom";
 
 type RowMenuProps = {
   kind: "folder" | "doc";
   onOpen?: () => void;
   onRename?: () => void;
   onDelete?: () => void;
-  docLink?: string;
-  folderLink?: string;
+  docTo?: To; // ⟵ replace docLink
+  docState?: unknown; // ⟵ new: Link state
 };
 
 export function RowMenu({
@@ -22,12 +22,16 @@ export function RowMenu({
   onOpen,
   onRename,
   onDelete,
-  docLink,
-}: // folderLink,
-RowMenuProps) {
+  docTo,
+  docState,
+}: RowMenuProps) {
   return (
     <DropdownMenu.Root>
-      <DropdownMenu.Trigger asChild>
+      <DropdownMenu.Trigger
+        asChild
+        onClick={(e) => e.stopPropagation()}
+        onMouseDown={(e) => e.stopPropagation()}
+      >
         <button
           className="btn btn-link p-1 border-0 text-muted hover-text-dark"
           aria-label="Options"
@@ -43,40 +47,48 @@ RowMenuProps) {
           className="rounded border bg-white shadow-lg py-1 animate-fadeIn"
           style={{ zIndex: 9999, minWidth: 140 }}
         >
-          {/* Open */}
-          {kind === "doc" && docLink ? (
+          {kind === "doc" && docTo ? (
             <Link
-              to={docLink}
+              to={docTo}
+              state={docState} // ⟵ pass state separately
               className="dropdown-item d-flex align-items-center gap-2 px-3 py-1 text-decoration-none text-dark hover-bg-light"
+              onClick={(e) => e.stopPropagation()}
             >
               <FileText size={16} /> Open
             </Link>
           ) : (
             <button
               className="dropdown-item d-flex align-items-center gap-2 w-100 text-start px-3 py-1 bg-transparent border-0 hover-bg-light"
-              onClick={onOpen}
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpen?.();
+              }}
             >
               <FolderOpen size={16} /> Open
             </button>
           )}
 
-          {/* Rename */}
           {onRename && (
             <button
               className="dropdown-item d-flex align-items-center gap-2 w-100 text-start px-3 py-1 bg-transparent border-0 hover-bg-light"
-              onClick={onRename}
+              onClick={(e) => {
+                e.stopPropagation();
+                onRename();
+              }}
             >
               <Pencil size={16} /> Rename
             </button>
           )}
 
-          {/* Delete */}
           {onDelete && (
             <>
               <DropdownMenu.Separator className="my-1 border-top" />
               <button
                 className="dropdown-item text-danger d-flex align-items-center gap-2 w-100 text-start px-3 py-1 bg-transparent border-0 hover-bg-light"
-                onClick={onDelete}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDelete();
+                }}
               >
                 <Trash2 size={16} /> Delete
               </button>
