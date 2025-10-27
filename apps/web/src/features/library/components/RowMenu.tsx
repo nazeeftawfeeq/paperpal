@@ -13,8 +13,8 @@ type RowMenuProps = {
   onOpen?: () => void;
   onRename?: () => void;
   onDelete?: () => void;
-  docTo?: To; // ⟵ replace docLink
-  docState?: unknown; // ⟵ new: Link state
+  docTo?: To;
+  docState?: unknown;
 };
 
 export function RowMenu({
@@ -50,8 +50,9 @@ export function RowMenu({
           {kind === "doc" && docTo ? (
             <Link
               to={docTo}
-              state={docState} // ⟵ pass state separately
+              state={docState}
               className="dropdown-item d-flex align-items-center gap-2 px-3 py-1 text-decoration-none text-dark hover-bg-light"
+              style={{ transition: "background-color 0.15s ease" }}
               onClick={(e) => e.stopPropagation()}
             >
               <FileText size={16} /> Open
@@ -59,6 +60,7 @@ export function RowMenu({
           ) : (
             <button
               className="dropdown-item d-flex align-items-center gap-2 w-100 text-start px-3 py-1 bg-transparent border-0 hover-bg-light"
+              style={{ transition: "background-color 0.15s ease" }}
               onClick={(e) => {
                 e.stopPropagation();
                 onOpen?.();
@@ -71,6 +73,7 @@ export function RowMenu({
           {onRename && (
             <button
               className="dropdown-item d-flex align-items-center gap-2 w-100 text-start px-3 py-1 bg-transparent border-0 hover-bg-light"
+              style={{ transition: "background-color 0.15s ease" }}
               onClick={(e) => {
                 e.stopPropagation();
                 onRename();
@@ -85,6 +88,9 @@ export function RowMenu({
               <DropdownMenu.Separator className="my-1 border-top" />
               <button
                 className="dropdown-item text-danger d-flex align-items-center gap-2 w-100 text-start px-3 py-1 bg-transparent border-0 hover-bg-light"
+                style={{
+                  transition: "background-color 0.15s ease, color 0.15s ease",
+                }}
                 onClick={(e) => {
                   e.stopPropagation();
                   onDelete();
