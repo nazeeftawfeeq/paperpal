@@ -3,6 +3,7 @@ import type { Document, Folder } from "../../lib/api";
 import {
   listDocumentsByFolder,
   uploadDocumentToFolder,
+  renameDocument,
   deleteDocument,
   listFolders,
   createFolder,
@@ -29,6 +30,7 @@ export default function LibraryPage() {
   const [q, setQ] = useState("");
   const [uploading, setUploading] = useState(false);
   const [renameTarget, setRenameTarget] = useState<Folder | null>(null);
+  const [renameDoc, setRenameDoc] = useState<Document | null>(null);
 
   const filesInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
@@ -148,6 +150,7 @@ export default function LibraryPage() {
   };
 
   const onRenameFolder = (f: Folder) => setRenameTarget(f);
+  const onRenameDoc = (d: Document) => setRenameDoc(d);
 
   const onDeleteFolder = async (f: Folder) => {
     if (!confirm(`Delete folder "${f.name}" and ALL of its contents?`)) return;
@@ -288,7 +291,9 @@ export default function LibraryPage() {
                     <td className="text-end">
                       <RowMenu
                         kind="doc"
-                        docLink={`/doc/${r.doc.id}`}
+                        docTo={`/doc/${r.doc.id}`}
+                        docState={{ folderId: currentFolderId ?? null }} // ⟵ separate prop
+                        onRename={() => onRenameDoc(r.doc)}
                         onDelete={() => removeDoc(r.doc.id)}
                       />
                     </td>
@@ -316,7 +321,8 @@ export default function LibraryPage() {
               <h5 className="mb-2">{sel.title}</h5>
               <RowMenu
                 kind="doc"
-                docLink={`/doc/${sel.id}`}
+                docTo={`/doc/${sel.id}`}
+                docState={{ folderId: currentFolderId ?? null }}
                 onDelete={() => removeDoc(sel.id)}
               />
             </div>
@@ -359,6 +365,21 @@ export default function LibraryPage() {
           if (!renameTarget) return;
           await renameFolder(renameTarget.id, next);
           setRenameTarget(null);
+          await load();
+        }}
+      />
+      <RenameModal
+        open={!!renameDoc}
+        title="Rename PDF"
+        initialValue={renameDoc?.title ?? ""}
+        confirmLabel="Save"
+        onClose={() => setRenameDoc(null)}
+        onConfirm={async (next) => {
+          if (!renameDoc) return;
+          await renameDocument(renameDoc.id, next);
+          setRenameDoc(null);
+          // keep selection in sync if it was the selected doc
+          setSel((s) => (s?.id === renameDoc.id ? { ...s, title: next } : s));
           await load();
         }}
       />
