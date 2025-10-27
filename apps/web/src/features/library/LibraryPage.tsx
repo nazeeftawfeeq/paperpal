@@ -15,6 +15,7 @@ import {
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { RowMenu } from "./components/RowMenu";
 import RenameModal from "./components/RenameModal";
+import ContextMenu from "./components/ContextMenu";
 
 type Row = { kind: "folder"; folder: Folder } | { kind: "doc"; doc: Document };
 
@@ -27,13 +28,23 @@ export default function LibraryPage() {
   const [docs, setDocs] = useState<Document[]>([]);
   const [folders, setFolders] = useState<Folder[]>([]);
   const [sel, setSel] = useState<Document | null>(null);
+  const [focusedRow, setFocusedRow] = useState<Row | null>(null);
   const [q, setQ] = useState("");
   const [uploading, setUploading] = useState(false);
   const [renameTarget, setRenameTarget] = useState<Folder | null>(null);
   const [renameDoc, setRenameDoc] = useState<Document | null>(null);
 
+  // Context menu state
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    row: Row;
+  } | null>(null);
+
   const filesInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
+  const clickTimerRef = useRef<number | null>(null);
+  const lastClickRef = useRef<{ row: Row; time: number } | null>(null);
 
   const humanSize = (n: number) => {
     const u = ["B", "KB", "MB", "GB"];
@@ -139,6 +150,7 @@ export default function LibraryPage() {
     if (!confirm("Delete this document?")) return;
     await deleteDocument(id);
     setSel((s) => (s?.id === id ? null : s));
+    setFocusedRow((r) => (r?.kind === "doc" && r.doc.id === id ? null : r));
     await load();
   };
 
@@ -155,31 +167,197 @@ export default function LibraryPage() {
   const onDeleteFolder = async (f: Folder) => {
     if (!confirm(`Delete folder "${f.name}" and ALL of its contents?`)) return;
     await deleteFolder(f.id);
+    setFocusedRow((r) =>
+      r?.kind === "folder" && r.folder.id === f.id ? null : r
+    );
     if (currentFolderId === f.id) navigate("/library");
     else await load();
   };
 
   // Refresh only what's necessary after a folder rename
   async function refreshAfterFolderRename(renamedFolderId: number) {
-    // fetch the renamed folder to know its (new) parent
     const renamed = await getFolder(renamedFolderId);
     const parentId = (renamed.parent as unknown as number) ?? null;
 
     const tasks: Promise<any>[] = [];
 
-    // If we're currently viewing the *parent* folder, refresh its children list
     if (currentFolderId === parentId) {
       tasks.push(listFolders(currentFolderId).then(setFolders));
     }
 
-    // If the renamed folder appears anywhere in the breadcrumb (we are inside it or deeper),
-    // rebuild the breadcrumb to show the new name
     if (crumbs.some((c) => c.id === renamedFolderId)) {
       tasks.push(loadBreadcrumb());
     }
 
     await Promise.all(tasks);
   }
+
+  // Handle single/double click
+  const handleRowClick = (row: Row, e: React.MouseEvent) => {
+    // If context menu is open, just close it and do nothing else
+    if (contextMenu) {
+      setContextMenu(null);
+      e.stopPropagation();
+      return;
+    }
+
+    e.stopPropagation();
+
+    // Check if this row is already focused
+    const isAlreadyFocused =
+      (row.kind === "folder" &&
+        focusedRow?.kind === "folder" &&
+        row.folder.id === focusedRow.folder.id) ||
+      (row.kind === "doc" &&
+        focusedRow?.kind === "doc" &&
+        row.doc.id === focusedRow.doc.id);
+
+    if (isAlreadyFocused) {
+      // Already focused - single click opens
+      if (clickTimerRef.current) {
+        clearTimeout(clickTimerRef.current);
+        clickTimerRef.current = null;
+      }
+
+      if (row.kind === "folder") {
+        setSel(null); // Clear selection when opening folder
+        setFocusedRow(null);
+        navigate(`/library/f/${row.folder.id}`);
+      } else {
+        navigate(`/doc/${row.doc.id}`, {
+          state: { folderId: currentFolderId ?? null },
+        });
+      }
+
+      lastClickRef.current = null;
+    } else {
+      // Not focused yet - check for double click
+      const now = Date.now();
+      const lastClick = lastClickRef.current;
+
+      const isDoubleClick =
+        lastClick &&
+        now - lastClick.time < 300 &&
+        ((row.kind === "folder" &&
+          lastClick.row.kind === "folder" &&
+          row.folder.id === lastClick.row.folder.id) ||
+          (row.kind === "doc" &&
+            lastClick.row.kind === "doc" &&
+            row.doc.id === lastClick.row.doc.id));
+
+      if (isDoubleClick) {
+        // Double click - open
+        if (clickTimerRef.current) {
+          clearTimeout(clickTimerRef.current);
+          clickTimerRef.current = null;
+        }
+
+        if (row.kind === "folder") {
+          setSel(null); // Clear selection when opening folder
+          setFocusedRow(null);
+          navigate(`/library/f/${row.folder.id}`);
+        } else {
+          navigate(`/doc/${row.doc.id}`, {
+            state: { folderId: currentFolderId ?? null },
+          });
+        }
+
+        lastClickRef.current = null;
+      } else {
+        // Single click on unfocused item - focus it
+        lastClickRef.current = { row, time: now };
+
+        if (clickTimerRef.current) {
+          clearTimeout(clickTimerRef.current);
+        }
+
+        clickTimerRef.current = setTimeout(() => {
+          setFocusedRow(row);
+          if (row.kind === "doc") {
+            setSel(row.doc);
+          } else {
+            setSel(null); // Clear doc selection when focusing folder
+          }
+          clickTimerRef.current = null;
+        }, 300);
+      }
+    }
+  };
+
+  // Handle right click
+  const handleContextMenu = (row: Row, e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+
+    // If context menu is already open, close it first
+    if (contextMenu) {
+      setContextMenu(null);
+      return;
+    }
+
+    setContextMenu({ x: e.clientX, y: e.clientY, row });
+    setFocusedRow(row);
+    if (row.kind === "doc") {
+      setSel(row.doc);
+    }
+  };
+
+  // Handle clicking empty space
+  const handleEmptySpaceClick = (e: React.MouseEvent) => {
+    // If context menu is open, just close it
+    if (contextMenu) {
+      setContextMenu(null);
+      return;
+    }
+
+    // Get the actual target element
+    const target = e.target as HTMLElement;
+
+    // Don't unfocus if clicking on interactive elements or icons
+    if (
+      target.closest("button") ||
+      target.closest("a") ||
+      target.closest("input") ||
+      target.closest("svg")
+    ) {
+      return;
+    }
+
+    // Unfocus if clicking on table structural elements or empty space
+    setFocusedRow(null);
+    setSel(null);
+  };
+
+  // Close context menu on any click
+  useEffect(() => {
+    if (!contextMenu) return;
+
+    const closeContextMenu = () => setContextMenu(null);
+
+    // Use timeout to avoid closing immediately after opening
+    const timer = setTimeout(() => {
+      document.addEventListener("click", closeContextMenu);
+      document.addEventListener("contextmenu", closeContextMenu);
+    }, 0);
+
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("click", closeContextMenu);
+      document.removeEventListener("contextmenu", closeContextMenu);
+    };
+  }, [contextMenu]);
+
+  // Helper to check if a row is focused
+  const isRowFocused = (row: Row) => {
+    if (!focusedRow) return false;
+    if (row.kind === "folder" && focusedRow.kind === "folder") {
+      return row.folder.id === focusedRow.folder.id;
+    }
+    if (row.kind === "doc" && focusedRow.kind === "doc") {
+      return row.doc.id === focusedRow.doc.id;
+    }
+    return false;
+  };
 
   return (
     <div className="h-100 d-flex">
@@ -190,7 +368,11 @@ export default function LibraryPage() {
           <div className="btn-group">
             <button
               className="btn btn-outline-secondary btn-sm"
-              onClick={() => navigate("/library")}
+              onClick={() => {
+                setSel(null);
+                setFocusedRow(null);
+                navigate("/library");
+              }}
             >
               📁 Root
             </button>
@@ -203,7 +385,13 @@ export default function LibraryPage() {
                   className={`btn btn-sm ${
                     isLast ? "btn-light disabled" : "btn-outline-secondary"
                   }`}
-                  onClick={() => !isLast && navigate(`/library/f/${f.id}`)}
+                  onClick={() => {
+                    if (!isLast) {
+                      setSel(null);
+                      setFocusedRow(null);
+                      navigate(`/library/f/${f.id}`);
+                    }
+                  }}
                 >
                   / {f.name}
                 </button>
@@ -260,9 +448,17 @@ export default function LibraryPage() {
         {/* Mixed table */}
         <div
           className="table-responsive"
-          style={{ maxHeight: "calc(100vh - 220px)", overflow: "auto" }}
+          style={{
+            maxHeight: "calc(100vh - 220px)",
+            overflow: "auto",
+            position: "relative",
+          }}
+          onClick={handleEmptySpaceClick}
         >
-          <table className="table table-hover align-middle">
+          <table
+            className="table table-hover align-middle"
+            onClick={handleEmptySpaceClick}
+          >
             <thead className="table-light position-sticky top-0">
               <tr>
                 <th style={{ width: 36 }}></th>
@@ -273,24 +469,29 @@ export default function LibraryPage() {
                 <th style={{ width: 56 }}></th>
               </tr>
             </thead>
-            <tbody>
+            <tbody onClick={handleEmptySpaceClick}>
               {rows.map((r) =>
                 r.kind === "folder" ? (
-                  <tr key={`f-${r.folder.id}`} style={{ cursor: "pointer" }}>
+                  <tr
+                    key={`f-${r.folder.id}`}
+                    className={isRowFocused(r) ? "table-active" : ""}
+                    style={{ cursor: "pointer" }}
+                    onClick={(e) => handleRowClick(r, e)}
+                    onContextMenu={(e) => handleContextMenu(r, e)}
+                  >
                     <td>📁</td>
-                    <td
-                      className="text-truncate"
-                      onClick={() => navigate(`/library/f/${r.folder.id}`)}
-                    >
-                      {r.folder.name}
-                    </td>
+                    <td className="text-truncate">{r.folder.name}</td>
                     <td>FOLDER</td>
                     <td>-</td>
                     <td>-</td>
                     <td className="text-end">
                       <RowMenu
                         kind="folder"
-                        onOpen={() => navigate(`/library/f/${r.folder.id}`)}
+                        onOpen={() => {
+                          setSel(null);
+                          setFocusedRow(null);
+                          navigate(`/library/f/${r.folder.id}`);
+                        }}
                         onRename={() => onRenameFolder(r.folder)}
                         onDelete={() => onDeleteFolder(r.folder)}
                       />
@@ -299,9 +500,16 @@ export default function LibraryPage() {
                 ) : (
                   <tr
                     key={`d-${r.doc.id}`}
-                    className={sel?.id === r.doc.id ? "table-primary" : ""}
+                    className={
+                      sel?.id === r.doc.id
+                        ? "table-primary"
+                        : isRowFocused(r)
+                        ? "table-active"
+                        : ""
+                    }
                     style={{ cursor: "pointer" }}
-                    onClick={() => setSel(r.doc)}
+                    onClick={(e) => handleRowClick(r, e)}
+                    onContextMenu={(e) => handleContextMenu(r, e)}
                   >
                     <td>📄</td>
                     <td className="text-truncate" style={{ maxWidth: 520 }}>
@@ -314,7 +522,7 @@ export default function LibraryPage() {
                       <RowMenu
                         kind="doc"
                         docTo={`/doc/${r.doc.id}`}
-                        docState={{ folderId: currentFolderId ?? null }} // ⟵ separate prop
+                        docState={{ folderId: currentFolderId ?? null }}
                         onRename={() => onRenameDoc(r.doc)}
                         onDelete={() => removeDoc(r.doc.id)}
                       />
@@ -345,6 +553,7 @@ export default function LibraryPage() {
                 kind="doc"
                 docTo={`/doc/${sel.id}`}
                 docState={{ folderId: currentFolderId ?? null }}
+                onRename={() => onRenameDoc(sel)}
                 onDelete={() => removeDoc(sel.id)}
               />
             </div>
@@ -377,6 +586,45 @@ export default function LibraryPage() {
           <div className="text-muted">Select a document to see details</div>
         )}
       </div>
+
+      {/* Context Menu */}
+      {contextMenu && (
+        <ContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          row={contextMenu.row}
+          onOpen={() => {
+            if (contextMenu.row.kind === "folder") {
+              setSel(null);
+              setFocusedRow(null);
+              navigate(`/library/f/${contextMenu.row.folder.id}`);
+            } else {
+              navigate(`/doc/${contextMenu.row.doc.id}`, {
+                state: { folderId: currentFolderId ?? null },
+              });
+            }
+            setContextMenu(null);
+          }}
+          onRename={() => {
+            if (contextMenu.row.kind === "folder") {
+              onRenameFolder(contextMenu.row.folder);
+            } else {
+              onRenameDoc(contextMenu.row.doc);
+            }
+            setContextMenu(null);
+          }}
+          onDelete={() => {
+            if (contextMenu.row.kind === "folder") {
+              onDeleteFolder(contextMenu.row.folder);
+            } else {
+              removeDoc(contextMenu.row.doc.id);
+            }
+            setContextMenu(null);
+          }}
+          currentFolderId={currentFolderId}
+        />
+      )}
+
       <RenameModal
         open={!!renameTarget}
         title="Rename folder"
@@ -401,7 +649,7 @@ export default function LibraryPage() {
           await renameFolder(renameTarget.id, next);
           setRenameTarget(null);
 
-          // Targeted refetch (don’t reload everything)
+          // Targeted refetch (don't reload everything)
           await refreshAfterFolderRename(renameTarget.id);
         }}
       />

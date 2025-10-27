@@ -91,3 +91,26 @@ button:focus-visible {
 .hover-bg-light:hover {
   background-color: #f8f9fa;
 }
+
+/* ========================================
+   Library Component Styles (Working Features Only)
+   ======================================== */
+
+/* Table row transitions */
+.table-hover tbody tr {
+  transition: background-color 0.1s ease;
+}
+
+/* Focused row styling */
+.table-active {
+  background-color: rgba(0, 0, 0, 0.075) !important;
+}
+
+/* Selected document row styling */
+.table-primary {
+  background-color: rgba(13, 110, 253, 0.1) !important;
+}
+
+.table-primary:hover {
+  background-color: rgba(13, 110, 253, 0.15) !important;
+}
