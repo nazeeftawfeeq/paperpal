@@ -4,14 +4,20 @@ from .models import Document, Annotation, Folder
 class DocumentSerializer(serializers.ModelSerializer):
     owner = serializers.ReadOnlyField(source="owner.username")
     file_url = serializers.SerializerMethodField()
+    folder = serializers.PrimaryKeyRelatedField(read_only=True)
+    folder_path = serializers.ReadOnlyField(source="folder.path")
 
     class Meta:
         model = Document
         fields = [
             "id", "title", "file", "file_url", "mime", "size_bytes",
-            "page_count", "owner", "created_at", "updated_at", "folder",
+            "page_count", "owner", "created_at", "updated_at",
+            "folder", "folder_path",
         ]
-        read_only_fields = ["mime", "size_bytes", "page_count", "owner", "created_at", "updated_at"]
+        read_only_fields = [
+            "mime", "size_bytes", "page_count", "owner",
+            "created_at", "updated_at", "folder", "folder_path",
+        ]
 
     def get_file_url(self, obj):
         request = self.context.get("request")
