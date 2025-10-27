@@ -23,8 +23,8 @@ export function RowMenu({
   onRename,
   onDelete,
   docLink,
-  folderLink,
-}: RowMenuProps) {
+}: // folderLink,
+RowMenuProps) {
   return (
     <DropdownMenu.Root>
       <DropdownMenu.Trigger asChild>

@@ -13,6 +13,7 @@ import {
 } from "../../lib/api";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { RowMenu } from "./components/RowMenu";
+import RenameModal from "./components/RenameModal";
 
 type Row = { kind: "folder"; folder: Folder } | { kind: "doc"; doc: Document };
 
@@ -27,6 +28,7 @@ export default function LibraryPage() {
   const [sel, setSel] = useState<Document | null>(null);
   const [q, setQ] = useState("");
   const [uploading, setUploading] = useState(false);
+  const [renameTarget, setRenameTarget] = useState<Folder | null>(null);
 
   const filesInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
@@ -145,12 +147,7 @@ export default function LibraryPage() {
     await load();
   };
 
-  const onRenameFolder = async (f: Folder) => {
-    const name = prompt("Rename folder", f.name);
-    if (!name || name === f.name) return;
-    await renameFolder(f.id, name);
-    await load();
-  };
+  const onRenameFolder = (f: Folder) => setRenameTarget(f);
 
   const onDeleteFolder = async (f: Folder) => {
     if (!confirm(`Delete folder "${f.name}" and ALL of its contents?`)) return;
@@ -352,6 +349,19 @@ export default function LibraryPage() {
           <div className="text-muted">Select a document to see details</div>
         )}
       </div>
+      <RenameModal
+        open={!!renameTarget}
+        title="Rename folder"
+        initialValue={renameTarget?.name ?? ""}
+        confirmLabel="Save"
+        onClose={() => setRenameTarget(null)}
+        onConfirm={async (next) => {
+          if (!renameTarget) return;
+          await renameFolder(renameTarget.id, next);
+          setRenameTarget(null);
+          await load();
+        }}
+      />
     </div>
   );
 }
