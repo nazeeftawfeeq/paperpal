@@ -12,6 +12,7 @@ import {
   getFolder,
 } from "../../lib/api";
 import { Link, useNavigate, useParams } from "react-router-dom";
+import { RowMenu } from "./components/RowMenu";
 
 type Row = { kind: "folder"; folder: Folder } | { kind: "doc"; doc: Document };
 
@@ -19,13 +20,14 @@ export default function LibraryPage() {
   const { folderId } = useParams();
   const navigate = useNavigate();
   const currentFolderId = folderId ? Number(folderId) : null;
-  const [crumbs, setCrumbs] = useState<Folder[]>([]);
 
+  const [crumbs, setCrumbs] = useState<Folder[]>([]);
   const [docs, setDocs] = useState<Document[]>([]);
   const [folders, setFolders] = useState<Folder[]>([]);
   const [sel, setSel] = useState<Document | null>(null);
   const [q, setQ] = useState("");
   const [uploading, setUploading] = useState(false);
+
   const filesInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -41,7 +43,6 @@ export default function LibraryPage() {
   };
 
   async function load() {
-    // IMPORTANT: pass null at root so API filters to root docs only
     const d = await listDocumentsByFolder(currentFolderId ?? null);
     const f = await listFolders(currentFolderId ?? null);
     setDocs(d);
@@ -51,19 +52,29 @@ export default function LibraryPage() {
   }
 
   useEffect(() => {
-    let alive = true;
-    (async () => {
-      await load();
-      if (!alive) return;
-      await loadBreadcrumb();
-    })();
-    return () => {
-      alive = false;
-    };
+    load();
+    loadBreadcrumb();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [folderId]);
 
-  // Mixed rows view (folders first)
+  // Build breadcrumb chain: Root / Parent / Current
+  async function loadBreadcrumb() {
+    if (currentFolderId === null) {
+      setCrumbs([]);
+      return;
+    }
+    const chain: Folder[] = [];
+    let cur: number | null = currentFolderId;
+    while (cur !== null) {
+      const f = await getFolder(cur);
+      chain.push(f);
+      cur = (f.parent as unknown as number) ?? null;
+    }
+    chain.reverse();
+    setCrumbs(chain);
+  }
+
+  // Mixed rows (folders first)
   const rows: Row[] = useMemo(() => {
     const qx = q.trim().toLowerCase();
     const folderRows: Row[] = folders
@@ -75,6 +86,7 @@ export default function LibraryPage() {
     return [...folderRows, ...docRows];
   }, [folders, docs, q]);
 
+  // ---------- Actions ----------
   const onUploadFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const fileList = Array.from(e.target.files || []);
     if (!fileList.length) return;
@@ -103,10 +115,11 @@ export default function LibraryPage() {
     const files = Array.from(e.target.files || []);
     if (!files.length) return;
     const pdfs = files.filter(
-      // @ts-ignore webkitRelativePath is non-standard but present
+      // @ts-ignore webkitRelativePath exists in Chromium
       (f: any) =>
         f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf")
     );
+    // @ts-ignore
     const paths = pdfs.map((f: any) => f.webkitRelativePath || f.name);
     setUploading(true);
     try {
@@ -117,24 +130,6 @@ export default function LibraryPage() {
       e.currentTarget.value = "";
     }
   };
-
-  async function loadBreadcrumb() {
-    if (currentFolderId === null) {
-      setCrumbs([]);
-      return;
-    }
-    const chain: Folder[] = [];
-    let cur: number | null = currentFolderId;
-
-    // Walk up parents: current -> ... -> root (null)
-    while (cur !== null) {
-      const f = await getFolder(cur);
-      chain.push(f);
-      cur = (f.parent as unknown as number) ?? null;
-    }
-    chain.reverse(); // root-most first
-    setCrumbs(chain);
-  }
 
   const removeDoc = async (id: number) => {
     if (!confirm("Delete this document?")) return;
@@ -160,7 +155,6 @@ export default function LibraryPage() {
   const onDeleteFolder = async (f: Folder) => {
     if (!confirm(`Delete folder "${f.name}" and ALL of its contents?`)) return;
     await deleteFolder(f.id);
-    // If we deleted what we're looking at, go up a level
     if (currentFolderId === f.id) navigate("/library");
     else await load();
   };
@@ -254,7 +248,7 @@ export default function LibraryPage() {
                 <th style={{ width: 140 }}>Type</th>
                 <th style={{ width: 120 }}>Size</th>
                 <th style={{ width: 180 }}>Date Added</th>
-                <th style={{ width: 160 }}></th>
+                <th style={{ width: 56 }}></th>
               </tr>
             </thead>
             <tbody>
@@ -272,20 +266,12 @@ export default function LibraryPage() {
                     <td>-</td>
                     <td>-</td>
                     <td className="text-end">
-                      <div className="btn-group btn-group-sm">
-                        <button
-                          className="btn btn-outline-secondary"
-                          onClick={() => onRenameFolder(r.folder)}
-                        >
-                          Rename
-                        </button>
-                        <button
-                          className="btn btn-outline-danger"
-                          onClick={() => onDeleteFolder(r.folder)}
-                        >
-                          Delete
-                        </button>
-                      </div>
+                      <RowMenu
+                        kind="folder"
+                        onOpen={() => navigate(`/library/f/${r.folder.id}`)}
+                        onRename={() => onRenameFolder(r.folder)}
+                        onDelete={() => onDeleteFolder(r.folder)}
+                      />
                     </td>
                   </tr>
                 ) : (
@@ -303,21 +289,11 @@ export default function LibraryPage() {
                     <td>{humanSize(r.doc.size_bytes)}</td>
                     <td>{new Date(r.doc.created_at).toLocaleString()}</td>
                     <td className="text-end">
-                      <div className="btn-group btn-group-sm">
-                        <Link
-                          className="btn btn-primary"
-                          to={`/doc/${r.doc.id}`}
-                          state={{ folderId: currentFolderId ?? null }}
-                        >
-                          Open
-                        </Link>
-                        <button
-                          className="btn btn-outline-danger"
-                          onClick={() => removeDoc(r.doc.id)}
-                        >
-                          Delete
-                        </button>
-                      </div>
+                      <RowMenu
+                        kind="doc"
+                        docLink={`/doc/${r.doc.id}`}
+                        onDelete={() => removeDoc(r.doc.id)}
+                      />
                     </td>
                   </tr>
                 )
@@ -341,12 +317,11 @@ export default function LibraryPage() {
           <>
             <div className="d-flex align-items-start justify-content-between">
               <h5 className="mb-2">{sel.title}</h5>
-              <button
-                className="btn btn-sm btn-outline-danger"
-                onClick={() => removeDoc(sel.id)}
-              >
-                Delete
-              </button>
+              <RowMenu
+                kind="doc"
+                docLink={`/doc/${sel.id}`}
+                onDelete={() => removeDoc(sel.id)}
+              />
             </div>
             <div className="small text-muted mb-3">
               {sel.mime} • {humanSize(sel.size_bytes)} <br />
