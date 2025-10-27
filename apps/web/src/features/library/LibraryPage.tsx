@@ -159,6 +159,28 @@ export default function LibraryPage() {
     else await load();
   };
 
+  // Refresh only what's necessary after a folder rename
+  async function refreshAfterFolderRename(renamedFolderId: number) {
+    // fetch the renamed folder to know its (new) parent
+    const renamed = await getFolder(renamedFolderId);
+    const parentId = (renamed.parent as unknown as number) ?? null;
+
+    const tasks: Promise<any>[] = [];
+
+    // If we're currently viewing the *parent* folder, refresh its children list
+    if (currentFolderId === parentId) {
+      tasks.push(listFolders(currentFolderId).then(setFolders));
+    }
+
+    // If the renamed folder appears anywhere in the breadcrumb (we are inside it or deeper),
+    // rebuild the breadcrumb to show the new name
+    if (crumbs.some((c) => c.id === renamedFolderId)) {
+      tasks.push(loadBreadcrumb());
+    }
+
+    await Promise.all(tasks);
+  }
+
   return (
     <div className="h-100 d-flex">
       {/* LEFT: mixed table */}
@@ -363,11 +385,27 @@ export default function LibraryPage() {
         onClose={() => setRenameTarget(null)}
         onConfirm={async (next) => {
           if (!renameTarget) return;
+
+          // Optimistic updates so the UI feels instant
+          setFolders((prev) =>
+            prev.map((f) =>
+              f.id === renameTarget.id ? { ...f, name: next } : f
+            )
+          );
+          setCrumbs((prev) =>
+            prev.map((c) =>
+              c.id === renameTarget.id ? { ...c, name: next } : c
+            )
+          );
+
           await renameFolder(renameTarget.id, next);
           setRenameTarget(null);
-          await load();
+
+          // Targeted refetch (don’t reload everything)
+          await refreshAfterFolderRename(renameTarget.id);
         }}
       />
+
       <RenameModal
         open={!!renameDoc}
         title="Rename PDF"

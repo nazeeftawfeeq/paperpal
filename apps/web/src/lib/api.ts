@@ -27,6 +27,8 @@ export type Document = {
   owner: string;
   created_at: string;
   updated_at: string;
+  folder?: number | null;
+  folder_path?: string;   
 };
 
 export type Annotation = {
