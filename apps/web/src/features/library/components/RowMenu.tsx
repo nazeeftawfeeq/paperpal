@@ -44,27 +44,28 @@ export function RowMenu({
         <DropdownMenu.Content
           align="end"
           sideOffset={4}
-          className="rounded border bg-white shadow-lg py-1 animate-fadeIn"
-          style={{ zIndex: 9999, minWidth: 140 }}
+          // Bootstrap dropdown container so the CSS vars exist
+          className="dropdown-menu show p-1 shadow"
+          style={{ zIndex: 9999, minWidth: 160 }}
         >
           {kind === "doc" && docTo ? (
             <Link
               to={docTo}
               state={docState}
-              className="dropdown-item d-flex align-items-center gap-2 px-3 py-1 text-decoration-none text-dark hover-bg-light"
-              style={{ transition: "background-color 0.15s ease" }}
+              className="dropdown-item d-flex align-items-center gap-2 px-3 py-1 text-decoration-none"
               onClick={(e) => e.stopPropagation()}
+              role="menuitem"
             >
               <FileText size={16} /> Open
             </Link>
           ) : (
             <button
-              className="dropdown-item d-flex align-items-center gap-2 w-100 text-start px-3 py-1 bg-transparent border-0 hover-bg-light"
-              style={{ transition: "background-color 0.15s ease" }}
+              className="dropdown-item d-flex align-items-center gap-2 w-100 text-start px-3 py-1"
               onClick={(e) => {
                 e.stopPropagation();
                 onOpen?.();
               }}
+              role="menuitem"
             >
               <FolderOpen size={16} /> Open
             </button>
@@ -72,12 +73,12 @@ export function RowMenu({
 
           {onRename && (
             <button
-              className="dropdown-item d-flex align-items-center gap-2 w-100 text-start px-3 py-1 bg-transparent border-0 hover-bg-light"
-              style={{ transition: "background-color 0.15s ease" }}
+              className="dropdown-item d-flex align-items-center gap-2 w-100 text-start px-3 py-1"
               onClick={(e) => {
                 e.stopPropagation();
                 onRename();
               }}
+              role="menuitem"
             >
               <Pencil size={16} /> Rename
             </button>
@@ -85,16 +86,14 @@ export function RowMenu({
 
           {onDelete && (
             <>
-              <DropdownMenu.Separator className="my-1 border-top" />
+              <div className="dropdown-divider" />
               <button
-                className="dropdown-item text-danger d-flex align-items-center gap-2 w-100 text-start px-3 py-1 bg-transparent border-0 hover-bg-light"
-                style={{
-                  transition: "background-color 0.15s ease, color 0.15s ease",
-                }}
+                className="dropdown-item text-danger d-flex align-items-center gap-2 w-100 text-start px-3 py-1"
                 onClick={(e) => {
                   e.stopPropagation();
                   onDelete();
                 }}
+                role="menuitem"
               >
                 <Trash2 size={16} /> Delete
               </button>

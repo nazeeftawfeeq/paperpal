@@ -22,27 +22,29 @@ export default function ContextMenu({
   onDelete,
 }: ContextMenuProps) {
   // Adjust position if menu would go off screen
-  const adjustedX = Math.min(x, window.innerWidth - 160);
-  const adjustedY = Math.min(y, window.innerHeight - 150);
+  const adjustedX = Math.min(x, window.innerWidth - 180);
+  const adjustedY = Math.min(y, window.innerHeight - 180);
 
   return (
     <div
-      className="position-fixed rounded border bg-white shadow-lg py-1 animate-fadeIn"
+      // Bootstrap dropdown container so dropdown-item hover works
+      className="position-fixed dropdown-menu show p-1 shadow"
       style={{
         left: adjustedX,
         top: adjustedY,
         zIndex: 9999,
-        minWidth: 140,
+        minWidth: 160,
       }}
       onContextMenu={(e) => e.preventDefault()}
+      role="menu"
     >
       <button
-        className="dropdown-item d-flex align-items-center gap-2 w-100 text-start px-3 py-1 bg-transparent border-0 hover-bg-light"
-        style={{ transition: "background-color 0.15s ease" }}
+        className="dropdown-item d-flex align-items-center gap-2 w-100 text-start px-3 py-1"
         onClick={(e) => {
           e.stopPropagation();
           onOpen();
         }}
+        role="menuitem"
       >
         {row.kind === "folder" ? (
           <>
@@ -56,25 +58,25 @@ export default function ContextMenu({
       </button>
 
       <button
-        className="dropdown-item d-flex align-items-center gap-2 w-100 text-start px-3 py-1 bg-transparent border-0 hover-bg-light"
-        style={{ transition: "background-color 0.15s ease" }}
+        className="dropdown-item d-flex align-items-center gap-2 w-100 text-start px-3 py-1"
         onClick={(e) => {
           e.stopPropagation();
           onRename();
         }}
+        role="menuitem"
       >
         <Pencil size={16} /> Rename
       </button>
 
-      <div className="my-1 border-top" />
+      <div className="dropdown-divider" />
 
       <button
-        className="dropdown-item text-danger d-flex align-items-center gap-2 w-100 text-start px-3 py-1 bg-transparent border-0 hover-bg-light"
-        style={{ transition: "background-color 0.15s ease" }}
+        className="dropdown-item text-danger d-flex align-items-center gap-2 w-100 text-start px-3 py-1"
         onClick={(e) => {
           e.stopPropagation();
           onDelete();
         }}
+        role="menuitem"
       >
         <Trash2 size={16} /> Delete
       </button>
