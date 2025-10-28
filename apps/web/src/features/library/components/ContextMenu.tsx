@@ -63,12 +63,12 @@ export default function ContextMenu({
         <Pencil size={16} /> Rename
       </button>
 
-      {row.kind === "doc" && (
+      {onMove && (
         <button
           className="dropdown-item d-flex align-items-center gap-2 w-100 text-start px-3 py-1"
           onClick={(e) => {
             e.stopPropagation();
-            onMove?.();
+            onMove();
           }}
           role="menuitem"
         >

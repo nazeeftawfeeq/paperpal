@@ -12,13 +12,14 @@ import {
   deleteFolder,
   bulkUpload,
   getFolder,
-  moveFolder, // 🔹 make sure this exists in lib/api
+  moveFolder,
 } from "../../lib/api";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { RowMenu } from "./components/RowMenu";
 import RenameModal from "./components/RenameModal";
 import ContextMenu from "./components/ContextMenu";
 import MoveModal from "./components/MoveModal";
+import { FolderPlus, Upload, FolderUp, CheckSquare, Home } from "lucide-react";
 
 type Row = { kind: "folder"; folder: Folder } | { kind: "doc"; doc: Document };
 
@@ -37,6 +38,8 @@ export default function LibraryPage() {
   const [renameTarget, setRenameTarget] = useState<Folder | null>(null);
   const [renameDoc, setRenameDoc] = useState<Document | null>(null);
   const [moveDoc, setMoveDoc] = useState<Document | null>(null);
+  // rename to avoid shadowing the imported API (moveFolderApi)
+  const [moveFolderTarget, setMoveFolderTarget] = useState<Folder | null>(null);
 
   // Multi-select
   const [selectionMode, setSelectionMode] = useState(false);
@@ -404,114 +407,172 @@ export default function LibraryPage() {
       {/* LEFT: mixed table */}
       <div className="flex-grow-1 p-3 border-end" style={{ minWidth: 600 }}>
         {/* Breadcrumbs + actions */}
-        <div className="d-flex align-items-center justify-content-between mb-2">
-          <div className="btn-group">
-            <button
-              className="btn btn-outline-secondary btn-sm"
-              onClick={() => {
-                setSel(null);
-                setFocusedRow(null);
-                navigate("/library");
-              }}
+        <div className="d-flex align-items-center justify-content-between mb-3">
+          {/* Breadcrumbs */}
+          <nav aria-label="breadcrumb">
+            <ol
+              className="breadcrumb mb-0 d-flex align-items-center"
+              style={{ fontSize: "0.9375rem" }}
             >
-              📁 Root
-            </button>
-
-            {crumbs.map((f, idx) => {
-              const isLast = idx === crumbs.length - 1;
-              return (
+              <li className="breadcrumb-item">
                 <button
-                  key={f.id}
-                  className={`btn btn-sm ${
-                    isLast ? "btn-light disabled" : "btn-outline-secondary"
-                  }`}
+                  className="btn btn-link text-decoration-none p-0 d-flex align-items-center"
                   onClick={() => {
-                    if (!isLast) {
-                      setSel(null);
-                      setFocusedRow(null);
-                      navigate(`/library/f/${f.id}`);
-                    }
+                    setSel(null);
+                    setFocusedRow(null);
+                    navigate("/library");
+                  }}
+                  style={{
+                    color: currentFolderId === null ? "#212529" : "#0d6efd",
+                    fontWeight: currentFolderId === null ? 600 : 400,
                   }}
                 >
-                  / {f.name}
+                  <Home size={16} className="me-1" strokeWidth={2} />
+                  Root
                 </button>
-              );
-            })}
-          </div>
+              </li>
 
+              {crumbs.map((f, idx) => {
+                const isLast = idx === crumbs.length - 1;
+                return (
+                  <li
+                    key={f.id}
+                    className={`breadcrumb-item ${isLast ? "active" : ""}`}
+                  >
+                    {isLast ? (
+                      <span style={{ fontWeight: 600 }}>{f.name}</span>
+                    ) : (
+                      <button
+                        className="btn btn-link text-decoration-none p-0"
+                        onClick={() => {
+                          setSel(null);
+                          setFocusedRow(null);
+                          navigate(`/library/f/${f.id}`);
+                        }}
+                        style={{ color: "#0d6efd" }}
+                      >
+                        {f.name}
+                      </button>
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
+          </nav>
+
+          {/* Action buttons */}
           <div className="d-flex align-items-center gap-2">
-            {/* Selection mode toggle */}
-            <div className="form-check form-switch">
-              <input
-                id="select-mode"
-                className="form-check-input"
-                type="checkbox"
-                checked={selectionMode}
-                onChange={(e) => {
-                  setSelectionMode(e.target.checked);
-                  setSelectedItems([]);
-                  setContextMenu(null);
-                }}
-              />
-              <label htmlFor="select-mode" className="form-check-label">
-                Select
-              </label>
-            </div>
+            <button
+              className="btn btn-sm btn-outline-secondary d-flex align-items-center gap-1"
+              onClick={onCreateFolder}
+              style={{
+                height: 32,
+                padding: "0 12px",
+                borderRadius: 6,
+                fontSize: "0.875rem",
+              }}
+            >
+              <FolderPlus size={15} strokeWidth={2} />
+              <span>New Folder</span>
+            </button>
 
-            <div className="btn-group">
-              <button
-                className="btn btn-sm btn-outline-primary"
-                onClick={onCreateFolder}
-              >
-                New Folder
-              </button>
-              <label className="btn btn-sm btn-outline-primary mb-0">
-                {uploading ? "Uploading…" : "Upload files"}
-                <input
-                  ref={filesInputRef}
-                  type="file"
-                  accept="application/pdf,.pdf"
-                  className="d-none"
-                  multiple
-                  onChange={onUploadFiles}
-                  disabled={uploading}
-                />
-              </label>
-              <label className="btn btn-sm btn-outline-primary mb-0">
-                Upload folder
-                <input
-                  ref={folderInputRef}
-                  type="file"
-                  className="d-none"
-                  // @ts-ignore
-                  webkitdirectory="true"
-                  multiple
-                  accept="application/pdf,.pdf"
-                  onChange={onUploadFolder}
-                  disabled={uploading}
-                />
-              </label>
-            </div>
+            <label
+              className="btn btn-sm btn-outline-secondary d-flex align-items-center gap-1 mb-0"
+              style={{
+                height: 32,
+                padding: "0 12px",
+                borderRadius: 6,
+                fontSize: "0.875rem",
+                cursor: uploading ? "not-allowed" : "pointer",
+              }}
+            >
+              <Upload size={15} strokeWidth={2} />
+              <span>{uploading ? "Uploading…" : "Upload Files"}</span>
+              <input
+                ref={filesInputRef}
+                type="file"
+                accept="application/pdf,.pdf"
+                className="d-none"
+                multiple
+                onChange={onUploadFiles}
+                disabled={uploading}
+              />
+            </label>
+
+            <label
+              className="btn btn-sm btn-outline-secondary d-flex align-items-center gap-1 mb-0"
+              style={{
+                height: 32,
+                padding: "0 12px",
+                borderRadius: 6,
+                fontSize: "0.875rem",
+                cursor: uploading ? "not-allowed" : "pointer",
+              }}
+            >
+              <FolderUp size={15} strokeWidth={2} />
+              <span>Upload Folder</span>
+              <input
+                ref={folderInputRef}
+                type="file"
+                className="d-none"
+                // @ts-ignore
+                webkitdirectory="true"
+                multiple
+                accept="application/pdf,.pdf"
+                onChange={onUploadFolder}
+                disabled={uploading}
+              />
+            </label>
+
+            <div
+              style={{
+                width: 1,
+                height: 20,
+                backgroundColor: "#dee2e6",
+                margin: "0 6px",
+              }}
+            />
+
+            <button
+              className={`btn btn-sm d-flex align-items-center gap-1 ${
+                selectionMode ? "btn-primary" : "btn-outline-secondary"
+              }`}
+              onClick={() => {
+                setSelectionMode(!selectionMode);
+                setSelectedItems([]);
+                setContextMenu(null);
+              }}
+              style={{
+                height: 32,
+                padding: "0 12px",
+                borderRadius: 6,
+                fontSize: "0.875rem",
+              }}
+            >
+              <CheckSquare size={15} strokeWidth={2} />
+              <span>{selectionMode ? "Done" : "Select"}</span>
+            </button>
           </div>
         </div>
 
         {/* Bulk action bar */}
         {selectionMode && selectedItems.length > 0 && (
-          <div className="alert alert-secondary d-flex align-items-center justify-content-between py-2">
+          <div
+            className="alert alert-primary d-flex align-items-center justify-content-between mb-3"
+            style={{ padding: "10px 16px" }}
+          >
             <div>
-              <strong>{selectedItems.length}</strong> selected
+              <strong>{selectedItems.length}</strong> item
+              {selectedItems.length !== 1 ? "s" : ""} selected
             </div>
             <div className="d-flex gap-2">
               <button
-                className="btn btn-sm btn-outline-primary"
+                className="btn btn-sm btn-primary"
                 onClick={() => setMoveBulk(true)}
               >
                 Move to…
               </button>
-              <button
-                className="btn btn-sm btn-outline-danger"
-                onClick={bulkDelete}
-              >
+              <button className="btn btn-sm btn-danger" onClick={bulkDelete}>
                 Delete
               </button>
               <button
@@ -525,12 +586,13 @@ export default function LibraryPage() {
         )}
 
         {/* Search */}
-        <div className="mb-2">
+        <div className="mb-3">
           <input
             className="form-control"
             placeholder="Search within this folder..."
             value={q}
             onChange={(e) => setQ(e.target.value)}
+            style={{ fontSize: "0.9375rem" }}
           />
         </div>
 
@@ -631,6 +693,7 @@ export default function LibraryPage() {
                           }}
                           onRename={() => onRenameFolder(r.folder)}
                           onDelete={() => onDeleteFolder(r.folder)}
+                          onMove={() => setMoveFolderTarget(r.folder)}
                         />
                       )}
                     </td>
@@ -780,7 +843,11 @@ export default function LibraryPage() {
             setContextMenu(null);
           }}
           onMove={() => {
-            if (contextMenu.row.kind === "doc") setMoveDoc(contextMenu.row.doc);
+            if (contextMenu.row.kind === "doc") {
+              setMoveDoc(contextMenu.row.doc);
+            } else {
+              setMoveFolderTarget(contextMenu.row.folder);
+            }
             setContextMenu(null);
           }}
           currentFolderId={currentFolderId}
@@ -852,6 +919,35 @@ export default function LibraryPage() {
         }}
       />
 
+      {/* Single Folder Move */}
+      <MoveModal
+        open={!!moveFolderTarget}
+        currentFolderId={currentFolderId ?? null}
+        disabledFolderIds={moveFolderTarget ? [moveFolderTarget.id] : []}
+        onClose={() => setMoveFolderTarget(null)}
+        onConfirm={async (destId) => {
+          if (!moveFolderTarget) return;
+          // parent may be stored as number or null; normalize for comparison
+          const parentId =
+            (moveFolderTarget.parent as unknown as number) ?? null;
+          const same = parentId === (destId ?? null);
+          if (same) {
+            setMoveFolderTarget(null);
+            return;
+          }
+          // Guard: don't allow moving into itself
+          if (destId === moveFolderTarget.id) {
+            alert("You can't move a folder into itself.");
+            setMoveFolderTarget(null);
+            return;
+          }
+          // Use the imported API alias
+          await moveFolder(moveFolderTarget.id, destId ?? null);
+          setMoveFolderTarget(null);
+          await load();
+        }}
+      />
+
       {/* Bulk Move */}
       <MoveModal
         open={moveBulk}
@@ -861,7 +957,7 @@ export default function LibraryPage() {
         onConfirm={async (destId) => {
           // UI guard: don't allow moving into one of selected folders
           if (destId !== null && selectedFolderIds.includes(destId)) {
-            alert("You can’t move items into one of the selected folders.");
+            alert("You can't move items into one of the selected folders.");
             return;
           }
 
