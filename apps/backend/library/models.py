@@ -155,32 +155,40 @@ class Document(models.Model):
         self.title = f"{root} ({n})"
 
     def save(self, *args, **kwargs):
-        self.full_clean()
-
+        # Populate mime/size best-effort early (harmless before clean)
         if self.file and not self.mime:
             guess, _ = mimetypes.guess_type(self.file.name)
             self.mime = guess or "application/pdf"
         if self.file and hasattr(self.file, "size"):
             self.size_bytes = self.file.size
 
-        # Try to enforce unique title with retries in case of race
+        # Decide if we need to de-dupe (on create, or if title/folder changed)
+        need_dedupe = False
+        if self.pk is None:
+            need_dedupe = True
+        else:
+            orig = Document.objects.filter(pk=self.pk).only("title", "folder").first()
+            if not orig or orig.title != self.title or orig.folder_id != (self.folder_id or None):
+                need_dedupe = True
+
+        if need_dedupe:
+            self._dedupe_title()
+
+        # Now run model validation (including ownership check, constraints, etc.)
+        self.full_clean()
+
+        # Try save with retries in case someone grabs the same suffix between dedupe and insert
         attempts = 3
         for _ in range(attempts):
             try:
-                # Dedupe if creating OR if title/folder changed
-                if self.pk is None:
-                    self._dedupe_title()
-                else:
-                    orig = Document.objects.filter(pk=self.pk).only("title", "folder").first()
-                    if not orig or orig.title != self.title or orig.folder_id != (self.folder_id or None):
-                        self._dedupe_title()
                 super().save(*args, **kwargs)
                 return
             except IntegrityError:
-                # someone just took our title; try another suffix
+                # someone just took our title; try another suffix and retry
                 self._dedupe_title()
-        # last attempt: raise if still colliding
+        # last attempt
         super().save(*args, **kwargs)
+
 
 
 

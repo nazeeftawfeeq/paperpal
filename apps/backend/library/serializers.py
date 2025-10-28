@@ -5,11 +5,11 @@ class DocumentSerializer(serializers.ModelSerializer):
     owner = serializers.ReadOnlyField(source="owner.username")
     file_url = serializers.SerializerMethodField()
 
-    # Make folder writable (nullable), but validate it belongs to the same user
+    # Make folder writable so PATCH {"folder": <id or null>} works
     folder = serializers.PrimaryKeyRelatedField(
         queryset=Folder.objects.all(),
-        allow_null=True,
         required=False,
+        allow_null=True,
     )
     folder_path = serializers.ReadOnlyField(source="folder.path")
 
@@ -24,19 +24,27 @@ class DocumentSerializer(serializers.ModelSerializer):
             "mime", "size_bytes", "page_count", "owner",
             "created_at", "updated_at", "folder_path",
         ]
+        # IMPORTANT: turn off DRF’s auto UniqueTogether validators so the model
+        # can auto-dedupe titles on move/rename.
+        validators = []
 
     def get_file_url(self, obj):
         request = self.context.get("request")
         return request.build_absolute_uri(obj.file.url) if request else obj.file.url
 
-    def validate_folder(self, value):
-        """Only allow moving into folders owned by the current user."""
-        if value is None:
-            return None
-        request = self.context.get("request")
-        if not request or value.owner_id != request.user.id:
-            raise serializers.ValidationError("You can only move files into your own folders.")
-        return value
+    def validate_folder(self, folder):
+        # Ensure the chosen folder belongs to the same owner
+        user = self.context["request"].user
+        if folder and folder.owner_id != user.id:
+            raise serializers.ValidationError("Folder does not belong to you.")
+        return folder
+
+    def update(self, instance, validated_data):
+        # Let the model’s save() perform dedupe if folder/title change
+        for attr, val in validated_data.items():
+            setattr(instance, attr, val)
+        instance.save()
+        return instance
 
 
 class AnnotationSerializer(serializers.ModelSerializer):
@@ -50,7 +58,7 @@ class AnnotationSerializer(serializers.ModelSerializer):
             "page_index", "text", "note", "position", "drawing_path",
             "color", "created_at", "updated_at"
         ]
-    read_only_fields = ["user", "document_title", "created_at", "updated_at"]
+        read_only_fields = ["user", "document_title", "created_at", "updated_at"]
 
     def validate_type(self, value):
         valid_types = ['highlight', 'note', 'draw', 'append']
