@@ -45,6 +45,9 @@ export default function MoveModal({
   );
   const [busy, setBusy] = useState(false);
   const [q, setQ] = useState("");
+  const [hoveredNode, setHoveredNode] = useState<number | null | "none">(
+    "none"
+  );
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -166,49 +169,110 @@ export default function MoveModal({
     const key = isRoot ? "root" : n.id!;
     const isExpanded = expanded.has(key as any);
     const hasChildren = (n.children?.length ?? 0) > 0;
+    const isSelected = selected === n.id;
+    const isHovered = hoveredNode === (isRoot ? null : n.id);
 
     return (
       <div key={`node-${key}`}>
         <div
-          className={`d-flex align-items-center px-2 py-1 rounded ${
-            selected === n.id ? "bg-light" : ""
+          className={`d-flex align-items-center rounded transition-colors ${
+            isSelected
+              ? "bg-primary bg-opacity-10 border border-primary border-opacity-25"
+              : isHovered
+              ? "bg-light"
+              : ""
           }`}
-          style={{ gap: 6, marginLeft: depth * 12, cursor: "pointer" }}
+          style={{
+            padding: "6px 8px",
+            marginLeft: depth * 20,
+            marginBottom: 2,
+            cursor: "pointer",
+            transition: "all 0.15s ease",
+          }}
           onClick={() => setSelected(n.id)}
+          onMouseEnter={() => setHoveredNode(isRoot ? null : n.id)}
+          onMouseLeave={() => setHoveredNode("none")}
         >
+          {/* Chevron button */}
           <button
-            className="btn btn-sm btn-link p-0 me-1 text-muted"
+            className="btn btn-link p-0 text-muted d-flex align-items-center justify-content-center"
             onClick={(e) => {
               e.stopPropagation();
               toggle(n.id);
             }}
             aria-label={isExpanded ? "Collapse" : "Expand"}
-            disabled={isRoot ? false : false}
-            style={{ width: 18 }}
+            style={{
+              width: 20,
+              height: 20,
+              minWidth: 20,
+              border: "none",
+              background: "transparent",
+              marginRight: 4,
+            }}
           >
             {hasChildren || isRoot ? (
               isExpanded ? (
-                <ChevronDown size={16} />
+                <ChevronDown size={16} strokeWidth={2} />
               ) : (
-                <ChevronRight size={16} />
+                <ChevronRight size={16} strokeWidth={2} />
               )
             ) : (
-              <span style={{ display: "inline-block", width: 16 }} />
+              <span
+                style={{ width: 16, height: 16, display: "inline-block" }}
+              />
             )}
           </button>
 
-          <FolderIcon size={16} className="text-warning me-1" />
-          <span className="flex-grow-1">{n.name}</span>
+          {/* Folder icon and name */}
+          <div
+            className="d-flex align-items-center flex-grow-1"
+            style={{ minWidth: 0 }}
+          >
+            <FolderIcon
+              size={16}
+              className="text-warning"
+              style={{ minWidth: 16, marginRight: 8 }}
+              strokeWidth={2}
+            />
+            <span
+              className={`text-truncate ${isSelected ? "fw-semibold" : ""}`}
+              style={{ fontSize: "0.9375rem" }}
+            >
+              {n.name}
+            </span>
+          </div>
 
+          {/* Plus button - shows on hover */}
           <button
-            className="btn btn-sm btn-outline-secondary py-0 px-1"
-            title="New subfolder"
+            className={`btn btn-sm d-flex align-items-center justify-content-center ${
+              isHovered ? "opacity-100" : "opacity-0"
+            }`}
+            title="Create subfolder"
             onClick={(e) => {
               e.stopPropagation();
               createInside(n.id);
             }}
+            style={{
+              width: 24,
+              height: 24,
+              minWidth: 24,
+              padding: 0,
+              border: "1px solid #dee2e6",
+              borderRadius: 4,
+              backgroundColor: "white",
+              transition: "all 0.15s ease",
+              marginLeft: 4,
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.backgroundColor = "#f8f9fa";
+              e.currentTarget.style.borderColor = "#adb5bd";
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.backgroundColor = "white";
+              e.currentTarget.style.borderColor = "#dee2e6";
+            }}
           >
-            <Plus size={14} />
+            <Plus size={14} strokeWidth={2.5} />
           </button>
         </div>
 
@@ -230,63 +294,115 @@ export default function MoveModal({
   return (
     <div
       className="position-fixed top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center"
-      style={{ backgroundColor: "rgba(0,0,0,0.45)", zIndex: 1050 }}
+      style={{ backgroundColor: "rgba(0,0,0,0.5)", zIndex: 1050 }}
       onClick={onClose}
     >
       <div
-        className="bg-white rounded-3 shadow p-3"
-        style={{ width: 520, maxWidth: "92vw", maxHeight: "82vh" }}
+        className="bg-white rounded shadow-lg"
+        style={{
+          width: 540,
+          maxWidth: "92vw",
+          maxHeight: "85vh",
+          display: "flex",
+          flexDirection: "column",
+        }}
         onClick={(e) => e.stopPropagation()}
       >
-        <h6 className="mb-3">Move to…</h6>
+        {/* Header */}
+        <div className="px-4 pt-4 pb-3 border-bottom">
+          <h5 className="mb-0 fw-semibold">Move to folder</h5>
+        </div>
 
         {/* Search */}
-        <div className="input-group mb-2">
-          <span className="input-group-text bg-white">
-            <Search size={16} />
-          </span>
-          <input
-            ref={inputRef}
-            className="form-control"
-            placeholder="Search folders…"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-          />
+        <div className="px-4 pt-3 pb-2">
+          <div className="position-relative">
+            <Search
+              size={16}
+              className="position-absolute text-muted"
+              style={{
+                left: 12,
+                top: "50%",
+                transform: "translateY(-50%)",
+                pointerEvents: "none",
+              }}
+            />
+            <input
+              ref={inputRef}
+              className="form-control ps-5"
+              placeholder="Search folders..."
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              style={{
+                fontSize: "0.9375rem",
+                height: 38,
+                border: "1px solid #dee2e6",
+              }}
+            />
+          </div>
         </div>
 
         {/* Tree */}
         <div
-          className="border rounded p-1"
-          style={{ overflow: "auto", maxHeight: "52vh" }}
+          className="px-4 py-2 flex-grow-1"
+          style={{
+            overflow: "auto",
+            maxHeight: "50vh",
+            minHeight: 200,
+          }}
         >
-          {renderNode(filteredTree)}
-          {!filteredTree.children?.length && (
-            <div className="text-muted small p-3 text-center">No folders</div>
-          )}
+          <div
+            className="border rounded"
+            style={{ padding: 8, backgroundColor: "#fafbfc" }}
+          >
+            {renderNode(filteredTree)}
+            {!filteredTree.children?.length && !q && (
+              <div
+                className="text-muted text-center py-4"
+                style={{ fontSize: "0.875rem" }}
+              >
+                No folders yet
+              </div>
+            )}
+            {!filteredTree.children?.length && q && (
+              <div
+                className="text-muted text-center py-4"
+                style={{ fontSize: "0.875rem" }}
+              >
+                No folders match "{q}"
+              </div>
+            )}
+          </div>
         </div>
 
-        <div className="d-flex justify-content-between align-items-center mt-3">
-          <div className="small text-muted">
-            Destination:{" "}
-            <strong>
-              {selected === null ? "Root" : findNode(selected)?.name}
-            </strong>
-          </div>
-          <div className="d-flex gap-2">
-            <button
-              className="btn btn-sm btn-secondary"
-              onClick={onClose}
-              disabled={busy}
-            >
-              Cancel
-            </button>
-            <button
-              className="btn btn-sm btn-primary"
-              onClick={submit}
-              disabled={busy}
-            >
-              {busy ? "Moving…" : "Move here"}
-            </button>
+        {/* Footer */}
+        <div className="px-4 py-3 border-top bg-light">
+          <div className="d-flex justify-content-between align-items-center">
+            <div style={{ fontSize: "0.875rem", color: "#6c757d" }}>
+              <span>Moving to: </span>
+              <strong className="text-dark">
+                {selected === null
+                  ? "Root"
+                  : findNode(selected)?.name || "Unknown"}
+              </strong>
+            </div>
+            <div className="d-flex gap-2">
+              <button
+                className="btn btn-sm btn-secondary px-3"
+                onClick={onClose}
+                disabled={busy}
+                style={{ height: 36 }}
+              >
+                Cancel
+              </button>
+              <button
+                className="btn btn-sm btn-primary px-3"
+                onClick={submit}
+                disabled={busy}
+                style={{ height: 36 }}
+              >
+                {busy ? "Moving..." : "Move here"}
+              </button>
+            </div>
           </div>
         </div>
       </div>
