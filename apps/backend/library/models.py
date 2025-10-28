@@ -1,10 +1,12 @@
-from django.db import models
+from django.db import models, transaction, IntegrityError
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from pathlib import Path
 import mimetypes
 from django.db.models.signals import post_delete
 from django.dispatch import receiver
+import uuid
+import re
 
 User = get_user_model()
 
@@ -75,26 +77,24 @@ class Folder(models.Model):
 
 def doc_upload_to(instance, filename: str):
     """
-    R2 key layout:
-      - No folder: documents/user_<id>/<file>
-      - In folder: documents/user_<id>/<folder_path>/<file>
-    (No literal 'root/' prefix)
+    Store files under a stable per-user prefix, independent of folder.
+    This keeps R2 object keys immutable when a doc moves folders.
+
+    Key: documents/user_<id>/<uuid4>__<safe_name>
     """
     base = f"documents/user_{instance.owner_id}"
-    safe = Path(filename).name  # sanitize
-    if instance.folder_id and instance.folder and instance.folder.path:
-        return f"{base}/{instance.folder.path}/{safe}"
-    return f"{base}/{safe}"
+    safe = Path(filename).name
+    return f"{base}/{uuid.uuid4()}__{safe}"
 
 
 
 class Document(models.Model):
-    owner = models.ForeignKey(User, on_delete=models.CASCADE, related_name="documents")
+    owner  = models.ForeignKey(User, on_delete=models.CASCADE, related_name="documents")
     folder = models.ForeignKey("Folder", null=True, blank=True,
                                on_delete=models.CASCADE, related_name="documents")
-    title = models.CharField(max_length=255)
-    file = models.FileField(upload_to=doc_upload_to)
-    mime = models.CharField(max_length=100, blank=True)
+    title  = models.CharField(max_length=255)
+    file   = models.FileField(upload_to=doc_upload_to)
+    mime   = models.CharField(max_length=100, blank=True)
     size_bytes = models.BigIntegerField(default=0)
     page_count = models.IntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -105,27 +105,83 @@ class Document(models.Model):
             models.Index(fields=["owner", "folder", "title"]),
             models.Index(fields=["owner", "created_at"]),
         ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["owner", "folder", "title"],
+                name="uniq_title_per_folder"
+            )
+        ]
 
     def __str__(self) -> str:
         return f"{self.title} ({Path(self.file.name).name})"
 
     def clean(self):
-        # Ensure folder belongs to the same owner
+        # Ensure folder belongs to same owner
         if self.folder and self.folder.owner_id != self.owner_id:
             raise ValidationError("Folder owner and Document owner must match.")
 
+    def _dedupe_title(self):
+        """
+        Ensure `title` is unique within (owner, folder).
+        If taken, append ' (1)', ' (2)', ...
+        """
+        base = self.title.strip()
+        # Strip any existing (n) suffix for proper counting when renaming/moving
+        m = re.match(r"^(.*?)(?: \((\d+)\))?$", base)
+        root = (m.group(1) or base).strip()
+
+        # Gather existing titles with same root or suffixed variants
+        existing = (
+            Document.objects
+            .filter(owner=self.owner, folder=self.folder, title__regex=rf"^{re.escape(root)}(?: \(\d+\))?$")
+            .exclude(pk=self.pk)  # ignore self on update
+            .values_list("title", flat=True)
+        )
+        if root not in existing:
+            self.title = root
+            return
+
+        # Find max suffix
+        used = set()
+        for t in existing:
+            mm = re.match(r"^(.*?)(?: \((\d+)\))?$", t)
+            if mm and (mm.group(1) or "").strip() == root:
+                n = int(mm.group(2)) if mm and mm.group(2) else 0
+                used.add(n)
+        # pick next available integer >=1
+        n = 1
+        while n in used:
+            n += 1
+        self.title = f"{root} ({n})"
+
     def save(self, *args, **kwargs):
-        # Enforce validation rules
         self.full_clean()
 
-        # Populate mime/size best-effort
         if self.file and not self.mime:
             guess, _ = mimetypes.guess_type(self.file.name)
             self.mime = guess or "application/pdf"
         if self.file and hasattr(self.file, "size"):
             self.size_bytes = self.file.size
 
+        # Try to enforce unique title with retries in case of race
+        attempts = 3
+        for _ in range(attempts):
+            try:
+                # Dedupe if creating OR if title/folder changed
+                if self.pk is None:
+                    self._dedupe_title()
+                else:
+                    orig = Document.objects.filter(pk=self.pk).only("title", "folder").first()
+                    if not orig or orig.title != self.title or orig.folder_id != (self.folder_id or None):
+                        self._dedupe_title()
+                super().save(*args, **kwargs)
+                return
+            except IntegrityError:
+                # someone just took our title; try another suffix
+                self._dedupe_title()
+        # last attempt: raise if still colliding
         super().save(*args, **kwargs)
+
 
 
 class Annotation(models.Model):

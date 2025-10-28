@@ -114,3 +114,8 @@ button:focus-visible {
 .table-primary:hover {
   background-color: rgba(13, 110, 253, 0.15) !important;
 }
+
+/* Tree hover */
+.tree-row:hover {
+  background-color: #f8f9fa;
+}

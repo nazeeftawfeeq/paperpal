@@ -176,8 +176,10 @@ export async function listDocumentsByFolder(folderId?: number | null) {
   return r.data;
 }
 
-export async function moveDocument(id: number, folderId: number | null) {
-  const r = await api.patch<Document>(`/library/documents/${id}/`, { folder: folderId });
+export async function moveDocument(id: number, destFolderId: number | null) {
+  const r = await api.patch<Document>(`/library/documents/${id}/`, {
+    folder: destFolderId,   // <-- this exact key must match serializer
+  });
   return r.data;
 }
 

@@ -5,6 +5,7 @@ import {
   Pencil,
   Trash2,
   FileText,
+  ArrowRight,
 } from "lucide-react";
 import { Link, type To } from "react-router-dom";
 
@@ -13,6 +14,7 @@ type RowMenuProps = {
   onOpen?: () => void;
   onRename?: () => void;
   onDelete?: () => void;
+  onMove?: () => void;
   docTo?: To;
   docState?: unknown;
 };
@@ -22,6 +24,7 @@ export function RowMenu({
   onOpen,
   onRename,
   onDelete,
+  onMove,
   docTo,
   docState,
 }: RowMenuProps) {
@@ -44,7 +47,6 @@ export function RowMenu({
         <DropdownMenu.Content
           align="end"
           sideOffset={4}
-          // Bootstrap dropdown container so the CSS vars exist
           className="dropdown-menu show p-1 shadow"
           style={{ zIndex: 9999, minWidth: 160 }}
         >
@@ -81,6 +83,19 @@ export function RowMenu({
               role="menuitem"
             >
               <Pencil size={16} /> Rename
+            </button>
+          )}
+
+          {kind === "doc" && (
+            <button
+              className="dropdown-item d-flex align-items-center gap-2 w-100 text-start px-3 py-1"
+              onClick={(e) => {
+                e.stopPropagation();
+                onMove?.();
+              }}
+              role="menuitem"
+            >
+              <ArrowRight size={16} /> Move to…
             </button>
           )}
 
