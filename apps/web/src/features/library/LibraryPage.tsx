@@ -12,6 +12,8 @@ import {
   deleteFolder,
   bulkUpload,
   getFolder,
+  // 🔽 make sure you export this in lib/api.ts (PATCH /folders/:id/ { parent })
+  moveFolder,
 } from "../../lib/api";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { RowMenu } from "./components/RowMenu";
@@ -36,6 +38,13 @@ export default function LibraryPage() {
   const [renameTarget, setRenameTarget] = useState<Folder | null>(null);
   const [renameDoc, setRenameDoc] = useState<Document | null>(null);
   const [moveDoc, setMoveDoc] = useState<Document | null>(null);
+
+  // Multi-select state
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedItems, setSelectedItems] = useState<
+    Array<{ kind: "doc" | "folder"; id: number }>
+  >([]);
+  const [moveBulk, setMoveBulk] = useState(false);
 
   // Context menu state
   const [contextMenu, setContextMenu] = useState<{
@@ -72,6 +81,11 @@ export default function LibraryPage() {
   useEffect(() => {
     load();
     loadBreadcrumb();
+    // exit selection when switching folders
+    setSelectionMode(false);
+    setSelectedItems([]);
+    setFocusedRow(null);
+    setSel(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [folderId]);
 
@@ -103,6 +117,24 @@ export default function LibraryPage() {
       .map((doc) => ({ kind: "doc", doc }));
     return [...folderRows, ...docRows];
   }, [folders, docs, q]);
+
+  // ---------- Multi-select helpers ----------
+  const isSelected = (kind: "doc" | "folder", id: number) =>
+    selectedItems.some((x) => x.kind === kind && x.id === id);
+
+  const toggleSelect = (kind: "doc" | "folder", id: number) => {
+    setSelectedItems((prev) =>
+      prev.some((x) => x.kind === kind && x.id === id)
+        ? prev.filter((x) => !(x.kind === kind && x.id === id))
+        : [...prev, { kind, id }]
+    );
+  };
+
+  const clearSelection = () => setSelectedItems([]);
+  const exitSelectionMode = () => {
+    setSelectionMode(false);
+    clearSelection();
+  };
 
   // ---------- Actions ----------
   const onUploadFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -203,8 +235,14 @@ export default function LibraryPage() {
       e.stopPropagation();
       return;
     }
-
     e.stopPropagation();
+
+    // In selection mode: toggle selected
+    if (selectionMode) {
+      if (row.kind === "folder") toggleSelect("folder", row.folder.id);
+      else toggleSelect("doc", row.doc.id);
+      return;
+    }
 
     // Check if this row is already focused
     const isAlreadyFocused =
@@ -274,7 +312,7 @@ export default function LibraryPage() {
           clearTimeout(clickTimerRef.current);
         }
 
-        clickTimerRef.current = setTimeout(() => {
+        clickTimerRef.current = window.setTimeout(() => {
           setFocusedRow(row);
           if (row.kind === "doc") {
             setSel(row.doc);
@@ -291,6 +329,8 @@ export default function LibraryPage() {
   const handleContextMenu = (row: Row, e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
+
+    if (selectionMode) return; // disable context menu in selection mode
 
     // If context menu is already open, close it first
     if (contextMenu) {
@@ -313,10 +353,7 @@ export default function LibraryPage() {
       return;
     }
 
-    // Get the actual target element
     const target = e.target as HTMLElement;
-
-    // Don't unfocus if clicking on interactive elements or icons
     if (
       target.closest("button") ||
       target.closest("a") ||
@@ -326,9 +363,10 @@ export default function LibraryPage() {
       return;
     }
 
-    // Unfocus if clicking on table structural elements or empty space
-    setFocusedRow(null);
-    setSel(null);
+    if (!selectionMode) {
+      setFocusedRow(null);
+      setSel(null);
+    }
   };
 
   // Close context menu on any click
@@ -337,7 +375,6 @@ export default function LibraryPage() {
 
     const closeContextMenu = () => setContextMenu(null);
 
-    // Use timeout to avoid closing immediately after opening
     const timer = setTimeout(() => {
       document.addEventListener("click", closeContextMenu);
       document.addEventListener("contextmenu", closeContextMenu);
@@ -362,80 +399,149 @@ export default function LibraryPage() {
     return false;
   };
 
+  // Bulk delete
+  const handleBulkDelete = async () => {
+    if (selectedItems.length === 0) return;
+    const foldersSel = selectedItems
+      .filter((x) => x.kind === "folder")
+      .map((x) => x.id);
+    const docsSel = selectedItems
+      .filter((x) => x.kind === "doc")
+      .map((x) => x.id);
+
+    const msg =
+      `Delete ${selectedItems.length} item(s)` +
+      (foldersSel.length
+        ? ` (${foldersSel.length} folder${foldersSel.length > 1 ? "s" : ""})`
+        : "") +
+      (docsSel.length
+        ? ` (${docsSel.length} file${docsSel.length > 1 ? "s" : ""})`
+        : "") +
+      `?`;
+
+    if (!confirm(msg)) return;
+
+    await Promise.all([
+      ...docsSel.map((id) => deleteDocument(id)),
+      ...foldersSel.map((id) => deleteFolder(id)),
+    ]);
+
+    clearSelection();
+    await load();
+  };
+
   return (
     <div className="h-100 d-flex">
       {/* LEFT: mixed table */}
       <div className="flex-grow-1 p-3 border-end" style={{ minWidth: 600 }}>
-        {/* Breadcrumbs + actions */}
+        {/* Breadcrumbs + actions OR selection toolbar */}
         <div className="d-flex align-items-center justify-content-between mb-2">
-          <div className="btn-group">
-            <button
-              className="btn btn-outline-secondary btn-sm"
-              onClick={() => {
-                setSel(null);
-                setFocusedRow(null);
-                navigate("/library");
-              }}
-            >
-              📁 Root
-            </button>
-
-            {crumbs.map((f, idx) => {
-              const isLast = idx === crumbs.length - 1;
-              return (
+          {!selectionMode ? (
+            <>
+              <div className="btn-group">
                 <button
-                  key={f.id}
-                  className={`btn btn-sm ${
-                    isLast ? "btn-light disabled" : "btn-outline-secondary"
-                  }`}
+                  className="btn btn-outline-secondary btn-sm"
                   onClick={() => {
-                    if (!isLast) {
-                      setSel(null);
-                      setFocusedRow(null);
-                      navigate(`/library/f/${f.id}`);
-                    }
+                    setSel(null);
+                    setFocusedRow(null);
+                    navigate("/library");
                   }}
                 >
-                  / {f.name}
+                  📁 Root
                 </button>
-              );
-            })}
-          </div>
 
-          <div className="btn-group">
-            <button
-              className="btn btn-sm btn-outline-primary"
-              onClick={onCreateFolder}
-            >
-              New Folder
-            </button>
-            <label className="btn btn-sm btn-outline-primary mb-0">
-              {uploading ? "Uploading…" : "Upload files"}
-              <input
-                ref={filesInputRef}
-                type="file"
-                accept="application/pdf,.pdf"
-                className="d-none"
-                multiple
-                onChange={onUploadFiles}
-                disabled={uploading}
-              />
-            </label>
-            <label className="btn btn-sm btn-outline-primary mb-0">
-              Upload folder
-              <input
-                ref={folderInputRef}
-                type="file"
-                className="d-none"
-                // @ts-ignore
-                webkitdirectory="true"
-                multiple
-                accept="application/pdf,.pdf"
-                onChange={onUploadFolder}
-                disabled={uploading}
-              />
-            </label>
-          </div>
+                {crumbs.map((f, idx) => {
+                  const isLast = idx === crumbs.length - 1;
+                  return (
+                    <button
+                      key={f.id}
+                      className={`btn btn-sm ${
+                        isLast ? "btn-light disabled" : "btn-outline-secondary"
+                      }`}
+                      onClick={() => {
+                        if (!isLast) {
+                          setSel(null);
+                          setFocusedRow(null);
+                          navigate(`/library/f/${f.id}`);
+                        }
+                      }}
+                    >
+                      / {f.name}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="btn-group">
+                <button
+                  className="btn btn-sm btn-outline-primary"
+                  onClick={onCreateFolder}
+                >
+                  New Folder
+                </button>
+                <label className="btn btn-sm btn-outline-primary mb-0">
+                  {uploading ? "Uploading…" : "Upload files"}
+                  <input
+                    ref={filesInputRef}
+                    type="file"
+                    accept="application/pdf,.pdf"
+                    className="d-none"
+                    multiple
+                    onChange={onUploadFiles}
+                    disabled={uploading}
+                  />
+                </label>
+                <label className="btn btn-sm btn-outline-primary mb-0">
+                  Upload folder
+                  <input
+                    ref={folderInputRef}
+                    type="file"
+                    className="d-none"
+                    // @ts-ignore
+                    webkitdirectory="true"
+                    multiple
+                    accept="application/pdf,.pdf"
+                    onChange={onUploadFolder}
+                    disabled={uploading}
+                  />
+                </label>
+                <button
+                  className="btn btn-sm btn-secondary"
+                  onClick={() => setSelectionMode(true)}
+                >
+                  Select
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="small">
+                <strong>{selectedItems.length}</strong> selected
+              </div>
+              <div className="d-flex gap-2">
+                <button
+                  className="btn btn-sm btn-primary"
+                  disabled={selectedItems.length === 0}
+                  onClick={() => setMoveBulk(true)}
+                >
+                  Move to…
+                </button>
+                <button
+                  className="btn btn-sm btn-danger"
+                  disabled={selectedItems.length === 0}
+                  onClick={handleBulkDelete}
+                >
+                  Delete
+                </button>
+                <button
+                  className="btn btn-sm btn-outline-secondary"
+                  onClick={exitSelectionMode}
+                >
+                  Cancel
+                </button>
+              </div>
+            </>
+          )}
         </div>
 
         {/* Search */}
@@ -464,7 +570,31 @@ export default function LibraryPage() {
           >
             <thead className="table-light position-sticky top-0">
               <tr>
-                <th style={{ width: 36 }}></th>
+                <th style={{ width: 36 }}>
+                  {selectionMode ? (
+                    <input
+                      type="checkbox"
+                      className="form-check-input"
+                      checked={
+                        selectedItems.length > 0 &&
+                        selectedItems.length === rows.length
+                      }
+                      onChange={(e) => {
+                        if (e.target.checked) {
+                          setSelectedItems(
+                            rows.map((r) =>
+                              r.kind === "doc"
+                                ? { kind: "doc", id: r.doc.id }
+                                : { kind: "folder", id: r.folder.id }
+                            )
+                          );
+                        } else {
+                          setSelectedItems([]);
+                        }
+                      }}
+                    />
+                  ) : null}
+                </th>
                 <th>Title</th>
                 <th style={{ width: 140 }}>Type</th>
                 <th style={{ width: 120 }}>Size</th>
@@ -477,34 +607,59 @@ export default function LibraryPage() {
                 r.kind === "folder" ? (
                   <tr
                     key={`f-${r.folder.id}`}
-                    className={isRowFocused(r) ? "table-active" : ""}
+                    className={
+                      selectionMode && isSelected("folder", r.folder.id)
+                        ? "table-active"
+                        : isRowFocused(r)
+                        ? "table-active"
+                        : ""
+                    }
                     style={{ cursor: "pointer" }}
                     onClick={(e) => handleRowClick(r, e)}
                     onContextMenu={(e) => handleContextMenu(r, e)}
                   >
-                    <td>📁</td>
+                    <td>
+                      {selectionMode ? (
+                        <input
+                          type="checkbox"
+                          className="form-check-input"
+                          checked={isSelected("folder", r.folder.id)}
+                          onChange={(e) => {
+                            e.stopPropagation();
+                            toggleSelect("folder", r.folder.id);
+                          }}
+                          onClick={(e) => e.stopPropagation()}
+                        />
+                      ) : (
+                        "📁"
+                      )}
+                    </td>
                     <td className="text-truncate">{r.folder.name}</td>
                     <td>FOLDER</td>
                     <td>-</td>
                     <td>-</td>
                     <td className="text-end">
-                      <RowMenu
-                        kind="folder"
-                        onOpen={() => {
-                          setSel(null);
-                          setFocusedRow(null);
-                          navigate(`/library/f/${r.folder.id}`);
-                        }}
-                        onRename={() => onRenameFolder(r.folder)}
-                        onDelete={() => onDeleteFolder(r.folder)}
-                      />
+                      {!selectionMode && (
+                        <RowMenu
+                          kind="folder"
+                          onOpen={() => {
+                            setSel(null);
+                            setFocusedRow(null);
+                            navigate(`/library/f/${r.folder.id}`);
+                          }}
+                          onRename={() => onRenameFolder(r.folder)}
+                          onDelete={() => onDeleteFolder(r.folder)}
+                        />
+                      )}
                     </td>
                   </tr>
                 ) : (
                   <tr
                     key={`d-${r.doc.id}`}
                     className={
-                      sel?.id === r.doc.id
+                      selectionMode && isSelected("doc", r.doc.id)
+                        ? "table-primary"
+                        : sel?.id === r.doc.id
                         ? "table-primary"
                         : isRowFocused(r)
                         ? "table-active"
@@ -514,7 +669,22 @@ export default function LibraryPage() {
                     onClick={(e) => handleRowClick(r, e)}
                     onContextMenu={(e) => handleContextMenu(r, e)}
                   >
-                    <td>📄</td>
+                    <td>
+                      {selectionMode ? (
+                        <input
+                          type="checkbox"
+                          className="form-check-input"
+                          checked={isSelected("doc", r.doc.id)}
+                          onChange={(e) => {
+                            e.stopPropagation();
+                            toggleSelect("doc", r.doc.id);
+                          }}
+                          onClick={(e) => e.stopPropagation()}
+                        />
+                      ) : (
+                        "📄"
+                      )}
+                    </td>
                     <td className="text-truncate" style={{ maxWidth: 520 }}>
                       {r.doc.title}
                     </td>
@@ -522,14 +692,16 @@ export default function LibraryPage() {
                     <td>{humanSize(r.doc.size_bytes)}</td>
                     <td>{new Date(r.doc.created_at).toLocaleString()}</td>
                     <td className="text-end">
-                      <RowMenu
-                        kind="doc"
-                        docTo={`/doc/${r.doc.id}`}
-                        docState={{ folderId: currentFolderId ?? null }}
-                        onRename={() => onRenameDoc(r.doc)}
-                        onDelete={() => removeDoc(r.doc.id)}
-                        onMove={() => setMoveDoc(r.doc)}
-                      />
+                      {!selectionMode && (
+                        <RowMenu
+                          kind="doc"
+                          docTo={`/doc/${r.doc.id}`}
+                          docState={{ folderId: currentFolderId ?? null }}
+                          onRename={() => onRenameDoc(r.doc)}
+                          onDelete={() => removeDoc(r.doc.id)}
+                          onMove={() => setMoveDoc(r.doc)}
+                        />
+                      )}
                     </td>
                   </tr>
                 )
@@ -553,13 +725,15 @@ export default function LibraryPage() {
           <>
             <div className="d-flex align-items-start justify-content-between">
               <h5 className="mb-2">{sel.title}</h5>
-              <RowMenu
-                kind="doc"
-                docTo={`/doc/${sel.id}`}
-                docState={{ folderId: currentFolderId ?? null }}
-                onRename={() => onRenameDoc(sel)}
-                onDelete={() => removeDoc(sel.id)}
-              />
+              {!selectionMode && (
+                <RowMenu
+                  kind="doc"
+                  docTo={`/doc/${sel.id}`}
+                  docState={{ folderId: currentFolderId ?? null }}
+                  onRename={() => onRenameDoc(sel)}
+                  onDelete={() => removeDoc(sel.id)}
+                />
+              )}
             </div>
             <div className="small text-muted mb-3">
               {sel.mime} • {humanSize(sel.size_bytes)} <br />
@@ -591,8 +765,8 @@ export default function LibraryPage() {
         )}
       </div>
 
-      {/* Context Menu */}
-      {contextMenu && (
+      {/* Context Menu - disabled in selection mode */}
+      {!selectionMode && contextMenu && (
         <ContextMenu
           x={contextMenu.x}
           y={contextMenu.y}
@@ -677,17 +851,17 @@ export default function LibraryPage() {
           await load();
         }}
       />
+
+      {/* Single-item Move */}
       <MoveModal
         open={!!moveDoc}
         currentFolderId={currentFolderId ?? null}
         onClose={() => setMoveDoc(null)}
         onConfirm={async (destId) => {
           if (!moveDoc) return;
-          // no-op if same folder
           const same = (moveDoc.folder ?? null) === (destId ?? null);
           if (same) return;
 
-          // optimistic feel: clear selection if doc leaves this view
           const leavingThisView =
             (currentFolderId ?? null) !== (destId ?? null);
           if (leavingThisView) {
@@ -699,7 +873,31 @@ export default function LibraryPage() {
 
           await moveDocument(moveDoc.id, destId ?? null);
           setMoveDoc(null);
-          await load(); // reload current folder listing
+          await load();
+        }}
+      />
+
+      {/* Bulk Move */}
+      <MoveModal
+        open={moveBulk}
+        currentFolderId={currentFolderId ?? null}
+        onClose={() => setMoveBulk(false)}
+        onConfirm={async (destId) => {
+          const docsSel = selectedItems
+            .filter((x) => x.kind === "doc")
+            .map((x) => x.id);
+          const foldersSel = selectedItems
+            .filter((x) => x.kind === "folder")
+            .map((x) => x.id);
+
+          await Promise.all([
+            ...docsSel.map((id) => moveDocument(id, destId ?? null)),
+            ...foldersSel.map((id) => moveFolder(id, destId ?? null)),
+          ]);
+
+          setMoveBulk(false);
+          clearSelection();
+          await load();
         }}
       />
     </div>

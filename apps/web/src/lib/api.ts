@@ -164,6 +164,12 @@ export async function deleteFolder(id: number) {
   await api.delete(`/library/folders/${id}/`);
 }
 
+export async function moveFolder(id: number, parentId: number | null) {
+  // If you exposed PATCH for Folder parent:
+  const r = await api.patch<Folder>(`/library/folders/${id}/`, { parent: parentId });
+  return r.data;
+}
+
 export async function getFolder(id: number) {
   const r = await api.get<Folder>(`/library/folders/${id}/`);
   return r.data;
