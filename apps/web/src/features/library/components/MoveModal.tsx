@@ -10,7 +10,8 @@ import {
 
 type MoveModalProps = {
   open: boolean;
-  currentFolderId: number | null; // the folder that currently contains the doc
+  currentFolderId: number | null; // the folder that currently contains the doc (or null=root)
+  disabledFolderIds?: number[]; // 🔹 folders that cannot be chosen (e.g., selected in bulk)
   onClose: () => void;
   onConfirm: (destFolderId: number | null) => Promise<void> | void; // null = root
 };
@@ -19,7 +20,6 @@ type Node = {
   id: number | null; // null is Root node
   name: string;
   parent: number | null;
-  // children are loaded lazily except for the implicit root
   children?: Node[];
   loaded?: boolean;
 };
@@ -27,6 +27,7 @@ type Node = {
 export default function MoveModal({
   open,
   currentFolderId,
+  disabledFolderIds = [], // 🔹 default empty
   onClose,
   onConfirm,
 }: MoveModalProps) {
@@ -171,6 +172,7 @@ export default function MoveModal({
     const hasChildren = (n.children?.length ?? 0) > 0;
     const isSelected = selected === n.id;
     const isHovered = hoveredNode === (isRoot ? null : n.id);
+    const disabled = !isRoot && disabledFolderIds.includes(n.id!); // 🔹 disable these
 
     return (
       <div key={`node-${key}`}>
@@ -181,17 +183,21 @@ export default function MoveModal({
               : isHovered
               ? "bg-light"
               : ""
-          }`}
+          } ${disabled ? "opacity-50" : ""}`}
           style={{
             padding: "6px 8px",
             marginLeft: depth * 20,
             marginBottom: 2,
-            cursor: "pointer",
+            cursor: disabled ? "not-allowed" : "pointer",
             transition: "all 0.15s ease",
           }}
-          onClick={() => setSelected(n.id)}
+          onClick={() => {
+            if (disabled) return;
+            setSelected(n.id);
+          }}
           onMouseEnter={() => setHoveredNode(isRoot ? null : n.id)}
           onMouseLeave={() => setHoveredNode("none")}
+          title={disabled ? "You can’t move into a selected folder" : ""}
         >
           {/* Chevron button */}
           <button
@@ -209,6 +215,7 @@ export default function MoveModal({
               background: "transparent",
               marginRight: 4,
             }}
+            disabled={disabled}
           >
             {hasChildren || isRoot ? (
               isExpanded ? (
@@ -245,11 +252,12 @@ export default function MoveModal({
           {/* Plus button - shows on hover */}
           <button
             className={`btn btn-sm d-flex align-items-center justify-content-center ${
-              isHovered ? "opacity-100" : "opacity-0"
+              isHovered && !disabled ? "opacity-100" : "opacity-0"
             }`}
             title="Create subfolder"
             onClick={(e) => {
               e.stopPropagation();
+              if (disabled) return;
               createInside(n.id);
             }}
             style={{
@@ -264,6 +272,7 @@ export default function MoveModal({
               marginLeft: 4,
             }}
             onMouseEnter={(e) => {
+              if (disabled) return;
               e.currentTarget.style.backgroundColor = "#f8f9fa";
               e.currentTarget.style.borderColor = "#adb5bd";
             }}
@@ -271,6 +280,7 @@ export default function MoveModal({
               e.currentTarget.style.backgroundColor = "white";
               e.currentTarget.style.borderColor = "#dee2e6";
             }}
+            disabled={disabled}
           >
             <Plus size={14} strokeWidth={2.5} />
           </button>
