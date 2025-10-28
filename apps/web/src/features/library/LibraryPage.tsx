@@ -3,6 +3,7 @@ import type { Document, Folder } from "../../lib/api";
 import {
   listDocumentsByFolder,
   uploadDocumentToFolder,
+  moveDocument,
   renameDocument,
   deleteDocument,
   listFolders,
@@ -16,6 +17,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { RowMenu } from "./components/RowMenu";
 import RenameModal from "./components/RenameModal";
 import ContextMenu from "./components/ContextMenu";
+import MoveModal from "./components/MoveModal";
 
 type Row = { kind: "folder"; folder: Folder } | { kind: "doc"; doc: Document };
 
@@ -33,6 +35,7 @@ export default function LibraryPage() {
   const [uploading, setUploading] = useState(false);
   const [renameTarget, setRenameTarget] = useState<Folder | null>(null);
   const [renameDoc, setRenameDoc] = useState<Document | null>(null);
+  const [moveDoc, setMoveDoc] = useState<Document | null>(null);
 
   // Context menu state
   const [contextMenu, setContextMenu] = useState<{
@@ -525,6 +528,7 @@ export default function LibraryPage() {
                         docState={{ folderId: currentFolderId ?? null }}
                         onRename={() => onRenameDoc(r.doc)}
                         onDelete={() => removeDoc(r.doc.id)}
+                        onMove={() => setMoveDoc(r.doc)}
                       />
                     </td>
                   </tr>
@@ -621,6 +625,10 @@ export default function LibraryPage() {
             }
             setContextMenu(null);
           }}
+          onMove={() => {
+            if (contextMenu.row.kind === "doc") setMoveDoc(contextMenu.row.doc);
+            setContextMenu(null);
+          }}
           currentFolderId={currentFolderId}
         />
       )}
@@ -667,6 +675,31 @@ export default function LibraryPage() {
           // keep selection in sync if it was the selected doc
           setSel((s) => (s?.id === renameDoc.id ? { ...s, title: next } : s));
           await load();
+        }}
+      />
+      <MoveModal
+        open={!!moveDoc}
+        currentFolderId={currentFolderId ?? null}
+        onClose={() => setMoveDoc(null)}
+        onConfirm={async (destId) => {
+          if (!moveDoc) return;
+          // no-op if same folder
+          const same = (moveDoc.folder ?? null) === (destId ?? null);
+          if (same) return;
+
+          // optimistic feel: clear selection if doc leaves this view
+          const leavingThisView =
+            (currentFolderId ?? null) !== (destId ?? null);
+          if (leavingThisView) {
+            setSel((s) => (s?.id === moveDoc.id ? null : s));
+            setFocusedRow((r) =>
+              r?.kind === "doc" && r.doc.id === moveDoc.id ? null : r
+            );
+          }
+
+          await moveDocument(moveDoc.id, destId ?? null);
+          setMoveDoc(null);
+          await load(); // reload current folder listing
         }}
       />
     </div>

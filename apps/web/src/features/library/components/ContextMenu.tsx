@@ -1,4 +1,4 @@
-import { FolderOpen, Pencil, Trash2, FileText } from "lucide-react";
+import { FolderOpen, Pencil, Trash2, FileText, ArrowRight } from "lucide-react";
 import type { Document, Folder } from "../../../lib/api";
 
 type Row = { kind: "folder"; folder: Folder } | { kind: "doc"; doc: Document };
@@ -10,6 +10,7 @@ type ContextMenuProps = {
   onOpen: () => void;
   onRename: () => void;
   onDelete: () => void;
+  onMove?: () => void;
   currentFolderId: number | null;
 };
 
@@ -20,21 +21,15 @@ export default function ContextMenu({
   onOpen,
   onRename,
   onDelete,
+  onMove,
 }: ContextMenuProps) {
-  // Adjust position if menu would go off screen
   const adjustedX = Math.min(x, window.innerWidth - 180);
   const adjustedY = Math.min(y, window.innerHeight - 180);
 
   return (
     <div
-      // Bootstrap dropdown container so dropdown-item hover works
       className="position-fixed dropdown-menu show p-1 shadow"
-      style={{
-        left: adjustedX,
-        top: adjustedY,
-        zIndex: 9999,
-        minWidth: 160,
-      }}
+      style={{ left: adjustedX, top: adjustedY, zIndex: 9999, minWidth: 160 }}
       onContextMenu={(e) => e.preventDefault()}
       role="menu"
     >
@@ -67,6 +62,19 @@ export default function ContextMenu({
       >
         <Pencil size={16} /> Rename
       </button>
+
+      {row.kind === "doc" && (
+        <button
+          className="dropdown-item d-flex align-items-center gap-2 w-100 text-start px-3 py-1"
+          onClick={(e) => {
+            e.stopPropagation();
+            onMove?.();
+          }}
+          role="menuitem"
+        >
+          <ArrowRight size={16} /> Move to…
+        </button>
+      )}
 
       <div className="dropdown-divider" />
 

@@ -4,7 +4,13 @@ from .models import Document, Annotation, Folder
 class DocumentSerializer(serializers.ModelSerializer):
     owner = serializers.ReadOnlyField(source="owner.username")
     file_url = serializers.SerializerMethodField()
-    folder = serializers.PrimaryKeyRelatedField(read_only=True)
+
+    # Make folder writable (nullable), but validate it belongs to the same user
+    folder = serializers.PrimaryKeyRelatedField(
+        queryset=Folder.objects.all(),
+        allow_null=True,
+        required=False,
+    )
     folder_path = serializers.ReadOnlyField(source="folder.path")
 
     class Meta:
@@ -16,12 +22,21 @@ class DocumentSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = [
             "mime", "size_bytes", "page_count", "owner",
-            "created_at", "updated_at", "folder", "folder_path",
+            "created_at", "updated_at", "folder_path",
         ]
 
     def get_file_url(self, obj):
         request = self.context.get("request")
         return request.build_absolute_uri(obj.file.url) if request else obj.file.url
+
+    def validate_folder(self, value):
+        """Only allow moving into folders owned by the current user."""
+        if value is None:
+            return None
+        request = self.context.get("request")
+        if not request or value.owner_id != request.user.id:
+            raise serializers.ValidationError("You can only move files into your own folders.")
+        return value
 
 
 class AnnotationSerializer(serializers.ModelSerializer):
@@ -31,21 +46,19 @@ class AnnotationSerializer(serializers.ModelSerializer):
     class Meta:
         model = Annotation
         fields = [
-            "id", "document", "document_title", "user", "type", 
-            "page_index", "text", "note", "position", "drawing_path", 
+            "id", "document", "document_title", "user", "type",
+            "page_index", "text", "note", "position", "drawing_path",
             "color", "created_at", "updated_at"
         ]
-        read_only_fields = ["user", "document_title", "created_at", "updated_at"]
+    read_only_fields = ["user", "document_title", "created_at", "updated_at"]
 
     def validate_type(self, value):
-        """Ensure type is valid"""
         valid_types = ['highlight', 'note', 'draw', 'append']
         if value not in valid_types:
             raise serializers.ValidationError(f"Type must be one of {valid_types}")
         return value
 
     def validate_position(self, value):
-        """Ensure position has required fields"""
         required_fields = ['x', 'y', 'width', 'height', 'pageWidth', 'pageHeight']
         for field in required_fields:
             if field not in value:
@@ -53,23 +66,14 @@ class AnnotationSerializer(serializers.ModelSerializer):
         return value
 
     def validate(self, data):
-        """Additional validation based on annotation type"""
-        annotation_type = data.get('type')
-        
-        # Note type must have note content
-        if annotation_type == 'note' and not data.get('note'):
-            raise serializers.ValidationError({
-                "note": "Note content is required for note type annotations"
-            })
-        
-        # Draw type must have drawing_path
-        if annotation_type == 'draw' and not data.get('drawing_path'):
-            raise serializers.ValidationError({
-                "drawing_path": "Drawing path is required for draw type annotations"
-            })
-        
+        t = data.get('type')
+        if t == 'note' and not data.get('note'):
+            raise serializers.ValidationError({"note": "Note content is required for note type annotations"})
+        if t == 'draw' and not data.get('drawing_path'):
+            raise serializers.ValidationError({"drawing_path": "Drawing path is required for draw type annotations"})
         return data
-    
+
+
 class FolderSerializer(serializers.ModelSerializer):
     owner = serializers.ReadOnlyField(source="owner.username")
     children_count = serializers.SerializerMethodField()
