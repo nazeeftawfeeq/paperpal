@@ -90,6 +90,37 @@ class FolderSerializer(serializers.ModelSerializer):
     class Meta:
         model = Folder
         fields = ["id", "name", "parent", "path", "owner", "children_count", "documents_count"]
+        read_only_fields = ["owner", "path", "children_count", "documents_count"]
 
-    def get_children_count(self, obj): return obj.children.count()
-    def get_documents_count(self, obj): return obj.documents.count()
+    def get_children_count(self, obj): 
+        return obj.children.count()
+
+    def get_documents_count(self, obj): 
+        return obj.documents.count()
+
+    def validate_parent(self, value):
+        """
+        Prevent illegal moves:
+        - cannot move a folder into itself
+        - cannot move a folder into its own descendant
+        """
+        instance: Folder | None = getattr(self, "instance", None)
+        if not instance:
+            # creating (we don’t enforce anything special on create)
+            return value
+
+        if value is None:
+            return value
+
+        # 1) Can't be its own parent
+        if value.id == instance.id:
+            raise serializers.ValidationError("Cannot move a folder into itself.")
+
+        # 2) Can't move into its descendant — climb up from chosen parent
+        cur = value
+        while cur is not None:
+            if cur.id == instance.id:
+                raise serializers.ValidationError("Cannot move a folder into its descendant.")
+            cur = cur.parent
+
+        return value
