@@ -1,12 +1,25 @@
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
-from .views import DocumentViewSet, AnnotationViewSet, FolderViewSet
+
+from .views import (
+    DocumentViewSet,
+    AnnotationViewSet,
+    FolderViewSet,
+    FolderShareViewSet,
+    DocumentShareViewSet,
+    SharedWithMeView,
+    SharedByMeView,
+)
 
 router = DefaultRouter()
 router.register(r"documents", DocumentViewSet, basename="document")
 router.register(r"annotations", AnnotationViewSet, basename="annotation")
 router.register(r"folders", FolderViewSet, basename="folder")
+router.register(r"folder-shares", FolderShareViewSet, basename="folder-share")
+router.register(r"document-shares", DocumentShareViewSet, basename="document-share")
 
 urlpatterns = [
     path("", include(router.urls)),
+    path("shared/with-me/", SharedWithMeView.as_view(), name="shared-with-me"),
+    path("shared/by-me/", SharedByMeView.as_view(), name="shared-by-me"),
 ]
