@@ -1,11 +1,11 @@
-import { Outlet, Link, useNavigate } from "react-router-dom";
+// src/app/App.tsx
+import { Outlet, Link } from "react-router-dom";
 
 export default function App() {
-  const nav = useNavigate();
   const logout = () => {
     localStorage.removeItem("access");
     localStorage.removeItem("refresh");
-    nav("/login");
+    window.location.replace("/login");
   };
 
   return (
