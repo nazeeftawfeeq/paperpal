@@ -346,6 +346,29 @@ export default function LibraryPage() {
     if (row.kind === "doc") setSel(row.doc);
   };
 
+  // Clear selection/focus when clicking empty space (not on rows or interactive controls)
+  const handleMainClick = (e: React.MouseEvent) => {
+    const t = e.target as HTMLElement;
+    // If we clicked inside a table row, do nothing
+    if (t.closest("tr")) return;
+    // If we clicked an interactive control, do nothing
+    if (
+      t.closest(
+        "button, a, input, label, textarea, select, .btn, .form-control, nav"
+      )
+    )
+      return;
+
+    // Otherwise clear selection / focus
+    setSel(null);
+    setFocusedRow(null);
+    setSelectionMode(false);
+    setSelectedItems([]);
+    setContextMenu(null);
+    // Also close the right-hand details panel when unfocusing
+    setDetailsPanelOpen(false);
+  };
+
   useEffect(() => {
     if (!contextMenu) return;
     const close = () => setContextMenu(null);
@@ -506,7 +529,11 @@ export default function LibraryPage() {
       </div>
 
       {/* MAIN CONTENT */}
-      <div className="flex-grow-1 p-3" style={{ minWidth: 600 }}>
+      <div
+        className="flex-grow-1 p-3"
+        style={{ minWidth: 600 }}
+        onClick={handleMainClick}
+      >
         {/* Breadcrumbs + actions */}
         <div className="d-flex align-items-center justify-content-between mb-3">
           {/* Breadcrumbs */}
