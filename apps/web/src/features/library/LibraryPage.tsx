@@ -19,6 +19,8 @@ import { RowMenu } from "./components/RowMenu";
 import RenameModal from "./components/RenameModal";
 import ContextMenu from "./components/ContextMenu";
 import MoveModal from "./components/MoveModal";
+import ShareModal from "./components/ShareModal";
+
 import {
   FolderPlus,
   Upload,
@@ -54,6 +56,11 @@ export default function LibraryPage() {
   const [renameDoc, setRenameDoc] = useState<Document | null>(null);
   const [moveDoc, setMoveDoc] = useState<Document | null>(null);
   const [moveFolderTarget, setMoveFolderTarget] = useState<Folder | null>(null);
+  const [shareTarget, setShareTarget] = useState<{
+    kind: "folder" | "document";
+    id: number;
+    name: string;
+  } | null>(null);
 
   // Sidebar state
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -848,8 +855,11 @@ export default function LibraryPage() {
                           onDelete={() => onDeleteFolder(r.folder)}
                           onMove={() => setMoveFolderTarget(r.folder)}
                           onShare={() => {
-                            // TODO: Implement share functionality
-                            alert("Share feature coming soon!");
+                            setShareTarget({
+                              kind: "folder",
+                              id: r.folder.id,
+                              name: r.folder.name,
+                            });
                             setContextMenu(null);
                           }}
                         />
@@ -906,8 +916,11 @@ export default function LibraryPage() {
                           onDelete={() => removeDoc(r.doc.id)}
                           onMove={() => setMoveDoc(r.doc)}
                           onShare={() => {
-                            // TODO: Implement share functionality
-                            alert("Share feature coming soon!");
+                            setShareTarget({
+                              kind: "document",
+                              id: r.doc.id,
+                              name: r.doc.title,
+                            });
                             setContextMenu(null);
                           }}
                         />
@@ -1025,8 +1038,19 @@ export default function LibraryPage() {
             setContextMenu(null);
           }}
           onShare={() => {
-            // TODO: Implement share functionality
-            alert("Share feature coming soon!");
+            if (contextMenu.row.kind === "folder") {
+              setShareTarget({
+                kind: "folder",
+                id: contextMenu.row.folder.id,
+                name: contextMenu.row.folder.name,
+              });
+            } else {
+              setShareTarget({
+                kind: "document",
+                id: contextMenu.row.doc.id,
+                name: contextMenu.row.doc.title,
+              });
+            }
             setContextMenu(null);
           }}
           currentFolderId={currentFolderId}
@@ -1145,6 +1169,13 @@ export default function LibraryPage() {
           clearSelection();
           await load();
         }}
+      />
+      <ShareModal
+        isOpen={!!shareTarget}
+        kind={shareTarget?.kind === "folder" ? "folder" : "document"}
+        targetId={shareTarget?.id ?? 0}
+        targetName={shareTarget?.name ?? ""}
+        onClose={() => setShareTarget(null)}
       />
     </div>
   );
