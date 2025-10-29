@@ -1,11 +1,20 @@
 from rest_framework import serializers
-from .models import Document, Annotation, Folder
+from django.contrib.auth import get_user_model
+from .models import Document, Annotation, Folder, FolderShare, DocumentShare, ShareRole
+from .permissions import effective_role_for_folder, ShareRole as SR, ROLE_ORDER
+
+User = get_user_model()
+
+def role_at_least(role: str | None, minimum: str) -> bool:
+    if role is None:
+        return False
+    return ROLE_ORDER.get(role, 0) >= ROLE_ORDER.get(minimum, 0)
+
 
 class DocumentSerializer(serializers.ModelSerializer):
     owner = serializers.ReadOnlyField(source="owner.username")
     file_url = serializers.SerializerMethodField()
 
-    # Make folder writable so PATCH {"folder": <id or null>} works
     folder = serializers.PrimaryKeyRelatedField(
         queryset=Folder.objects.all(),
         required=False,
@@ -24,8 +33,6 @@ class DocumentSerializer(serializers.ModelSerializer):
             "mime", "size_bytes", "page_count", "owner",
             "created_at", "updated_at", "folder_path",
         ]
-        # IMPORTANT: turn off DRF’s auto UniqueTogether validators so the model
-        # can auto-dedupe titles on move/rename.
         validators = []
 
     def get_file_url(self, obj):
@@ -33,14 +40,21 @@ class DocumentSerializer(serializers.ModelSerializer):
         return request.build_absolute_uri(obj.file.url) if request else obj.file.url
 
     def validate_folder(self, folder):
-        # Ensure the chosen folder belongs to the same owner
+        # Allow if:
+        #   - folder is None
+        #   - folder.owner == user
+        #   - OR user has effective EDITOR role on that folder via sharing
         user = self.context["request"].user
-        if folder and folder.owner_id != user.id:
-            raise serializers.ValidationError("Folder does not belong to you.")
-        return folder
+        if folder is None:
+            return folder
+        if folder.owner_id == user.id:
+            return folder
+        role = effective_role_for_folder(user, folder)
+        if role_at_least(role, SR.EDITOR):
+            return folder
+        raise serializers.ValidationError("You don't have permission to place this document in that folder.")
 
     def update(self, instance, validated_data):
-        # Let the model’s save() perform dedupe if folder/title change
         for attr, val in validated_data.items():
             setattr(instance, attr, val)
         instance.save()
@@ -67,10 +81,10 @@ class AnnotationSerializer(serializers.ModelSerializer):
         return value
 
     def validate_position(self, value):
-        required_fields = ['x', 'y', 'width', 'height', 'pageWidth', 'pageHeight']
-        for field in required_fields:
-            if field not in value:
-                raise serializers.ValidationError(f"Position must include '{field}'")
+        required = ['x', 'y', 'width', 'height', 'pageWidth', 'pageHeight']
+        for key in required:
+            if key not in value:
+                raise serializers.ValidationError(f"Position must include '{key}'")
         return value
 
     def validate(self, data):
@@ -92,10 +106,10 @@ class FolderSerializer(serializers.ModelSerializer):
         fields = ["id", "name", "parent", "path", "owner", "children_count", "documents_count"]
         read_only_fields = ["owner", "path", "children_count", "documents_count"]
 
-    def get_children_count(self, obj): 
+    def get_children_count(self, obj):
         return obj.children.count()
 
-    def get_documents_count(self, obj): 
+    def get_documents_count(self, obj):
         return obj.documents.count()
 
     def validate_parent(self, value):
@@ -106,17 +120,14 @@ class FolderSerializer(serializers.ModelSerializer):
         """
         instance: Folder | None = getattr(self, "instance", None)
         if not instance:
-            # creating (we don’t enforce anything special on create)
             return value
 
         if value is None:
             return value
 
-        # 1) Can't be its own parent
         if value.id == instance.id:
             raise serializers.ValidationError("Cannot move a folder into itself.")
 
-        # 2) Can't move into its descendant — climb up from chosen parent
         cur = value
         while cur is not None:
             if cur.id == instance.id:
@@ -124,3 +135,59 @@ class FolderSerializer(serializers.ModelSerializer):
             cur = cur.parent
 
         return value
+
+
+# --- Shares (unchanged from your version) ------------------------------------
+
+class SimpleUserSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = User
+        fields = ["id", "username", "email", "first_name", "last_name"]
+
+
+class FolderShareSerializer(serializers.ModelSerializer):
+    user = SimpleUserSerializer(read_only=True)
+    user_id = serializers.PrimaryKeyRelatedField(
+        source="user", queryset=User.objects.all(), write_only=True
+    )
+    created_by = SimpleUserSerializer(read_only=True)
+    role_choices = serializers.SerializerMethodField(read_only=True)
+
+    class Meta:
+        model = FolderShare
+        fields = [
+            "id", "folder", "user", "user_id", "role", "can_reshare",
+            "created_by", "created_at", "role_choices"
+        ]
+    read_only_fields = ["id", "created_by", "created_at", "user", "role_choices"]
+
+    def get_role_choices(self, obj):
+        return [{"value": c.value, "label": c.label} for c in ShareRole]
+
+    def create(self, validated):
+        validated["created_by"] = self.context["request"].user
+        return super().create(validated)
+
+
+class DocumentShareSerializer(serializers.ModelSerializer):
+    user = SimpleUserSerializer(read_only=True)
+    user_id = serializers.PrimaryKeyRelatedField(
+        source="user", queryset=User.objects.all(), write_only=True
+    )
+    created_by = SimpleUserSerializer(read_only=True)
+    role_choices = serializers.SerializerMethodField(read_only=True)
+
+    class Meta:
+        model = DocumentShare
+        fields = [
+            "id", "document", "user", "user_id", "role", "can_reshare",
+            "created_by", "created_at", "role_choices"
+        ]
+        read_only_fields = ["id", "created_by", "created_at", "user", "role_choices"]
+
+    def get_role_choices(self, obj):
+        return [{"value": c.value, "label": c.label} for c in ShareRole]
+
+    def create(self, validated):
+        validated["created_by"] = self.context["request"].user
+        return super().create(validated)
