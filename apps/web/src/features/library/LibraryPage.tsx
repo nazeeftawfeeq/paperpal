@@ -97,9 +97,31 @@ export default function LibraryPage() {
     return `${x.toFixed(1)} ${u[i]}`;
   };
 
+  const getRoleBadge = (role: string | null | undefined) => {
+    if (!role || role === "owner") return null;
+
+    const badges = {
+      viewer: { icon: "👁️", text: "View", color: "info" },
+      commenter: { icon: "💬", text: "Comment", color: "warning" },
+      editor: { icon: "✏️", text: "Edit", color: "success" },
+    };
+
+    const badge = badges[role as keyof typeof badges];
+    if (!badge) return null;
+
+    return (
+      <span
+        className={`badge bg-${badge.color} ms-2`}
+        style={{ fontSize: "0.7rem" }}
+      >
+        {badge.icon} {badge.text}
+      </span>
+    );
+  };
+
   async function load() {
-    const d = await listDocumentsByFolder(currentFolderId ?? null);
-    const f = await listFolders(currentFolderId ?? null);
+    const d = await listDocumentsByFolder(currentFolderId ?? null, viewMode);
+    const f = await listFolders(currentFolderId ?? null, viewMode);
     setDocs(d);
     setFolders(f);
     if (!d.length) setSel(null);
@@ -112,7 +134,7 @@ export default function LibraryPage() {
     setSelectedItems([]);
     setFocusedRow(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [folderId]);
+  }, [folderId, viewMode]);
 
   // Auto-open details panel when doc is selected
   useEffect(() => {
@@ -249,7 +271,7 @@ export default function LibraryPage() {
     const tasks: Promise<any>[] = [];
 
     if (currentFolderId === parentId) {
-      tasks.push(listFolders(currentFolderId).then(setFolders));
+      tasks.push(listFolders(currentFolderId, viewMode).then(setFolders));
     }
 
     if (crumbs.some((c) => c.id === renamedFolderId)) {
@@ -427,10 +449,9 @@ export default function LibraryPage() {
     setViewMode(mode);
     setSel(null);
     setFocusedRow(null);
-    if (mode === "home") {
-      navigate("/library");
-    }
-    // TODO: Implement shared views routing
+
+    // Reset to root when switching views
+    navigate("/library");
   };
 
   const toggleDetailsPanel = () => {
@@ -516,7 +537,6 @@ export default function LibraryPage() {
               justifyContent: sidebarCollapsed ? "center" : "flex-start",
             }}
             title="Shared with me"
-            disabled
           >
             <Users size={20} strokeWidth={2} />
             {!sidebarCollapsed && <span>Shared with me</span>}
@@ -555,17 +575,37 @@ export default function LibraryPage() {
                   onClick={() => {
                     setSel(null);
                     setFocusedRow(null);
+                    setViewMode("home");
                     navigate("/library");
                   }}
                   style={{
-                    color: currentFolderId === null ? "#212529" : "#0d6efd",
-                    fontWeight: currentFolderId === null ? 600 : 400,
+                    color:
+                      currentFolderId === null && viewMode === "home"
+                        ? "#212529"
+                        : "#0d6efd",
+                    fontWeight:
+                      currentFolderId === null && viewMode === "home"
+                        ? 600
+                        : 400,
                   }}
                 >
                   <Home size={16} className="me-1" strokeWidth={2} />
                   Home
                 </button>
               </li>
+
+              {/* Show "Shared with me" in breadcrumb */}
+              {viewMode === "shared-with-me" && currentFolderId === null && (
+                <li className="breadcrumb-item active">
+                  <span
+                    className="d-flex align-items-center"
+                    style={{ fontWeight: 600 }}
+                  >
+                    <Users size={16} className="me-1" />
+                    Shared with me
+                  </span>
+                </li>
+              )}
 
               {crumbs.map((f, idx) => {
                 const isLast = idx === crumbs.length - 1;
@@ -838,7 +878,26 @@ export default function LibraryPage() {
                         />
                       )}
                     </td>
-                    <td className="text-truncate">{r.folder.name}</td>
+                    <td className="text-truncate">
+                      <div className="d-flex align-items-center gap-2">
+                        <span>{r.folder.name}</span>
+
+                        {/* Show share badge if owner and folder is shared */}
+                        {r.folder.is_shared &&
+                          r.folder.my_role === "owner" &&
+                          (r.folder.share_count ?? 0) > 0 && (
+                            <span
+                              className="badge bg-light text-dark border"
+                              style={{ fontSize: "0.7rem" }}
+                            >
+                              👥 {r.folder.share_count}
+                            </span>
+                          )}
+
+                        {/* Show role badge if not owner */}
+                        {getRoleBadge(r.folder.my_role)}
+                      </div>
+                    </td>
                     <td>FOLDER</td>
                     <td>-</td>
                     <td>-</td>
@@ -901,7 +960,38 @@ export default function LibraryPage() {
                       )}
                     </td>
                     <td className="text-truncate" style={{ maxWidth: 520 }}>
-                      {r.doc.title}
+                      <div className="d-flex align-items-center gap-2">
+                        <span>{r.doc.title}</span>
+
+                        {/* Show direct share badge if owner */}
+                        {r.doc.is_shared &&
+                          r.doc.my_role === "owner" &&
+                          (r.doc.share_count ?? 0) > 0 && (
+                            <span
+                              className="badge bg-light text-dark border"
+                              style={{ fontSize: "0.7rem" }}
+                            >
+                              👥 {r.doc.share_count}
+                            </span>
+                          )}
+
+                        {/* REMOVED: Don't show "Shared folder" badge in shared-with-me view */}
+                        {/* Show "in shared folder" badge ONLY in home view for non-owners */}
+                        {viewMode === "home" &&
+                          r.doc.is_in_shared_folder &&
+                          r.doc.my_role !== "owner" &&
+                          !r.doc.is_shared && (
+                            <span
+                              className="badge bg-light text-muted border"
+                              style={{ fontSize: "0.7rem" }}
+                            >
+                              📁 Shared folder
+                            </span>
+                          )}
+
+                        {/* Show role badge if not owner */}
+                        {getRoleBadge(r.doc.my_role)}
+                      </div>
                     </td>
                     <td>{r.doc.mime?.split("/")[1]?.toUpperCase() || "PDF"}</td>
                     <td>{humanSize(r.doc.size_bytes)}</td>
