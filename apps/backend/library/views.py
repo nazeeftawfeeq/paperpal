@@ -7,6 +7,15 @@ from .models import Document, Annotation, Folder
 from .serializers import DocumentSerializer, AnnotationSerializer, FolderSerializer
 from pathlib import Path
 from django.db import transaction
+from .permissions import (
+    DocumentPermission,
+    AnnotationPermission,
+    FolderPermission,
+    effective_role_for_document,   # (handy if you need it in custom actions)
+    effective_role_for_folder,
+    ShareRole,
+)
+
 
 
 class IsOwner(permissions.BasePermission):
@@ -29,7 +38,7 @@ class DocumentViewSet(viewsets.ModelViewSet):
     destroy:  DELETE /api/v1/library/documents/:id/
     """
     serializer_class = DocumentSerializer
-    permission_classes = [permissions.IsAuthenticated, IsOwner]
+    permission_classes = [permissions.IsAuthenticated, DocumentPermission]
     parser_classes = [MultiPartParser, FormParser, JSONParser]
 
     def get_queryset(self):
@@ -151,7 +160,7 @@ class DocumentViewSet(viewsets.ModelViewSet):
 
 class AnnotationViewSet(viewsets.ModelViewSet):
     serializer_class = AnnotationSerializer
-    permission_classes = [permissions.IsAuthenticated, IsAnnotationOwner]
+    permission_classes = [permissions.IsAuthenticated, AnnotationPermission]
 
     def get_queryset(self):
         queryset = Annotation.objects.filter(user=self.request.user)
@@ -194,7 +203,7 @@ class AnnotationViewSet(viewsets.ModelViewSet):
 
 class FolderViewSet(viewsets.ModelViewSet):
     serializer_class = FolderSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, FolderPermission]
 
     def get_queryset(self):
         qs = Folder.objects.filter(owner=self.request.user)
