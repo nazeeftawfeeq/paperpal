@@ -27,6 +27,8 @@ export type Document = {
   owner: string;
   created_at: string;
   updated_at: string;
+  folder?: number | null;
+  folder_path?: string;   
 };
 
 export type Annotation = {
@@ -83,6 +85,21 @@ export async function uploadDocument(title: string, file: File) {
   return r.data;
 }
 
+export async function uploadDocumentToFolder(title: string, file: File, folderId: number | null) {
+  const form = new FormData();
+  form.append("title", title);
+  form.append("file", file);
+  if (folderId === null) {
+    form.append("folder", "");
+  } else {
+    form.append("folder", String(folderId));
+  }
+  const r = await api.post<Document>("/library/documents/", form, {
+    headers: { "Content-Type": "multipart/form-data" },
+  });
+  return r.data;
+}
+
 export async function getDocument(id: number) {
   const r = await api.get<Document>(`/library/documents/${id}/`);
   return r.data;
@@ -115,4 +132,79 @@ export async function deleteAnnotation(id: string) {
 
 export async function bulkDeleteAnnotations(ids: string[]) {
   await api.post("/library/annotations/bulk_delete/", { ids });
+}
+
+// ---- Folders
+export type Folder = {
+  id: number;
+  name: string;
+  parent: number | null;
+  path: string;
+  children_count: number;
+  documents_count: number;
+};
+
+export async function listFolders(parentId?: number | null) {
+  const parent = parentId === null ? "null" : parentId?.toString() ?? undefined;
+  const r = await api.get<Folder[]>("/library/folders/", { params: parent ? { parent } : {} });
+  return r.data;
+}
+
+export async function createFolder(name: string, parent?: number | null) {
+  const r = await api.post<Folder>("/library/folders/", { name, parent: parent ?? null });
+  return r.data;
+}
+
+export async function renameFolder(id: number, name: string) {
+  const r = await api.patch<Folder>(`/library/folders/${id}/`, { name });
+  return r.data;
+}
+
+export async function deleteFolder(id: number) {
+  await api.delete(`/library/folders/${id}/`);
+}
+
+export async function moveFolder(id: number, parentId: number | null) {
+  // If you exposed PATCH for Folder parent:
+  const r = await api.patch<Folder>(`/library/folders/${id}/`, { parent: parentId });
+  return r.data;
+}
+
+export async function getFolder(id: number) {
+  const r = await api.get<Folder>(`/library/folders/${id}/`);
+  return r.data;
+}
+
+// ---- Documents by folder
+export async function listDocumentsByFolder(folderId?: number | null) {
+  const folder = folderId === null ? "null" : folderId?.toString() ?? undefined;
+  const r = await api.get<Document[]>("/library/documents/", { params: folder ? { folder } : {} });
+  return r.data;
+}
+
+export async function moveDocument(id: number, destFolderId: number | null) {
+  const r = await api.patch<Document>(`/library/documents/${id}/`, {
+    folder: destFolderId,   // <-- this exact key must match serializer
+  });
+  return r.data;
+}
+
+export async function renameDocument(id: number, title: string) {
+  const r = await api.patch<Document>(`/library/documents/${id}/`, { title });
+  return r.data;
+}
+
+
+// ---- Bulk upload (folder)
+export async function bulkUpload(files: File[], paths: string[], rootFolderId: number | null) {
+  const form = new FormData();
+  files.forEach((f) => form.append("files", f));
+  paths.forEach((p) => form.append("paths", p)); // must align with files order
+  form.append("root_folder_id", rootFolderId === null ? "null" : String(rootFolderId));
+  const r = await api.post<{ created: any[]; skipped: any[]; count: number }>(
+    "/library/documents/bulk_upload/",
+    form,
+    { headers: { "Content-Type": "multipart/form-data" } }
+  );
+  return r.data;
 }

@@ -1,35 +1,195 @@
-from django.db import models
+from django.db import models, transaction, IntegrityError
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
 from pathlib import Path
 import mimetypes
+from django.db.models.signals import post_delete
+from django.dispatch import receiver
+import uuid
+import re
 
 User = get_user_model()
 
-def doc_upload_to(instance, filename: str):
-    # e.g., documents/user_1/2025-09-30_<filename>
-    return f"documents/user_{instance.owner_id}/{filename}"
 
-class Document(models.Model):
-    owner       = models.ForeignKey(User, on_delete=models.CASCADE, related_name="documents")
-    title       = models.CharField(max_length=255)
-    file        = models.FileField(upload_to=doc_upload_to)
-    mime        = models.CharField(max_length=100, blank=True)
-    size_bytes  = models.BigIntegerField(default=0)
-    page_count  = models.IntegerField(default=0)  # we'll fill later
-    created_at  = models.DateTimeField(auto_now_add=True)
-    updated_at  = models.DateTimeField(auto_now=True)
+class Folder(models.Model):
+    owner = models.ForeignKey(User, on_delete=models.CASCADE, related_name="folders")
+    name = models.CharField(max_length=255)
+    parent = models.ForeignKey(
+        "self",
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="children",
+    )
+    # Materialized path like "Research/AI/2025"
+    path = models.CharField(max_length=1024, blank=True, db_index=True)
+
+    class Meta:
+        unique_together = ("owner", "parent", "name")
+        ordering = ["name"]
+        indexes = [
+            models.Index(fields=["owner", "parent", "name"]),
+            models.Index(fields=["owner", "path"]),
+        ]
+
+    def __str__(self) -> str:
+        return self.path or self.name
+
+    def _compute_path(self) -> str:
+        parts = [self.name]
+        p = self.parent
+        while p:
+            parts.append(p.name)
+            p = p.parent
+        parts.reverse()
+        return "/".join(parts)
 
     def save(self, *args, **kwargs):
-        # Best-effort mime/size if not provided
-        if self.file and not self.mime:
-            guess, _ = mimetypes.guess_type(self.file.name)
-            self.mime = guess or "application/octet-stream"
-        if self.file and hasattr(self.file, "size"):
-            self.size_bytes = self.file.size
+        """
+        Save folder and ensure materialized path is correct.
+        If the path changes (rename or move), cascade-update descendants' paths.
+        """
+        # Save first (need pk)
         super().save(*args, **kwargs)
 
-    def __str__(self):
+        new_path = self._compute_path()
+        if self.path == new_path:
+            # Nothing to do
+            return
+
+        old_path = self.path
+
+        # Update self.path
+        Folder.objects.filter(pk=self.pk).update(path=new_path)
+        self.path = new_path
+
+        # Cascade update descendants (simple/robust approach for project scale)
+        if old_path:
+            prefix = old_path + "/"
+            descendants = Folder.objects.filter(owner=self.owner, path__startswith=prefix).only("id", "path")
+            for child in descendants:
+                # Replace the old_prefix with new_path
+                child_new_path = new_path + child.path[len(old_path):]
+                Folder.objects.filter(pk=child.pk).update(path=child_new_path)
+
+
+
+
+def doc_upload_to(instance, filename: str):
+    """
+    Store files under a stable per-user prefix, independent of folder.
+    This keeps R2 object keys immutable when a doc moves folders.
+
+    Key: documents/user_<id>/<uuid4>__<safe_name>
+    """
+    base = f"documents/user_{instance.owner_id}"
+    safe = Path(filename).name
+    return f"{base}/{uuid.uuid4()}__{safe}"
+
+
+
+class Document(models.Model):
+    owner  = models.ForeignKey(User, on_delete=models.CASCADE, related_name="documents")
+    folder = models.ForeignKey("Folder", null=True, blank=True,
+                               on_delete=models.CASCADE, related_name="documents")
+    title  = models.CharField(max_length=255)
+    file   = models.FileField(upload_to=doc_upload_to)
+    mime   = models.CharField(max_length=100, blank=True)
+    size_bytes = models.BigIntegerField(default=0)
+    page_count = models.IntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["owner", "folder", "title"]),
+            models.Index(fields=["owner", "created_at"]),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["owner", "folder", "title"],
+                name="uniq_title_per_folder"
+            )
+        ]
+
+    def __str__(self) -> str:
         return f"{self.title} ({Path(self.file.name).name})"
+
+    def clean(self):
+        # Ensure folder belongs to same owner
+        if self.folder and self.folder.owner_id != self.owner_id:
+            raise ValidationError("Folder owner and Document owner must match.")
+
+    def _dedupe_title(self):
+        """
+        Ensure `title` is unique within (owner, folder).
+        If taken, append ' (1)', ' (2)', ...
+        """
+        base = self.title.strip()
+        # Strip any existing (n) suffix for proper counting when renaming/moving
+        m = re.match(r"^(.*?)(?: \((\d+)\))?$", base)
+        root = (m.group(1) or base).strip()
+
+        # Gather existing titles with same root or suffixed variants
+        existing = (
+            Document.objects
+            .filter(owner=self.owner, folder=self.folder, title__regex=rf"^{re.escape(root)}(?: \(\d+\))?$")
+            .exclude(pk=self.pk)  # ignore self on update
+            .values_list("title", flat=True)
+        )
+        if root not in existing:
+            self.title = root
+            return
+
+        # Find max suffix
+        used = set()
+        for t in existing:
+            mm = re.match(r"^(.*?)(?: \((\d+)\))?$", t)
+            if mm and (mm.group(1) or "").strip() == root:
+                n = int(mm.group(2)) if mm and mm.group(2) else 0
+                used.add(n)
+        # pick next available integer >=1
+        n = 1
+        while n in used:
+            n += 1
+        self.title = f"{root} ({n})"
+
+    def save(self, *args, **kwargs):
+        # Populate mime/size best-effort early (harmless before clean)
+        if self.file and not self.mime:
+            guess, _ = mimetypes.guess_type(self.file.name)
+            self.mime = guess or "application/pdf"
+        if self.file and hasattr(self.file, "size"):
+            self.size_bytes = self.file.size
+
+        # Decide if we need to de-dupe (on create, or if title/folder changed)
+        need_dedupe = False
+        if self.pk is None:
+            need_dedupe = True
+        else:
+            orig = Document.objects.filter(pk=self.pk).only("title", "folder").first()
+            if not orig or orig.title != self.title or orig.folder_id != (self.folder_id or None):
+                need_dedupe = True
+
+        if need_dedupe:
+            self._dedupe_title()
+
+        # Now run model validation (including ownership check, constraints, etc.)
+        self.full_clean()
+
+        # Try save with retries in case someone grabs the same suffix between dedupe and insert
+        attempts = 3
+        for _ in range(attempts):
+            try:
+                super().save(*args, **kwargs)
+                return
+            except IntegrityError:
+                # someone just took our title; try another suffix and retry
+                self._dedupe_title()
+        # last attempt
+        super().save(*args, **kwargs)
+
+
 
 
 class Annotation(models.Model):
@@ -37,55 +197,55 @@ class Annotation(models.Model):
     Stores user annotations (highlights, notes, drawings) on PDF documents.
     """
     ANNOTATION_TYPES = [
-        ('highlight', 'Highlight'),
-        ('note', 'Note'),
-        ('draw', 'Drawing'),
-        ('append', 'Append'),
+        ("highlight", "Highlight"),
+        ("note", "Note"),
+        ("draw", "Drawing"),
+        ("append", "Append"),
     ]
 
     document = models.ForeignKey(
-        Document, 
-        on_delete=models.CASCADE, 
-        related_name="annotations"
+        Document, on_delete=models.CASCADE, related_name="annotations"
     )
     user = models.ForeignKey(
-        User, 
-        on_delete=models.CASCADE, 
-        related_name="annotations"
+        User, on_delete=models.CASCADE, related_name="annotations"
     )
-    type = models.CharField(
-        max_length=20, 
-        choices=ANNOTATION_TYPES
-    )
-    page_index = models.IntegerField(
-        help_text="Zero-based page index"
-    )
-    
+    type = models.CharField(max_length=20, choices=ANNOTATION_TYPES)
+    page_index = models.IntegerField(help_text="Zero-based page index")
+
     # Selected text (for highlights and notes)
     text = models.TextField(blank=True)
-    
+
     # Note content (for note type)
     note = models.TextField(blank=True)
-    
-    # Position data stored as JSON
-    # {x, y, width, height, pageWidth, pageHeight}
+
+    # Position data stored as JSON: {x, y, width, height, pageWidth, pageHeight}
     position = models.JSONField()
-    
+
     # Drawing path for draw type (array of {x, y} points)
     drawing_path = models.JSONField(null=True, blank=True)
-    
+
     # Color (hex code)
     color = models.CharField(max_length=7, default="#FFD700")
-    
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        ordering = ['-created_at']
+        ordering = ["-created_at"]
         indexes = [
-            models.Index(fields=['document', 'user']),
-            models.Index(fields=['document', 'page_index']),
+            models.Index(fields=["document", "user"]),
+            models.Index(fields=["document", "page_index"]),
         ]
 
-    def __str__(self):
+    def __str__(self) -> str:
         return f"{self.get_type_display()} on {self.document.title} (Page {self.page_index + 1})"
+    
+@receiver(post_delete, sender=Document)
+def delete_document_file_from_storage(sender, instance: Document, **kwargs):
+    # Remove the object from R2 when a Document is deleted
+    try:
+        if instance.file:
+            instance.file.delete(save=False)
+    except Exception:
+        # R2 hiccups shouldn't break delete, swallow silently
+        pass
