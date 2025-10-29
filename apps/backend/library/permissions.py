@@ -81,15 +81,20 @@ def effective_role_for_document(user: AbstractBaseUser, document: Document) -> O
     if document.owner_id == user.id:
         return ShareRole.EDITOR
 
-    # Direct document share
-    direct = DocumentShare.objects.filter(document=document, user=user).values_list("role", flat=True)
+    # 1) Direct document share
+    direct = list(
+        DocumentShare.objects.filter(document=document, user=user)
+        .values_list("role", flat=True)
+    )
+    if direct:
+        return highest_role(direct)
 
-    # Inherited via folder shares on any ancestor
-    folder = getattr(document, "folder", None)
-    ancestors = folder_ancestor_ids(folder)
-    inh = FolderShare.objects.filter(folder_id__in=ancestors, user=user).values_list("role", flat=True)
+    # 2) Inherit from the document's folder (this checks both direct share on
+    #    the folder itself and any ancestor shares).
+    if document.folder_id:
+        return effective_role_for_folder(user, document.folder)
 
-    return highest_role(list(direct) + list(inh))
+    return None
 
 # ---- DRF permission classes -------------------------------------------------
 

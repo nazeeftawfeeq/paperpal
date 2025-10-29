@@ -161,15 +161,13 @@ class DocumentViewSet(viewsets.ModelViewSet):
                 )
             # Require editor role on chosen root (owner OK too)
             role = effective_role_for_folder(request.user, root_folder)
-            if not role or ShareRole.EDITOR not in (role,):
-                # role_at_least check inline
-                is_editor = role == ShareRole.EDITOR
-                is_owner = root_folder.owner_id == request.user.id
-                if not (is_editor or is_owner):
-                    return Response(
-                        {"detail": "You don't have permission to upload into this folder."},
-                        status=status.HTTP_403_FORBIDDEN,
-                    )
+            is_owner = (root_folder.owner_id == request.user.id)
+            is_editor = (role == ShareRole.EDITOR)
+            if not (is_owner or is_editor):
+                return Response(
+                    {"detail": "You don't have permission to upload into this folder."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
 
         created = []
         skipped = []
@@ -192,13 +190,12 @@ class DocumentViewSet(viewsets.ModelViewSet):
                 *dirs, filename = parts
                 parent = root_folder
 
-                # Build/find nested folders with permission checks
+                # Build/find nested folders (new ones are created under the current user)
                 for d in dirs:
                     if not d or d in (".", ".."):
                         continue
                     parent_obj = Folder.objects.filter(owner=request.user, name=d, parent=parent).first()
                     if not parent_obj:
-                        # creating new folder as owner
                         parent_obj = Folder.objects.create(owner=request.user, name=d, parent=parent)
                     parent = parent_obj
 
@@ -226,6 +223,7 @@ class DocumentViewSet(viewsets.ModelViewSet):
             {"created": created, "skipped": skipped, "count": len(created)},
             status=status.HTTP_201_CREATED,
         )
+
 
 
 class AnnotationViewSet(viewsets.ModelViewSet):
