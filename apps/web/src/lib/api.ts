@@ -154,7 +154,7 @@ export type User = {
 export type Document = {
   id: number;
   title: string;
-  file: string; // absolute URL
+  file: string;
   file_url: string;
   mime: string;
   size_bytes: number;
@@ -164,8 +164,19 @@ export type Document = {
   updated_at: string;
   folder?: number | null;
   folder_path?: string;
+  // NEW FIELDS:
+  is_shared?: boolean;
+  share_count?: number;
+  my_role?: 'owner' | 'viewer' | 'commenter' | 'editor' | null;
+  is_in_shared_folder?: boolean;
+  share_info?: {
+    shared_by: string;
+    shared_by_email: string;
+    role: string;
+    shared_at: string;
+    message?: string;
+  };
 };
-
 export type Annotation = {
   id: string;
   document: number;
@@ -196,7 +207,20 @@ export type Folder = {
   path: string;
   children_count: number;
   documents_count: number;
+  owner?: string;
+  // NEW FIELDS:
+  is_shared?: boolean;
+  share_count?: number;
+  my_role?: 'owner' | 'viewer' | 'commenter' | 'editor' | null;
+  share_info?: {
+    shared_by: string;
+    shared_by_email: string;
+    role: string;
+    shared_at: string;
+    message?: string;
+  };
 };
+
 
 /* ---------------- Auth endpoints ---------------- */
 
@@ -280,11 +304,19 @@ export async function moveDocument(id: number, destFolderId: number | null) {
 
 /* ---------------- Folders ---------------- */
 
-export async function listFolders(parentId?: number | null) {
+export async function listFolders(
+  parentId?: number | null,
+  viewMode?: "home" | "shared-by-me" | "shared-with-me"  // ADD "shared-by-me" here
+) {
   const parent = parentId === null ? "null" : parentId?.toString() ?? undefined;
-  const r = await api.get<Folder[]>("/library/folders/", {
-    params: parent ? { parent } : {},
-  });
+  const params: any = parent ? { parent } : {};
+  
+  // Only add the view param for shared-with-me (shared-by-me will be implemented later)
+  if (viewMode === "shared-with-me") {
+    params.view = "shared-with-me";
+  }
+  
+  const r = await api.get<Folder[]>("/library/folders/", { params });
   return r.data;
 }
 
@@ -317,11 +349,18 @@ export async function getFolder(id: number) {
   return r.data;
 }
 
-export async function listDocumentsByFolder(folderId?: number | null) {
+export async function listDocumentsByFolder(
+  folderId?: number | null,
+  viewMode?: "home" | "shared-by-me" | "shared-with-me"  // ADD "shared-by-me" here
+) {
   const folder = folderId === null ? "null" : folderId?.toString() ?? undefined;
-  const r = await api.get<Document[]>("/library/documents/", {
-    params: folder ? { folder } : {},
-  });
+  const params: any = folder ? { folder } : {};
+  
+  if (viewMode === "shared-with-me") {
+    params.view = "shared-with-me";
+  }
+  
+  const r = await api.get<Document[]>("/library/documents/", { params });
   return r.data;
 }
 

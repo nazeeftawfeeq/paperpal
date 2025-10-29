@@ -1,7 +1,7 @@
 from rest_framework import serializers
 from django.contrib.auth import get_user_model
 from .models import Document, Annotation, Folder, FolderShare, DocumentShare, ShareRole
-from .permissions import effective_role_for_folder, ShareRole as SR, ROLE_ORDER
+from .permissions import effective_role_for_folder, effective_role_for_document, ShareRole as SR, ROLE_ORDER
 
 User = get_user_model()
 
@@ -14,13 +14,18 @@ def role_at_least(role: str | None, minimum: str) -> bool:
 class DocumentSerializer(serializers.ModelSerializer):
     owner = serializers.ReadOnlyField(source="owner.username")
     file_url = serializers.SerializerMethodField()
-
     folder = serializers.PrimaryKeyRelatedField(
         queryset=Folder.objects.all(),
         required=False,
         allow_null=True,
     )
     folder_path = serializers.ReadOnlyField(source="folder.path")
+    
+    # NEW FIELDS:
+    is_shared = serializers.SerializerMethodField()
+    share_count = serializers.SerializerMethodField()
+    my_role = serializers.SerializerMethodField()
+    is_in_shared_folder = serializers.SerializerMethodField()
 
     class Meta:
         model = Document
@@ -28,6 +33,7 @@ class DocumentSerializer(serializers.ModelSerializer):
             "id", "title", "file", "file_url", "mime", "size_bytes",
             "page_count", "owner", "created_at", "updated_at",
             "folder", "folder_path",
+            "is_shared", "share_count", "my_role", "is_in_shared_folder"  # NEW
         ]
         read_only_fields = [
             "mime", "size_bytes", "page_count", "owner",
@@ -38,6 +44,40 @@ class DocumentSerializer(serializers.ModelSerializer):
     def get_file_url(self, obj):
         request = self.context.get("request")
         return request.build_absolute_uri(obj.file.url) if request else obj.file.url
+    
+    def get_is_shared(self, obj):
+        """Check if directly shared"""
+        return DocumentShare.objects.filter(document=obj).exists()
+    
+    def get_share_count(self, obj):
+        """Count direct shares only"""
+        return DocumentShare.objects.filter(document=obj).count()
+    
+    def get_my_role(self, obj):
+        """Get current user's role on this document"""
+        request = self.context.get('request')
+        if not request or not request.user or not request.user.is_authenticated:
+            return None
+        
+        # If I'm the owner
+        if obj.owner_id == request.user.id:
+            return 'owner'
+        
+        # Check my permission (includes inherited from folder)
+        return effective_role_for_document(request.user, obj)
+    
+    def get_is_in_shared_folder(self, obj):
+        """Check if document is in a shared folder"""
+        request = self.context.get('request')
+        if not request or not request.user or not request.user.is_authenticated or not obj.folder:
+            return False
+        
+        if obj.owner_id == request.user.id:
+            return False  # Owner doesn't see this
+        
+        # Check if folder is shared with me
+        folder_role = effective_role_for_folder(request.user, obj.folder)
+        return folder_role is not None
 
     def validate_folder(self, folder):
         # Allow if:
@@ -50,6 +90,7 @@ class DocumentSerializer(serializers.ModelSerializer):
         if folder.owner_id == user.id:
             return folder
         role = effective_role_for_folder(user, folder)
+        from .permissions import ShareRole as SR, role_at_least
         if role_at_least(role, SR.EDITOR):
             return folder
         raise serializers.ValidationError("You don't have permission to place this document in that folder.")
@@ -100,10 +141,18 @@ class FolderSerializer(serializers.ModelSerializer):
     owner = serializers.ReadOnlyField(source="owner.username")
     children_count = serializers.SerializerMethodField()
     documents_count = serializers.SerializerMethodField()
+    # NEW FIELDS:
+    is_shared = serializers.SerializerMethodField()
+    share_count = serializers.SerializerMethodField()
+    my_role = serializers.SerializerMethodField()
 
     class Meta:
         model = Folder
-        fields = ["id", "name", "parent", "path", "owner", "children_count", "documents_count"]
+        fields = [
+            "id", "name", "parent", "path", "owner", 
+            "children_count", "documents_count",
+            "is_shared", "share_count", "my_role"  # NEW
+        ]
         read_only_fields = ["owner", "path", "children_count", "documents_count"]
 
     def get_children_count(self, obj):
@@ -111,6 +160,27 @@ class FolderSerializer(serializers.ModelSerializer):
 
     def get_documents_count(self, obj):
         return obj.documents.count()
+    
+    def get_is_shared(self, obj):
+        """Check if this folder has any shares"""
+        return FolderShare.objects.filter(folder=obj).exists()
+    
+    def get_share_count(self, obj):
+        """Count how many people it's shared with"""
+        return FolderShare.objects.filter(folder=obj).count()
+    
+    def get_my_role(self, obj):
+        """Get current user's role on this folder"""
+        request = self.context.get('request')
+        if not request or not request.user or not request.user.is_authenticated:
+            return None
+        
+        # If I'm the owner
+        if obj.owner_id == request.user.id:
+            return 'owner'
+        
+        # Check my permission
+        return effective_role_for_folder(request.user, obj)
 
     def validate_parent(self, value):
         """
