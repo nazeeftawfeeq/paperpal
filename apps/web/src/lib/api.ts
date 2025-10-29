@@ -350,11 +350,14 @@ export async function bulkUpload(
 /* ---------------- Annotations ---------------- */
 
 export async function getAnnotations(documentId: number) {
+  // old: /library/documents/${documentId}/annotations/
   const r = await api.get<Annotation[]>(
-    `/library/documents/${documentId}/annotations/`
+    `/library/annotations/`,
+    { params: { document_id: documentId } }
   );
   return r.data;
 }
+
 
 export async function createAnnotation(
   data: Omit<

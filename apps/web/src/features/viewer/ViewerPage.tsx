@@ -506,7 +506,7 @@ export default function ViewerPage() {
       svg.style.width = "100%";
       svg.style.height = "100%";
       svg.style.pointerEvents = "none";
-      svg.style.zIndex = "999";
+      svg.style.zIndex = "1002";
 
       const path = document.createElementNS(
         "http://www.w3.org/2000/svg",
