@@ -6,6 +6,7 @@ import {
   Trash2,
   FileText,
   ArrowRight,
+  Share2,
 } from "lucide-react";
 import { Link, type To } from "react-router-dom";
 
@@ -15,6 +16,7 @@ type RowMenuProps = {
   onRename?: () => void;
   onDelete?: () => void;
   onMove?: () => void;
+  onShare?: () => void;
   docTo?: To;
   docState?: unknown;
 };
@@ -25,6 +27,7 @@ export function RowMenu({
   onRename,
   onDelete,
   onMove,
+  onShare,
   docTo,
   docState,
 }: RowMenuProps) {
@@ -96,6 +99,19 @@ export function RowMenu({
               role="menuitem"
             >
               <ArrowRight size={16} /> Move to…
+            </button>
+          )}
+
+          {onShare && (
+            <button
+              className="dropdown-item d-flex align-items-center gap-2 w-100 text-start px-3 py-1"
+              onClick={(e) => {
+                e.stopPropagation();
+                onShare();
+              }}
+              role="menuitem"
+            >
+              <Share2 size={16} /> Share
             </button>
           )}
 
