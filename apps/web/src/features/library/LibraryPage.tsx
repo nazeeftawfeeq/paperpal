@@ -847,6 +847,11 @@ export default function LibraryPage() {
                           onRename={() => onRenameFolder(r.folder)}
                           onDelete={() => onDeleteFolder(r.folder)}
                           onMove={() => setMoveFolderTarget(r.folder)}
+                          onShare={() => {
+                            // TODO: Implement share functionality
+                            alert("Share feature coming soon!");
+                            setContextMenu(null);
+                          }}
                         />
                       )}
                     </td>
@@ -900,6 +905,11 @@ export default function LibraryPage() {
                           onRename={() => onRenameDoc(r.doc)}
                           onDelete={() => removeDoc(r.doc.id)}
                           onMove={() => setMoveDoc(r.doc)}
+                          onShare={() => {
+                            // TODO: Implement share functionality
+                            alert("Share feature coming soon!");
+                            setContextMenu(null);
+                          }}
                         />
                       )}
                     </td>
@@ -1012,6 +1022,11 @@ export default function LibraryPage() {
             } else {
               setMoveFolderTarget(contextMenu.row.folder);
             }
+            setContextMenu(null);
+          }}
+          onShare={() => {
+            // TODO: Implement share functionality
+            alert("Share feature coming soon!");
             setContextMenu(null);
           }}
           currentFolderId={currentFolderId}

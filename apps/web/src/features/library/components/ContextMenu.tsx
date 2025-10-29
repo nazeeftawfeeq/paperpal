@@ -1,4 +1,11 @@
-import { FolderOpen, Pencil, Trash2, FileText, ArrowRight } from "lucide-react";
+import {
+  FolderOpen,
+  Pencil,
+  Trash2,
+  FileText,
+  ArrowRight,
+  Share2,
+} from "lucide-react";
 import type { Document, Folder } from "../../../lib/api";
 
 type Row = { kind: "folder"; folder: Folder } | { kind: "doc"; doc: Document };
@@ -11,6 +18,7 @@ type ContextMenuProps = {
   onRename: () => void;
   onDelete: () => void;
   onMove?: () => void;
+  onShare?: () => void;
   currentFolderId: number | null;
 };
 
@@ -22,6 +30,7 @@ export default function ContextMenu({
   onRename,
   onDelete,
   onMove,
+  onShare,
 }: ContextMenuProps) {
   const adjustedX = Math.min(x, window.innerWidth - 180);
   const adjustedY = Math.min(y, window.innerHeight - 180);
@@ -73,6 +82,19 @@ export default function ContextMenu({
           role="menuitem"
         >
           <ArrowRight size={16} /> Move to…
+        </button>
+      )}
+
+      {onShare && (
+        <button
+          className="dropdown-item d-flex align-items-center gap-2 w-100 text-start px-3 py-1"
+          onClick={(e) => {
+            e.stopPropagation();
+            onShare();
+          }}
+          role="menuitem"
+        >
+          <Share2 size={16} /> Share
         </button>
       )}
 
