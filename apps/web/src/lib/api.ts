@@ -384,3 +384,44 @@ export async function deleteAnnotation(id: string) {
 export async function bulkDeleteAnnotations(ids: string[]) {
   await api.post("/library/annotations/bulk_delete/", { ids });
 }
+
+
+
+export async function listSharedWithMe() {
+  const r = await api.get("/library/shared/with-me/");
+  return r.data;
+}
+export async function listSharedByMe() {
+  const r = await api.get("/library/shared/by-me/");
+  return r.data;
+}
+export async function listFolderShares(folderId: number) {
+  const r = await api.get(`/library/folder-shares/?folder=${folderId}`);
+  return r.data;
+}
+export async function listDocumentShares(docId: number) {
+  const r = await api.get(`/library/document-shares/?document=${docId}`);
+  return r.data;
+}
+export async function createFolderShare(payload: {folder: number; user_id: number; role: string; can_reshare?: boolean;}) {
+  const r = await api.post(`/library/folder-shares/`, payload);
+  return r.data;
+}
+export async function createDocumentShare(payload: {document: number; user_id: number; role: string; can_reshare?: boolean;}) {
+  const r = await api.post(`/library/document-shares/`, payload);
+  return r.data;
+}
+export async function updateShare(kind: "folder"|"document", id: number, patch: Partial<{role: string; can_reshare: boolean;}>) {
+  const base = kind === "folder" ? "folder-shares" : "document-shares";
+  const r = await api.patch(`/library/${base}/${id}/`, patch);
+  return r.data;
+}
+export async function deleteShare(kind: "folder"|"document", id: number) {
+  const base = kind === "folder" ? "folder-shares" : "document-shares";
+  await api.delete(`/library/${base}/${id}/`);
+}
+
+export async function searchUsers(q: string) {
+  const r = await api.get("/accounts/users/search/", { params: { q } });
+  return r.data as Array<{ id: number; username: string; email?: string; first_name?: string; last_name?: string }>;
+}
