@@ -27,9 +27,16 @@ import {
   Home,
   Folder as FolderIcon,
   FileText,
+  ChevronLeft,
+  ChevronRight,
+  Share2,
+  Users,
+  PanelRightClose,
+  PanelRightOpen,
 } from "lucide-react";
 
 type Row = { kind: "folder"; folder: Folder } | { kind: "doc"; doc: Document };
+type ViewMode = "home" | "shared-by-me" | "shared-with-me";
 
 export default function LibraryPage() {
   const { folderId } = useParams();
@@ -46,8 +53,12 @@ export default function LibraryPage() {
   const [renameTarget, setRenameTarget] = useState<Folder | null>(null);
   const [renameDoc, setRenameDoc] = useState<Document | null>(null);
   const [moveDoc, setMoveDoc] = useState<Document | null>(null);
-  // rename to avoid shadowing the imported API (moveFolderApi)
   const [moveFolderTarget, setMoveFolderTarget] = useState<Folder | null>(null);
+
+  // Sidebar state
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [viewMode, setViewMode] = useState<ViewMode>("home");
+  const [detailsPanelOpen, setDetailsPanelOpen] = useState(false);
 
   // Multi-select
   const [selectionMode, setSelectionMode] = useState(false);
@@ -84,21 +95,25 @@ export default function LibraryPage() {
     const f = await listFolders(currentFolderId ?? null);
     setDocs(d);
     setFolders(f);
-    if (d.length && !sel) setSel(d[0]);
     if (!d.length) setSel(null);
   }
 
   useEffect(() => {
     load();
     loadBreadcrumb();
-    // reset selection state when navigating
     setSelectionMode(false);
     setSelectedItems([]);
     setFocusedRow(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [folderId]);
 
-  // Build breadcrumb chain: Root / Parent / Current
+  // Auto-open details panel when doc is selected
+  useEffect(() => {
+    if (sel) {
+      setDetailsPanelOpen(true);
+    }
+  }, [sel]);
+
   async function loadBreadcrumb() {
     if (currentFolderId === null) {
       setCrumbs([]);
@@ -115,7 +130,6 @@ export default function LibraryPage() {
     setCrumbs(chain);
   }
 
-  // Mixed rows (folders first)
   const rows: Row[] = useMemo(() => {
     const qx = q.trim().toLowerCase();
     const folderRows: Row[] = folders
@@ -127,7 +141,6 @@ export default function LibraryPage() {
     return [...folderRows, ...docRows];
   }, [folders, docs, q]);
 
-  // --- Selection helpers ---
   const isSelected = (kind: "doc" | "folder", id: number) =>
     selectedItems.some((x) => x.kind === kind && x.id === id);
 
@@ -150,7 +163,6 @@ export default function LibraryPage() {
     [selectedItems]
   );
 
-  // ---------- Actions ----------
   const onUploadFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const fileList = Array.from(e.target.files || []);
     if (!fileList.length) return;
@@ -179,7 +191,7 @@ export default function LibraryPage() {
     const files = Array.from(e.target.files || []);
     if (!files.length) return;
     const pdfs = files.filter(
-      // @ts-ignore webkitRelativePath exists in Chromium
+      // @ts-ignore
       (f: any) =>
         f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf")
     );
@@ -223,7 +235,6 @@ export default function LibraryPage() {
     else await load();
   };
 
-  // Refresh only what's necessary after a folder rename
   async function refreshAfterFolderRename(renamedFolderId: number) {
     const renamed = await getFolder(renamedFolderId);
     const parentId = (renamed.parent as unknown as number) ?? null;
@@ -241,9 +252,7 @@ export default function LibraryPage() {
     await Promise.all(tasks);
   }
 
-  // --- Row single/double click (preserves your original behavior) ---
   const handleRowClick = (row: Row, e: React.MouseEvent) => {
-    // if context menu is open, just close it
     if (contextMenu) {
       setContextMenu(null);
       e.stopPropagation();
@@ -252,14 +261,12 @@ export default function LibraryPage() {
 
     e.stopPropagation();
 
-    // In selection mode, clicking toggles selection
     if (selectionMode) {
       if (row.kind === "folder") toggleSelect("folder", row.folder.id);
       else toggleSelect("doc", row.doc.id);
       return;
     }
 
-    // Normal focus & open
     const isAlreadyFocused =
       (row.kind === "folder" &&
         focusedRow?.kind === "folder" &&
@@ -324,9 +331,8 @@ export default function LibraryPage() {
     }
   };
 
-  // Right click -> context menu (disabled in selection mode)
   const handleContextMenu = (row: Row, e: React.MouseEvent) => {
-    if (selectionMode) return; // no context menu while selecting
+    if (selectionMode) return;
     e.preventDefault();
     e.stopPropagation();
 
@@ -340,27 +346,6 @@ export default function LibraryPage() {
     if (row.kind === "doc") setSel(row.doc);
   };
 
-  const handleEmptySpaceClick = (e: React.MouseEvent) => {
-    if (contextMenu) {
-      setContextMenu(null);
-      return;
-    }
-    const target = e.target as HTMLElement;
-    if (
-      target.closest("button") ||
-      target.closest("a") ||
-      target.closest("input") ||
-      target.closest("svg")
-    ) {
-      return;
-    }
-    if (!selectionMode) {
-      setFocusedRow(null);
-      setSel(null);
-    }
-  };
-
-  // Close context menu on any click
   useEffect(() => {
     if (!contextMenu) return;
     const close = () => setContextMenu(null);
@@ -386,7 +371,6 @@ export default function LibraryPage() {
     return false;
   };
 
-  // Bulk delete
   const bulkDelete = async () => {
     if (!selectedItems.length) return;
     if (
@@ -395,7 +379,6 @@ export default function LibraryPage() {
       )
     )
       return;
-    // Do docs first, then folders
     const docIds = selectedItems
       .filter((i) => i.kind === "doc")
       .map((i) => i.id);
@@ -410,10 +393,120 @@ export default function LibraryPage() {
     await load();
   };
 
+  const handleViewModeChange = (mode: ViewMode) => {
+    setViewMode(mode);
+    setSel(null);
+    setFocusedRow(null);
+    if (mode === "home") {
+      navigate("/library");
+    }
+    // TODO: Implement shared views routing
+  };
+
+  const toggleDetailsPanel = () => {
+    setDetailsPanelOpen(!detailsPanelOpen);
+  };
+
   return (
     <div className="h-100 d-flex">
-      {/* LEFT: mixed table */}
-      <div className="flex-grow-1 p-3 border-end" style={{ minWidth: 600 }}>
+      {/* SIDEBAR */}
+      <div
+        className="border-end bg-light d-flex flex-column"
+        style={{
+          width: sidebarCollapsed ? 60 : 240,
+          transition: "width 0.3s ease",
+          position: "relative",
+        }}
+      >
+        {/* Sidebar Header */}
+        <div
+          className="p-3 border-bottom bg-white d-flex align-items-center justify-content-between"
+          style={{ height: 60 }}
+        >
+          {!sidebarCollapsed && <h6 className="mb-0 fw-semibold">Library</h6>}
+          <button
+            className="btn btn-sm btn-link text-secondary p-0"
+            onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
+            title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+          >
+            {sidebarCollapsed ? (
+              <ChevronRight size={20} />
+            ) : (
+              <ChevronLeft size={20} />
+            )}
+          </button>
+        </div>
+
+        {/* Sidebar Navigation */}
+        <nav className="flex-grow-1 p-2">
+          <button
+            className={`btn w-100 text-start d-flex align-items-center gap-2 mb-1 ${
+              viewMode === "home"
+                ? "btn-primary"
+                : "btn-link text-secondary text-decoration-none"
+            }`}
+            onClick={() => handleViewModeChange("home")}
+            style={{
+              padding: sidebarCollapsed ? "10px" : "10px 12px",
+              justifyContent: sidebarCollapsed ? "center" : "flex-start",
+            }}
+            title="Home"
+          >
+            <Home size={20} strokeWidth={2} />
+            {!sidebarCollapsed && <span>Home</span>}
+          </button>
+
+          <button
+            className={`btn w-100 text-start d-flex align-items-center gap-2 mb-1 ${
+              viewMode === "shared-by-me"
+                ? "btn-primary"
+                : "btn-link text-secondary text-decoration-none"
+            }`}
+            onClick={() => handleViewModeChange("shared-by-me")}
+            style={{
+              padding: sidebarCollapsed ? "10px" : "10px 12px",
+              justifyContent: sidebarCollapsed ? "center" : "flex-start",
+            }}
+            title="Shared by me"
+            disabled
+          >
+            <Share2 size={20} strokeWidth={2} />
+            {!sidebarCollapsed && <span>Shared by me</span>}
+          </button>
+
+          <button
+            className={`btn w-100 text-start d-flex align-items-center gap-2 mb-1 ${
+              viewMode === "shared-with-me"
+                ? "btn-primary"
+                : "btn-link text-secondary text-decoration-none"
+            }`}
+            onClick={() => handleViewModeChange("shared-with-me")}
+            style={{
+              padding: sidebarCollapsed ? "10px" : "10px 12px",
+              justifyContent: sidebarCollapsed ? "center" : "flex-start",
+            }}
+            title="Shared with me"
+            disabled
+          >
+            <Users size={20} strokeWidth={2} />
+            {!sidebarCollapsed && <span>Shared with me</span>}
+          </button>
+        </nav>
+
+        {/* Sidebar Footer */}
+        {!sidebarCollapsed && (
+          <div className="p-3 border-top bg-white">
+            <small className="text-muted">
+              {docs.length} document{docs.length !== 1 ? "s" : ""}
+              <br />
+              {folders.length} folder{folders.length !== 1 ? "s" : ""}
+            </small>
+          </div>
+        )}
+      </div>
+
+      {/* MAIN CONTENT */}
+      <div className="flex-grow-1 p-3" style={{ minWidth: 600 }}>
         {/* Breadcrumbs + actions */}
         <div className="d-flex align-items-center justify-content-between mb-3">
           {/* Breadcrumbs */}
@@ -523,8 +616,6 @@ export default function LibraryPage() {
                 ref={folderInputRef}
                 type="file"
                 className="d-none"
-                // @ts-ignore
-                webkitdirectory="true"
                 multiple
                 accept="application/pdf,.pdf"
                 onChange={onUploadFolder}
@@ -559,6 +650,33 @@ export default function LibraryPage() {
             >
               <CheckSquare size={15} strokeWidth={2} />
               <span>{selectionMode ? "Done" : "Select"}</span>
+            </button>
+
+            <div
+              style={{
+                width: 1,
+                height: 20,
+                backgroundColor: "#dee2e6",
+                margin: "0 6px",
+              }}
+            />
+
+            <button
+              className="btn btn-sm btn-outline-secondary d-flex align-items-center gap-1"
+              onClick={toggleDetailsPanel}
+              title={detailsPanelOpen ? "Hide details" : "Show details"}
+              style={{
+                height: 32,
+                padding: "0 12px",
+                borderRadius: 6,
+                fontSize: "0.875rem",
+              }}
+            >
+              {detailsPanelOpen ? (
+                <PanelRightClose size={15} strokeWidth={2} />
+              ) : (
+                <PanelRightOpen size={15} strokeWidth={2} />
+              )}
             </button>
           </div>
         </div>
@@ -612,15 +730,10 @@ export default function LibraryPage() {
             overflow: "auto",
             position: "relative",
           }}
-          onClick={handleEmptySpaceClick}
         >
-          <table
-            className="table table-hover align-middle"
-            onClick={handleEmptySpaceClick}
-          >
+          <table className="table table-hover align-middle">
             <thead className="table-light position-sticky top-0">
               <tr>
-                {/* checkbox col when selecting */}
                 <th style={{ width: 36 }}>
                   {selectionMode ? (
                     <input
@@ -656,7 +769,7 @@ export default function LibraryPage() {
                 <th style={{ width: 56 }}></th>
               </tr>
             </thead>
-            <tbody onClick={handleEmptySpaceClick}>
+            <tbody>
               {rows.map((r) =>
                 r.kind === "folder" ? (
                   <tr
@@ -770,7 +883,11 @@ export default function LibraryPage() {
               {!rows.length && (
                 <tr>
                   <td colSpan={6} className="text-muted py-5 text-center">
-                    Empty
+                    {viewMode === "home"
+                      ? "Empty"
+                      : viewMode === "shared-by-me"
+                      ? "No shared documents yet"
+                      : "No documents shared with you"}
                   </td>
                 </tr>
               )}
@@ -779,50 +896,53 @@ export default function LibraryPage() {
         </div>
       </div>
 
-      {/* RIGHT: details */}
-      <div className="p-3" style={{ width: 360 }}>
-        {sel ? (
-          <>
-            <div className="d-flex align-items-start justify-content-between">
-              <h5 className="mb-2">{sel.title}</h5>
-              {!selectionMode && (
-                <RowMenu
-                  kind="doc"
-                  docTo={`/doc/${sel.id}`}
-                  docState={{ folderId: currentFolderId ?? null }}
-                  onRename={() => onRenameDoc(sel)}
-                  onDelete={() => removeDoc(sel.id)}
+      {/* RIGHT: details panel (toggleable) */}
+      <div
+        className="border-start"
+        style={{
+          width: detailsPanelOpen ? 360 : 0,
+          minWidth: detailsPanelOpen ? 360 : 0,
+          transition: "width 0.3s ease, min-width 0.3s ease",
+          overflow: "hidden",
+        }}
+      >
+        <div className="p-3" style={{ width: 360 }}>
+          {sel ? (
+            <>
+              <h5 className="mb-3">{sel.title}</h5>
+              <div className="small text-muted mb-3">
+                {sel.mime} • {humanSize(sel.size_bytes)} <br />
+                Added {new Date(sel.created_at).toLocaleString()}
+              </div>
+
+              <div className="vstack gap-2 mb-3">
+                <Link
+                  className="btn btn-primary"
+                  to={`/doc/${sel.id}`}
+                  state={{ folderId: currentFolderId ?? null }}
+                >
+                  Open
+                </Link>
+                <button className="btn btn-outline-secondary" disabled>
+                  Summarize (soon)
+                </button>
+                <button className="btn btn-outline-secondary" disabled>
+                  Chatbot (soon)
+                </button>
+              </div>
+
+              <div className="ratio ratio-16x9 border rounded overflow-hidden">
+                <iframe
+                  title="preview"
+                  src={sel.file}
+                  className="w-100 h-100"
                 />
-              )}
-            </div>
-            <div className="small text-muted mb-3">
-              {sel.mime} • {humanSize(sel.size_bytes)} <br />
-              Added {new Date(sel.created_at).toLocaleString()}
-            </div>
-
-            <div className="vstack gap-2 mb-3">
-              <Link
-                className="btn btn-primary"
-                to={`/doc/${sel.id}`}
-                state={{ folderId: currentFolderId ?? null }}
-              >
-                Open
-              </Link>
-              <button className="btn btn-outline-secondary" disabled>
-                Summarize (soon)
-              </button>
-              <button className="btn btn-outline-secondary" disabled>
-                Chatbot (soon)
-              </button>
-            </div>
-
-            <div className="ratio ratio-16x9 border rounded overflow-hidden">
-              <iframe title="preview" src={sel.file} className="w-100 h-100" />
-            </div>
-          </>
-        ) : (
-          <div className="text-muted">Select a document to see details</div>
-        )}
+              </div>
+            </>
+          ) : (
+            <div className="text-muted">Select a document to see details</div>
+          )}
+        </div>
       </div>
 
       {/* Context Menu */}
@@ -881,7 +1001,6 @@ export default function LibraryPage() {
         onConfirm={async (next) => {
           if (!renameTarget) return;
 
-          // Optimistic updates
           setFolders((prev) =>
             prev.map((f) =>
               f.id === renameTarget.id ? { ...f, name: next } : f
@@ -896,7 +1015,6 @@ export default function LibraryPage() {
           await renameFolder(renameTarget.id, next);
           setRenameTarget(null);
 
-          // Targeted refetch
           await refreshAfterFolderRename(renameTarget.id);
         }}
       />
@@ -911,7 +1029,6 @@ export default function LibraryPage() {
           if (!renameDoc) return;
           await renameDocument(renameDoc.id, next);
           setRenameDoc(null);
-          // keep selection in sync if it was the selected doc
           setSel((s) => (s?.id === renameDoc.id ? { ...s, title: next } : s));
           await load();
         }}
@@ -944,7 +1061,6 @@ export default function LibraryPage() {
         onClose={() => setMoveFolderTarget(null)}
         onConfirm={async (destId) => {
           if (!moveFolderTarget) return;
-          // parent may be stored as number or null; normalize for comparison
           const parentId =
             (moveFolderTarget.parent as unknown as number) ?? null;
           const same = parentId === (destId ?? null);
@@ -952,13 +1068,11 @@ export default function LibraryPage() {
             setMoveFolderTarget(null);
             return;
           }
-          // Guard: don't allow moving into itself
           if (destId === moveFolderTarget.id) {
             alert("You can't move a folder into itself.");
             setMoveFolderTarget(null);
             return;
           }
-          // Use the imported API alias
           await moveFolder(moveFolderTarget.id, destId ?? null);
           setMoveFolderTarget(null);
           await load();
@@ -972,17 +1086,14 @@ export default function LibraryPage() {
         disabledFolderIds={selectedFolderIds}
         onClose={() => setMoveBulk(false)}
         onConfirm={async (destId) => {
-          // UI guard: don't allow moving into one of selected folders
           if (destId !== null && selectedFolderIds.includes(destId)) {
             alert("You can't move items into one of the selected folders.");
             return;
           }
 
-          // Move docs
           const docMoves = selectedDocIds.map((id) =>
             moveDocument(id, destId ?? null)
           );
-          // Move folders
           const folderMoves = selectedFolderIds.map((id) =>
             moveFolder(id, destId ?? null)
           );
