@@ -1,5 +1,4 @@
 import { useEffect, useState, useRef } from "react";
-import { useParams, Link } from "react-router-dom";
 import type { Document as DocType } from "../../lib/api";
 import { getDocument } from "../../lib/api";
 
@@ -13,6 +12,7 @@ import { AnnotationToolbar } from "./components/AnnotationToolbar";
 import { NoteDialog } from "./components/NoteDialog";
 import type { SelectionData, Annotation } from "./types/annotations";
 import { MessageSquare } from "lucide-react";
+import { useParams, useLocation, useNavigate } from "react-router-dom";
 
 export default function ViewerPage() {
   const { id } = useParams();
@@ -37,6 +37,10 @@ export default function ViewerPage() {
   const [drawingTextLayer, setDrawingTextLayer] = useState<HTMLElement | null>(
     null
   );
+
+  const nav = useNavigate();
+  const location = useLocation() as { state?: { folderId?: number | null } };
+  const fromFolderId = location.state?.folderId; // may be undefined on hard refresh
 
   const {
     annotations,
@@ -766,9 +770,23 @@ export default function ViewerPage() {
     <div className="d-flex flex-column h-100">
       <div className="border-bottom d-flex align-items-center justify-content-between p-2">
         <div>
-          <Link to="/library" className="btn btn-sm btn-outline-secondary me-2">
+          <button
+            className="btn btn-sm btn-outline-secondary me-2"
+            onClick={() => {
+              const fallback = (doc as any)?.folder ?? null; // ensure Document type includes `folder: number|null`
+              const folderId =
+                typeof fromFolderId !== "undefined" ? fromFolderId : fallback;
+
+              const to =
+                folderId === null || typeof folderId === "undefined"
+                  ? "/library"
+                  : `/library/f/${folderId}`;
+
+              nav(to);
+            }}
+          >
             ← Back
-          </Link>
+          </button>
           <strong>{doc.title}</strong>
         </div>
         <div className="small text-muted">{doc.mime}</div>

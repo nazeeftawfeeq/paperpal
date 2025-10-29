@@ -1,0 +1,93 @@
+import { FolderOpen, Pencil, Trash2, FileText, ArrowRight } from "lucide-react";
+import type { Document, Folder } from "../../../lib/api";
+
+type Row = { kind: "folder"; folder: Folder } | { kind: "doc"; doc: Document };
+
+type ContextMenuProps = {
+  x: number;
+  y: number;
+  row: Row;
+  onOpen: () => void;
+  onRename: () => void;
+  onDelete: () => void;
+  onMove?: () => void;
+  currentFolderId: number | null;
+};
+
+export default function ContextMenu({
+  x,
+  y,
+  row,
+  onOpen,
+  onRename,
+  onDelete,
+  onMove,
+}: ContextMenuProps) {
+  const adjustedX = Math.min(x, window.innerWidth - 180);
+  const adjustedY = Math.min(y, window.innerHeight - 180);
+
+  return (
+    <div
+      className="position-fixed dropdown-menu show p-1 shadow"
+      style={{ left: adjustedX, top: adjustedY, zIndex: 9999, minWidth: 160 }}
+      onContextMenu={(e) => e.preventDefault()}
+      role="menu"
+    >
+      <button
+        className="dropdown-item d-flex align-items-center gap-2 w-100 text-start px-3 py-1"
+        onClick={(e) => {
+          e.stopPropagation();
+          onOpen();
+        }}
+        role="menuitem"
+      >
+        {row.kind === "folder" ? (
+          <>
+            <FolderOpen size={16} /> Open
+          </>
+        ) : (
+          <>
+            <FileText size={16} /> Open
+          </>
+        )}
+      </button>
+
+      <button
+        className="dropdown-item d-flex align-items-center gap-2 w-100 text-start px-3 py-1"
+        onClick={(e) => {
+          e.stopPropagation();
+          onRename();
+        }}
+        role="menuitem"
+      >
+        <Pencil size={16} /> Rename
+      </button>
+
+      {onMove && (
+        <button
+          className="dropdown-item d-flex align-items-center gap-2 w-100 text-start px-3 py-1"
+          onClick={(e) => {
+            e.stopPropagation();
+            onMove();
+          }}
+          role="menuitem"
+        >
+          <ArrowRight size={16} /> Move to…
+        </button>
+      )}
+
+      <div className="dropdown-divider" />
+
+      <button
+        className="dropdown-item text-danger d-flex align-items-center gap-2 w-100 text-start px-3 py-1"
+        onClick={(e) => {
+          e.stopPropagation();
+          onDelete();
+        }}
+        role="menuitem"
+      >
+        <Trash2 size={16} /> Delete
+      </button>
+    </div>
+  );
+}
