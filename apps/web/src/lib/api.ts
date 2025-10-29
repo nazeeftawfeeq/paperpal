@@ -1,26 +1,161 @@
-import axios, { type InternalAxiosRequestConfig } from "axios";
+import axios, { AxiosError, type InternalAxiosRequestConfig } from "axios";
 
-const API_BASE = import.meta.env.VITE_API_BASE ?? "http://127.0.0.1:8000/api/v1";
+const API_BASE =
+  import.meta.env.VITE_API_BASE ?? "http://127.0.0.1:8000/api/v1";
 
 export const api = axios.create({ baseURL: API_BASE });
 
-api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
-  const token = localStorage.getItem("access");
-  if (token) config.headers.Authorization = `Bearer ${token}`;
-  return config;
-});
+/* ---------------- Token helpers ---------------- */
 
+type Jwt = { exp?: number };
+
+const decode = (token: string): Jwt | null => {
+  try {
+    const [, payload] = token.split(".");
+    const json = atob(payload.replace(/-/g, "+").replace(/_/g, "/"));
+    return JSON.parse(json);
+  } catch {
+    return null;
+  }
+};
+
+const now = () => Math.floor(Date.now() / 1000);
+
+const isExpiringSoon = (token?: string | null, skewSec = 60) => {
+  if (!token) return true;
+  const d = decode(token);
+  if (!d?.exp) return true;
+  return d.exp - now() <= skewSec;
+};
+
+const getAccess = () => localStorage.getItem("access");
+const getRefresh = () => localStorage.getItem("refresh");
+
+const setTokens = (access: string, refresh?: string) => {
+  localStorage.setItem("access", access);
+  if (refresh) localStorage.setItem("refresh", refresh);
+};
+
+const hardLogout = () => {
+  localStorage.removeItem("access");
+  localStorage.removeItem("refresh");
+  // Hard redirect so in-memory state is cleared too
+  window.location.replace("/login");
+};
+
+/* -------- single-flight refresh to avoid stampedes -------- */
+
+let refreshPromise: Promise<string> | null = null;
+
+const refreshAccessToken = async (): Promise<string> => {
+  if (refreshPromise) return refreshPromise;
+
+  const refresh = getRefresh();
+  if (!refresh) {
+    hardLogout();
+    throw new Error("No refresh token");
+  }
+
+  refreshPromise = (async () => {
+    try {
+      const r = await axios.post<{ access: string }>(
+        `${API_BASE}/accounts/token/refresh/`,
+        { refresh }
+      );
+      const newAccess = r.data.access;
+      if (!newAccess) throw new Error("No access in refresh response");
+      setTokens(newAccess);
+      return newAccess;
+    } catch (e) {
+      hardLogout(); // invalid refresh → force login
+      throw e;
+    } finally {
+      refreshPromise = null;
+    }
+  })();
+
+  return refreshPromise;
+};
+
+const ensureFreshAccess = async (): Promise<string | null> => {
+  const access = getAccess();
+  if (!access || isExpiringSoon(access)) {
+    return await refreshAccessToken();
+  }
+  return access;
+};
+
+/* ---------------- Axios interceptors ---------------- */
+
+// Attach (fresh) access token to every request except auth endpoints
+api.interceptors.request.use(
+  async (config: InternalAxiosRequestConfig) => {
+    const url = config.url ?? "";
+    const isAuth =
+      url.includes("/accounts/token/") ||
+      url.includes("/accounts/register/");
+
+    if (!isAuth) {
+      try {
+        const token = await ensureFreshAccess();
+        if (token) {
+          config.headers = config.headers ?? {};
+          (config.headers as any).Authorization = `Bearer ${token}`;
+        }
+      } catch {
+        // ensureFreshAccess already redirected on failure
+        throw new axios.Cancel("Auth refresh failed");
+      }
+    }
+    return config;
+  }
+);
+
+// Retry once on 401 after refreshing
+api.interceptors.response.use(
+  (res) => res,
+  async (error: AxiosError) => {
+    const original = error.config as (InternalAxiosRequestConfig & {
+      _retry?: boolean;
+    }) | undefined;
+
+    if (!original || original._retry) {
+      return Promise.reject(error);
+    }
+
+    if (error.response?.status === 401) {
+      original._retry = true;
+      try {
+        const newAccess = await refreshAccessToken();
+        original.headers = original.headers ?? {};
+        (original.headers as any).Authorization = `Bearer ${newAccess}`;
+        return api.request(original);
+      } catch {
+        // refreshAccessToken already forced logout
+        return Promise.reject(error);
+      }
+    }
+
+    return Promise.reject(error);
+  }
+);
+
+/* ---------------- Types ---------------- */
 
 export type User = {
-  id: number; username: string; email: string;
-  first_name?: string; last_name?: string; date_joined: string;
+  id: number;
+  username: string;
+  email: string;
+  first_name?: string;
+  last_name?: string;
+  date_joined: string;
 };
 
 export type Document = {
   id: number;
   title: string;
-  file: string;       // URL (since serializer returns absolute)
-  file_url: string;   // same as file (kept for clarity)
+  file: string; // absolute URL
+  file_url: string;
   mime: string;
   size_bytes: number;
   page_count: number;
@@ -28,7 +163,7 @@ export type Document = {
   created_at: string;
   updated_at: string;
   folder?: number | null;
-  folder_path?: string;   
+  folder_path?: string;
 };
 
 export type Annotation = {
@@ -36,7 +171,7 @@ export type Annotation = {
   document: number;
   document_title: string;
   user: string;
-  type: 'highlight' | 'note' | 'draw' | 'append';
+  type: "highlight" | "note" | "draw" | "append";
   page_index: number;
   text: string;
   note?: string;
@@ -54,21 +189,43 @@ export type Annotation = {
   updated_at: string;
 };
 
+export type Folder = {
+  id: number;
+  name: string;
+  parent: number | null;
+  path: string;
+  children_count: number;
+  documents_count: number;
+};
+
+/* ---------------- Auth endpoints ---------------- */
+
+// Use bare axios so interceptors don't try to refresh here
 export async function login(username: string, password: string) {
-  const r = await api.post<{access:string; refresh:string}>("/accounts/token/", { username, password });
-  localStorage.setItem("access", r.data.access);
-  localStorage.setItem("refresh", r.data.refresh);
+  const r = await axios.post<{ access: string; refresh: string }>(
+    `${API_BASE}/accounts/token/`,
+    { username, password }
+  );
+  setTokens(r.data.access, r.data.refresh);
   return r.data;
 }
 
-export async function register(payload: {username:string; email?:string; password:string; first_name?:string; last_name?:string}) {
-  await api.post("/accounts/register/", payload);
+export async function register(payload: {
+  username: string;
+  email?: string;
+  password: string;
+  first_name?: string;
+  last_name?: string;
+}) {
+  await axios.post(`${API_BASE}/accounts/register/`, payload);
 }
 
 export async function me() {
   const r = await api.get<User>("/accounts/me/");
   return r.data;
 }
+
+/* ---------------- Documents ---------------- */
 
 export async function listDocuments() {
   const r = await api.get<Document[]>("/library/documents/");
@@ -85,15 +242,15 @@ export async function uploadDocument(title: string, file: File) {
   return r.data;
 }
 
-export async function uploadDocumentToFolder(title: string, file: File, folderId: number | null) {
+export async function uploadDocumentToFolder(
+  title: string,
+  file: File,
+  folderId: number | null
+) {
   const form = new FormData();
   form.append("title", title);
   form.append("file", file);
-  if (folderId === null) {
-    form.append("folder", "");
-  } else {
-    form.append("folder", String(folderId));
-  }
+  form.append("folder", folderId === null ? "" : String(folderId));
   const r = await api.post<Document>("/library/documents/", form, {
     headers: { "Content-Type": "multipart/form-data" },
   });
@@ -109,49 +266,33 @@ export async function deleteDocument(id: number) {
   await api.delete(`/library/documents/${id}/`);
 }
 
-// ============ ANNOTATION APIs ============
-
-export async function getAnnotations(documentId: number) {
-  const r = await api.get<Annotation[]>(`/library/documents/${documentId}/annotations/`);
+export async function renameDocument(id: number, title: string) {
+  const r = await api.patch<Document>(`/library/documents/${id}/`, { title });
   return r.data;
 }
 
-export async function createAnnotation(data: Omit<Annotation, 'id' | 'document_title' | 'user' | 'created_at' | 'updated_at'>) {
-  const r = await api.post<Annotation>("/library/annotations/", data);
+export async function moveDocument(id: number, destFolderId: number | null) {
+  const r = await api.patch<Document>(`/library/documents/${id}/`, {
+    folder: destFolderId,
+  });
   return r.data;
 }
 
-export async function updateAnnotation(id: string, data: Partial<Annotation>) {
-  const r = await api.patch<Annotation>(`/library/annotations/${id}/`, data);
-  return r.data;
-}
-
-export async function deleteAnnotation(id: string) {
-  await api.delete(`/library/annotations/${id}/`);
-}
-
-export async function bulkDeleteAnnotations(ids: string[]) {
-  await api.post("/library/annotations/bulk_delete/", { ids });
-}
-
-// ---- Folders
-export type Folder = {
-  id: number;
-  name: string;
-  parent: number | null;
-  path: string;
-  children_count: number;
-  documents_count: number;
-};
+/* ---------------- Folders ---------------- */
 
 export async function listFolders(parentId?: number | null) {
   const parent = parentId === null ? "null" : parentId?.toString() ?? undefined;
-  const r = await api.get<Folder[]>("/library/folders/", { params: parent ? { parent } : {} });
+  const r = await api.get<Folder[]>("/library/folders/", {
+    params: parent ? { parent } : {},
+  });
   return r.data;
 }
 
 export async function createFolder(name: string, parent?: number | null) {
-  const r = await api.post<Folder>("/library/folders/", { name, parent: parent ?? null });
+  const r = await api.post<Folder>("/library/folders/", {
+    name,
+    parent: parent ?? null,
+  });
   return r.data;
 }
 
@@ -165,8 +306,9 @@ export async function deleteFolder(id: number) {
 }
 
 export async function moveFolder(id: number, parentId: number | null) {
-  // If you exposed PATCH for Folder parent:
-  const r = await api.patch<Folder>(`/library/folders/${id}/`, { parent: parentId });
+  const r = await api.patch<Folder>(`/library/folders/${id}/`, {
+    parent: parentId,
+  });
   return r.data;
 }
 
@@ -175,36 +317,67 @@ export async function getFolder(id: number) {
   return r.data;
 }
 
-// ---- Documents by folder
 export async function listDocumentsByFolder(folderId?: number | null) {
   const folder = folderId === null ? "null" : folderId?.toString() ?? undefined;
-  const r = await api.get<Document[]>("/library/documents/", { params: folder ? { folder } : {} });
-  return r.data;
-}
-
-export async function moveDocument(id: number, destFolderId: number | null) {
-  const r = await api.patch<Document>(`/library/documents/${id}/`, {
-    folder: destFolderId,   // <-- this exact key must match serializer
+  const r = await api.get<Document[]>("/library/documents/", {
+    params: folder ? { folder } : {},
   });
   return r.data;
 }
 
-export async function renameDocument(id: number, title: string) {
-  const r = await api.patch<Document>(`/library/documents/${id}/`, { title });
-  return r.data;
-}
+/* ---------------- Bulk upload ---------------- */
 
-
-// ---- Bulk upload (folder)
-export async function bulkUpload(files: File[], paths: string[], rootFolderId: number | null) {
+export async function bulkUpload(
+  files: File[],
+  paths: string[],
+  rootFolderId: number | null
+) {
   const form = new FormData();
   files.forEach((f) => form.append("files", f));
-  paths.forEach((p) => form.append("paths", p)); // must align with files order
-  form.append("root_folder_id", rootFolderId === null ? "null" : String(rootFolderId));
+  paths.forEach((p) => form.append("paths", p));
+  form.append(
+    "root_folder_id",
+    rootFolderId === null ? "null" : String(rootFolderId)
+  );
   const r = await api.post<{ created: any[]; skipped: any[]; count: number }>(
     "/library/documents/bulk_upload/",
     form,
     { headers: { "Content-Type": "multipart/form-data" } }
   );
   return r.data;
+}
+
+/* ---------------- Annotations ---------------- */
+
+export async function getAnnotations(documentId: number) {
+  const r = await api.get<Annotation[]>(
+    `/library/documents/${documentId}/annotations/`
+  );
+  return r.data;
+}
+
+export async function createAnnotation(
+  data: Omit<
+    Annotation,
+    "id" | "document_title" | "user" | "created_at" | "updated_at"
+  >
+) {
+  const r = await api.post<Annotation>("/library/annotations/", data);
+  return r.data;
+}
+
+export async function updateAnnotation(
+  id: string,
+  data: Partial<Annotation>
+) {
+  const r = await api.patch<Annotation>(`/library/annotations/${id}/`, data);
+  return r.data;
+}
+
+export async function deleteAnnotation(id: string) {
+  await api.delete(`/library/annotations/${id}/`);
+}
+
+export async function bulkDeleteAnnotations(ids: string[]) {
+  await api.post("/library/annotations/bulk_delete/", { ids });
 }

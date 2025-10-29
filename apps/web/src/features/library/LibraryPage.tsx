@@ -19,7 +19,15 @@ import { RowMenu } from "./components/RowMenu";
 import RenameModal from "./components/RenameModal";
 import ContextMenu from "./components/ContextMenu";
 import MoveModal from "./components/MoveModal";
-import { FolderPlus, Upload, FolderUp, CheckSquare, Home } from "lucide-react";
+import {
+  FolderPlus,
+  Upload,
+  FolderUp,
+  CheckSquare,
+  Home,
+  Folder as FolderIcon,
+  FileText,
+} from "lucide-react";
 
 type Row = { kind: "folder"; folder: Folder } | { kind: "doc"; doc: Document };
 
@@ -428,7 +436,7 @@ export default function LibraryPage() {
                   }}
                 >
                   <Home size={16} className="me-1" strokeWidth={2} />
-                  Root
+                  Home
                 </button>
               </li>
 
@@ -675,7 +683,12 @@ export default function LibraryPage() {
                           onClick={(e) => e.stopPropagation()}
                         />
                       ) : (
-                        "📁"
+                        <FolderIcon
+                          size={20}
+                          className="text-warning"
+                          fill="currentColor"
+                          style={{ opacity: 0.8 }}
+                        />
                       )}
                     </td>
                     <td className="text-truncate">{r.folder.name}</td>
@@ -725,7 +738,11 @@ export default function LibraryPage() {
                           onClick={(e) => e.stopPropagation()}
                         />
                       ) : (
-                        "📄"
+                        <FileText
+                          size={20}
+                          className="text-danger"
+                          style={{ opacity: 0.8 }}
+                        />
                       )}
                     </td>
                     <td className="text-truncate" style={{ maxWidth: 520 }}>
