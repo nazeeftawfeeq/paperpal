@@ -1,4 +1,5 @@
 from django.db import models, transaction, IntegrityError
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from pathlib import Path
@@ -249,3 +250,62 @@ def delete_document_file_from_storage(sender, instance: Document, **kwargs):
     except Exception:
         # R2 hiccups shouldn't break delete, swallow silently
         pass
+
+
+class ShareRole(models.TextChoices):
+    VIEWER = "viewer", "Viewer"         # read-only
+    COMMENTER = "commenter", "Commenter" # add/delete own annotations
+    EDITOR = "editor", "Editor"         # full control
+
+class FolderShare(models.Model):
+    folder = models.ForeignKey("library.Folder", on_delete=models.CASCADE, related_name="shares")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="folder_shares")
+    role = models.CharField(max_length=16, choices=ShareRole.choices, default=ShareRole.VIEWER)
+    can_reshare = models.BooleanField(default=False)
+
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="folder_shares_created",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["folder", "user"], name="uniq_folder_user_share"),
+        ]
+        indexes = [
+            models.Index(fields=["user", "role"]),
+            models.Index(fields=["folder"]),
+        ]
+        ordering = ["folder_id", "user_id"]
+
+    def __str__(self):
+        return f"FolderShare(folder={self.folder_id}, user={self.user_id}, role={self.role})"
+
+
+class DocumentShare(models.Model):
+    document = models.ForeignKey("library.Document", on_delete=models.CASCADE, related_name="shares")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="document_shares")
+    role = models.CharField(max_length=16, choices=ShareRole.choices, default=ShareRole.VIEWER)
+    can_reshare = models.BooleanField(default=False)
+
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="document_shares_created",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["document", "user"], name="uniq_document_user_share"),
+        ]
+        indexes = [
+            models.Index(fields=["user", "role"]),
+            models.Index(fields=["document"]),
+        ]
+        ordering = ["document_id", "user_id"]
+
+    def __str__(self):
+        return f"DocumentShare(document={self.document_id}, user={self.user_id}, role={self.role})"
