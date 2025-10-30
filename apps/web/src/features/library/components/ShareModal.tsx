@@ -85,6 +85,7 @@ export default function ShareModal({
   const [nestedFolders, setNestedFolders] = useState<NestedFolder[]>([]);
   const [nestedDocuments, setNestedDocuments] = useState<NestedDocument[]>([]);
   const [loadingNested, setLoadingNested] = useState(false);
+  const [nestedItemsLoaded, setNestedItemsLoaded] = useState(false); // Track if loaded once
 
   // NEW: State for parent folder share info
   const [parentFolderShareCount, setParentFolderShareCount] = useState(0);
@@ -139,23 +140,16 @@ export default function ShareModal({
     })();
   }, [isOpen, kind, parentFolderId]);
 
-  // CRITICAL FIX: Auto-load nested items when modal opens for folders
+  // CRITICAL FIX: Pre-load nested items in background on first open (but keep collapsed)
   useEffect(() => {
-    if (!isOpen || kind !== "folder") {
-      // Reset state when modal closes
-      setShowNested(false);
-      setNestedFolders([]);
-      setNestedDocuments([]);
+    if (!isOpen) {
+      // Reset when modal closes
+      setNestedItemsLoaded(false);
       return;
     }
 
-    // Auto-load nested items on first open
-    setShowNested(true);
-  }, [isOpen, kind]);
-
-  // Load nested items when expanding OR on initial open
-  useEffect(() => {
-    if (!isOpen || kind !== "folder" || !showNested) return;
+    // Only load if it's a folder and we haven't loaded yet
+    if (kind !== "folder" || nestedItemsLoaded) return;
 
     (async () => {
       setLoadingNested(true);
@@ -166,13 +160,14 @@ export default function ShareModal({
 
         setNestedFolders(response.data.folders || []);
         setNestedDocuments(response.data.documents || []);
+        setNestedItemsLoaded(true); // Mark as loaded
       } catch (e) {
         console.error("Failed to load nested items:", e);
       } finally {
         setLoadingNested(false);
       }
     })();
-  }, [isOpen, kind, targetId, showNested]);
+  }, [isOpen, kind, targetId, nestedItemsLoaded]);
 
   // Search users (debounced)
   useEffect(() => {
@@ -232,9 +227,8 @@ export default function ShareModal({
       setRole("viewer");
 
       // Refresh nested items after adding a share
-      if (kind === "folder" && showNested) {
-        setShowNested(false);
-        setTimeout(() => setShowNested(true), 100);
+      if (kind === "folder") {
+        setNestedItemsLoaded(false); // Force reload
       }
     } catch (e: any) {
       setError(e?.response?.data?.detail || "Failed to add share");
@@ -266,9 +260,8 @@ export default function ShareModal({
       setShares((prev) => prev.filter((s) => s.id !== row.id));
 
       // Refresh nested items after removing a share
-      if (kind === "folder" && showNested) {
-        setShowNested(false);
-        setTimeout(() => setShowNested(true), 100);
+      if (kind === "folder") {
+        setNestedItemsLoaded(false); // Force reload
       }
     } catch {
       /* ignore */
