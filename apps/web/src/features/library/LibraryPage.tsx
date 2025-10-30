@@ -974,21 +974,6 @@ export default function LibraryPage() {
                               👥 {r.doc.share_count}
                             </span>
                           )}
-
-                        {/* REMOVED: Don't show "Shared folder" badge in shared-with-me view */}
-                        {/* Show "in shared folder" badge ONLY in home view for non-owners */}
-                        {viewMode === "home" &&
-                          r.doc.is_in_shared_folder &&
-                          r.doc.my_role !== "owner" &&
-                          !r.doc.is_shared && (
-                            <span
-                              className="badge bg-light text-muted border"
-                              style={{ fontSize: "0.7rem" }}
-                            >
-                              📁 Shared folder
-                            </span>
-                          )}
-
                         {/* Show role badge if not owner */}
                         {getRoleBadge(r.doc.my_role)}
                       </div>

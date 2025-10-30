@@ -71,6 +71,11 @@ def effective_role_for_folder(user: AbstractBaseUser, folder: Folder) -> Optiona
 
     # Inherited: any ancestor that is directly shared
     ancestors = folder_ancestor_ids(folder)
+    
+    # ADD THIS: If we have a parent but no ancestors found, try parent directly
+    if not ancestors and folder.parent_id:
+        ancestors = [folder.parent_id]
+    
     inh = FolderShare.objects.filter(folder_id__in=ancestors, user=user).values_list("role", flat=True)
 
     return highest_role(list(direct) + list(inh))
