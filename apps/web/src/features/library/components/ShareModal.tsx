@@ -1,14 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
-import {
-  X,
-  UserPlus,
-  Trash2,
-  ChevronDown,
-  ChevronRight,
-  Folder as FolderIcon,
-  FileText,
-} from "lucide-react";
-import { api } from "../../../lib/api";
+import { X, UserPlus, Trash2, Folder as FolderIcon } from "lucide-react";
 import {
   listFolderShares,
   listDocumentShares,
@@ -27,9 +18,11 @@ type ShareModalProps = {
   targetName: string;
   isOpen: boolean;
   onClose: () => void;
-  // NEW: Optional parent folder info for documents
+  // Optional parent folder info for documents
   parentFolderId?: number | null;
   parentFolderName?: string | null;
+  // Callback when shares are modified (added, updated, or removed)
+  onSharesChange?: () => void;
 };
 
 type Person = {
@@ -47,22 +40,6 @@ type ShareRow = {
   can_reshare: boolean;
 };
 
-type NestedFolder = {
-  id: number;
-  name: string;
-  path: string;
-  is_shared: boolean;
-  share_count: number;
-};
-
-type NestedDocument = {
-  id: number;
-  title: string;
-  folder_path?: string;
-  is_shared: boolean;
-  share_count: number;
-};
-
 export default function ShareModal({
   kind,
   targetId,
@@ -71,6 +48,7 @@ export default function ShareModal({
   onClose,
   parentFolderId,
   parentFolderName,
+  onSharesChange,
 }: ShareModalProps) {
   const [loading, setLoading] = useState(false);
   const [shares, setShares] = useState<ShareRow[]>([]);
@@ -80,13 +58,6 @@ export default function ShareModal({
   const [role, setRole] = useState<Role>("viewer");
   const [error, setError] = useState<string | null>(null);
 
-  // State for nested items
-  const [showNested, setShowNested] = useState(false);
-  const [nestedFolders, setNestedFolders] = useState<NestedFolder[]>([]);
-  const [nestedDocuments, setNestedDocuments] = useState<NestedDocument[]>([]);
-  const [loadingNested, setLoadingNested] = useState(false);
-  const [nestedItemsLoaded, setNestedItemsLoaded] = useState(false); // Track if loaded once
-
   // NEW: State for parent folder share info
   const [parentFolderShareCount, setParentFolderShareCount] = useState(0);
 
@@ -95,7 +66,7 @@ export default function ShareModal({
     [kind]
   );
 
-  // Load shares
+  // Load shares (only for this specific item, not children)
   useEffect(() => {
     if (!isOpen) return;
     (async () => {
@@ -123,7 +94,7 @@ export default function ShareModal({
     })();
   }, [isOpen, kind, targetId]);
 
-  // NEW: Load parent folder share info for documents
+  // Load parent folder share info for documents
   useEffect(() => {
     if (!isOpen || kind !== "document" || !parentFolderId) {
       setParentFolderShareCount(0);
@@ -139,35 +110,6 @@ export default function ShareModal({
       }
     })();
   }, [isOpen, kind, parentFolderId]);
-
-  // CRITICAL FIX: Pre-load nested items in background on first open (but keep collapsed)
-  useEffect(() => {
-    if (!isOpen) {
-      // Reset when modal closes
-      setNestedItemsLoaded(false);
-      return;
-    }
-
-    // Only load if it's a folder and we haven't loaded yet
-    if (kind !== "folder" || nestedItemsLoaded) return;
-
-    (async () => {
-      setLoadingNested(true);
-      try {
-        const response = await api.get(
-          `/library/folder-shares/folder/${targetId}/nested-shares/`
-        );
-
-        setNestedFolders(response.data.folders || []);
-        setNestedDocuments(response.data.documents || []);
-        setNestedItemsLoaded(true); // Mark as loaded
-      } catch (e) {
-        console.error("Failed to load nested items:", e);
-      } finally {
-        setLoadingNested(false);
-      }
-    })();
-  }, [isOpen, kind, targetId, nestedItemsLoaded]);
 
   // Search users (debounced)
   useEffect(() => {
@@ -226,10 +168,8 @@ export default function ShareModal({
       setSelected(null);
       setRole("viewer");
 
-      // Refresh nested items after adding a share
-      if (kind === "folder") {
-        setNestedItemsLoaded(false); // Force reload
-      }
+      // Notify parent component to refresh
+      onSharesChange?.();
     } catch (e: any) {
       setError(e?.response?.data?.detail || "Failed to add share");
     } finally {
@@ -244,6 +184,9 @@ export default function ShareModal({
       setShares((prev) =>
         prev.map((s) => (s.id === row.id ? { ...s, role: newRole } : s))
       );
+
+      // Notify parent component to refresh
+      onSharesChange?.();
     } catch {
       /* ignore */
     } finally {
@@ -259,10 +202,8 @@ export default function ShareModal({
       await deleteShare(kind, row.id);
       setShares((prev) => prev.filter((s) => s.id !== row.id));
 
-      // Refresh nested items after removing a share
-      if (kind === "folder") {
-        setNestedItemsLoaded(false); // Force reload
-      }
+      // Notify parent component to refresh
+      onSharesChange?.();
     } catch {
       /* ignore */
     } finally {
@@ -272,7 +213,6 @@ export default function ShareModal({
 
   if (!isOpen) return null;
 
-  const totalNestedItems = nestedFolders.length + nestedDocuments.length;
   const showParentFolderInfo =
     kind === "document" && parentFolderId && parentFolderShareCount > 0;
 
@@ -306,7 +246,7 @@ export default function ShareModal({
           Target: <strong>{targetName}</strong>
         </div>
 
-        {/* NEW: Info banner for documents in shared folders */}
+        {/* Info banner for documents in shared folders */}
         {showParentFolderInfo && (
           <div className="alert alert-info py-2 d-flex align-items-start gap-2 mb-3">
             <div style={{ paddingTop: 2 }}>
@@ -382,13 +322,13 @@ export default function ShareModal({
           </button>
         </div>
 
-        {/* Current access */}
+        {/* Shares table */}
         <div
           className="table-responsive mb-3"
-          style={{ maxHeight: 300, overflow: "auto" }}
+          style={{ maxHeight: 500, overflow: "auto" }}
         >
           <table className="table align-middle mb-0">
-            <thead>
+            <thead className="table-light position-sticky top-0">
               <tr className="text-muted small">
                 <th>User</th>
                 <th style={{ width: 180 }}>Role</th>
@@ -433,7 +373,7 @@ export default function ShareModal({
               {shares.length === 0 && (
                 <tr>
                   <td colSpan={3} className="text-muted small">
-                    No one else has direct access to this {kind}.
+                    No one else has access to this {kind}.
                     {showParentFolderInfo &&
                       " (But they may have access via the parent folder)"}
                   </td>
@@ -442,112 +382,6 @@ export default function ShareModal({
             </tbody>
           </table>
         </div>
-
-        {/* Show nested items for folders */}
-        {kind === "folder" && (
-          <div className="border-top pt-3">
-            <button
-              className="btn btn-sm btn-outline-secondary w-100 d-flex align-items-center justify-content-between"
-              onClick={() => setShowNested(!showNested)}
-            >
-              <span className="d-flex align-items-center">
-                {showNested ? (
-                  <ChevronDown size={16} />
-                ) : (
-                  <ChevronRight size={16} />
-                )}
-                <span className="ms-2">
-                  Contents that will be shared ({totalNestedItems} items)
-                </span>
-              </span>
-            </button>
-
-            {showNested && (
-              <div
-                className="mt-2 p-2 bg-light rounded"
-                style={{ maxHeight: 300, overflow: "auto" }}
-              >
-                {loadingNested && (
-                  <div className="text-center py-3">
-                    <div
-                      className="spinner-border spinner-border-sm"
-                      role="status"
-                    >
-                      <span className="visually-hidden">Loading...</span>
-                    </div>
-                  </div>
-                )}
-
-                {!loadingNested && totalNestedItems === 0 && (
-                  <div className="text-muted small text-center py-3">
-                    This folder is empty
-                  </div>
-                )}
-
-                {!loadingNested && nestedFolders.length > 0 && (
-                  <div className="mb-2">
-                    <div className="small fw-bold text-muted mb-1">
-                      Folders ({nestedFolders.length})
-                    </div>
-                    {nestedFolders.map((folder) => (
-                      <div
-                        key={folder.id}
-                        className="d-flex align-items-center gap-2 py-1 px-2 small"
-                      >
-                        <FolderIcon size={14} className="text-primary" />
-                        <span className="flex-grow-1">{folder.path}</span>
-                        {folder.is_shared && folder.share_count > 0 && (
-                          <span
-                            className="badge bg-info"
-                            style={{ fontSize: "0.65rem" }}
-                          >
-                            +{folder.share_count} direct
-                          </span>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {!loadingNested && nestedDocuments.length > 0 && (
-                  <div>
-                    <div className="small fw-bold text-muted mb-1">
-                      Documents ({nestedDocuments.length})
-                    </div>
-                    {nestedDocuments.map((doc) => (
-                      <div
-                        key={doc.id}
-                        className="d-flex align-items-center gap-2 py-1 px-2 small"
-                      >
-                        <FileText size={14} className="text-danger" />
-                        <span className="flex-grow-1">
-                          {doc.folder_path ? `${doc.folder_path}/` : ""}
-                          {doc.title}
-                        </span>
-                        {doc.is_shared && doc.share_count > 0 && (
-                          <span
-                            className="badge bg-info"
-                            style={{ fontSize: "0.65rem" }}
-                          >
-                            +{doc.share_count} direct
-                          </span>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                <div className="mt-2 pt-2 border-top">
-                  <div className="small text-muted">
-                    <strong>Note:</strong> When you share this folder, all{" "}
-                    {shares.length} user(s) will automatically get access to
-                    these {totalNestedItems} item(s) with the same permissions.
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-        )}
 
         <div className="d-flex justify-content-end mt-3">
           <button className="btn btn-secondary" onClick={onClose}>
