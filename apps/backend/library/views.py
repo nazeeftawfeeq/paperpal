@@ -29,34 +29,17 @@ from .permissions import (
 
 
 # ---------------------------------------------------------------------------
-# Helpers to compute “shared with me” scopes
+# Helpers - NO MORE INHERITED SHARES, everything is direct
 # ---------------------------------------------------------------------------
 
-def _shared_folder_paths_for(user) -> List[str]:
-    """
-    Paths of folders directly shared with `user`.
-    Normalized to always include trailing slash so prefix checks are safe.
-    """
-    rows = (
-        FolderShare.objects.filter(user=user)
-        .select_related("folder")
-        .values_list("folder__path", flat=True)
-    )
-    out = []
-    for p in rows:
-        if not p:
-            continue
-        p = str(p)
-        if not p.endswith("/"):
-            p = p + "/"
-        out.append(p)
-    return out
+def _shared_folder_ids_for(user) -> List[int]:
+    """Get IDs of folders directly shared with user"""
+    return list(FolderShare.objects.filter(user=user).values_list("folder_id", flat=True))
 
 
 def _shared_document_ids_for(user) -> List[int]:
-    return list(
-        DocumentShare.objects.filter(user=user).values_list("document_id", flat=True)
-    )
+    """Get IDs of documents directly shared with user"""
+    return list(DocumentShare.objects.filter(user=user).values_list("document_id", flat=True))
 
 
 # ---------------------------------------------------------------------------
@@ -64,44 +47,36 @@ def _shared_document_ids_for(user) -> List[int]:
 # ---------------------------------------------------------------------------
 
 class DocumentViewSet(viewsets.ModelViewSet):
-    """
-    list:     GET    /api/v1/library/documents/?folder=<id|null> (also supports folder_id)
-    create:   POST   (multipart) title, file, optional folder
-    retrieve: GET    /api/v1/library/documents/:id/
-    update:   PUT    /api/v1/library/documents/:id/
-    partial:  PATCH  /api/v1/library/documents/:id/   (e.g. {"folder": 123} or {"folder": null})
-    destroy:  DELETE /api/v1/library/documents/:id/
-    """
     serializer_class = DocumentSerializer
     permission_classes = [permissions.IsAuthenticated, DocumentPermission]
     parser_classes = [MultiPartParser, FormParser, JSONParser]
 
     def get_queryset(self):
         u = self.request.user
-        view_mode = self.request.query_params.get("view", "home")  # NEW
+        view_mode = self.request.query_params.get("view", "home")
 
         # Owned
         owned = Q(owner=u)
 
-        # Direct shares
+        # Direct shares only (no more inheritance)
         direct_ids = _shared_document_ids_for(u)
         direct_shared = Q(id__in=direct_ids)
 
-        # Shared via ancestor folders (inheritance)
-        paths = _shared_folder_paths_for(u)
-        subtree_q = Q()
-        if paths:
-            pq = Q()
-            for p in paths:
-                pq |= Q(folder__path__startswith=p) | Q(folder__path__startswith=p.rstrip("/"))
-            subtree_q = pq
+        # For detail actions, allow owned OR shared
+        if getattr(self, "action", None) in {"retrieve", "update", "partial_update", "destroy"}:
+            qs = (
+                Document.objects.select_related("owner", "folder")
+                .filter(owned | direct_shared)
+                .distinct()
+            )
+            return qs
 
-        # NEW: Filter based on view mode
+        # LIST: Filter based on view mode
         if view_mode == "shared-with-me":
             # Only show shared items (exclude owned)
             qs = (
                 Document.objects.select_related("owner", "folder")
-                .filter(direct_shared | subtree_q)
+                .filter(direct_shared)
                 .exclude(owner=u)
                 .distinct()
                 .order_by("-created_at")
@@ -115,17 +90,7 @@ class DocumentViewSet(viewsets.ModelViewSet):
                 .order_by("-created_at")
             )
 
-        # For detail actions, skip folder filter
-        if getattr(self, "action", None) in {"retrieve", "update", "partial_update", "destroy"}:
-            # For detail views, allow owned OR shared
-            qs = (
-                Document.objects.select_related("owner", "folder")
-                .filter(owned | direct_shared | subtree_q)
-                .distinct()
-            )
-            return qs
-        
-        # LIST: accept ?folder= or ?folder_id=
+        # Accept ?folder= or ?folder_id=
         folder = self.request.query_params.get("folder", "__MISSING__")
         folder_id = self.request.query_params.get("folder_id", "__MISSING__")
         key = folder if folder != "__MISSING__" else folder_id
@@ -145,10 +110,6 @@ class DocumentViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=['get'])
     def annotations(self, request, pk=None):
-        """
-        Return ALL annotations for the document (viewer+).
-        Write/delete rights are enforced by AnnotationPermission.
-        """
         document = self.get_object()
         role = effective_role_for_document(request.user, document)
         if not role:
@@ -161,7 +122,7 @@ class DocumentViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=["post"], parser_classes=[MultiPartParser, FormParser])
     def bulk_upload(self, request):
         files = request.FILES.getlist("files")
-        paths = request.data.getlist("paths")  # same length as files (from webkitdirectory)
+        paths = request.data.getlist("paths")
         root_id = request.data.get("root_folder_id")
 
         if not files:
@@ -178,7 +139,6 @@ class DocumentViewSet(viewsets.ModelViewSet):
                     {"detail": "root_folder_id not found."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-            # Require editor role on chosen root (owner OK too)
             role = effective_role_for_folder(request.user, root_folder)
             is_owner = (root_folder.owner_id == request.user.id)
             is_editor = (role == ShareRole.EDITOR)
@@ -209,7 +169,6 @@ class DocumentViewSet(viewsets.ModelViewSet):
                 *dirs, filename = parts
                 parent = root_folder
 
-                # Build/find nested folders (new ones are created under the current user)
                 for d in dirs:
                     if not d or d in (".", ".."):
                         continue
@@ -244,13 +203,11 @@ class DocumentViewSet(viewsets.ModelViewSet):
         )
 
 
-
 class AnnotationViewSet(viewsets.ModelViewSet):
     serializer_class = AnnotationSerializer
     permission_classes = [permissions.IsAuthenticated, AnnotationPermission]
 
     def get_queryset(self):
-        # Your UI doesn’t list global annotations; leave this as "my annotations" for now
         queryset = Annotation.objects.filter(user=self.request.user)
 
         document_id = self.request.query_params.get('document_id', None)
@@ -303,39 +260,25 @@ class FolderViewSet(viewsets.ModelViewSet):
         # Owned folders
         owned = Q(owner=u)
 
-        # Directly shared folders
-        shared_ids = FolderShare.objects.filter(user=u).values_list("folder_id", flat=True)
+        # Directly shared folders (no more inheritance)
+        shared_ids = _shared_folder_ids_for(u)
         direct_shared = Q(id__in=shared_ids)
 
-        # Descendants of shared folders (for navigation within shared folders)
-        paths = _shared_folder_paths_for(u)
-        subtree_q = Q()
-        if paths:
-            pq = Q()
-            for p in paths:
-                pq |= Q(path__startswith=p) | Q(path__startswith=p.rstrip("/"))
-            subtree_q = pq
-
-        # IMPORTANT FIX: For detail actions (retrieve, update, delete), 
-        # allow access to ANY folder user can see (owned OR shared)
-        # This is needed for breadcrumb navigation in shared folders
+        # For detail actions, allow owned OR shared
         if self.action in ('retrieve', 'update', 'partial_update', 'destroy'):
-            print(f"[FolderViewSet] Detail action {self.action}, allowing owned+shared access")
             qs = (
                 Folder.objects.select_related("owner", "parent")
-                .filter(owned | direct_shared | subtree_q)
+                .filter(owned | direct_shared)
                 .distinct()
             )
             return qs
 
-        # For LIST action, filter based on view mode
-        print(f"[FolderViewSet] List action with view_mode={view_mode}")
-        
+        # LIST: Filter based on view mode
         if view_mode == "shared-with-me":
             # Only show shared folders (exclude owned)
             qs = (
                 Folder.objects.select_related("owner", "parent")
-                .filter(direct_shared | subtree_q)
+                .filter(direct_shared)
                 .exclude(owner=u)
                 .distinct()
                 .order_by("name")
@@ -349,7 +292,7 @@ class FolderViewSet(viewsets.ModelViewSet):
                 .order_by("name")
             )
 
-        # Parent filtering for listing children of a specific folder
+        # Parent filtering
         parent = self.request.query_params.get("parent")
         if parent == "null":
             qs = qs.filter(parent__isnull=True)
@@ -363,8 +306,24 @@ class FolderViewSet(viewsets.ModelViewSet):
 
 
 # ---------------------------------------------------------------------------
-# Share CRUD & Aggregates
+# Share CRUD with CASCADE logic
 # ---------------------------------------------------------------------------
+
+def _get_all_descendant_folders(folder: Folder) -> List[Folder]:
+    """Get all descendant folders recursively"""
+    descendants = []
+    children = Folder.objects.filter(parent=folder)
+    for child in children:
+        descendants.append(child)
+        descendants.extend(_get_all_descendant_folders(child))
+    return descendants
+
+
+def _get_all_descendant_documents(folder: Folder) -> List[Document]:
+    """Get all documents in folder and all descendant folders"""
+    all_folders = [folder] + _get_all_descendant_folders(folder)
+    return list(Document.objects.filter(folder__in=all_folders))
+
 
 class FolderShareViewSet(viewsets.ModelViewSet):
     serializer_class = FolderShareSerializer
@@ -372,6 +331,18 @@ class FolderShareViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         u = self.request.user
+        
+        # Support filtering by folder_id
+        folder_id = self.request.query_params.get('folder')
+        if folder_id:
+            return (
+                FolderShare.objects
+                .select_related("folder", "user", "created_by")
+                .filter(folder_id=folder_id)
+                .filter(Q(created_by=u) | Q(folder__owner=u))
+                .order_by("-created_at")
+            )
+        
         return (
             FolderShare.objects
             .select_related("folder", "user", "created_by")
@@ -379,17 +350,62 @@ class FolderShareViewSet(viewsets.ModelViewSet):
             .order_by("-created_at")
         )
 
+    @transaction.atomic
     def perform_create(self, serializer):
+        """
+        When sharing a folder, CASCADE create shares for all children
+        """
         folder = serializer.validated_data["folder"]
         if folder.owner_id != self.request.user.id:
             raise PermissionDenied("Only the owner can share a folder.")
-        serializer.save(created_by=self.request.user)
+        
+        target_user = serializer.validated_data["user"]
+        role = serializer.validated_data["role"]
+        can_reshare = serializer.validated_data.get("can_reshare", False)
+        
+        # Create the folder share
+        folder_share = serializer.save(created_by=self.request.user)
+        
+        # CASCADE: Create shares for all child folders
+        child_folders = _get_all_descendant_folders(folder)
+        for child_folder in child_folders:
+            FolderShare.objects.get_or_create(
+                folder=child_folder,
+                user=target_user,
+                defaults={
+                    'role': role,
+                    'can_reshare': can_reshare,
+                    'created_by': self.request.user,
+                }
+            )
+        
+        # CASCADE: Create shares for all documents in folder tree
+        documents = _get_all_descendant_documents(folder)
+        for doc in documents:
+            DocumentShare.objects.get_or_create(
+                document=doc,
+                user=target_user,
+                defaults={
+                    'role': role,
+                    'can_reshare': can_reshare,
+                    'created_by': self.request.user,
+                }
+            )
+        
+        return folder_share
 
-    @action(detail=False, methods=['get'], url_path='folder/(?P<folder_id>[^/.]+)/nested-shares')
-    def nested_shares(self, request, folder_id=None):
+    @transaction.atomic
+    def perform_destroy(self, instance):
         """
-        Get all nested folders and documents that inherit sharing from this folder
-        GET /api/v1/library/folder-shares/folder/{folder_id}/nested-shares/
+        When deleting a folder share, DON'T cascade - let user manage individually
+        """
+        instance.delete()
+
+    @action(detail=False, methods=['get'], url_path='folder/(?P<folder_id>[^/.]+)/all-shares')
+    def all_shares(self, request, folder_id=None):
+        """
+        Get ALL shares in the folder tree (folder + all children)
+        GET /api/v1/library/folder-shares/folder/{folder_id}/all-shares/
         """
         try:
             folder = Folder.objects.get(id=folder_id)
@@ -402,32 +418,37 @@ class FolderShareViewSet(viewsets.ModelViewSet):
         # Check permission
         if folder.owner_id != request.user.id:
             return Response(
-                {"detail": "Only owner can view nested shares"},
+                {"detail": "Only owner can view shares"},
                 status=status.HTTP_403_FORBIDDEN
             )
         
-        # Get all descendants using path prefix
-        folder_path_prefix = folder.path + "/"
+        # Get all descendant folders and documents
+        all_folders = [folder] + _get_all_descendant_folders(folder)
+        all_documents = _get_all_descendant_documents(folder)
         
-        nested_folders = Folder.objects.filter(
-            owner=request.user,
-            path__startswith=folder_path_prefix
-        ).select_related('owner')[:100]  # Limit for performance
+        # Get all shares for these items
+        folder_shares = FolderShare.objects.filter(
+            folder__in=all_folders
+        ).select_related('folder', 'user', 'created_by')
         
-        nested_documents = Document.objects.filter(
-            owner=request.user,
-            folder__in=list(nested_folders) + [folder]
-        ).select_related('folder')[:200]  # Limit for performance
+        document_shares = DocumentShare.objects.filter(
+            document__in=all_documents
+        ).select_related('document', 'user', 'created_by')
         
         # Serialize
-        folder_ser = FolderSerializer(nested_folders, many=True, context={'request': request})
-        doc_ser = DocumentSerializer(nested_documents, many=True, context={'request': request})
+        folder_share_data = FolderShareSerializer(
+            folder_shares, many=True, context={'request': request}
+        ).data
+        
+        document_share_data = DocumentShareSerializer(
+            document_shares, many=True, context={'request': request}
+        ).data
         
         return Response({
-            'folders': folder_ser.data,
-            'documents': doc_ser.data,
-            'total_folders': nested_folders.count(),
-            'total_documents': nested_documents.count()
+            'folder_shares': folder_share_data,
+            'document_shares': document_share_data,
+            'total_folder_shares': len(folder_share_data),
+            'total_document_shares': len(document_share_data),
         })
 
 
@@ -437,6 +458,18 @@ class DocumentShareViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         u = self.request.user
+        
+        # Support filtering by document_id
+        document_id = self.request.query_params.get('document')
+        if document_id:
+            return (
+                DocumentShare.objects
+                .select_related("document", "user", "created_by")
+                .filter(document_id=document_id)
+                .filter(Q(created_by=u) | Q(document__owner=u))
+                .order_by("-created_at")
+            )
+        
         return (
             DocumentShare.objects
             .select_related("document", "user", "created_by")
@@ -457,28 +490,22 @@ class SharedWithMeView(APIView):
     def get(self, request):
         u = request.user
         
-        # Get ONLY directly shared folders (not descendants)
-        shared_folder_ids = list(
-            FolderShare.objects.filter(user=u)
-            .values_list("folder_id", flat=True)
-        )
+        # Get directly shared folders
+        shared_folder_ids = _shared_folder_ids_for(u)
         
-        # Get ONLY directly shared documents
-        shared_doc_ids = list(
-            DocumentShare.objects.filter(user=u)
-            .values_list("document_id", flat=True)
-        )
+        # Get directly shared documents
+        shared_doc_ids = _shared_document_ids_for(u)
         
-        # Folders: only the ones directly shared (exclude owned)
+        # Folders
         folders = (
             Folder.objects
             .select_related("owner")
             .filter(id__in=shared_folder_ids)
             .exclude(owner=u)
-            .order_by("-id")[:500]  # Most recent first
+            .order_by("-id")[:500]
         )
         
-        # Documents: only directly shared ones (not in shared folders)
+        # Documents
         documents = (
             Document.objects
             .select_related("owner", "folder")
@@ -490,7 +517,6 @@ class SharedWithMeView(APIView):
         # Serialize with share metadata
         folder_data = []
         for folder in folders:
-            # Get the share info
             share = FolderShare.objects.filter(
                 folder=folder, user=u
             ).select_related('created_by').first()
@@ -516,7 +542,7 @@ class SharedWithMeView(APIView):
                 'shared_by_email': share.created_by.email if share else None,
                 'role': share.role if share else None,
                 'shared_at': share.created_at.isoformat() if share else None,
-                'message': None,  # You can add a message field to the Share models if needed
+                'message': None,
             }
             doc_data.append(serialized)
         
