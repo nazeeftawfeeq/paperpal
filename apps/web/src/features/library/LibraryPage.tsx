@@ -14,7 +14,7 @@ import {
   getFolder,
   moveFolder,
 } from "../../lib/api";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useLocation } from "react-router-dom";
 import { RowMenu } from "./components/RowMenu";
 import RenameModal from "./components/RenameModal";
 import ContextMenu from "./components/ContextMenu";
@@ -43,6 +43,7 @@ type ViewMode = "home" | "shared-by-me" | "shared-with-me";
 export default function LibraryPage() {
   const { folderId } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const currentFolderId = folderId ? Number(folderId) : null;
 
   const [crumbs, setCrumbs] = useState<Folder[]>([]);
@@ -86,6 +87,34 @@ export default function LibraryPage() {
   const clickTimerRef = useRef<number | null>(null);
   const lastClickRef = useRef<{ row: Row; time: number } | null>(null);
 
+  // Restore viewMode from location state (e.g., coming back from viewer)
+  useEffect(() => {
+    const state = location.state as any;
+    if (state?.viewMode) {
+      console.log(
+        "[LibraryPage] Restoring viewMode from location.state:",
+        state.viewMode
+      );
+      setViewMode(state.viewMode);
+    }
+  }, [location.state]);
+
+  // Auto-detect viewMode from breadcrumbs when navigating to a folder
+  useEffect(() => {
+    if (crumbs.length > 0 && currentFolderId) {
+      // Check if any folder in breadcrumb is shared (not owned)
+      const hasSharedFolder = crumbs.some(
+        (c) => c.my_role && c.my_role !== "owner"
+      );
+      if (hasSharedFolder && viewMode !== "shared-with-me") {
+        console.log(
+          "[LibraryPage] Detected shared folder in breadcrumb, switching to shared-with-me"
+        );
+        setViewMode("shared-with-me");
+      }
+    }
+  }, [crumbs, currentFolderId]);
+
   const humanSize = (n: number) => {
     const u = ["B", "KB", "MB", "GB"];
     let i = 0,
@@ -120,6 +149,12 @@ export default function LibraryPage() {
   };
 
   async function load() {
+    console.log(
+      "[LibraryPage] Loading with viewMode:",
+      viewMode,
+      "folderId:",
+      currentFolderId
+    );
     const d = await listDocumentsByFolder(currentFolderId ?? null, viewMode);
     const f = await listFolders(currentFolderId ?? null, viewMode);
     setDocs(d);
@@ -148,10 +183,20 @@ export default function LibraryPage() {
       setCrumbs([]);
       return;
     }
+    console.log(
+      "[LibraryPage] Loading breadcrumb for folder:",
+      currentFolderId
+    );
     const chain: Folder[] = [];
     let cur: number | null = currentFolderId;
     while (cur !== null) {
       const f = await getFolder(cur);
+      console.log(
+        "[LibraryPage] Breadcrumb folder:",
+        f.name,
+        "role:",
+        f.my_role
+      );
       chain.push(f);
       cur = (f.parent as unknown as number) ?? null;
     }
@@ -312,10 +357,12 @@ export default function LibraryPage() {
       if (row.kind === "folder") {
         setSel(null);
         setFocusedRow(null);
-        navigate(`/library/f/${row.folder.id}`);
+        navigate(`/library/f/${row.folder.id}`, {
+          state: { viewMode },
+        });
       } else {
         navigate(`/doc/${row.doc.id}`, {
-          state: { folderId: currentFolderId ?? null },
+          state: { folderId: currentFolderId ?? null, viewMode },
         });
       }
       lastClickRef.current = null;
@@ -340,10 +387,12 @@ export default function LibraryPage() {
         if (row.kind === "folder") {
           setSel(null);
           setFocusedRow(null);
-          navigate(`/library/f/${row.folder.id}`);
+          navigate(`/library/f/${row.folder.id}`, {
+            state: { viewMode },
+          });
         } else {
           navigate(`/doc/${row.doc.id}`, {
-            state: { folderId: currentFolderId ?? null },
+            state: { folderId: currentFolderId ?? null, viewMode },
           });
         }
         lastClickRef.current = null;
@@ -446,12 +495,17 @@ export default function LibraryPage() {
   };
 
   const handleViewModeChange = (mode: ViewMode) => {
+    console.log("[LibraryPage] Switching view mode to:", mode);
     setViewMode(mode);
     setSel(null);
     setFocusedRow(null);
 
-    // Reset to root when switching views
-    navigate("/library");
+    // CRITICAL FIX: Navigate to root AND replace history state
+    // This ensures we're at the root of the new view
+    navigate("/library", {
+      state: { viewMode: mode },
+      replace: true, // Replace current history entry
+    });
   };
 
   const toggleDetailsPanel = () => {
@@ -569,69 +623,97 @@ export default function LibraryPage() {
               className="breadcrumb mb-0 d-flex align-items-center"
               style={{ fontSize: "0.9375rem" }}
             >
-              <li className="breadcrumb-item">
-                <button
-                  className="btn btn-link text-decoration-none p-0 d-flex align-items-center"
-                  onClick={() => {
-                    setSel(null);
-                    setFocusedRow(null);
-                    setViewMode("home");
-                    navigate("/library");
-                  }}
-                  style={{
-                    color:
-                      currentFolderId === null && viewMode === "home"
-                        ? "#212529"
-                        : "#0d6efd",
-                    fontWeight:
-                      currentFolderId === null && viewMode === "home"
-                        ? 600
-                        : 400,
-                  }}
-                >
-                  <Home size={16} className="me-1" strokeWidth={2} />
-                  Home
-                </button>
-              </li>
-
-              {/* Show "Shared with me" in breadcrumb */}
-              {viewMode === "shared-with-me" && currentFolderId === null && (
-                <li className="breadcrumb-item active">
-                  <span
-                    className="d-flex align-items-center"
-                    style={{ fontWeight: 600 }}
-                  >
-                    <Users size={16} className="me-1" />
-                    Shared with me
-                  </span>
-                </li>
-              )}
-
-              {crumbs.map((f, idx) => {
-                const isLast = idx === crumbs.length - 1;
-                return (
-                  <li
-                    key={f.id}
-                    className={`breadcrumb-item ${isLast ? "active" : ""}`}
-                  >
-                    {isLast ? (
-                      <span style={{ fontWeight: 600 }}>{f.name}</span>
-                    ) : (
-                      <button
-                        className="btn btn-link text-decoration-none p-0"
-                        onClick={() => {
-                          setSel(null);
-                          setFocusedRow(null);
-                          navigate(`/library/f/${f.id}`);
-                        }}
-                        style={{ color: "#0d6efd" }}
-                      >
-                        {f.name}
-                      </button>
-                    )}
+              {viewMode === "home" ? (
+                // HOME VIEW BREADCRUMB
+                <>
+                  <li className="breadcrumb-item">
+                    <button
+                      className="btn btn-link text-decoration-none p-0 d-flex align-items-center"
+                      onClick={() => handleViewModeChange("home")}
+                      style={{
+                        color: currentFolderId === null ? "#212529" : "#0d6efd",
+                        fontWeight: currentFolderId === null ? 600 : 400,
+                      }}
+                    >
+                      <Home size={16} className="me-1" strokeWidth={2} />
+                      Home
+                    </button>
                   </li>
-                );
-              })}
+
+                  {crumbs.map((f, idx) => {
+                    const isLast = idx === crumbs.length - 1;
+                    return (
+                      <li
+                        key={f.id}
+                        className={`breadcrumb-item ${isLast ? "active" : ""}`}
+                      >
+                        {isLast ? (
+                          <span style={{ fontWeight: 600 }}>{f.name}</span>
+                        ) : (
+                          <button
+                            className="btn btn-link text-decoration-none p-0"
+                            onClick={() => {
+                              setSel(null);
+                              setFocusedRow(null);
+                              navigate(`/library/f/${f.id}`, {
+                                state: { viewMode },
+                              });
+                            }}
+                            style={{ color: "#0d6efd" }}
+                          >
+                            {f.name}
+                          </button>
+                        )}
+                      </li>
+                    );
+                  })}
+                </>
+              ) : (
+                // SHARED WITH ME VIEW BREADCRUMB
+                <>
+                  <li className="breadcrumb-item">
+                    <button
+                      className="btn btn-link text-decoration-none p-0 d-flex align-items-center"
+                      onClick={() => handleViewModeChange("shared-with-me")}
+                      style={{
+                        color: currentFolderId === null ? "#212529" : "#0d6efd",
+                        fontWeight: currentFolderId === null ? 600 : 400,
+                      }}
+                    >
+                      <Users size={16} className="me-1" strokeWidth={2} />
+                      Shared with me
+                    </button>
+                  </li>
+
+                  {crumbs.map((f, idx) => {
+                    const isLast = idx === crumbs.length - 1;
+                    return (
+                      <li
+                        key={f.id}
+                        className={`breadcrumb-item ${isLast ? "active" : ""}`}
+                      >
+                        {isLast ? (
+                          <span style={{ fontWeight: 600 }}>{f.name}</span>
+                        ) : (
+                          <button
+                            className="btn btn-link text-decoration-none p-0"
+                            onClick={() => {
+                              setSel(null);
+                              setFocusedRow(null);
+                              navigate(`/library/f/${f.id}`, {
+                                state: { viewMode },
+                              });
+                            }}
+                            style={{ color: "#0d6efd" }}
+                          >
+                            {f.name}
+                          </button>
+                        )}
+                      </li>
+                    );
+                  })}
+                </>
+              )}
             </ol>
           </nav>
 
@@ -692,6 +774,8 @@ export default function LibraryPage() {
                 className="d-none"
                 multiple
                 accept="application/pdf,.pdf"
+                // @ts-ignore - webkitdirectory is not in TypeScript types but works in browsers
+                webkitdirectory=""
                 onChange={onUploadFolder}
                 disabled={uploading}
               />
@@ -908,7 +992,9 @@ export default function LibraryPage() {
                           onOpen={() => {
                             setSel(null);
                             setFocusedRow(null);
-                            navigate(`/library/f/${r.folder.id}`);
+                            navigate(`/library/f/${r.folder.id}`, {
+                              state: { viewMode },
+                            });
                           }}
                           onRename={() => onRenameFolder(r.folder)}
                           onDelete={() => onDeleteFolder(r.folder)}
@@ -986,7 +1072,10 @@ export default function LibraryPage() {
                         <RowMenu
                           kind="doc"
                           docTo={`/doc/${r.doc.id}`}
-                          docState={{ folderId: currentFolderId ?? null }}
+                          docState={{
+                            folderId: currentFolderId ?? null,
+                            viewMode,
+                          }}
                           onRename={() => onRenameDoc(r.doc)}
                           onDelete={() => removeDoc(r.doc.id)}
                           onMove={() => setMoveDoc(r.doc)}
@@ -1044,7 +1133,7 @@ export default function LibraryPage() {
                 <Link
                   className="btn btn-primary"
                   to={`/doc/${sel.id}`}
-                  state={{ folderId: currentFolderId ?? null }}
+                  state={{ folderId: currentFolderId ?? null, viewMode }}
                 >
                   Open
                 </Link>
@@ -1080,10 +1169,12 @@ export default function LibraryPage() {
             if (contextMenu.row.kind === "folder") {
               setSel(null);
               setFocusedRow(null);
-              navigate(`/library/f/${contextMenu.row.folder.id}`);
+              navigate(`/library/f/${contextMenu.row.folder.id}`, {
+                state: { viewMode },
+              });
             } else {
               navigate(`/doc/${contextMenu.row.doc.id}`, {
-                state: { folderId: currentFolderId ?? null },
+                state: { folderId: currentFolderId ?? null, viewMode },
               });
             }
             setContextMenu(null);

@@ -39,8 +39,14 @@ export default function ViewerPage() {
   );
 
   const nav = useNavigate();
-  const location = useLocation() as { state?: { folderId?: number | null } };
-  const fromFolderId = location.state?.folderId; // may be undefined on hard refresh
+  const location = useLocation() as {
+    state?: {
+      folderId?: number | null;
+      viewMode?: string; // ADD THIS
+    };
+  };
+  const fromFolderId = location.state?.folderId;
+  const fromViewMode = location.state?.viewMode || "home"; // ADD THIS - default to "home"
 
   const {
     annotations,
@@ -773,7 +779,14 @@ export default function ViewerPage() {
           <button
             className="btn btn-sm btn-outline-secondary me-2"
             onClick={() => {
-              const fallback = (doc as any)?.folder ?? null; // ensure Document type includes `folder: number|null`
+              console.log(
+                "[ViewerPage] Back button clicked. fromFolderId:",
+                fromFolderId,
+                "fromViewMode:",
+                fromViewMode
+              );
+
+              const fallback = (doc as any)?.folder ?? null;
               const folderId =
                 typeof fromFolderId !== "undefined" ? fromFolderId : fallback;
 
@@ -782,7 +795,8 @@ export default function ViewerPage() {
                   ? "/library"
                   : `/library/f/${folderId}`;
 
-              nav(to);
+              // CRITICAL FIX: Pass viewMode in navigation state
+              nav(to, { state: { viewMode: fromViewMode } });
             }}
           >
             ← Back

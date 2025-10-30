@@ -298,16 +298,16 @@ class FolderViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         u = self.request.user
-        view_mode = self.request.query_params.get("view", "home")  # NEW
+        view_mode = self.request.query_params.get("view", "home")
 
-        # Owned
+        # Owned folders
         owned = Q(owner=u)
 
         # Directly shared folders
         shared_ids = FolderShare.objects.filter(user=u).values_list("folder_id", flat=True)
         direct_shared = Q(id__in=shared_ids)
 
-        # Any descendant of a shared folder (for navigation)
+        # Descendants of shared folders (for navigation within shared folders)
         paths = _shared_folder_paths_for(u)
         subtree_q = Q()
         if paths:
@@ -316,7 +316,21 @@ class FolderViewSet(viewsets.ModelViewSet):
                 pq |= Q(path__startswith=p) | Q(path__startswith=p.rstrip("/"))
             subtree_q = pq
 
-        # NEW: Filter based on view mode
+        # IMPORTANT FIX: For detail actions (retrieve, update, delete), 
+        # allow access to ANY folder user can see (owned OR shared)
+        # This is needed for breadcrumb navigation in shared folders
+        if self.action in ('retrieve', 'update', 'partial_update', 'destroy'):
+            print(f"[FolderViewSet] Detail action {self.action}, allowing owned+shared access")
+            qs = (
+                Folder.objects.select_related("owner", "parent")
+                .filter(owned | direct_shared | subtree_q)
+                .distinct()
+            )
+            return qs
+
+        # For LIST action, filter based on view mode
+        print(f"[FolderViewSet] List action with view_mode={view_mode}")
+        
         if view_mode == "shared-with-me":
             # Only show shared folders (exclude owned)
             qs = (
@@ -335,12 +349,13 @@ class FolderViewSet(viewsets.ModelViewSet):
                 .order_by("name")
             )
 
-        # Parent filtering for listing a single level
+        # Parent filtering for listing children of a specific folder
         parent = self.request.query_params.get("parent")
         if parent == "null":
             qs = qs.filter(parent__isnull=True)
         elif parent not in (None, ""):
             qs = qs.filter(parent_id=parent)
+            
         return qs
 
     def perform_create(self, serializer):
