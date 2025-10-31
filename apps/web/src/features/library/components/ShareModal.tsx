@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
-import { X, UserPlus, Trash2, Folder as FolderIcon } from "lucide-react";
+import { X, UserPlus, Search, Globe, Users } from "lucide-react";
 import {
   listFolderShares,
   listDocumentShares,
@@ -8,6 +8,8 @@ import {
   updateShare,
   deleteShare,
   searchUsers,
+  getFolder,
+  getDocument,
 } from "../../../lib/api";
 
 type Role = "viewer" | "commenter";
@@ -18,10 +20,6 @@ type ShareModalProps = {
   targetName: string;
   isOpen: boolean;
   onClose: () => void;
-  // Optional parent folder info for documents
-  parentFolderId?: number | null;
-  parentFolderName?: string | null;
-  // Callback when shares are modified (added, updated, or removed)
   onSharesChange?: () => void;
 };
 
@@ -40,39 +38,51 @@ type ShareRow = {
   can_reshare: boolean;
 };
 
+type OwnerInfo = {
+  username: string;
+  email?: string;
+};
+
 export default function ShareModal({
   kind,
   targetId,
   targetName,
   isOpen,
   onClose,
-  parentFolderId,
-  parentFolderName,
   onSharesChange,
 }: ShareModalProps) {
   const [loading, setLoading] = useState(false);
   const [shares, setShares] = useState<ShareRow[]>([]);
+  const [owner, setOwner] = useState<OwnerInfo | null>(null);
   const [q, setQ] = useState("");
   const [suggestions, setSuggestions] = useState<Person[]>([]);
   const [selected, setSelected] = useState<Person | null>(null);
   const [role, setRole] = useState<Role>("viewer");
   const [error, setError] = useState<string | null>(null);
+  const [showSuggestions, setShowSuggestions] = useState(false);
 
-  // NEW: State for parent folder share info
-  const [parentFolderShareCount, setParentFolderShareCount] = useState(0);
+  const title = useMemo(() => `Share "${targetName}"`, [targetName]);
 
-  const title = useMemo(
-    () => `Share ${kind === "folder" ? "Folder" : "Document"}`,
-    [kind]
-  );
-
-  // Load shares (only for this specific item, not children)
+  // Load owner and shares
   useEffect(() => {
     if (!isOpen) return;
+
     (async () => {
       setLoading(true);
       setError(null);
       try {
+        // Fetch owner info
+        const item =
+          kind === "folder"
+            ? await getFolder(targetId)
+            : await getDocument(targetId);
+
+        setOwner({
+          username: item.owner || "Unknown",
+          email: undefined, // API doesn't return owner email directly
+        });
+
+        // Fetch shares
         const data =
           kind === "folder"
             ? await listFolderShares(targetId)
@@ -87,29 +97,12 @@ export default function ShareModal({
           }))
         );
       } catch (e: any) {
-        setError(e?.response?.data?.detail || "Failed to load shares");
+        setError(e?.response?.data?.detail || "Failed to load information");
       } finally {
         setLoading(false);
       }
     })();
   }, [isOpen, kind, targetId]);
-
-  // Load parent folder share info for documents
-  useEffect(() => {
-    if (!isOpen || kind !== "document" || !parentFolderId) {
-      setParentFolderShareCount(0);
-      return;
-    }
-
-    (async () => {
-      try {
-        const folderShares = await listFolderShares(parentFolderId);
-        setParentFolderShareCount(folderShares.length);
-      } catch (e) {
-        console.error("Failed to load parent folder shares:", e);
-      }
-    })();
-  }, [isOpen, kind, parentFolderId]);
 
   // Search users (debounced)
   useEffect(() => {
@@ -122,13 +115,16 @@ export default function ShareModal({
       }
       try {
         const results = await searchUsers(term);
-        setSuggestions(results);
+        // Filter out people who already have access
+        const existingUserIds = new Set(shares.map((s) => s.user.id));
+        const filtered = results.filter((u) => !existingUserIds.has(u.id));
+        setSuggestions(filtered);
       } catch {
-        /* ignore */
+        setSuggestions([]);
       }
-    }, 200);
+    }, 300);
     return () => clearTimeout(t);
-  }, [q, isOpen]);
+  }, [q, isOpen, shares]);
 
   const addShare = async () => {
     if (!selected) return;
@@ -167,8 +163,7 @@ export default function ShareModal({
       setQ("");
       setSelected(null);
       setRole("viewer");
-
-      // Notify parent component to refresh
+      setShowSuggestions(false);
       onSharesChange?.();
     } catch (e: any) {
       setError(e?.response?.data?.detail || "Failed to add share");
@@ -184,11 +179,9 @@ export default function ShareModal({
       setShares((prev) =>
         prev.map((s) => (s.id === row.id ? { ...s, role: newRole } : s))
       );
-
-      // Notify parent component to refresh
       onSharesChange?.();
     } catch {
-      /* ignore */
+      setError("Failed to update role");
     } finally {
       setLoading(false);
     }
@@ -196,195 +189,258 @@ export default function ShareModal({
 
   const removeShare = async (row: ShareRow) => {
     if (!confirm(`Remove ${row.user.username}'s access?`)) return;
-
     setLoading(true);
     try {
       await deleteShare(kind, row.id);
       setShares((prev) => prev.filter((s) => s.id !== row.id));
-
-      // Notify parent component to refresh
       onSharesChange?.();
     } catch {
-      /* ignore */
+      setError("Failed to remove share");
     } finally {
       setLoading(false);
     }
   };
 
-  if (!isOpen) return null;
+  const getDisplayName = (person: Person | OwnerInfo) => {
+    if ("first_name" in person && "last_name" in person) {
+      const name = [person.first_name, person.last_name]
+        .filter(Boolean)
+        .join(" ");
+      if (name) return name;
+    }
+    return person.username;
+  };
 
-  const showParentFolderInfo =
-    kind === "document" && parentFolderId && parentFolderShareCount > 0;
+  const getInitials = (name: string) => {
+    return name
+      .split(" ")
+      .map((n) => n[0])
+      .join("")
+      .toUpperCase()
+      .slice(0, 2);
+  };
+
+  if (!isOpen) return null;
 
   return (
     <div
-      className="position-fixed top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center"
-      style={{ backgroundColor: "rgba(0,0,0,0.4)", zIndex: 1050 }}
+      className="modal d-block"
+      style={{ backgroundColor: "rgba(0,0,0,0.5)" }}
       onClick={onClose}
     >
       <div
-        className="bg-white rounded shadow p-3"
-        style={{
-          width: 600,
-          maxWidth: "95vw",
-          maxHeight: "90vh",
-          overflow: "auto",
-        }}
+        className="modal-dialog modal-dialog-centered"
+        style={{ maxWidth: 600 }}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="d-flex align-items-center justify-content-between mb-2">
-          <h5 className="mb-0">{title}</h5>
-          <button
-            className="btn btn-sm btn-link text-secondary"
-            onClick={onClose}
-          >
-            <X size={18} />
-          </button>
-        </div>
-
-        <div className="mb-2 text-muted small">
-          Target: <strong>{targetName}</strong>
-        </div>
-
-        {/* Info banner for documents in shared folders */}
-        {showParentFolderInfo && (
-          <div className="alert alert-info py-2 d-flex align-items-start gap-2 mb-3">
-            <div style={{ paddingTop: 2 }}>
-              <FolderIcon size={16} />
+        <div className="modal-content border-0 shadow-lg">
+          {/* Header */}
+          <div className="modal-header border-0 pb-2">
+            <div>
+              <h5 className="modal-title mb-1">{title}</h5>
+              <p className="text-muted small mb-0">
+                Manage who has access to this {kind}
+              </p>
             </div>
-            <div className="flex-grow-1 small">
-              <strong>This document is in a shared folder</strong>
-              <div className="mt-1">
-                {parentFolderName} is shared with {parentFolderShareCount}{" "}
-                {parentFolderShareCount === 1 ? "person" : "people"}. People
-                with folder access can already view this document.
-              </div>
-            </div>
-          </div>
-        )}
-
-        {error && <div className="alert alert-danger py-2">{error}</div>}
-
-        {/* Add people */}
-        <div className="d-flex gap-2 align-items-stretch mb-3">
-          <div className="flex-grow-1 position-relative">
-            <input
-              className="form-control"
-              value={q}
-              onChange={(e) => {
-                setQ(e.target.value);
-                setSelected(null);
-              }}
-              placeholder="Search username, email, or name…"
+            <button
+              type="button"
+              className="btn-close"
+              onClick={onClose}
+              disabled={loading}
             />
-            {q && suggestions.length > 0 && !selected && (
+          </div>
+
+          {/* Body */}
+          <div className="modal-body pt-2">
+            {error && (
               <div
-                className="position-absolute start-0 end-0 bg-white border rounded mt-1 shadow-sm"
-                style={{ maxHeight: 220, overflow: "auto", zIndex: 1060 }}
+                className="alert alert-danger alert-dismissible fade show"
+                role="alert"
               >
-                {suggestions.map((person) => (
-                  <button
-                    key={person.id}
-                    className="dropdown-item text-start"
-                    onClick={() => {
-                      setSelected(person);
-                      setQ(`${person.username} (${person.email || ""})`);
-                    }}
-                  >
-                    @{person.username}{" "}
-                    {person.first_name || person.last_name
-                      ? `· ${person.first_name || ""} ${person.last_name || ""}`
-                      : ""}{" "}
-                    {person.email ? `· ${person.email}` : ""}
-                  </button>
-                ))}
+                {error}
+                <button
+                  type="button"
+                  className="btn-close"
+                  onClick={() => setError(null)}
+                />
               </div>
             )}
-          </div>
 
-          <select
-            className="form-select"
-            style={{ maxWidth: 160 }}
-            value={role}
-            onChange={(e) => setRole(e.target.value as Role)}
-          >
-            <option value="viewer">Viewer</option>
-            <option value="commenter">Commenter</option>
-          </select>
-
-          <button
-            className="btn btn-primary d-flex align-items-center gap-1"
-            disabled={!selected || loading}
-            onClick={addShare}
-          >
-            <UserPlus size={16} /> Add
-          </button>
-        </div>
-
-        {/* Shares table */}
-        <div
-          className="table-responsive mb-3"
-          style={{ maxHeight: 500, overflow: "auto" }}
-        >
-          <table className="table align-middle mb-0">
-            <thead className="table-light position-sticky top-0">
-              <tr className="text-muted small">
-                <th>User</th>
-                <th style={{ width: 180 }}>Role</th>
-                <th style={{ width: 50 }}></th>
-              </tr>
-            </thead>
-            <tbody>
-              {shares.map((row) => (
-                <tr key={row.id}>
-                  <td>
-                    <div className="d-flex flex-column">
-                      <div>
-                        <strong>@{row.user.username}</strong>
-                      </div>
-                      <div className="text-muted small">{row.user.email}</div>
-                    </div>
-                  </td>
-                  <td>
+            {/* Add people section */}
+            <div className="mb-4">
+              <div className="position-relative">
+                <div className="input-group">
+                  <span className="input-group-text bg-white border-end-0">
+                    <Search size={18} className="text-muted" />
+                  </span>
+                  <input
+                    type="text"
+                    className="form-control border-start-0 ps-0"
+                    placeholder="Add people by name or email"
+                    value={q}
+                    onChange={(e) => {
+                      setQ(e.target.value);
+                      setShowSuggestions(true);
+                    }}
+                    onFocus={() => setShowSuggestions(true)}
+                    disabled={loading}
+                  />
+                  {selected && (
                     <select
-                      className="form-select form-select-sm"
-                      value={row.role}
-                      onChange={(e) => changeRole(row, e.target.value as Role)}
+                      className="form-select"
+                      style={{ maxWidth: 140 }}
+                      value={role}
+                      onChange={(e) => setRole(e.target.value as Role)}
                       disabled={loading}
                     >
                       <option value="viewer">Viewer</option>
                       <option value="commenter">Commenter</option>
                     </select>
-                  </td>
-                  <td className="text-end">
+                  )}
+                  {selected && (
                     <button
-                      className="btn btn-sm btn-outline-danger"
-                      onClick={() => removeShare(row)}
-                      title="Remove"
+                      className="btn btn-primary"
+                      onClick={addShare}
                       disabled={loading}
                     >
-                      <Trash2 size={16} />
+                      <UserPlus size={18} />
                     </button>
-                  </td>
-                </tr>
-              ))}
-              {shares.length === 0 && (
-                <tr>
-                  <td colSpan={3} className="text-muted small">
-                    No one else has access to this {kind}.
-                    {showParentFolderInfo &&
-                      " (But they may have access via the parent folder)"}
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+                  )}
+                </div>
 
-        <div className="d-flex justify-content-end mt-3">
-          <button className="btn btn-secondary" onClick={onClose}>
-            Close
-          </button>
+                {/* Suggestions dropdown */}
+                {showSuggestions && suggestions.length > 0 && (
+                  <div
+                    className="position-absolute w-100 bg-white border rounded-3 shadow-sm mt-1"
+                    style={{ zIndex: 1050, maxHeight: 240, overflowY: "auto" }}
+                  >
+                    {suggestions.map((person) => (
+                      <button
+                        key={person.id}
+                        className="dropdown-item d-flex align-items-center gap-2 py-2 px-3"
+                        onClick={() => {
+                          setSelected(person);
+                          setQ(getDisplayName(person));
+                          setShowSuggestions(false);
+                        }}
+                      >
+                        <div
+                          className="rounded-circle bg-primary text-white d-flex align-items-center justify-content-center"
+                          style={{ width: 32, height: 32, fontSize: "0.75rem" }}
+                        >
+                          {getInitials(getDisplayName(person))}
+                        </div>
+                        <div className="flex-grow-1 text-start">
+                          <div className="fw-medium">
+                            {getDisplayName(person)}
+                          </div>
+                          {person.email && (
+                            <div className="small text-muted">
+                              {person.email}
+                            </div>
+                          )}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* People with access */}
+            <div>
+              <h6 className="text-muted text-uppercase small fw-semibold mb-3 d-flex align-items-center gap-2">
+                <Users size={16} />
+                People with access
+              </h6>
+
+              {/* Owner */}
+              {owner && (
+                <div className="d-flex align-items-center gap-3 py-3 border-bottom">
+                  <div
+                    className="rounded-circle bg-success text-white d-flex align-items-center justify-content-center flex-shrink-0"
+                    style={{ width: 40, height: 40, fontSize: "0.875rem" }}
+                  >
+                    {getInitials(owner.username)}
+                  </div>
+                  <div className="flex-grow-1 min-width-0">
+                    <div className="fw-medium">{owner.username} (you)</div>
+                    {owner.email && (
+                      <div className="small text-muted">{owner.email}</div>
+                    )}
+                  </div>
+                  <span className="badge bg-success-subtle text-success px-3 py-2">
+                    Owner
+                  </span>
+                </div>
+              )}
+
+              {/* Shared users */}
+              {shares.length > 0 ? (
+                <div className="mt-2">
+                  {shares.map((share) => (
+                    <div
+                      key={share.id}
+                      className="d-flex align-items-center gap-3 py-3 border-bottom"
+                    >
+                      <div
+                        className="rounded-circle bg-primary text-white d-flex align-items-center justify-content-center flex-shrink-0"
+                        style={{ width: 40, height: 40, fontSize: "0.875rem" }}
+                      >
+                        {getInitials(getDisplayName(share.user))}
+                      </div>
+                      <div className="flex-grow-1 min-width-0">
+                        <div className="fw-medium">
+                          {getDisplayName(share.user)}
+                        </div>
+                        {share.user.email && (
+                          <div className="small text-muted">
+                            {share.user.email}
+                          </div>
+                        )}
+                      </div>
+                      <select
+                        className="form-select form-select-sm"
+                        style={{ width: "auto", minWidth: 120 }}
+                        value={share.role}
+                        onChange={(e) =>
+                          changeRole(share, e.target.value as Role)
+                        }
+                        disabled={loading}
+                      >
+                        <option value="viewer">Viewer</option>
+                        <option value="commenter">Commenter</option>
+                      </select>
+                      <button
+                        className="btn btn-sm btn-outline-danger"
+                        onClick={() => removeShare(share)}
+                        disabled={loading}
+                        title="Remove access"
+                      >
+                        <X size={16} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="text-center text-muted py-4">
+                  <Globe size={32} className="mb-2 opacity-50" />
+                  <p className="mb-0">No one else has access yet</p>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Footer */}
+          <div className="modal-footer border-0 pt-2">
+            <button
+              type="button"
+              className="btn btn-primary px-4"
+              onClick={onClose}
+            >
+              Done
+            </button>
+          </div>
         </div>
       </div>
     </div>
