@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
-import { X, UserPlus, Search, Globe, Users } from "lucide-react";
+import { X, UserPlus, Search, Users } from "lucide-react";
 import {
   listFolderShares,
   listDocumentShares,
@@ -61,7 +61,10 @@ export default function ShareModal({
   const [error, setError] = useState<string | null>(null);
   const [showSuggestions, setShowSuggestions] = useState(false);
 
-  const title = useMemo(() => `Share "${targetName}"`, [targetName]);
+  const title = useMemo(
+    () => `Share "${targetName}"`,
+    [targetName]
+  );
 
   // Load owner and shares
   useEffect(() => {
@@ -71,18 +74,15 @@ export default function ShareModal({
       setLoading(true);
       setError(null);
       try {
-        // Fetch owner info
-        const item =
-          kind === "folder"
-            ? await getFolder(targetId)
-            : await getDocument(targetId);
+        const item = kind === "folder"
+          ? await getFolder(targetId)
+          : await getDocument(targetId);
 
         setOwner({
           username: item.owner || "Unknown",
-          email: undefined, // API doesn't return owner email directly
+          email: undefined,
         });
 
-        // Fetch shares
         const data =
           kind === "folder"
             ? await listFolderShares(targetId)
@@ -115,9 +115,8 @@ export default function ShareModal({
       }
       try {
         const results = await searchUsers(term);
-        // Filter out people who already have access
-        const existingUserIds = new Set(shares.map((s) => s.user.id));
-        const filtered = results.filter((u) => !existingUserIds.has(u.id));
+        const existingUserIds = new Set(shares.map(s => s.user.id));
+        const filtered = results.filter(u => !existingUserIds.has(u.id));
         setSuggestions(filtered);
       } catch {
         setSuggestions([]);
@@ -202,10 +201,8 @@ export default function ShareModal({
   };
 
   const getDisplayName = (person: Person | OwnerInfo) => {
-    if ("first_name" in person && "last_name" in person) {
-      const name = [person.first_name, person.last_name]
-        .filter(Boolean)
-        .join(" ");
+    if ('first_name' in person && 'last_name' in person) {
+      const name = [person.first_name, person.last_name].filter(Boolean).join(" ");
       if (name) return name;
     }
     return person.username;
@@ -224,219 +221,234 @@ export default function ShareModal({
 
   return (
     <div
-      className="modal d-block"
-      style={{ backgroundColor: "rgba(0,0,0,0.5)" }}
+      className="position-fixed top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center"
+      style={{ backgroundColor: "rgba(0,0,0,0.5)", zIndex: 1050 }}
       onClick={onClose}
     >
       <div
-        className="modal-dialog modal-dialog-centered"
-        style={{ maxWidth: 600 }}
+        className="bg-white rounded shadow-lg"
+        style={{
+          width: 540,
+          maxWidth: "92vw",
+          maxHeight: "85vh",
+          display: "flex",
+          flexDirection: "column",
+        }}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="modal-content border-0 shadow-lg">
-          {/* Header */}
-          <div className="modal-header border-0 pb-2">
-            <div>
-              <h5 className="modal-title mb-1">{title}</h5>
-              <p className="text-muted small mb-0">
-                Manage who has access to this {kind}
-              </p>
+        {/* Header */}
+        <div className="px-4 pt-4 pb-3 border-bottom">
+          <h5 className="mb-0 fw-semibold">{title}</h5>
+        </div>
+
+        {error && (
+          <div className="alert alert-danger mx-4 mt-3 mb-0" role="alert">
+            {error}
+          </div>
+        )}
+
+        {/* Search / Add people */}
+        <div className="px-4 pt-3 pb-2">
+          <div className="d-flex gap-2">
+            <div className="position-relative flex-grow-1">
+              <Search
+                size={16}
+                className="position-absolute text-muted"
+                style={{
+                  left: 12,
+                  top: "50%",
+                  transform: "translateY(-50%)",
+                  pointerEvents: "none",
+                }}
+              />
+              <input
+                className="form-control ps-5"
+                placeholder="Add people by name or email..."
+                value={q}
+                onChange={(e) => {
+                  setQ(e.target.value);
+                  setShowSuggestions(true);
+                }}
+                onFocus={() => setShowSuggestions(true)}
+                disabled={loading}
+                style={{
+                  fontSize: "0.9375rem",
+                  height: 38,
+                  border: "1px solid #dee2e6",
+                }}
+              />
+
+              {/* Suggestions dropdown */}
+              {showSuggestions && suggestions.length > 0 && (
+                <div
+                  className="position-absolute w-100 bg-white border rounded shadow-sm mt-1"
+                  style={{ zIndex: 1051, maxHeight: 240, overflowY: "auto" }}
+                >
+                  {suggestions.map((person) => (
+                    <button
+                      key={person.id}
+                      className="dropdown-item d-flex align-items-center gap-2 py-2 px-3"
+                      onClick={() => {
+                        setSelected(person);
+                        setQ(getDisplayName(person));
+                        setShowSuggestions(false);
+                      }}
+                    >
+                      <div
+                        className="rounded-circle bg-primary text-white d-flex align-items-center justify-content-center"
+                        style={{ width: 32, height: 32, fontSize: "0.75rem", fontWeight: 600 }}
+                      >
+                        {getInitials(getDisplayName(person))}
+                      </div>
+                      <div className="flex-grow-1 text-start">
+                        <div className="fw-medium" style={{ fontSize: "0.9375rem" }}>
+                          {getDisplayName(person)}
+                        </div>
+                        {person.email && (
+                          <div className="text-muted small">{person.email}</div>
+                        )}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
-            <button
-              type="button"
-              className="btn-close"
-              onClick={onClose}
-              disabled={loading}
-            />
+
+            {/* Role selector and Add button when user is selected */}
+            {selected && (
+              <>
+                <select
+                  className="form-select"
+                  value={role}
+                  onChange={(e) => setRole(e.target.value as Role)}
+                  disabled={loading}
+                  style={{ fontSize: "0.9375rem", width: "auto", minWidth: 130 }}
+                >
+                  <option value="viewer">Viewer</option>
+                  <option value="commenter">Commenter</option>
+                </select>
+                <button
+                  className="btn btn-primary d-flex align-items-center gap-2"
+                  onClick={addShare}
+                  disabled={loading}
+                >
+                  <UserPlus size={18} />
+                  Add
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* People with access list */}
+        <div
+          className="px-4 py-2 flex-grow-1"
+          style={{
+            overflow: "auto",
+            maxHeight: "50vh",
+            minHeight: 200,
+          }}
+        >
+          <div className="mb-2 d-flex align-items-center gap-2">
+            <Users size={16} className="text-muted" />
+            <small className="text-muted text-uppercase fw-semibold">
+              People with access
+            </small>
           </div>
 
-          {/* Body */}
-          <div className="modal-body pt-2">
-            {error && (
+          <div
+            className="border rounded"
+            style={{ padding: 8, backgroundColor: "#fafbfc" }}
+          >
+            {/* Owner */}
+            {owner && (
               <div
-                className="alert alert-danger alert-dismissible fade show"
-                role="alert"
+                className="d-flex align-items-center gap-2 p-2 mb-1 rounded"
+                style={{ backgroundColor: "white" }}
               >
-                {error}
-                <button
-                  type="button"
-                  className="btn-close"
-                  onClick={() => setError(null)}
-                />
+                <div
+                  className="rounded-circle bg-success text-white d-flex align-items-center justify-content-center flex-shrink-0"
+                  style={{ width: 36, height: 36, fontSize: "0.75rem", fontWeight: 600 }}
+                >
+                  {getInitials(owner.username)}
+                </div>
+                <div className="flex-grow-1 min-width-0">
+                  <div className="fw-medium" style={{ fontSize: "0.9375rem" }}>
+                    {owner.username} <span className="text-muted small">(you)</span>
+                  </div>
+                  {owner.email && (
+                    <div className="text-muted small">{owner.email}</div>
+                  )}
+                </div>
+                <span
+                  className="badge bg-success-subtle text-success"
+                  style={{ fontSize: "0.75rem" }}
+                >
+                  Owner
+                </span>
               </div>
             )}
 
-            {/* Add people section */}
-            <div className="mb-4">
-              <div className="position-relative">
-                <div className="input-group">
-                  <span className="input-group-text bg-white border-end-0">
-                    <Search size={18} className="text-muted" />
-                  </span>
-                  <input
-                    type="text"
-                    className="form-control border-start-0 ps-0"
-                    placeholder="Add people by name or email"
-                    value={q}
-                    onChange={(e) => {
-                      setQ(e.target.value);
-                      setShowSuggestions(true);
-                    }}
-                    onFocus={() => setShowSuggestions(true)}
-                    disabled={loading}
-                  />
-                  {selected && (
-                    <select
-                      className="form-select"
-                      style={{ maxWidth: 140 }}
-                      value={role}
-                      onChange={(e) => setRole(e.target.value as Role)}
-                      disabled={loading}
-                    >
-                      <option value="viewer">Viewer</option>
-                      <option value="commenter">Commenter</option>
-                    </select>
-                  )}
-                  {selected && (
-                    <button
-                      className="btn btn-primary"
-                      onClick={addShare}
-                      disabled={loading}
-                    >
-                      <UserPlus size={18} />
-                    </button>
-                  )}
-                </div>
-
-                {/* Suggestions dropdown */}
-                {showSuggestions && suggestions.length > 0 && (
+            {/* Shared users */}
+            {shares.length > 0 ? (
+              shares.map((share) => (
+                <div
+                  key={share.id}
+                  className="d-flex align-items-center gap-2 p-2 mb-1 rounded"
+                  style={{ backgroundColor: "white" }}
+                >
                   <div
-                    className="position-absolute w-100 bg-white border rounded-3 shadow-sm mt-1"
-                    style={{ zIndex: 1050, maxHeight: 240, overflowY: "auto" }}
+                    className="rounded-circle bg-primary text-white d-flex align-items-center justify-content-center flex-shrink-0"
+                    style={{ width: 36, height: 36, fontSize: "0.75rem", fontWeight: 600 }}
                   >
-                    {suggestions.map((person) => (
-                      <button
-                        key={person.id}
-                        className="dropdown-item d-flex align-items-center gap-2 py-2 px-3"
-                        onClick={() => {
-                          setSelected(person);
-                          setQ(getDisplayName(person));
-                          setShowSuggestions(false);
-                        }}
-                      >
-                        <div
-                          className="rounded-circle bg-primary text-white d-flex align-items-center justify-content-center"
-                          style={{ width: 32, height: 32, fontSize: "0.75rem" }}
-                        >
-                          {getInitials(getDisplayName(person))}
-                        </div>
-                        <div className="flex-grow-1 text-start">
-                          <div className="fw-medium">
-                            {getDisplayName(person)}
-                          </div>
-                          {person.email && (
-                            <div className="small text-muted">
-                              {person.email}
-                            </div>
-                          )}
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* People with access */}
-            <div>
-              <h6 className="text-muted text-uppercase small fw-semibold mb-3 d-flex align-items-center gap-2">
-                <Users size={16} />
-                People with access
-              </h6>
-
-              {/* Owner */}
-              {owner && (
-                <div className="d-flex align-items-center gap-3 py-3 border-bottom">
-                  <div
-                    className="rounded-circle bg-success text-white d-flex align-items-center justify-content-center flex-shrink-0"
-                    style={{ width: 40, height: 40, fontSize: "0.875rem" }}
-                  >
-                    {getInitials(owner.username)}
+                    {getInitials(getDisplayName(share.user))}
                   </div>
                   <div className="flex-grow-1 min-width-0">
-                    <div className="fw-medium">{owner.username} (you)</div>
-                    {owner.email && (
-                      <div className="small text-muted">{owner.email}</div>
+                    <div className="fw-medium" style={{ fontSize: "0.9375rem" }}>
+                      {getDisplayName(share.user)}
+                    </div>
+                    {share.user.email && (
+                      <div className="text-muted small">{share.user.email}</div>
                     )}
                   </div>
-                  <span className="badge bg-success-subtle text-success px-3 py-2">
-                    Owner
-                  </span>
+                  <select
+                    className="form-select form-select-sm"
+                    style={{ width: "auto", minWidth: 110 }}
+                    value={share.role}
+                    onChange={(e) => changeRole(share, e.target.value as Role)}
+                    disabled={loading}
+                  >
+                    <option value="viewer">Viewer</option>
+                    <option value="commenter">Commenter</option>
+                  </select>
+                  <button
+                    className="btn btn-sm btn-outline-danger d-flex align-items-center justify-content-center"
+                    onClick={() => removeShare(share)}
+                    disabled={loading}
+                    title="Remove access"
+                    style={{ width: 32, height: 32, padding: 0 }}
+                  >
+                    <X size={16} />
+                  </button>
                 </div>
-              )}
-
-              {/* Shared users */}
-              {shares.length > 0 ? (
-                <div className="mt-2">
-                  {shares.map((share) => (
-                    <div
-                      key={share.id}
-                      className="d-flex align-items-center gap-3 py-3 border-bottom"
-                    >
-                      <div
-                        className="rounded-circle bg-primary text-white d-flex align-items-center justify-content-center flex-shrink-0"
-                        style={{ width: 40, height: 40, fontSize: "0.875rem" }}
-                      >
-                        {getInitials(getDisplayName(share.user))}
-                      </div>
-                      <div className="flex-grow-1 min-width-0">
-                        <div className="fw-medium">
-                          {getDisplayName(share.user)}
-                        </div>
-                        {share.user.email && (
-                          <div className="small text-muted">
-                            {share.user.email}
-                          </div>
-                        )}
-                      </div>
-                      <select
-                        className="form-select form-select-sm"
-                        style={{ width: "auto", minWidth: 120 }}
-                        value={share.role}
-                        onChange={(e) =>
-                          changeRole(share, e.target.value as Role)
-                        }
-                        disabled={loading}
-                      >
-                        <option value="viewer">Viewer</option>
-                        <option value="commenter">Commenter</option>
-                      </select>
-                      <button
-                        className="btn btn-sm btn-outline-danger"
-                        onClick={() => removeShare(share)}
-                        disabled={loading}
-                        title="Remove access"
-                      >
-                        <X size={16} />
-                      </button>
-                    </div>
-                  ))}
+              ))
+            ) : (
+              !owner && (
+                <div className="text-center text-muted py-4" style={{ fontSize: "0.875rem" }}>
+                  No one has access yet
                 </div>
-              ) : (
-                <div className="text-center text-muted py-4">
-                  <Globe size={32} className="mb-2 opacity-50" />
-                  <p className="mb-0">No one else has access yet</p>
-                </div>
-              )}
-            </div>
+              )
+            )}
           </div>
+        </div>
 
-          {/* Footer */}
-          <div className="modal-footer border-0 pt-2">
+        {/* Footer */}
+        <div className="px-4 py-3 border-top bg-light">
+          <div className="d-flex justify-content-end">
             <button
-              type="button"
-              className="btn btn-primary px-4"
+              className="btn btn-primary"
               onClick={onClose}
+              style={{ minWidth: 100 }}
             >
               Done
             </button>
