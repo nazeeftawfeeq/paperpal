@@ -13,6 +13,7 @@ import {
   bulkUpload,
   getFolder,
   moveFolder,
+  removeMyShareAccess,
 } from "../../lib/api";
 import { Link, useNavigate, useParams, useLocation } from "react-router-dom";
 import { RowMenu } from "./components/RowMenu";
@@ -141,6 +142,11 @@ export default function LibraryPage() {
   // Helper to check if item is shared
   const isShared = (item: Folder | Document) => {
     return item.is_shared || (item.my_role && item.my_role !== "owner");
+  };
+
+  // Helper to check if user is the owner
+  const isOwner = (item: Folder | Document) => {
+    return !item.my_role || item.my_role === "owner";
   };
 
   // Helper to get owner display name
@@ -274,6 +280,22 @@ export default function LibraryPage() {
     await deleteDocument(id);
     setSel((s) => (s?.id === id ? null : s));
     setFocusedRow((r) => (r?.kind === "doc" && r.doc.id === id ? null : r));
+    await load();
+  };
+
+  const removeFromShared = async (kind: "folder" | "document", id: number) => {
+    if (!confirm(`Remove this ${kind} from your shared items?`)) return;
+    await removeMyShareAccess(kind, id);
+    setFocusedRow((r) => {
+      if (kind === "folder" && r?.kind === "folder" && r.folder.id === id)
+        return null;
+      if (kind === "document" && r?.kind === "doc" && r.doc.id === id)
+        return null;
+      return r;
+    });
+    if (kind === "document") {
+      setSel((s) => (s?.id === id ? null : s));
+    }
     await load();
   };
 
@@ -960,17 +982,34 @@ export default function LibraryPage() {
                               state: { viewMode },
                             });
                           }}
-                          onRename={() => onRenameFolder(r.folder)}
-                          onDelete={() => onDeleteFolder(r.folder)}
-                          onMove={() => setMoveFolderTarget(r.folder)}
-                          onShare={() => {
-                            setShareTarget({
-                              kind: "folder",
-                              id: r.folder.id,
-                              name: r.folder.name,
-                            });
-                            setContextMenu(null);
-                          }}
+                          onRename={
+                            isOwner(r.folder)
+                              ? () => onRenameFolder(r.folder)
+                              : undefined
+                          }
+                          onDelete={() =>
+                            isOwner(r.folder)
+                              ? onDeleteFolder(r.folder)
+                              : removeFromShared("folder", r.folder.id)
+                          }
+                          onMove={
+                            isOwner(r.folder)
+                              ? () => setMoveFolderTarget(r.folder)
+                              : undefined
+                          }
+                          onShare={
+                            isOwner(r.folder)
+                              ? () => {
+                                  setShareTarget({
+                                    kind: "folder",
+                                    id: r.folder.id,
+                                    name: r.folder.name,
+                                  });
+                                  setContextMenu(null);
+                                }
+                              : undefined
+                          }
+                          isOwned={isOwner(r.folder)}
                         />
                       )}
                     </td>
@@ -1039,17 +1078,32 @@ export default function LibraryPage() {
                             folderId: currentFolderId ?? null,
                             viewMode,
                           }}
-                          onRename={() => onRenameDoc(r.doc)}
-                          onDelete={() => removeDoc(r.doc.id)}
-                          onMove={() => setMoveDoc(r.doc)}
-                          onShare={() => {
-                            setShareTarget({
-                              kind: "document",
-                              id: r.doc.id,
-                              name: r.doc.title,
-                            });
-                            setContextMenu(null);
-                          }}
+                          onRename={
+                            isOwner(r.doc)
+                              ? () => onRenameDoc(r.doc)
+                              : undefined
+                          }
+                          onDelete={() =>
+                            isOwner(r.doc)
+                              ? removeDoc(r.doc.id)
+                              : removeFromShared("document", r.doc.id)
+                          }
+                          onMove={
+                            isOwner(r.doc) ? () => setMoveDoc(r.doc) : undefined
+                          }
+                          onShare={
+                            isOwner(r.doc)
+                              ? () => {
+                                  setShareTarget({
+                                    kind: "document",
+                                    id: r.doc.id,
+                                    name: r.doc.title,
+                                  });
+                                  setContextMenu(null);
+                                }
+                              : undefined
+                          }
+                          isOwned={isOwner(r.doc)}
                         />
                       )}
                     </td>
@@ -1140,46 +1194,90 @@ export default function LibraryPage() {
             }
             setContextMenu(null);
           }}
-          onRename={() => {
-            if (contextMenu.row.kind === "folder") {
-              onRenameFolder(contextMenu.row.folder);
+          onRename={(() => {
+            const row = contextMenu.row;
+            if (row.kind === "folder") {
+              return isOwner(row.folder)
+                ? () => {
+                    onRenameFolder(row.folder);
+                    setContextMenu(null);
+                  }
+                : undefined;
             } else {
-              onRenameDoc(contextMenu.row.doc);
+              return isOwner(row.doc)
+                ? () => {
+                    onRenameDoc(row.doc);
+                    setContextMenu(null);
+                  }
+                : undefined;
             }
-            setContextMenu(null);
-          }}
+          })()}
           onDelete={() => {
             if (contextMenu.row.kind === "folder") {
-              onDeleteFolder(contextMenu.row.folder);
+              if (isOwner(contextMenu.row.folder)) {
+                onDeleteFolder(contextMenu.row.folder);
+              } else {
+                removeFromShared("folder", contextMenu.row.folder.id);
+              }
             } else {
-              removeDoc(contextMenu.row.doc.id);
+              if (isOwner(contextMenu.row.doc)) {
+                removeDoc(contextMenu.row.doc.id);
+              } else {
+                removeFromShared("document", contextMenu.row.doc.id);
+              }
             }
             setContextMenu(null);
           }}
-          onMove={() => {
-            if (contextMenu.row.kind === "doc") {
-              setMoveDoc(contextMenu.row.doc);
+          onMove={(() => {
+            const row = contextMenu.row;
+            if (row.kind === "folder") {
+              return isOwner(row.folder)
+                ? () => {
+                    setMoveFolderTarget(row.folder);
+                    setContextMenu(null);
+                  }
+                : undefined;
             } else {
-              setMoveFolderTarget(contextMenu.row.folder);
+              return isOwner(row.doc)
+                ? () => {
+                    setMoveDoc(row.doc);
+                    setContextMenu(null);
+                  }
+                : undefined;
             }
-            setContextMenu(null);
-          }}
-          onShare={() => {
-            if (contextMenu.row.kind === "folder") {
-              setShareTarget({
-                kind: "folder",
-                id: contextMenu.row.folder.id,
-                name: contextMenu.row.folder.name,
-              });
+          })()}
+          onShare={(() => {
+            const row = contextMenu.row;
+            if (row.kind === "folder") {
+              return isOwner(row.folder)
+                ? () => {
+                    setShareTarget({
+                      kind: "folder",
+                      id: row.folder.id,
+                      name: row.folder.name,
+                    });
+                    setContextMenu(null);
+                  }
+                : undefined;
             } else {
-              setShareTarget({
-                kind: "document",
-                id: contextMenu.row.doc.id,
-                name: contextMenu.row.doc.title,
-              });
+              return isOwner(row.doc)
+                ? () => {
+                    setShareTarget({
+                      kind: "document",
+                      id: row.doc.id,
+                      name: row.doc.title,
+                    });
+                    setContextMenu(null);
+                  }
+                : undefined;
             }
-            setContextMenu(null);
-          }}
+          })()}
+          isOwned={(() => {
+            const row = contextMenu.row;
+            return row.kind === "folder"
+              ? isOwner(row.folder)
+              : isOwner(row.doc);
+          })()}
           currentFolderId={currentFolderId}
         />
       )}

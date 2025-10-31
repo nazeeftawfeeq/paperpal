@@ -19,6 +19,7 @@ type RowMenuProps = {
   onShare?: () => void;
   docTo?: To;
   docState?: unknown;
+  isOwned?: boolean; // If false, shows "Remove" instead of "Delete"
 };
 
 export function RowMenu({
@@ -30,6 +31,7 @@ export function RowMenu({
   onShare,
   docTo,
   docState,
+  isOwned = true,
 }: RowMenuProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [position, setPosition] = useState({ x: 0, y: 0 });
@@ -208,7 +210,7 @@ export function RowMenu({
                 }}
                 role="menuitem"
               >
-                <Trash2 size={16} /> Delete
+                <Trash2 size={16} /> {isOwned ? "Delete" : "Remove"}
               </button>
             </>
           )}
