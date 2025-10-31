@@ -234,6 +234,13 @@ export default function LibraryPage() {
   const onUploadFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const fileList = Array.from(e.target.files || []);
     if (!fileList.length) return;
+
+    // If in shared-with-me mode, switch to home and upload to root
+    if (viewMode === "shared-with-me") {
+      setViewMode("home");
+      navigate("/library");
+    }
+
     setUploading(true);
     try {
       for (const file of fileList) {
@@ -242,16 +249,19 @@ export default function LibraryPage() {
           !file.name.toLowerCase().endsWith(".pdf")
         )
           continue;
+        // Upload to root (null) if we switched from shared-with-me
         await uploadDocumentToFolder(
           file.name.replace(/\.[^.]+$/, ""),
           file,
-          currentFolderId
+          viewMode === "shared-with-me" ? null : currentFolderId
         );
       }
       await load();
     } finally {
       setUploading(false);
-      e.currentTarget.value = "";
+      if (e.target) {
+        e.target.value = "";
+      }
     }
     setShowNewMenu(false);
   };
@@ -259,6 +269,13 @@ export default function LibraryPage() {
   const onUploadFolder = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
     if (!files.length) return;
+
+    // If in shared-with-me mode, switch to home and upload to root
+    if (viewMode === "shared-with-me") {
+      setViewMode("home");
+      navigate("/library");
+    }
+
     const pdfs = files.filter(
       (f: any) =>
         f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf")
@@ -266,11 +283,14 @@ export default function LibraryPage() {
     const paths = pdfs.map((f: any) => f.webkitRelativePath || f.name);
     setUploading(true);
     try {
-      await bulkUpload(pdfs as File[], paths, currentFolderId);
+      // Upload to root (null) if we switched from shared-with-me
+      await bulkUpload(pdfs as File[], paths, viewMode === "shared-with-me" ? null : currentFolderId);
       await load();
     } finally {
       setUploading(false);
-      e.currentTarget.value = "";
+      if (e.target) {
+        e.target.value = "";
+      }
     }
     setShowNewMenu(false);
   };
@@ -305,9 +325,16 @@ export default function LibraryPage() {
   };
 
   const onCreateFolder = async () => {
+    // If in shared-with-me mode, switch to home and create in root
+    if (viewMode === "shared-with-me") {
+      setViewMode("home");
+      navigate("/library");
+    }
+
     const name = prompt("New folder name?");
     if (!name) return;
-    await createFolder(name, currentFolderId ?? null);
+    // Create in root (null) if we switched from shared-with-me
+    await createFolder(name, viewMode === "shared-with-me" ? null : currentFolderId ?? null);
     await load();
     setShowNewMenu(false);
   };
@@ -552,7 +579,14 @@ export default function LibraryPage() {
         <div className="p-2 position-relative" ref={newMenuRef}>
           <button
             className="btn btn-white border w-100 d-flex align-items-center gap-2 shadow-sm"
-            onClick={() => setShowNewMenu(!showNewMenu)}
+            onClick={() => {
+              // If in shared-with-me mode, switch to home first
+              if (viewMode === "shared-with-me") {
+                setViewMode("home");
+                navigate("/library");
+              }
+              setShowNewMenu(!showNewMenu);
+            }}
             style={{
               padding: sidebarCollapsed ? "12px" : "12px 20px",
               justifyContent: sidebarCollapsed ? "center" : "flex-start",
