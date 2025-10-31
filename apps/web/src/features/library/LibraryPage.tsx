@@ -65,7 +65,10 @@ export default function LibraryPage() {
 
   // Sidebar state
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [viewMode, setViewMode] = useState<ViewMode>("home");
+  // Initialize viewMode from location.state if available, otherwise default to "home"
+  const [viewMode, setViewMode] = useState<ViewMode>(
+    () => (location.state as any)?.viewMode || "home"
+  );
   const [detailsPanelOpen, setDetailsPanelOpen] = useState(false);
   const [showNewMenu, setShowNewMenu] = useState(false);
 
