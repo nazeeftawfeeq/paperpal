@@ -15,10 +15,11 @@ type ContextMenuProps = {
   y: number;
   row: Row;
   onOpen: () => void;
-  onRename: () => void;
+  onRename?: () => void;
   onDelete: () => void;
   onMove?: () => void;
   onShare?: () => void;
+  isOwned?: boolean;
   currentFolderId: number | null;
 };
 
@@ -31,6 +32,7 @@ export default function ContextMenu({
   onDelete,
   onMove,
   onShare,
+  isOwned = true,
 }: ContextMenuProps) {
   const adjustedX = Math.min(x, window.innerWidth - 180);
   const adjustedY = Math.min(y, window.innerHeight - 180);
@@ -61,16 +63,18 @@ export default function ContextMenu({
         )}
       </button>
 
-      <button
-        className="dropdown-item d-flex align-items-center gap-2 w-100 text-start px-3 py-1"
-        onClick={(e) => {
-          e.stopPropagation();
-          onRename();
-        }}
-        role="menuitem"
-      >
-        <Pencil size={16} /> Rename
-      </button>
+      {onRename && (
+        <button
+          className="dropdown-item d-flex align-items-center gap-2 w-100 text-start px-3 py-1"
+          onClick={(e) => {
+            e.stopPropagation();
+            onRename();
+          }}
+          role="menuitem"
+        >
+          <Pencil size={16} /> Rename
+        </button>
+      )}
 
       {onMove && (
         <button
@@ -108,7 +112,7 @@ export default function ContextMenu({
         }}
         role="menuitem"
       >
-        <Trash2 size={16} /> Delete
+        <Trash2 size={16} /> {isOwned ? "Delete" : "Remove"}
       </button>
     </div>
   );
