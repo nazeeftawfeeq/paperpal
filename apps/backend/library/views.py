@@ -23,7 +23,6 @@ from .permissions import (
     AnnotationPermission,
     FolderPermission,
     effective_role_for_document,
-    effective_role_for_folder,
     ShareRole,
 )
 
@@ -139,10 +138,9 @@ class DocumentViewSet(viewsets.ModelViewSet):
                     {"detail": "root_folder_id not found."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-            role = effective_role_for_folder(request.user, root_folder)
+            # Only the owner can upload to a folder
             is_owner = (root_folder.owner_id == request.user.id)
-            is_editor = (role == ShareRole.EDITOR)
-            if not (is_owner or is_editor):
+            if not is_owner:
                 return Response(
                     {"detail": "You don't have permission to upload into this folder."},
                     status=status.HTTP_403_FORBIDDEN,
@@ -228,7 +226,7 @@ class AnnotationViewSet(viewsets.ModelViewSet):
         document = serializer.validated_data['document']
         role = effective_role_for_document(self.request.user, document)
         is_owner = document.owner_id == self.request.user.id
-        is_commenter = role in (ShareRole.COMMENTER, ShareRole.EDITOR)
+        is_commenter = (role == ShareRole.COMMENTER)
         if not (is_owner or is_commenter):
             raise PermissionDenied("You don't have permission to annotate this document")
         serializer.save(user=self.request.user)

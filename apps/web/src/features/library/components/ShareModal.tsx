@@ -10,7 +10,7 @@ import {
   searchUsers,
 } from "../../../lib/api";
 
-type Role = "viewer" | "commenter" | "editor";
+type Role = "viewer" | "commenter";
 
 type ShareModalProps = {
   kind: "folder" | "document";
@@ -310,7 +310,6 @@ export default function ShareModal({
           >
             <option value="viewer">Viewer</option>
             <option value="commenter">Commenter</option>
-            <option value="editor">Editor</option>
           </select>
 
           <button
@@ -355,7 +354,6 @@ export default function ShareModal({
                     >
                       <option value="viewer">Viewer</option>
                       <option value="commenter">Commenter</option>
-                      <option value="editor">Editor</option>
                     </select>
                   </td>
                   <td className="text-end">

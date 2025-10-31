@@ -82,16 +82,11 @@ class DocumentSerializer(serializers.ModelSerializer):
     def validate_folder(self, folder):
         # Allow if:
         #   - folder is None
-        #   - folder.owner == user
-        #   - OR user has effective EDITOR role on that folder via sharing
+        #   - folder.owner == user (only owners can place documents in folders)
         user = self.context["request"].user
         if folder is None:
             return folder
         if folder.owner_id == user.id:
-            return folder
-        role = effective_role_for_folder(user, folder)
-        from .permissions import ShareRole as SR, role_at_least
-        if role_at_least(role, SR.EDITOR):
             return folder
         raise serializers.ValidationError("You don't have permission to place this document in that folder.")
 
