@@ -274,7 +274,10 @@ export async function uploadDocumentToFolder(
   const form = new FormData();
   form.append("title", title);
   form.append("file", file);
-  form.append("folder", folderId === null ? "" : String(folderId));
+  // Only append folder field if folderId is not null
+  if (folderId !== null) {
+    form.append("folder", String(folderId));
+  }
   const r = await api.post<Document>("/library/documents/", form, {
     headers: { "Content-Type": "multipart/form-data" },
   });
