@@ -285,18 +285,23 @@ export default function LibraryPage() {
 
   const removeFromShared = async (kind: "folder" | "document", id: number) => {
     if (!confirm(`Remove this ${kind} from your shared items?`)) return;
-    await removeMyShareAccess(kind, id);
-    setFocusedRow((r) => {
-      if (kind === "folder" && r?.kind === "folder" && r.folder.id === id)
-        return null;
-      if (kind === "document" && r?.kind === "doc" && r.doc.id === id)
-        return null;
-      return r;
-    });
-    if (kind === "document") {
-      setSel((s) => (s?.id === id ? null : s));
+    try {
+      await removeMyShareAccess(kind, id);
+      setFocusedRow((r) => {
+        if (kind === "folder" && r?.kind === "folder" && r.folder.id === id)
+          return null;
+        if (kind === "document" && r?.kind === "doc" && r.doc.id === id)
+          return null;
+        return r;
+      });
+      if (kind === "document") {
+        setSel((s) => (s?.id === id ? null : s));
+      }
+      await load();
+    } catch (error) {
+      console.error("Failed to remove from shared:", error);
+      alert("Failed to remove item from shared. Please try again.");
     }
-    await load();
   };
 
   const onCreateFolder = async () => {

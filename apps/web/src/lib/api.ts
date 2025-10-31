@@ -461,21 +461,11 @@ export async function deleteShare(kind: "folder"|"document", id: number) {
 }
 
 export async function removeMyShareAccess(kind: "folder"|"document", itemId: number) {
-  // Remove the current user's share for this folder/document
+  // Use the dedicated backend endpoint to remove current user's own share
   const base = kind === "folder" ? "folder-shares" : "document-shares";
   const itemKey = kind === "folder" ? "folder" : "document";
 
-  // First get the share record for this user
-  const r = await api.get(`/library/${base}/`, { params: { [itemKey]: itemId } });
-  const shares = r.data;
-
-  // Find the share for the current user (there should only be one)
-  // We can identify it as the one that's not created_by us
-  if (shares.length > 0) {
-    // Just delete the first share - since we're viewing from shared-with-me,
-    // it's our own share record
-    await api.delete(`/library/${base}/${shares[0].id}/`);
-  }
+  await api.delete(`/library/${base}/${itemKey}/${itemId}/remove-my-access/`);
 }
 
 export async function searchUsers(q: string) {

@@ -417,6 +417,31 @@ class FolderShareViewSet(viewsets.ModelViewSet):
             user=target_user
         ).delete()
 
+    @action(detail=False, methods=['delete'], url_path='folder/(?P<folder_id>[^/.]+)/remove-my-access')
+    def remove_my_access(self, request, folder_id=None):
+        """
+        Remove current user's access to a folder (delete their own share record)
+        DELETE /api/v1/library/folder-shares/folder/{folder_id}/remove-my-access/
+        """
+        try:
+            folder = Folder.objects.get(id=folder_id)
+        except Folder.DoesNotExist:
+            return Response(
+                {"detail": "Folder not found"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        # Find the share for the current user
+        try:
+            share = FolderShare.objects.get(folder=folder, user=request.user)
+            share.delete()
+            return Response(status=status.HTTP_204_NO_CONTENT)
+        except FolderShare.DoesNotExist:
+            return Response(
+                {"detail": "You don't have access to this folder"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
     @action(detail=False, methods=['get'], url_path='folder/(?P<folder_id>[^/.]+)/all-shares')
     def all_shares(self, request, folder_id=None):
         """
@@ -498,6 +523,31 @@ class DocumentShareViewSet(viewsets.ModelViewSet):
         if doc.owner_id != self.request.user.id:
             raise PermissionDenied("Only the owner can share a document.")
         serializer.save(created_by=self.request.user)
+
+    @action(detail=False, methods=['delete'], url_path='document/(?P<document_id>[^/.]+)/remove-my-access')
+    def remove_my_access(self, request, document_id=None):
+        """
+        Remove current user's access to a document (delete their own share record)
+        DELETE /api/v1/library/document-shares/document/{document_id}/remove-my-access/
+        """
+        try:
+            document = Document.objects.get(id=document_id)
+        except Document.DoesNotExist:
+            return Response(
+                {"detail": "Document not found"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        # Find the share for the current user
+        try:
+            share = DocumentShare.objects.get(document=document, user=request.user)
+            share.delete()
+            return Response(status=status.HTTP_204_NO_CONTENT)
+        except DocumentShare.DoesNotExist:
+            return Response(
+                {"detail": "You don't have access to this document"},
+                status=status.HTTP_404_NOT_FOUND
+            )
 
 
 class SharedWithMeView(APIView):
