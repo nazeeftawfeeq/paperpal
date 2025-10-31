@@ -36,6 +36,7 @@ import {
   PanelRightClose,
   PanelRightOpen,
   Plus,
+  Check,
 } from "lucide-react";
 
 type Row = { kind: "folder"; folder: Folder } | { kind: "doc"; doc: Document };
@@ -54,6 +55,7 @@ export default function LibraryPage() {
   const [focusedRow, setFocusedRow] = useState<Row | null>(null);
   const [q, setQ] = useState("");
   const [uploading, setUploading] = useState(false);
+  const [uploadComplete, setUploadComplete] = useState(false);
   const [renameTarget, setRenameTarget] = useState<Folder | null>(null);
   const [renameDoc, setRenameDoc] = useState<Document | null>(null);
   const [moveDoc, setMoveDoc] = useState<Document | null>(null);
@@ -235,6 +237,9 @@ export default function LibraryPage() {
     const fileList = Array.from(e.target.files || []);
     if (!fileList.length) return;
 
+    // Close the dropdown immediately
+    setShowNewMenu(false);
+
     // If in shared-with-me mode, switch to home and upload to root
     if (viewMode === "shared-with-me") {
       setViewMode("home");
@@ -242,6 +247,7 @@ export default function LibraryPage() {
     }
 
     setUploading(true);
+    setUploadComplete(false);
     try {
       for (const file of fileList) {
         if (
@@ -257,18 +263,26 @@ export default function LibraryPage() {
         );
       }
       await load();
+
+      // Show completion checkmark
+      setUploadComplete(true);
+      setTimeout(() => {
+        setUploadComplete(false);
+      }, 1500);
     } finally {
       setUploading(false);
       if (e.target) {
         e.target.value = "";
       }
     }
-    setShowNewMenu(false);
   };
 
   const onUploadFolder = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
     if (!files.length) return;
+
+    // Close the dropdown immediately
+    setShowNewMenu(false);
 
     // If in shared-with-me mode, switch to home and upload to root
     if (viewMode === "shared-with-me") {
@@ -282,17 +296,27 @@ export default function LibraryPage() {
     );
     const paths = pdfs.map((f: any) => f.webkitRelativePath || f.name);
     setUploading(true);
+    setUploadComplete(false);
     try {
       // Upload to root (null) if we switched from shared-with-me
-      await bulkUpload(pdfs as File[], paths, viewMode === "shared-with-me" ? null : currentFolderId);
+      await bulkUpload(
+        pdfs as File[],
+        paths,
+        viewMode === "shared-with-me" ? null : currentFolderId
+      );
       await load();
+
+      // Show completion checkmark
+      setUploadComplete(true);
+      setTimeout(() => {
+        setUploadComplete(false);
+      }, 1500);
     } finally {
       setUploading(false);
       if (e.target) {
         e.target.value = "";
       }
     }
-    setShowNewMenu(false);
   };
 
   const removeDoc = async (id: number) => {
@@ -325,6 +349,9 @@ export default function LibraryPage() {
   };
 
   const onCreateFolder = async () => {
+    // Close the dropdown immediately
+    setShowNewMenu(false);
+
     // If in shared-with-me mode, switch to home and create in root
     if (viewMode === "shared-with-me") {
       setViewMode("home");
@@ -334,9 +361,11 @@ export default function LibraryPage() {
     const name = prompt("New folder name?");
     if (!name) return;
     // Create in root (null) if we switched from shared-with-me
-    await createFolder(name, viewMode === "shared-with-me" ? null : currentFolderId ?? null);
+    await createFolder(
+      name,
+      viewMode === "shared-with-me" ? null : currentFolderId ?? null
+    );
     await load();
-    setShowNewMenu(false);
   };
 
   const onRenameFolder = (f: Folder) => setRenameTarget(f);
@@ -592,10 +621,33 @@ export default function LibraryPage() {
               justifyContent: sidebarCollapsed ? "center" : "flex-start",
               borderRadius: 24,
             }}
-            title="New"
+            title={
+              uploading ? "Uploading" : uploadComplete ? "Uploaded" : "New"
+            }
+            disabled={uploading}
           >
-            <Plus size={20} strokeWidth={2} />
-            {!sidebarCollapsed && <span className="fw-medium">New</span>}
+            {uploading ? (
+              <div
+                className="spinner-border spinner-border-sm"
+                role="status"
+                style={{
+                  width: 20,
+                  height: 20,
+                  animationDuration: "1.5s",
+                }}
+              >
+                <span className="visually-hidden">Loading...</span>
+              </div>
+            ) : uploadComplete ? (
+              <Check size={20} strokeWidth={2} className="text-success" />
+            ) : (
+              <Plus size={20} strokeWidth={2} />
+            )}
+            {!sidebarCollapsed && (
+              <span className="fw-medium">
+                {uploading ? "Uploading" : uploadComplete ? "Uploaded" : "New"}
+              </span>
+            )}
           </button>
 
           {/* Dropdown menu */}
