@@ -19,7 +19,6 @@ from .models import (
 ROLE_ORDER = {
     ShareRole.VIEWER: 1,
     ShareRole.COMMENTER: 2,
-    ShareRole.EDITOR: 3,
 }
 
 def highest_role(roles: Iterable[str]) -> Optional[str]:
@@ -64,18 +63,18 @@ def effective_role_for_folder(user: AbstractBaseUser, folder: Folder) -> Optiona
     if not user.is_authenticated:
         return None
     if folder.owner_id == user.id:
-        return ShareRole.EDITOR
+        return ShareRole.COMMENTER  # Owners have all permissions, but for role comparison use COMMENTER
 
     # Direct share
     direct = FolderShare.objects.filter(folder=folder, user=user).values_list("role", flat=True)
 
     # Inherited: any ancestor that is directly shared
     ancestors = folder_ancestor_ids(folder)
-    
+
     # ADD THIS: If we have a parent but no ancestors found, try parent directly
     if not ancestors and folder.parent_id:
         ancestors = [folder.parent_id]
-    
+
     inh = FolderShare.objects.filter(folder_id__in=ancestors, user=user).values_list("role", flat=True)
 
     return highest_role(list(direct) + list(inh))
@@ -84,7 +83,7 @@ def effective_role_for_document(user: AbstractBaseUser, document: Document) -> O
     if not user.is_authenticated:
         return None
     if document.owner_id == user.id:
-        return ShareRole.EDITOR
+        return ShareRole.COMMENTER  # Owners have all permissions, but for role comparison use COMMENTER
 
     # 1) Direct document share
     direct = list(
@@ -107,7 +106,7 @@ class DocumentPermission(permissions.BasePermission):
     """
     SAFE (GET/HEAD/OPTIONS): viewer+
     POST (create doc): authenticated user (becomes owner)
-    PATCH/PUT/DELETE: editor (effective) or owner
+    PATCH/PUT/DELETE: owner only
     """
 
     def has_permission(self, request, view) -> bool:
@@ -123,8 +122,8 @@ class DocumentPermission(permissions.BasePermission):
             role = effective_role_for_document(request.user, obj)
             return role_at_least(role, ShareRole.VIEWER)
         if request.method in ("PATCH", "PUT", "DELETE"):
-            role = effective_role_for_document(request.user, obj)
-            return role_at_least(role, ShareRole.EDITOR)
+            # Only owner can modify/delete
+            return obj.owner_id == request.user.id
         # POST doesn't come here for docs
         return False
 
@@ -133,7 +132,7 @@ class FolderPermission(permissions.BasePermission):
     """
     SAFE: viewer+
     POST (create folder): authenticated (becomes owner)
-    PATCH/PUT/DELETE/MOVE: editor (effective) or owner
+    PATCH/PUT/DELETE/MOVE: owner only
     """
     def has_permission(self, request, view) -> bool:
         if request.method in permissions.SAFE_METHODS:
@@ -147,8 +146,8 @@ class FolderPermission(permissions.BasePermission):
             role = effective_role_for_folder(request.user, obj)
             return role_at_least(role, ShareRole.VIEWER)
         if request.method in ("PATCH", "PUT", "DELETE"):
-            role = effective_role_for_folder(request.user, obj)
-            return role_at_least(role, ShareRole.EDITOR)
+            # Only owner can modify/delete
+            return obj.owner_id == request.user.id
         return False
 
 
@@ -189,11 +188,11 @@ class AnnotationPermission(permissions.BasePermission):
             return role_at_least(role, ShareRole.VIEWER)
 
         if request.method in ("PATCH", "PUT", "DELETE"):
-            # Author can modify/delete with commenter+
+            # Author can modify/delete their own annotations with commenter+
             if obj.user_id == request.user.id:
                 return role_at_least(role, ShareRole.COMMENTER)
-            # Others require editor+
-            return role_at_least(role, ShareRole.EDITOR)
+            # Others can only delete if they are the document owner
+            return obj.document.owner_id == request.user.id
 
         if request.method == "POST":
             # handled in has_permission

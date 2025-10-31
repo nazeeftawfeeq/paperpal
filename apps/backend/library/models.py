@@ -255,7 +255,6 @@ def delete_document_file_from_storage(sender, instance: Document, **kwargs):
 class ShareRole(models.TextChoices):
     VIEWER = "viewer", "Viewer"         # read-only
     COMMENTER = "commenter", "Commenter" # add/delete own annotations
-    EDITOR = "editor", "Editor"         # full control
 
 class FolderShare(models.Model):
     folder = models.ForeignKey("library.Folder", on_delete=models.CASCADE, related_name="shares")
