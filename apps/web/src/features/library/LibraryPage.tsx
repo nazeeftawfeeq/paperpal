@@ -26,7 +26,6 @@ import {
   FolderPlus,
   Upload,
   FolderUp,
-  CheckSquare,
   Home,
   Folder as FolderIcon,
   FileText,
@@ -37,6 +36,11 @@ import {
   PanelRightOpen,
   Plus,
   Check,
+  X,
+  Trash2,
+  FolderInput,
+  Share2,
+  CheckSquare,
 } from "lucide-react";
 
 type Row = { kind: "folder"; folder: Folder } | { kind: "doc"; doc: Document };
@@ -80,7 +84,9 @@ export default function LibraryPage() {
   const [selectedItems, setSelectedItems] = useState<
     Array<{ kind: "doc" | "folder"; id: number }>
   >([]);
+  const [lastSelectedIndex, setLastSelectedIndex] = useState<number | null>(null);
   const [moveBulk, setMoveBulk] = useState(false);
+  const [shareBulk, setShareBulk] = useState(false);
 
   // Context menu
   const [contextMenu, setContextMenu] = useState<{
@@ -222,7 +228,10 @@ export default function LibraryPage() {
     });
   };
 
-  const clearSelection = () => setSelectedItems([]);
+  const clearSelection = () => {
+    setSelectedItems([]);
+    setSelectionMode(false);
+  };
 
   const selectedFolderIds = useMemo(
     () => selectedItems.filter((x) => x.kind === "folder").map((x) => x.id),
@@ -407,7 +416,64 @@ export default function LibraryPage() {
 
     e.stopPropagation();
 
+    // Handle shift+click for range selection
+    if (e.shiftKey && lastSelectedIndex !== null) {
+      const currentIndex = rows.findIndex((r) => {
+        if (r.kind === "folder" && row.kind === "folder") {
+          return r.folder.id === row.folder.id;
+        }
+        if (r.kind === "doc" && row.kind === "doc") {
+          return r.doc.id === row.doc.id;
+        }
+        return false;
+      });
+
+      const start = Math.min(lastSelectedIndex, currentIndex);
+      const end = Math.max(lastSelectedIndex, currentIndex);
+      const rangeItems = rows.slice(start, end + 1).map((r) =>
+        r.kind === "folder"
+          ? { kind: "folder" as const, id: r.folder.id }
+          : { kind: "doc" as const, id: r.doc.id }
+      );
+
+      setSelectedItems(rangeItems);
+      setSelectionMode(true);
+      return;
+    }
+
+    // Handle ctrl/cmd+click for multi-select
+    if (e.ctrlKey || e.metaKey) {
+      const currentIndex = rows.findIndex((r) => {
+        if (r.kind === "folder" && row.kind === "folder") {
+          return r.folder.id === row.folder.id;
+        }
+        if (r.kind === "doc" && row.kind === "doc") {
+          return r.doc.id === row.doc.id;
+        }
+        return false;
+      });
+      setLastSelectedIndex(currentIndex);
+
+      if (row.kind === "folder") toggleSelect("folder", row.folder.id);
+      else toggleSelect("doc", row.doc.id);
+
+      setSelectionMode(true);
+      return;
+    }
+
+    // Regular selection mode click
     if (selectionMode) {
+      const currentIndex = rows.findIndex((r) => {
+        if (r.kind === "folder" && row.kind === "folder") {
+          return r.folder.id === row.folder.id;
+        }
+        if (r.kind === "doc" && row.kind === "doc") {
+          return r.doc.id === row.doc.id;
+        }
+        return false;
+      });
+      setLastSelectedIndex(currentIndex);
+
       if (row.kind === "folder") toggleSelect("folder", row.folder.id);
       else toggleSelect("doc", row.doc.id);
       return;
@@ -559,6 +625,14 @@ export default function LibraryPage() {
 
     clearSelection();
     await load();
+  };
+
+  const handleBulkShare = () => {
+    if (selectedItems.length === 0) return;
+
+    // For now, show a message that bulk sharing will open individual share modals
+    alert(`Bulk sharing is currently in development. Please select items one at a time to share them.`);
+    setShareBulk(false);
   };
 
   const handleViewModeChange = (mode: ViewMode) => {
@@ -871,84 +945,47 @@ export default function LibraryPage() {
 
           {/* Action buttons */}
           <div className="d-flex align-items-center gap-2">
-            <button
-              className={`btn btn-sm d-flex align-items-center gap-1 ${
-                selectionMode ? "btn-primary" : "btn-outline-secondary"
-              }`}
-              onClick={() => {
-                setSelectionMode(!selectionMode);
-                setSelectedItems([]);
-                setContextMenu(null);
-              }}
-              style={{
-                height: 32,
-                padding: "0 12px",
-                borderRadius: 6,
-                fontSize: "0.875rem",
-              }}
-            >
-              <CheckSquare size={15} strokeWidth={2} />
-              <span>{selectionMode ? "Done" : "Select"}</span>
-            </button>
-
-            <div
-              style={{
-                width: 1,
-                height: 20,
-                backgroundColor: "#dee2e6",
-                margin: "0 6px",
-              }}
-            />
+            {!selectionMode && (
+              <button
+                className="btn btn-sm btn-light border-0"
+                onClick={() => {
+                  setSelectionMode(true);
+                }}
+                title="Select items"
+                style={{
+                  width: 32,
+                  height: 32,
+                  padding: 0,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <CheckSquare size={16} strokeWidth={2} />
+              </button>
+            )}
 
             <button
-              className="btn btn-sm btn-outline-secondary d-flex align-items-center gap-1"
+              className="btn btn-sm btn-light border-0"
               onClick={toggleDetailsPanel}
               title={detailsPanelOpen ? "Hide details" : "Show details"}
               style={{
+                width: 32,
                 height: 32,
-                padding: "0 12px",
-                borderRadius: 6,
-                fontSize: "0.875rem",
+                padding: 0,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
               }}
             >
               {detailsPanelOpen ? (
-                <PanelRightClose size={15} strokeWidth={2} />
+                <PanelRightClose size={16} strokeWidth={2} />
               ) : (
-                <PanelRightOpen size={15} strokeWidth={2} />
+                <PanelRightOpen size={16} strokeWidth={2} />
               )}
             </button>
           </div>
         </div>
-
-        {/* Bulk action bar */}
-        {selectionMode && selectedItems.length > 0 && (
-          <div
-            className="alert alert-primary d-flex align-items-center justify-content-between mb-3"
-            style={{ padding: "10px 16px" }}
-          >
-            <div>
-              <strong>{selectedItems.length}</strong> item
-              {selectedItems.length !== 1 ? "s" : ""} selected
-            </div>
-            <div className="d-flex gap-2">
-              <button
-                className="btn btn-sm btn-primary"
-                onClick={() => setMoveBulk(true)}
-              >
-                Move to…
-              </button>
-              <button className="btn btn-sm btn-danger" onClick={bulkDelete}>
-                Delete
-              </button>
-              <button
-                className="btn btn-sm btn-outline-secondary"
-                onClick={clearSelection}
-              >
-                Clear
-              </button>
-            </div>
-          </div>
-        )}
 
         {/* Search */}
         <div className="mb-3">
@@ -974,7 +1011,7 @@ export default function LibraryPage() {
             <thead className="table-light position-sticky top-0">
               <tr>
                 <th style={{ width: 36 }}>
-                  {selectionMode ? (
+                  {selectionMode || selectedItems.length > 0 ? (
                     <input
                       type="checkbox"
                       aria-label="Select all visible"
@@ -1027,7 +1064,7 @@ export default function LibraryPage() {
                     onContextMenu={(e) => handleContextMenu(r, e)}
                   >
                     <td>
-                      {selectionMode ? (
+                      {selectionMode || selectedItems.length > 0 ? (
                         <input
                           type="checkbox"
                           checked={isSelected("folder", r.folder.id)}
@@ -1063,7 +1100,7 @@ export default function LibraryPage() {
                     <td className="text-muted small">—</td>
                     <td className="text-muted small">—</td>
                     <td className="text-end">
-                      {!selectionMode && (
+                      {!selectionMode && selectedItems.length === 0 && (
                         <RowMenu
                           kind="folder"
                           onOpen={() => {
@@ -1124,7 +1161,7 @@ export default function LibraryPage() {
                     onContextMenu={(e) => handleContextMenu(r, e)}
                   >
                     <td>
-                      {selectionMode ? (
+                      {selectionMode || selectedItems.length > 0 ? (
                         <input
                           type="checkbox"
                           checked={isSelected("doc", r.doc.id)}
@@ -1161,7 +1198,7 @@ export default function LibraryPage() {
                       {new Date(r.doc.created_at).toLocaleDateString()}
                     </td>
                     <td className="text-end">
-                      {!selectionMode && (
+                      {!selectionMode && selectedItems.length === 0 && (
                         <RowMenu
                           kind="doc"
                           docTo={`/doc/${r.doc.id}`}
@@ -1492,6 +1529,81 @@ export default function LibraryPage() {
         onClose={() => setShareTarget(null)}
         onSharesChange={load}
       />
+
+      {/* Floating toolbar for bulk actions */}
+      {selectionMode && (
+        <div
+          className="position-fixed bg-white border rounded-4 shadow-lg d-flex align-items-center gap-3 px-4 py-3"
+          style={{
+            bottom: 24,
+            left: "50%",
+            transform: "translateX(-50%)",
+            zIndex: 1040,
+            minWidth: 400,
+            animation: "fadeIn 0.2s ease-out",
+          }}
+        >
+          <div className="d-flex align-items-center gap-2">
+            <CheckSquare size={18} className="text-primary" />
+            <span className="fw-semibold">
+              {selectedItems.length} item{selectedItems.length !== 1 ? "s" : ""}
+            </span>
+          </div>
+
+          <div
+            style={{
+              width: 1,
+              height: 24,
+              backgroundColor: "#dee2e6",
+            }}
+          />
+
+          <div className="d-flex align-items-center gap-2">
+            <button
+              className="btn btn-sm btn-light d-flex align-items-center gap-2"
+              onClick={() => setMoveBulk(true)}
+              title="Move selected items"
+            >
+              <FolderInput size={16} />
+              <span>Move</span>
+            </button>
+
+            <button
+              className="btn btn-sm btn-light d-flex align-items-center gap-2"
+              onClick={handleBulkShare}
+              title="Share selected items"
+            >
+              <Share2 size={16} />
+              <span>Share</span>
+            </button>
+
+            <button
+              className="btn btn-sm btn-light d-flex align-items-center gap-2 text-danger"
+              onClick={bulkDelete}
+              title="Delete selected items"
+            >
+              <Trash2 size={16} />
+              <span>Delete</span>
+            </button>
+          </div>
+
+          <div
+            style={{
+              width: 1,
+              height: 24,
+              backgroundColor: "#dee2e6",
+            }}
+          />
+
+          <button
+            className="btn btn-sm btn-light d-flex align-items-center"
+            onClick={clearSelection}
+            title="Clear selection"
+          >
+            <X size={16} />
+          </button>
+        </div>
+      )}
     </div>
   );
 }
