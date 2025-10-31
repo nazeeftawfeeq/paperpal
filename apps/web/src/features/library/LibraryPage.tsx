@@ -60,6 +60,9 @@ export default function LibraryPage() {
   const [q, setQ] = useState("");
   const [uploading, setUploading] = useState(false);
   const [uploadComplete, setUploadComplete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteComplete, setDeleteComplete] = useState(false);
+  const [deletedCount, setDeletedCount] = useState(0);
   const [renameTarget, setRenameTarget] = useState<Folder | null>(null);
   const [renameDoc, setRenameDoc] = useState<Document | null>(null);
   const [moveDoc, setMoveDoc] = useState<Document | null>(null);
@@ -84,7 +87,9 @@ export default function LibraryPage() {
   const [selectedItems, setSelectedItems] = useState<
     Array<{ kind: "doc" | "folder"; id: number }>
   >([]);
-  const [lastSelectedIndex, setLastSelectedIndex] = useState<number | null>(null);
+  const [lastSelectedIndex, setLastSelectedIndex] = useState<number | null>(
+    null
+  );
   const [moveBulk, setMoveBulk] = useState(false);
   const [shareBulk, setShareBulk] = useState(false);
 
@@ -330,10 +335,26 @@ export default function LibraryPage() {
 
   const removeDoc = async (id: number) => {
     if (!confirm("Delete this document?")) return;
-    await deleteDocument(id);
-    setSel((s) => (s?.id === id ? null : s));
-    setFocusedRow((r) => (r?.kind === "doc" && r.doc.id === id ? null : r));
-    await load();
+
+    setDeleting(true);
+    setDeleteComplete(false);
+    try {
+      await deleteDocument(id);
+      setSel((s) => (s?.id === id ? null : s));
+      setFocusedRow((r) => (r?.kind === "doc" && r.doc.id === id ? null : r));
+      await load();
+
+      // Show completion feedback
+      setDeleting(false);
+      setDeletedCount(1);
+      setDeleteComplete(true);
+      setTimeout(() => {
+        setDeleteComplete(false);
+      }, 1500);
+    } catch (error) {
+      setDeleting(false);
+      throw error;
+    }
   };
 
   const removeFromShared = async (kind: "folder" | "document", id: number) => {
@@ -382,12 +403,31 @@ export default function LibraryPage() {
 
   const onDeleteFolder = async (f: Folder) => {
     if (!confirm(`Delete folder "${f.name}" and ALL of its contents?`)) return;
-    await deleteFolder(f.id);
-    setFocusedRow((r) =>
-      r?.kind === "folder" && r.folder.id === f.id ? null : r
-    );
-    if (currentFolderId === f.id) navigate("/library");
-    else await load();
+
+    setDeleting(true);
+    setDeleteComplete(false);
+    try {
+      await deleteFolder(f.id);
+      setFocusedRow((r) =>
+        r?.kind === "folder" && r.folder.id === f.id ? null : r
+      );
+      if (currentFolderId === f.id) {
+        navigate("/library");
+      } else {
+        await load();
+      }
+
+      // Show completion feedback
+      setDeleting(false);
+      setDeletedCount(1);
+      setDeleteComplete(true);
+      setTimeout(() => {
+        setDeleteComplete(false);
+      }, 1500);
+    } catch (error) {
+      setDeleting(false);
+      throw error;
+    }
   };
 
   async function refreshAfterFolderRename(renamedFolderId: number) {
@@ -430,11 +470,13 @@ export default function LibraryPage() {
 
       const start = Math.min(lastSelectedIndex, currentIndex);
       const end = Math.max(lastSelectedIndex, currentIndex);
-      const rangeItems = rows.slice(start, end + 1).map((r) =>
-        r.kind === "folder"
-          ? { kind: "folder" as const, id: r.folder.id }
-          : { kind: "doc" as const, id: r.doc.id }
-      );
+      const rangeItems = rows
+        .slice(start, end + 1)
+        .map((r) =>
+          r.kind === "folder"
+            ? { kind: "folder" as const, id: r.folder.id }
+            : { kind: "doc" as const, id: r.doc.id }
+        );
 
       setSelectedItems(rangeItems);
       setSelectionMode(true);
@@ -613,6 +655,8 @@ export default function LibraryPage() {
       )
     )
       return;
+
+    const count = selectedItems.length;
     const docIds = selectedItems
       .filter((i) => i.kind === "doc")
       .map((i) => i.id);
@@ -620,18 +664,35 @@ export default function LibraryPage() {
       .filter((i) => i.kind === "folder")
       .map((i) => i.id);
 
-    await Promise.all(docIds.map((id) => deleteDocument(id)));
-    await Promise.all(folderIds.map((id) => deleteFolder(id)));
+    setDeleting(true);
+    setDeleteComplete(false);
+    try {
+      await Promise.all(docIds.map((id) => deleteDocument(id)));
+      await Promise.all(folderIds.map((id) => deleteFolder(id)));
+      await load();
 
-    clearSelection();
-    await load();
+      // Show completion feedback
+      setDeleting(false);
+      setDeletedCount(count);
+      setDeleteComplete(true);
+      setTimeout(() => {
+        setDeleteComplete(false);
+        clearSelection();
+      }, 1500);
+    } catch (error) {
+      setDeleting(false);
+      clearSelection();
+      throw error;
+    }
   };
 
   const handleBulkShare = () => {
     if (selectedItems.length === 0) return;
 
     // For now, show a message that bulk sharing will open individual share modals
-    alert(`Bulk sharing is currently in development. Please select items one at a time to share them.`);
+    alert(
+      `Bulk sharing is currently in development. Please select items one at a time to share them.`
+    );
     setShareBulk(false);
   };
 
@@ -1531,7 +1592,7 @@ export default function LibraryPage() {
       />
 
       {/* Floating toolbar for bulk actions */}
-      {selectionMode && (
+      {(selectionMode || deleting || deleteComplete) && (
         <div
           className="position-fixed bg-white border rounded-4 shadow-lg d-flex align-items-center gap-3 px-4 py-3"
           style={{
@@ -1539,69 +1600,99 @@ export default function LibraryPage() {
             left: "50%",
             transform: "translateX(-50%)",
             zIndex: 1040,
-            minWidth: 400,
+            minWidth: selectionMode ? 400 : undefined,
             animation: "fadeIn 0.2s ease-out",
           }}
         >
           <div className="d-flex align-items-center gap-2">
-            <CheckSquare size={18} className="text-primary" />
+            {deleting ? (
+              <div
+                className="spinner-border spinner-border-sm text-danger"
+                role="status"
+                style={{
+                  width: 18,
+                  height: 18,
+                  animationDuration: "1.5s",
+                }}
+              >
+                <span className="visually-hidden">Deleting...</span>
+              </div>
+            ) : deleteComplete ? (
+              <Check size={18} className="text-success" />
+            ) : (
+              <CheckSquare size={18} className="text-primary" />
+            )}
             <span className="fw-semibold">
-              {selectedItems.length} item{selectedItems.length !== 1 ? "s" : ""}
+              {deleting
+                ? "Deleting..."
+                : deleteComplete
+                ? `${deletedCount} item${deletedCount !== 1 ? "s" : ""} deleted`
+                : `${selectedItems.length} item${
+                    selectedItems.length !== 1 ? "s" : ""
+                  }`}
             </span>
           </div>
 
-          <div
-            style={{
-              width: 1,
-              height: 24,
-              backgroundColor: "#dee2e6",
-            }}
-          />
+          {selectionMode && (
+            <>
+              <div
+                style={{
+                  width: 1,
+                  height: 24,
+                  backgroundColor: "#dee2e6",
+                }}
+              />
 
-          <div className="d-flex align-items-center gap-2">
-            <button
-              className="btn btn-sm btn-light d-flex align-items-center gap-2"
-              onClick={() => setMoveBulk(true)}
-              title="Move selected items"
-            >
-              <FolderInput size={16} />
-              <span>Move</span>
-            </button>
+              <div className="d-flex align-items-center gap-2">
+                <button
+                  className="btn btn-sm btn-light d-flex align-items-center gap-2"
+                  onClick={() => setMoveBulk(true)}
+                  title="Move selected items"
+                  disabled={deleting || deleteComplete}
+                >
+                  <FolderInput size={16} />
+                  <span>Move</span>
+                </button>
 
-            <button
-              className="btn btn-sm btn-light d-flex align-items-center gap-2"
-              onClick={handleBulkShare}
-              title="Share selected items"
-            >
-              <Share2 size={16} />
-              <span>Share</span>
-            </button>
+                <button
+                  className="btn btn-sm btn-light d-flex align-items-center gap-2"
+                  onClick={handleBulkShare}
+                  title="Share selected items"
+                  disabled={deleting || deleteComplete}
+                >
+                  <Share2 size={16} />
+                  <span>Share</span>
+                </button>
 
-            <button
-              className="btn btn-sm btn-light d-flex align-items-center gap-2 text-danger"
-              onClick={bulkDelete}
-              title="Delete selected items"
-            >
-              <Trash2 size={16} />
-              <span>Delete</span>
-            </button>
-          </div>
+                <button
+                  className="btn btn-sm btn-light d-flex align-items-center gap-2 text-danger"
+                  onClick={bulkDelete}
+                  title="Delete selected items"
+                  disabled={deleting || deleteComplete}
+                >
+                  <Trash2 size={16} />
+                  <span>Delete</span>
+                </button>
+              </div>
 
-          <div
-            style={{
-              width: 1,
-              height: 24,
-              backgroundColor: "#dee2e6",
-            }}
-          />
+              <div
+                style={{
+                  width: 1,
+                  height: 24,
+                  backgroundColor: "#dee2e6",
+                }}
+              />
 
-          <button
-            className="btn btn-sm btn-light d-flex align-items-center"
-            onClick={clearSelection}
-            title="Clear selection"
-          >
-            <X size={16} />
-          </button>
+              <button
+                className="btn btn-sm btn-light d-flex align-items-center"
+                onClick={clearSelection}
+                title="Clear selection"
+                disabled={deleting}
+              >
+                <X size={16} />
+              </button>
+            </>
+          )}
         </div>
       )}
     </div>
