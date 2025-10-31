@@ -397,9 +397,27 @@ class FolderShareViewSet(viewsets.ModelViewSet):
     @transaction.atomic
     def perform_destroy(self, instance):
         """
-        When deleting a folder share, DON'T cascade - let user manage individually
+        When deleting a folder share, CASCADE delete shares for all children
         """
+        folder = instance.folder
+        target_user = instance.user
+
+        # Delete the folder share itself
         instance.delete()
+
+        # CASCADE: Delete shares for all child folders
+        child_folders = _get_all_descendant_folders(folder)
+        FolderShare.objects.filter(
+            folder__in=child_folders,
+            user=target_user
+        ).delete()
+
+        # CASCADE: Delete shares for all documents in folder tree
+        documents = _get_all_descendant_documents(folder)
+        DocumentShare.objects.filter(
+            document__in=documents,
+            user=target_user
+        ).delete()
 
     @action(detail=False, methods=['get'], url_path='folder/(?P<folder_id>[^/.]+)/all-shares')
     def all_shares(self, request, folder_id=None):
