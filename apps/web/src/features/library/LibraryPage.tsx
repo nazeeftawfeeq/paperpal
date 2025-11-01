@@ -93,6 +93,8 @@ export default function LibraryPage() {
   const [moveBulk, setMoveBulk] = useState(false);
   const [shareBulk, setShareBulk] = useState(false);
 
+  const [actionKind, setActionKind] = useState<"delete" | "remove">("delete");
+
   // Context menu
   const [contextMenu, setContextMenu] = useState<{
     x: number;
@@ -359,8 +361,13 @@ export default function LibraryPage() {
 
   const removeFromShared = async (kind: "folder" | "document", id: number) => {
     if (!confirm(`Remove this ${kind} from your shared items?`)) return;
+
+    setActionKind("remove");
+    setDeleting(true);
+    setDeleteComplete(false);
+
     try {
-      await removeMyShareAccess(kind, id);
+      await removeMyShareAccess(kind, id); // you already import this
       setFocusedRow((r) => {
         if (kind === "folder" && r?.kind === "folder" && r.folder.id === id)
           return null;
@@ -368,13 +375,21 @@ export default function LibraryPage() {
           return null;
         return r;
       });
-      if (kind === "document") {
-        setSel((s) => (s?.id === id ? null : s));
-      }
+      if (kind === "document") setSel((s) => (s?.id === id ? null : s));
+
       await load();
+
+      // completion feedback
+      setDeletedCount(1);
+      setDeleteComplete(true);
+      setTimeout(() => setDeleteComplete(false), 1500);
     } catch (error) {
       console.error("Failed to remove from shared:", error);
       alert("Failed to remove item from shared. Please try again.");
+    } finally {
+      setDeleting(false);
+      // reset mode for next time
+      setActionKind("delete");
     }
   };
 
@@ -649,9 +664,15 @@ export default function LibraryPage() {
 
   const bulkDelete = async () => {
     if (!selectedItems.length) return;
+
+    const verb = viewMode === "shared-with-me" ? "remove" : "delete";
     if (
       !confirm(
-        `Delete ${selectedItems.length} item(s)? Folders will delete all contents.`
+        `${verb === "remove" ? "Remove" : "Delete"} ${
+          selectedItems.length
+        } item(s)?${
+          verb === "delete" ? " Folders will delete all contents." : ""
+        }`
       )
     )
       return;
@@ -664,15 +685,26 @@ export default function LibraryPage() {
       .filter((i) => i.kind === "folder")
       .map((i) => i.id);
 
+    setActionKind(verb === "remove" ? "remove" : "delete");
     setDeleting(true);
     setDeleteComplete(false);
+
     try {
-      await Promise.all(docIds.map((id) => deleteDocument(id)));
-      await Promise.all(folderIds.map((id) => deleteFolder(id)));
+      if (viewMode === "shared-with-me") {
+        // remove my access
+        await Promise.all([
+          ...docIds.map((id) => removeMyShareAccess("document", id)),
+          ...folderIds.map((id) => removeMyShareAccess("folder", id)),
+        ]);
+      } else {
+        // real delete (owner)
+        await Promise.all(docIds.map((id) => deleteDocument(id)));
+        await Promise.all(folderIds.map((id) => deleteFolder(id)));
+      }
+
       await load();
 
-      // Show completion feedback
-      setDeleting(false);
+      // completion feedback
       setDeletedCount(count);
       setDeleteComplete(true);
       setTimeout(() => {
@@ -680,9 +712,11 @@ export default function LibraryPage() {
         clearSelection();
       }, 1500);
     } catch (error) {
-      setDeleting(false);
       clearSelection();
       throw error;
+    } finally {
+      setDeleting(false);
+      setActionKind("delete");
     }
   };
 
@@ -1609,13 +1643,11 @@ export default function LibraryPage() {
               <div
                 className="spinner-border spinner-border-sm text-danger"
                 role="status"
-                style={{
-                  width: 18,
-                  height: 18,
-                  animationDuration: "1.5s",
-                }}
+                style={{ width: 18, height: 18, animationDuration: "1.5s" }}
               >
-                <span className="visually-hidden">Deleting...</span>
+                <span className="visually-hidden">
+                  {actionKind === "remove" ? "Removing..." : "Deleting..."}
+                </span>
               </div>
             ) : deleteComplete ? (
               <Check size={18} className="text-success" />
@@ -1624,9 +1656,13 @@ export default function LibraryPage() {
             )}
             <span className="fw-semibold">
               {deleting
-                ? "Deleting..."
+                ? actionKind === "remove"
+                  ? "Removing..."
+                  : "Deleting..."
                 : deleteComplete
-                ? `${deletedCount} item${deletedCount !== 1 ? "s" : ""} deleted`
+                ? `${deletedCount} item${deletedCount !== 1 ? "s" : ""} ${
+                    actionKind === "remove" ? "removed" : "deleted"
+                  }`
                 : `${selectedItems.length} item${
                     selectedItems.length !== 1 ? "s" : ""
                   }`}
@@ -1667,11 +1703,17 @@ export default function LibraryPage() {
                 <button
                   className="btn btn-sm btn-light d-flex align-items-center gap-2 text-danger"
                   onClick={bulkDelete}
-                  title="Delete selected items"
+                  title={
+                    viewMode === "shared-with-me"
+                      ? "Remove selected items"
+                      : "Delete selected items"
+                  }
                   disabled={deleting || deleteComplete}
                 >
                   <Trash2 size={16} />
-                  <span>Delete</span>
+                  <span>
+                    {viewMode === "shared-with-me" ? "Remove" : "Delete"}
+                  </span>
                 </button>
               </div>
 
