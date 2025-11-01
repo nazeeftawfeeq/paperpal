@@ -92,6 +92,7 @@ export default function LibraryPage() {
   );
   const [moveBulk, setMoveBulk] = useState(false);
   const [shareBulk, setShareBulk] = useState(false);
+  const canBulkMoveOrShare = viewMode === "home";
 
   const [actionKind, setActionKind] = useState<"delete" | "remove">("delete");
 
@@ -128,6 +129,26 @@ export default function LibraryPage() {
     }
   }, [crumbs, currentFolderId, viewMode]);
 
+  useEffect(() => {
+    const closeAll = () => setContextMenu(null);
+    window.addEventListener("closeContextMenus", closeAll);
+    return () => window.removeEventListener("closeContextMenus", closeAll);
+  }, []);
+
+  // Close all row menus when requested
+  useEffect(() => {
+    const closeAllRowMenus = () => {
+      const evt = new CustomEvent("closeAllRowMenus");
+      window.dispatchEvent(evt);
+    };
+
+    // Whenever context menu opens, trigger row menu close
+    if (contextMenu) closeAllRowMenus();
+
+    // Also allow other triggers (like clicking background)
+    return () => {};
+  }, [contextMenu]);
+
   // Close new menu when clicking outside
   useEffect(() => {
     if (!showNewMenu) return;
@@ -142,6 +163,48 @@ export default function LibraryPage() {
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, [showNewMenu]);
+
+  useEffect(() => {
+    if (!selectionMode) return;
+
+    const handleGlobalClick = (e: MouseEvent) => {
+      const target = e.target as HTMLElement;
+
+      // elements inside file rows, checkboxes, context menu, or floating toolbar are safe
+      const isInsideTable =
+        target.closest("tbody") || target.closest(".table-responsive");
+      const isInsideToolbar = target.closest(".position-fixed");
+      const isInsideContextMenu = target.closest(".dropdown-menu");
+      const isInsideModal = target.closest(".modal, .bg-white.shadow-lg"); // for MoveModal, ShareModal, etc.
+
+      // If click happens outside all these, block it and clear selection mode
+      if (
+        !isInsideTable &&
+        !isInsideToolbar &&
+        !isInsideContextMenu &&
+        !isInsideModal
+      ) {
+        e.stopImmediatePropagation();
+        e.preventDefault();
+        clearSelection();
+      }
+    };
+
+    // 🔹 Capture phase = intercept before React handlers fire
+    document.addEventListener("click", handleGlobalClick, true);
+    return () => document.removeEventListener("click", handleGlobalClick, true);
+  }, [selectionMode]);
+
+  // Whenever viewMode changes, reset folder navigation state
+  useEffect(() => {
+    // Reset crumbs and selection when switching between Home / Shared-with-me
+    setCrumbs([]);
+    setFocusedRow(null);
+    setSel(null);
+
+    // Navigate to root when switching modes (prevent ghost folder)
+    navigate("/library", { state: { viewMode }, replace: true });
+  }, [viewMode]);
 
   const humanSize = (n: number) => {
     const u = ["B", "KB", "MB", "GB"];
@@ -731,13 +794,15 @@ export default function LibraryPage() {
   };
 
   const handleViewModeChange = (mode: ViewMode) => {
-    setViewMode(mode);
+    if (viewMode === mode) return; // no-op if already same
     setSel(null);
     setFocusedRow(null);
-    navigate("/library", {
-      state: { viewMode: mode },
-      replace: true,
-    });
+    setCrumbs([]);
+    setDocs([]);
+    setFolders([]);
+    setSelectedItems([]);
+    setSelectionMode(false);
+    setViewMode(mode);
   };
 
   const toggleDetailsPanel = () => {
@@ -1634,7 +1699,11 @@ export default function LibraryPage() {
             left: "50%",
             transform: "translateX(-50%)",
             zIndex: 1040,
-            minWidth: selectionMode ? 400 : undefined,
+            minWidth: selectionMode
+              ? canBulkMoveOrShare
+                ? 400
+                : 260
+              : undefined,
             animation: "fadeIn 0.2s ease-out",
           }}
         >
@@ -1672,57 +1741,59 @@ export default function LibraryPage() {
           {selectionMode && (
             <>
               <div
-                style={{
-                  width: 1,
-                  height: 24,
-                  backgroundColor: "#dee2e6",
-                }}
+                style={{ width: 1, height: 24, backgroundColor: "#dee2e6" }}
               />
 
-              <div className="d-flex align-items-center gap-2">
-                <button
-                  className="btn btn-sm btn-light d-flex align-items-center gap-2"
-                  onClick={() => setMoveBulk(true)}
-                  title="Move selected items"
-                  disabled={deleting || deleteComplete}
-                >
-                  <FolderInput size={16} />
-                  <span>Move</span>
-                </button>
+              {canBulkMoveOrShare ? (
+                // Home: Move, Share, Delete
+                <div className="d-flex align-items-center gap-2">
+                  <button
+                    className="btn btn-sm btn-light d-flex align-items-center gap-2"
+                    onClick={() => setMoveBulk(true)}
+                    title="Move selected items"
+                    disabled={deleting || deleteComplete}
+                  >
+                    <FolderInput size={16} />
+                    <span>Move</span>
+                  </button>
 
-                <button
-                  className="btn btn-sm btn-light d-flex align-items-center gap-2"
-                  onClick={handleBulkShare}
-                  title="Share selected items"
-                  disabled={deleting || deleteComplete}
-                >
-                  <Share2 size={16} />
-                  <span>Share</span>
-                </button>
+                  <button
+                    className="btn btn-sm btn-light d-flex align-items-center gap-2"
+                    onClick={handleBulkShare}
+                    title="Share selected items"
+                    disabled={deleting || deleteComplete}
+                  >
+                    <Share2 size={16} />
+                    <span>Share</span>
+                  </button>
 
-                <button
-                  className="btn btn-sm btn-light d-flex align-items-center gap-2 text-danger"
-                  onClick={bulkDelete}
-                  title={
-                    viewMode === "shared-with-me"
-                      ? "Remove selected items"
-                      : "Delete selected items"
-                  }
-                  disabled={deleting || deleteComplete}
-                >
-                  <Trash2 size={16} />
-                  <span>
-                    {viewMode === "shared-with-me" ? "Remove" : "Delete"}
-                  </span>
-                </button>
-              </div>
+                  <button
+                    className="btn btn-sm btn-light d-flex align-items-center gap-2 text-danger"
+                    onClick={bulkDelete}
+                    title="Delete selected items"
+                    disabled={deleting || deleteComplete}
+                  >
+                    <Trash2 size={16} />
+                    <span>Delete</span>
+                  </button>
+                </div>
+              ) : (
+                // Shared-with-me: only Remove
+                <div className="d-flex align-items-center gap-2">
+                  <button
+                    className="btn btn-sm btn-light d-flex align-items-center gap-2 text-danger"
+                    onClick={bulkDelete}
+                    title="Remove selected items"
+                    disabled={deleting || deleteComplete}
+                  >
+                    <Trash2 size={16} />
+                    <span>Remove</span>
+                  </button>
+                </div>
+              )}
 
               <div
-                style={{
-                  width: 1,
-                  height: 24,
-                  backgroundColor: "#dee2e6",
-                }}
+                style={{ width: 1, height: 24, backgroundColor: "#dee2e6" }}
               />
 
               <button
