@@ -119,3 +119,8 @@ button:focus-visible {
 .tree-row:hover {
   background-color: #f8f9fa;
 }
+
+
+.fade-in {
+  animation: fadeIn 0.25s ease-out;
+}

@@ -52,6 +52,7 @@ export default function LibraryPage() {
   const location = useLocation();
   const currentFolderId = folderId ? Number(folderId) : null;
 
+  const [loading, setLoading] = useState(true);
   const [crumbs, setCrumbs] = useState<Folder[]>([]);
   const [docs, setDocs] = useState<Document[]>([]);
   const [folders, setFolders] = useState<Folder[]>([]);
@@ -238,11 +239,18 @@ export default function LibraryPage() {
   };
 
   async function load() {
-    const d = await listDocumentsByFolder(currentFolderId ?? null, viewMode);
-    const f = await listFolders(currentFolderId ?? null, viewMode);
-    setDocs(d);
-    setFolders(f);
-    if (!d.length) setSel(null);
+    setLoading(true);
+    try {
+      const [d, f] = await Promise.all([
+        listDocumentsByFolder(currentFolderId ?? null, viewMode),
+        listFolders(currentFolderId ?? null, viewMode),
+      ]);
+      setDocs(d);
+      setFolders(f);
+      if (!d.length) setSel(null);
+    } finally {
+      setLoading(false);
+    }
   }
 
   useEffect(() => {
@@ -1160,256 +1168,271 @@ export default function LibraryPage() {
 
         {/* Table with Google Drive style */}
         <div
-          className="table-responsive"
+          className="table-responsive d-flex align-items-center justify-content-center"
           style={{
             maxHeight: "calc(100vh - 260px)",
             overflow: "auto",
             position: "relative",
           }}
         >
-          <table className="table table-hover align-middle">
-            <thead className="table-light position-sticky top-0">
-              <tr>
-                <th style={{ width: 36 }}>
-                  {selectionMode || selectedItems.length > 0 ? (
-                    <input
-                      type="checkbox"
-                      aria-label="Select all visible"
-                      checked={
-                        rows.length > 0 &&
-                        rows.every((r) =>
-                          r.kind === "folder"
-                            ? isSelected("folder", r.folder.id)
-                            : isSelected("doc", r.doc.id)
-                        )
-                      }
-                      onChange={(e) => {
-                        if (e.target.checked) {
-                          const all = rows.map((r) =>
-                            r.kind === "folder"
-                              ? { kind: "folder" as const, id: r.folder.id }
-                              : { kind: "doc" as const, id: r.doc.id }
-                          );
-                          setSelectedItems(all);
-                        } else {
-                          setSelectedItems([]);
-                        }
-                      }}
-                    />
-                  ) : null}
-                </th>
-                <th>Name</th>
-                <th style={{ width: 140 }}>Owner</th>
-                <th style={{ width: 100 }}>Size</th>
-                <th style={{ width: 160 }}>Modified</th>
-                <th style={{ width: 56 }}></th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) =>
-                r.kind === "folder" ? (
-                  <tr
-                    key={`f-${r.folder.id}`}
-                    className={
-                      selectionMode
-                        ? isSelected("folder", r.folder.id)
-                          ? "table-primary"
-                          : ""
-                        : isRowFocused(r)
-                        ? "table-active"
-                        : ""
-                    }
-                    style={{ cursor: "pointer" }}
-                    onClick={(e) => handleRowClick(r, e)}
-                    onContextMenu={(e) => handleContextMenu(r, e)}
-                  >
-                    <td>
-                      {selectionMode || selectedItems.length > 0 ? (
-                        <input
-                          type="checkbox"
-                          checked={isSelected("folder", r.folder.id)}
-                          onChange={() => toggleSelect("folder", r.folder.id)}
-                          onClick={(e) => e.stopPropagation()}
-                        />
-                      ) : (
-                        <FolderIcon
-                          size={20}
-                          className="text-warning"
-                          fill="currentColor"
-                          style={{ opacity: 0.8 }}
-                        />
-                      )}
-                    </td>
-                    <td className="text-truncate">
-                      <div className="d-flex align-items-center gap-2">
-                        <span>{r.folder.name}</span>
-                        {isShared(r.folder) && (
-                          <span title="Shared">
-                            <Users
-                              size={14}
-                              className="text-muted"
-                              style={{ opacity: 0.6 }}
-                            />
-                          </span>
-                        )}
-                      </div>
-                    </td>
-                    <td className="text-muted small">
-                      {getOwnerName(r.folder)}
-                    </td>
-                    <td className="text-muted small">—</td>
-                    <td className="text-muted small">—</td>
-                    <td className="text-end">
-                      {!selectionMode && selectedItems.length === 0 && (
-                        <RowMenu
-                          kind="folder"
-                          onOpen={() => {
-                            setSel(null);
-                            setFocusedRow(null);
-                            navigate(`/library/f/${r.folder.id}`, {
-                              state: { viewMode },
-                            });
-                          }}
-                          onRename={
-                            isOwner(r.folder)
-                              ? () => onRenameFolder(r.folder)
-                              : undefined
-                          }
-                          onDelete={() =>
-                            isOwner(r.folder)
-                              ? onDeleteFolder(r.folder)
-                              : removeFromShared("folder", r.folder.id)
-                          }
-                          onMove={
-                            isOwner(r.folder)
-                              ? () => setMoveFolderTarget(r.folder)
-                              : undefined
-                          }
-                          onShare={
-                            isOwner(r.folder)
-                              ? () => {
-                                  setShareTarget({
-                                    kind: "folder",
-                                    id: r.folder.id,
-                                    name: r.folder.name,
-                                  });
-                                  setContextMenu(null);
-                                }
-                              : undefined
-                          }
-                          isOwned={isOwner(r.folder)}
-                        />
-                      )}
-                    </td>
-                  </tr>
-                ) : (
-                  <tr
-                    key={`d-${r.doc.id}`}
-                    className={
-                      selectionMode
-                        ? isSelected("doc", r.doc.id)
-                          ? "table-primary"
-                          : ""
-                        : sel?.id === r.doc.id
-                        ? "table-primary"
-                        : isRowFocused(r)
-                        ? "table-active"
-                        : ""
-                    }
-                    style={{ cursor: "pointer" }}
-                    onClick={(e) => handleRowClick(r, e)}
-                    onContextMenu={(e) => handleContextMenu(r, e)}
-                  >
-                    <td>
-                      {selectionMode || selectedItems.length > 0 ? (
-                        <input
-                          type="checkbox"
-                          checked={isSelected("doc", r.doc.id)}
-                          onChange={() => toggleSelect("doc", r.doc.id)}
-                          onClick={(e) => e.stopPropagation()}
-                        />
-                      ) : (
-                        <FileText
-                          size={20}
-                          className="text-danger"
-                          style={{ opacity: 0.8 }}
-                        />
-                      )}
-                    </td>
-                    <td className="text-truncate" style={{ maxWidth: 520 }}>
-                      <div className="d-flex align-items-center gap-2">
-                        <span>{r.doc.title}</span>
-                        {isShared(r.doc) && (
-                          <span title="Shared">
-                            <Users
-                              size={14}
-                              className="text-muted"
-                              style={{ opacity: 0.6 }}
-                            />
-                          </span>
-                        )}
-                      </div>
-                    </td>
-                    <td className="text-muted small">{getOwnerName(r.doc)}</td>
-                    <td className="text-muted small">
-                      {humanSize(r.doc.size_bytes)}
-                    </td>
-                    <td className="text-muted small">
-                      {new Date(r.doc.created_at).toLocaleDateString()}
-                    </td>
-                    <td className="text-end">
-                      {!selectionMode && selectedItems.length === 0 && (
-                        <RowMenu
-                          kind="doc"
-                          docTo={`/doc/${r.doc.id}`}
-                          docState={{
-                            folderId: currentFolderId ?? null,
-                            viewMode,
-                          }}
-                          onRename={
-                            isOwner(r.doc)
-                              ? () => onRenameDoc(r.doc)
-                              : undefined
-                          }
-                          onDelete={() =>
-                            isOwner(r.doc)
-                              ? removeDoc(r.doc.id)
-                              : removeFromShared("document", r.doc.id)
-                          }
-                          onMove={
-                            isOwner(r.doc) ? () => setMoveDoc(r.doc) : undefined
-                          }
-                          onShare={
-                            isOwner(r.doc)
-                              ? () => {
-                                  setShareTarget({
-                                    kind: "document",
-                                    id: r.doc.id,
-                                    name: r.doc.title,
-                                  });
-                                  setContextMenu(null);
-                                }
-                              : undefined
-                          }
-                          isOwned={isOwner(r.doc)}
-                        />
-                      )}
-                    </td>
-                  </tr>
-                )
-              )}
-
-              {!rows.length && (
+          {loading ? (
+            <div className="d-flex flex-column align-items-center justify-content-center py-5 text-muted fade-in">
+              <div
+                className="spinner-border text-primary mb-3"
+                role="status"
+                style={{ width: 40, height: 40 }}
+              />
+              <div style={{ fontSize: "0.9rem" }}>Loading your files...</div>
+            </div>
+          ) : (
+            <table className="table table-hover align-middle">
+              <thead className="table-light position-sticky top-0">
                 <tr>
-                  <td colSpan={6} className="text-muted py-5 text-center">
-                    {viewMode === "home"
-                      ? "Empty"
-                      : "No documents shared with you"}
-                  </td>
+                  <th style={{ width: 36 }}>
+                    {selectionMode || selectedItems.length > 0 ? (
+                      <input
+                        type="checkbox"
+                        aria-label="Select all visible"
+                        checked={
+                          rows.length > 0 &&
+                          rows.every((r) =>
+                            r.kind === "folder"
+                              ? isSelected("folder", r.folder.id)
+                              : isSelected("doc", r.doc.id)
+                          )
+                        }
+                        onChange={(e) => {
+                          if (e.target.checked) {
+                            const all = rows.map((r) =>
+                              r.kind === "folder"
+                                ? { kind: "folder" as const, id: r.folder.id }
+                                : { kind: "doc" as const, id: r.doc.id }
+                            );
+                            setSelectedItems(all);
+                          } else {
+                            setSelectedItems([]);
+                          }
+                        }}
+                      />
+                    ) : null}
+                  </th>
+                  <th>Name</th>
+                  <th style={{ width: 140 }}>Owner</th>
+                  <th style={{ width: 100 }}>Size</th>
+                  <th style={{ width: 160 }}>Modified</th>
+                  <th style={{ width: 56 }}></th>
                 </tr>
-              )}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {rows.map((r) =>
+                  r.kind === "folder" ? (
+                    <tr
+                      key={`f-${r.folder.id}`}
+                      className={
+                        selectionMode
+                          ? isSelected("folder", r.folder.id)
+                            ? "table-primary"
+                            : ""
+                          : isRowFocused(r)
+                          ? "table-active"
+                          : ""
+                      }
+                      style={{ cursor: "pointer" }}
+                      onClick={(e) => handleRowClick(r, e)}
+                      onContextMenu={(e) => handleContextMenu(r, e)}
+                    >
+                      <td>
+                        {selectionMode || selectedItems.length > 0 ? (
+                          <input
+                            type="checkbox"
+                            checked={isSelected("folder", r.folder.id)}
+                            onChange={() => toggleSelect("folder", r.folder.id)}
+                            onClick={(e) => e.stopPropagation()}
+                          />
+                        ) : (
+                          <FolderIcon
+                            size={20}
+                            className="text-warning"
+                            fill="currentColor"
+                            style={{ opacity: 0.8 }}
+                          />
+                        )}
+                      </td>
+                      <td className="text-truncate">
+                        <div className="d-flex align-items-center gap-2">
+                          <span>{r.folder.name}</span>
+                          {isShared(r.folder) && (
+                            <span title="Shared">
+                              <Users
+                                size={14}
+                                className="text-muted"
+                                style={{ opacity: 0.6 }}
+                              />
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="text-muted small">
+                        {getOwnerName(r.folder)}
+                      </td>
+                      <td className="text-muted small">—</td>
+                      <td className="text-muted small">—</td>
+                      <td className="text-end">
+                        {!selectionMode && selectedItems.length === 0 && (
+                          <RowMenu
+                            kind="folder"
+                            onOpen={() => {
+                              setSel(null);
+                              setFocusedRow(null);
+                              navigate(`/library/f/${r.folder.id}`, {
+                                state: { viewMode },
+                              });
+                            }}
+                            onRename={
+                              isOwner(r.folder)
+                                ? () => onRenameFolder(r.folder)
+                                : undefined
+                            }
+                            onDelete={() =>
+                              isOwner(r.folder)
+                                ? onDeleteFolder(r.folder)
+                                : removeFromShared("folder", r.folder.id)
+                            }
+                            onMove={
+                              isOwner(r.folder)
+                                ? () => setMoveFolderTarget(r.folder)
+                                : undefined
+                            }
+                            onShare={
+                              isOwner(r.folder)
+                                ? () => {
+                                    setShareTarget({
+                                      kind: "folder",
+                                      id: r.folder.id,
+                                      name: r.folder.name,
+                                    });
+                                    setContextMenu(null);
+                                  }
+                                : undefined
+                            }
+                            isOwned={isOwner(r.folder)}
+                          />
+                        )}
+                      </td>
+                    </tr>
+                  ) : (
+                    <tr
+                      key={`d-${r.doc.id}`}
+                      className={
+                        selectionMode
+                          ? isSelected("doc", r.doc.id)
+                            ? "table-primary"
+                            : ""
+                          : sel?.id === r.doc.id
+                          ? "table-primary"
+                          : isRowFocused(r)
+                          ? "table-active"
+                          : ""
+                      }
+                      style={{ cursor: "pointer" }}
+                      onClick={(e) => handleRowClick(r, e)}
+                      onContextMenu={(e) => handleContextMenu(r, e)}
+                    >
+                      <td>
+                        {selectionMode || selectedItems.length > 0 ? (
+                          <input
+                            type="checkbox"
+                            checked={isSelected("doc", r.doc.id)}
+                            onChange={() => toggleSelect("doc", r.doc.id)}
+                            onClick={(e) => e.stopPropagation()}
+                          />
+                        ) : (
+                          <FileText
+                            size={20}
+                            className="text-danger"
+                            style={{ opacity: 0.8 }}
+                          />
+                        )}
+                      </td>
+                      <td className="text-truncate" style={{ maxWidth: 520 }}>
+                        <div className="d-flex align-items-center gap-2">
+                          <span>{r.doc.title}</span>
+                          {isShared(r.doc) && (
+                            <span title="Shared">
+                              <Users
+                                size={14}
+                                className="text-muted"
+                                style={{ opacity: 0.6 }}
+                              />
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="text-muted small">
+                        {getOwnerName(r.doc)}
+                      </td>
+                      <td className="text-muted small">
+                        {humanSize(r.doc.size_bytes)}
+                      </td>
+                      <td className="text-muted small">
+                        {new Date(r.doc.created_at).toLocaleDateString()}
+                      </td>
+                      <td className="text-end">
+                        {!selectionMode && selectedItems.length === 0 && (
+                          <RowMenu
+                            kind="doc"
+                            docTo={`/doc/${r.doc.id}`}
+                            docState={{
+                              folderId: currentFolderId ?? null,
+                              viewMode,
+                            }}
+                            onRename={
+                              isOwner(r.doc)
+                                ? () => onRenameDoc(r.doc)
+                                : undefined
+                            }
+                            onDelete={() =>
+                              isOwner(r.doc)
+                                ? removeDoc(r.doc.id)
+                                : removeFromShared("document", r.doc.id)
+                            }
+                            onMove={
+                              isOwner(r.doc)
+                                ? () => setMoveDoc(r.doc)
+                                : undefined
+                            }
+                            onShare={
+                              isOwner(r.doc)
+                                ? () => {
+                                    setShareTarget({
+                                      kind: "document",
+                                      id: r.doc.id,
+                                      name: r.doc.title,
+                                    });
+                                    setContextMenu(null);
+                                  }
+                                : undefined
+                            }
+                            isOwned={isOwner(r.doc)}
+                          />
+                        )}
+                      </td>
+                    </tr>
+                  )
+                )}
+
+                {!rows.length && !loading && (
+                  <tr>
+                    <td colSpan={6} className="text-muted py-5 text-center">
+                      {viewMode === "home"
+                        ? "Empty"
+                        : "No documents shared with you"}
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          )}
         </div>
       </div>
 
