@@ -41,6 +41,14 @@ export function RowMenu({
   const handleToggle = (e: React.MouseEvent) => {
     e.stopPropagation();
 
+    // Close any open context menus first
+    const ctxEvt = new CustomEvent("closeContextMenus");
+    window.dispatchEvent(ctxEvt);
+
+    // Close all other row menus before opening this one
+    const rowEvt = new CustomEvent("closeAllRowMenus");
+    window.dispatchEvent(rowEvt);
+
     if (!isOpen && buttonRef.current) {
       const rect = buttonRef.current.getBoundingClientRect();
 
@@ -77,6 +85,12 @@ export function RowMenu({
 
     setIsOpen(!isOpen);
   };
+
+  useEffect(() => {
+    const handleCloseAll = () => setIsOpen(false);
+    window.addEventListener("closeAllRowMenus", handleCloseAll);
+    return () => window.removeEventListener("closeAllRowMenus", handleCloseAll);
+  }, []);
 
   // Close menu when clicking outside
   useEffect(() => {
