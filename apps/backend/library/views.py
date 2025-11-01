@@ -418,29 +418,38 @@ class FolderShareViewSet(viewsets.ModelViewSet):
         ).delete()
 
     @action(detail=False, methods=['delete'], url_path='folder/(?P<folder_id>[^/.]+)/remove-my-access')
+    @transaction.atomic
     def remove_my_access(self, request, folder_id=None):
         """
-        Remove current user's access to a folder (delete their own share record)
-        DELETE /api/v1/library/folder-shares/folder/{folder_id}/remove-my-access/
+        Recipient-initiated removal:
+        - Delete my share on the folder
+        - Cascade delete my shares on all descendant folders
+        - Cascade delete my shares on all documents under that tree
         """
         try:
             folder = Folder.objects.get(id=folder_id)
         except Folder.DoesNotExist:
-            return Response(
-                {"detail": "Folder not found"},
-                status=status.HTTP_404_NOT_FOUND
-            )
+            return Response({"detail": "Folder not found"}, status=status.HTTP_404_NOT_FOUND)
 
-        # Find the share for the current user
+        # Ensure the user actually has access to this folder
         try:
             share = FolderShare.objects.get(folder=folder, user=request.user)
-            share.delete()
-            return Response(status=status.HTTP_204_NO_CONTENT)
         except FolderShare.DoesNotExist:
-            return Response(
-                {"detail": "You don't have access to this folder"},
-                status=status.HTTP_404_NOT_FOUND
-            )
+            return Response({"detail": "You don't have access to this folder"}, status=status.HTTP_404_NOT_FOUND)
+
+        # Delete the direct share
+        share.delete()
+
+        # Cascade: remove current user's shares from all descendants + docs
+        child_folders = _get_all_descendant_folders(folder)
+        if child_folders:
+            FolderShare.objects.filter(folder__in=child_folders, user=request.user).delete()
+
+        documents = _get_all_descendant_documents(folder)
+        if documents:
+            DocumentShare.objects.filter(document__in=documents, user=request.user).delete()
+
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
     @action(detail=False, methods=['get'], url_path='folder/(?P<folder_id>[^/.]+)/all-shares')
     def all_shares(self, request, folder_id=None):
