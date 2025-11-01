@@ -802,7 +802,9 @@ export default function LibraryPage() {
   };
 
   const handleViewModeChange = (mode: ViewMode) => {
-    if (viewMode === mode) return; // no-op if already same
+    const sameMode = viewMode === mode;
+
+    // clear UI state
     setSel(null);
     setFocusedRow(null);
     setCrumbs([]);
@@ -810,7 +812,12 @@ export default function LibraryPage() {
     setFolders([]);
     setSelectedItems([]);
     setSelectionMode(false);
-    setViewMode(mode);
+
+    // switch mode if needed
+    if (!sameMode) setViewMode(mode);
+
+    // ALWAYS go to root of that mode
+    navigate("/library", { state: { viewMode: mode }, replace: true });
   };
 
   const toggleDetailsPanel = () => {
