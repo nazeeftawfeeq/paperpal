@@ -634,7 +634,7 @@ export default function ViewerPage() {
         .join(" ");
       path.setAttribute("d", pathData);
       path.setAttribute("stroke", "#DC2626");
-      path.setAttribute("stroke-width", "3");
+      path.setAttribute("stroke-width", "4");
       path.setAttribute("fill", "none");
       path.setAttribute("stroke-linecap", "round");
       path.setAttribute("stroke-linejoin", "round");
