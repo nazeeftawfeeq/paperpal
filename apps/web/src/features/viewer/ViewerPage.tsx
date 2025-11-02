@@ -9,6 +9,7 @@ import "@react-pdf-viewer/default-layout/lib/styles/index.css";
 
 import { useAnnotations } from "./hooks/useAnnotations";
 import { NoteDialog } from "./components/NoteDialog";
+import { DrawingPicker } from "./components/DrawingPicker";
 import type { SelectionData, Annotation } from "./types/annotations";
 // Icons used in renderToolbar callback
 import {
@@ -16,6 +17,7 @@ import {
   Highlighter,
   Pencil,
   Eraser,
+  ChevronDown,
 } from "lucide-react";
 import { useParams, useLocation, useNavigate } from "react-router-dom";
 
@@ -42,6 +44,10 @@ export default function ViewerPage() {
   const [drawingTextLayer, setDrawingTextLayer] = useState<HTMLElement | null>(
     null
   );
+  const [drawingColor, setDrawingColor] = useState("#DC2626");
+  const [drawingThickness, setDrawingThickness] = useState(4);
+  const [showDrawingPicker, setShowDrawingPicker] = useState(false);
+  const drawButtonRef = useRef<HTMLButtonElement | null>(null);
 
   const nav = useNavigate();
   const location = useLocation() as {
@@ -154,30 +160,87 @@ export default function ViewerPage() {
                   },
                   { id: "draw" as const, Icon: Pencil, label: "Draw" },
                   { id: "eraser" as const, Icon: Eraser, label: "Eraser" },
-                ].map(({ id, Icon, label }) => (
-                  <button
-                    key={id}
-                    onClick={() =>
-                      setSelectedTool(selectedTool === id ? null : id)
-                    }
-                    className={`btn btn-sm ${
-                      selectedTool === id
-                        ? "btn-primary"
-                        : "btn-light border-0"
-                    }`}
-                    title={label}
-                    style={{
-                      padding: "7px 10px",
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      transition: "all 0.15s ease",
-                      minWidth: "36px",
-                    }}
-                  >
-                    <Icon size={17} strokeWidth={selectedTool === id ? 2.5 : 2} />
-                  </button>
-                ))}
+                ].map(({ id, Icon, label }) => {
+                  if (id === "draw") {
+                    return (
+                      <div
+                        key={id}
+                        style={{ display: "flex", alignItems: "center", gap: "2px" }}
+                      >
+                        <button
+                          ref={drawButtonRef}
+                          onClick={() =>
+                            setSelectedTool(selectedTool === id ? null : id)
+                          }
+                          className={`btn btn-sm ${
+                            selectedTool === id
+                              ? "btn-primary"
+                              : "btn-light border-0"
+                          }`}
+                          title={label}
+                          style={{
+                            padding: "7px 10px",
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            transition: "all 0.15s ease",
+                            minWidth: "36px",
+                            borderRadius: "4px 0 0 4px",
+                          }}
+                        >
+                          <Icon size={17} strokeWidth={selectedTool === id ? 2.5 : 2} />
+                        </button>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setShowDrawingPicker(!showDrawingPicker);
+                          }}
+                          className={`btn btn-sm ${
+                            selectedTool === id
+                              ? "btn-primary"
+                              : "btn-light border-0"
+                          }`}
+                          title="Drawing options"
+                          style={{
+                            padding: "7px 4px",
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            transition: "all 0.15s ease",
+                            borderRadius: "0 4px 4px 0",
+                            borderLeft: selectedTool === id ? "1px solid rgba(255,255,255,0.3)" : "1px solid rgba(0,0,0,0.1)",
+                          }}
+                        >
+                          <ChevronDown size={14} />
+                        </button>
+                      </div>
+                    );
+                  }
+                  return (
+                    <button
+                      key={id}
+                      onClick={() =>
+                        setSelectedTool(selectedTool === id ? null : id)
+                      }
+                      className={`btn btn-sm ${
+                        selectedTool === id
+                          ? "btn-primary"
+                          : "btn-light border-0"
+                      }`}
+                      title={label}
+                      style={{
+                        padding: "7px 10px",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        transition: "all 0.15s ease",
+                        minWidth: "36px",
+                      }}
+                    >
+                      <Icon size={17} strokeWidth={selectedTool === id ? 2.5 : 2} />
+                    </button>
+                  );
+                })}
               </div>
               <div
                 style={{
@@ -480,6 +543,10 @@ export default function ViewerPage() {
       const width = Math.min(pageWidth - left, maxX - minX + padding * 2);
       const height = Math.min(pageHeight - top, maxY - minY + padding * 2);
 
+      // Get the page container (parent of text layer) to append drawing above text
+      const pageContainer = textLayer.parentElement;
+      if (!pageContainer) return;
+
       const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
       svg.style.position = "absolute";
       svg.style.left = `${left}px`;
@@ -487,7 +554,7 @@ export default function ViewerPage() {
       svg.style.width = `${width}px`;
       svg.style.height = `${height}px`;
       svg.style.pointerEvents = selectedTool === "eraser" ? "auto" : "none";
-      svg.style.zIndex = "1000";
+      svg.style.zIndex = "10";
       svg.style.cursor = selectedTool === "eraser" ? "default" : "auto";
       svg.setAttribute("data-annotation-id", annotation.id);
       svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
@@ -504,7 +571,8 @@ export default function ViewerPage() {
       );
       path.setAttribute("pointer-events", "none");
       path.setAttribute("stroke", annotation.color || "#DC2626");
-      path.setAttribute("stroke-width", "4");
+      path.setAttribute("stroke-opacity", "1");
+      path.setAttribute("stroke-width", String(annotation.stroke_width || 4));
       path.setAttribute("fill", "none");
       path.setAttribute("stroke-linecap", "round");
       path.setAttribute("stroke-linejoin", "round");
@@ -529,7 +597,7 @@ export default function ViewerPage() {
 
       svg.appendChild(path);
       svg.appendChild(hit);
-      textLayer.appendChild(svg);
+      pageContainer.appendChild(svg);
       return;
     }
 
@@ -766,8 +834,11 @@ export default function ViewerPage() {
 
       setCurrentDrawingPath((prev) => [...prev, { x, y }]);
 
-      const existingPreview =
-        drawingTextLayer.querySelector("#drawing-preview");
+      // Get page container to render preview above text
+      const pageContainer = drawingTextLayer.parentElement;
+      if (!pageContainer) return;
+
+      const existingPreview = pageContainer.querySelector("#drawing-preview");
       if (existingPreview) existingPreview.remove();
 
       const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -778,7 +849,7 @@ export default function ViewerPage() {
       svg.style.width = "100%";
       svg.style.height = "100%";
       svg.style.pointerEvents = "none";
-      svg.style.zIndex = "1002";
+      svg.style.zIndex = "10";
 
       const path = document.createElementNS(
         "http://www.w3.org/2000/svg",
@@ -788,14 +859,15 @@ export default function ViewerPage() {
         .map((p, i) => `${i === 0 ? "M" : "L"} ${p.x} ${p.y}`)
         .join(" ");
       path.setAttribute("d", pathData);
-      path.setAttribute("stroke", "#DC2626");
-      path.setAttribute("stroke-width", "4");
+      path.setAttribute("stroke", drawingColor);
+      path.setAttribute("stroke-opacity", "1");
+      path.setAttribute("stroke-width", String(drawingThickness));
       path.setAttribute("fill", "none");
       path.setAttribute("stroke-linecap", "round");
       path.setAttribute("stroke-linejoin", "round");
 
       svg.appendChild(path);
-      drawingTextLayer.appendChild(svg);
+      pageContainer.appendChild(svg);
     };
 
     const handleMouseUp = () => {
@@ -808,7 +880,8 @@ export default function ViewerPage() {
         setIsDrawing(false);
         setCurrentDrawingPath([]);
         setDrawingPageIndex(null);
-        const preview = drawingTextLayer?.querySelector("#drawing-preview");
+        const pageContainer = drawingTextLayer?.parentElement;
+        const preview = pageContainer?.querySelector("#drawing-preview");
         if (preview) preview.remove();
         setDrawingTextLayer(null);
         return;
@@ -831,7 +904,7 @@ export default function ViewerPage() {
         pageHeight: layerRect.height,
       };
 
-      const textLayerRef = drawingTextLayer;
+      const pageContainerRef = drawingTextLayer.parentElement;
 
       addAnnotation({
         document: Number(id),
@@ -839,12 +912,13 @@ export default function ViewerPage() {
         type: "draw",
         text: "Drawing",
         position,
-        color: "#DC2626",
+        color: drawingColor,
+        stroke_width: drawingThickness,
         drawing_path: currentDrawingPath,
       }).then(() => {
         scheduleRender();
         setTimeout(() => {
-          const preview = textLayerRef?.querySelector("#drawing-preview");
+          const preview = pageContainerRef?.querySelector("#drawing-preview");
           if (preview) preview.remove();
         }, 50);
       });
@@ -870,6 +944,8 @@ export default function ViewerPage() {
     currentDrawingPath,
     drawingPageIndex,
     drawingTextLayer,
+    drawingColor,
+    drawingThickness,
     id,
     addAnnotation,
   ]);
@@ -1191,6 +1267,17 @@ export default function ViewerPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {showDrawingPicker && (
+        <DrawingPicker
+          color={drawingColor}
+          thickness={drawingThickness}
+          onColorChange={setDrawingColor}
+          onThicknessChange={setDrawingThickness}
+          onClose={() => setShowDrawingPicker(false)}
+          anchorEl={drawButtonRef.current}
+        />
       )}
     </div>
   );

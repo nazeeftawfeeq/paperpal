@@ -196,6 +196,7 @@ export type Annotation = {
   };
   drawing_path?: { x: number; y: number }[];
   color?: string;
+  stroke_width?: number;
   created_at: string;
   updated_at: string;
 };

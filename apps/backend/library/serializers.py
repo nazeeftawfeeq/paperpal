@@ -106,7 +106,7 @@ class AnnotationSerializer(serializers.ModelSerializer):
         fields = [
             "id", "document", "document_title", "user", "type",
             "page_index", "text", "note", "position", "drawing_path",
-            "color", "created_at", "updated_at"
+            "color", "stroke_width", "created_at", "updated_at"
         ]
         read_only_fields = ["user", "document_title", "created_at", "updated_at"]
 
