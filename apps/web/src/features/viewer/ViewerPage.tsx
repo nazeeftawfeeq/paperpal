@@ -413,9 +413,10 @@ export default function ViewerPage() {
       hl.style.position = "absolute";
       hl.style.inset = "0";
       hl.style.backgroundColor = annotation.color || "#FF9500";
-      hl.style.opacity = "0.6";
-      hl.style.mixBlendMode = "darken";
+      hl.style.opacity = "0.5";
+      hl.style.mixBlendMode = "multiply";
       hl.style.pointerEvents = "none";
+      hl.style.borderRadius = "3px";
       el.appendChild(hl);
     }
 
@@ -424,9 +425,10 @@ export default function ViewerPage() {
       overlay.style.position = "absolute";
       overlay.style.inset = "0";
       overlay.style.backgroundColor = annotation.color || "#0D47A1";
-      overlay.style.opacity = "0.65";
-      overlay.style.mixBlendMode = "darken";
+      overlay.style.opacity = "0.5";
+      overlay.style.mixBlendMode = "multiply";
       overlay.style.pointerEvents = "none";
+      overlay.style.borderRadius = "3px";
       el.appendChild(overlay);
     }
 
