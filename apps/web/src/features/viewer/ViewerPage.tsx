@@ -165,7 +165,12 @@ export default function ViewerPage() {
                     return (
                       <div
                         key={id}
-                        style={{ display: "flex", alignItems: "center", gap: "2px" }}
+                        style={{
+                          display: "flex",
+                          alignItems: "stretch",
+                          gap: "0",
+                          height: "32px",
+                        }}
                       >
                         <button
                           ref={drawButtonRef}
@@ -179,13 +184,14 @@ export default function ViewerPage() {
                           }`}
                           title={label}
                           style={{
-                            padding: "7px 10px",
+                            padding: "0 10px",
                             display: "flex",
                             alignItems: "center",
                             justifyContent: "center",
                             transition: "all 0.15s ease",
-                            minWidth: "36px",
-                            borderRadius: "4px 0 0 4px",
+                            minWidth: "32px",
+                            borderRadius: "6px 0 0 6px",
+                            height: "100%",
                           }}
                         >
                           <Icon size={17} strokeWidth={selectedTool === id ? 2.5 : 2} />
@@ -202,16 +208,20 @@ export default function ViewerPage() {
                           }`}
                           title="Drawing options"
                           style={{
-                            padding: "7px 4px",
+                            padding: "0 6px",
                             display: "flex",
                             alignItems: "center",
                             justifyContent: "center",
                             transition: "all 0.15s ease",
-                            borderRadius: "0 4px 4px 0",
-                            borderLeft: selectedTool === id ? "1px solid rgba(255,255,255,0.3)" : "1px solid rgba(0,0,0,0.1)",
+                            borderRadius: "0 6px 6px 0",
+                            borderLeft: selectedTool === id
+                              ? "1px solid rgba(255,255,255,0.25)"
+                              : "1px solid rgba(0,0,0,0.08)",
+                            height: "100%",
+                            minWidth: "24px",
                           }}
                         >
-                          <ChevronDown size={14} />
+                          <ChevronDown size={12} strokeWidth={2.5} />
                         </button>
                       </div>
                     );
@@ -229,12 +239,14 @@ export default function ViewerPage() {
                       }`}
                       title={label}
                       style={{
-                        padding: "7px 10px",
+                        padding: "0 10px",
                         display: "flex",
                         alignItems: "center",
                         justifyContent: "center",
                         transition: "all 0.15s ease",
-                        minWidth: "36px",
+                        minWidth: "32px",
+                        height: "32px",
+                        borderRadius: "6px",
                       }}
                     >
                       <Icon size={17} strokeWidth={selectedTool === id ? 2.5 : 2} />

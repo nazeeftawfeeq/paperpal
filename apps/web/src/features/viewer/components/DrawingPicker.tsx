@@ -39,65 +39,102 @@ export function DrawingPicker({
 
   const rect = anchorEl.getBoundingClientRect();
 
+  // Add custom styles for color picker
+  const styleEl = document.getElementById("color-picker-styles");
+  if (!styleEl) {
+    const style = document.createElement("style");
+    style.id = "color-picker-styles";
+    style.textContent = `
+      .custom-color-picker::-webkit-color-swatch-wrapper {
+        padding: 0;
+        border-radius: 8px;
+      }
+      .custom-color-picker::-webkit-color-swatch {
+        border: none;
+        border-radius: 8px;
+      }
+      .custom-color-picker::-moz-color-swatch {
+        border: none;
+        border-radius: 8px;
+      }
+    `;
+    document.head.appendChild(style);
+  }
+
   return (
     <div
       ref={pickerRef}
       style={{
         position: "fixed",
-        top: `${rect.bottom + 8}px`,
+        top: `${rect.bottom + 4}px`,
         left: `${rect.left}px`,
         backgroundColor: "white",
-        border: "1px solid rgba(0, 0, 0, 0.15)",
-        borderRadius: "8px",
-        padding: "16px",
-        boxShadow: "0 4px 12px rgba(0, 0, 0, 0.15)",
+        border: "1px solid rgba(0, 0, 0, 0.08)",
+        borderRadius: "12px",
+        padding: "20px",
+        boxShadow: "0 8px 24px rgba(0, 0, 0, 0.12), 0 2px 8px rgba(0, 0, 0, 0.08)",
         zIndex: 10000,
-        minWidth: "280px",
+        minWidth: "300px",
       }}
     >
       {/* Color Picker */}
-      <div style={{ marginBottom: "16px" }}>
+      <div style={{ marginBottom: "20px" }}>
         <label
           style={{
             display: "block",
-            fontSize: "13px",
+            fontSize: "12px",
             fontWeight: 600,
-            color: "#333",
-            marginBottom: "8px",
+            color: "#555",
+            marginBottom: "10px",
+            letterSpacing: "0.3px",
+            textTransform: "uppercase",
           }}
         >
           Color
         </label>
-        <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: "14px" }}>
           <input
             type="color"
             value={color}
             onChange={(e) => onColorChange(e.target.value)}
+            className="custom-color-picker"
             style={{
-              width: "48px",
-              height: "48px",
-              border: "2px solid rgba(0, 0, 0, 0.1)",
-              borderRadius: "8px",
+              width: "56px",
+              height: "56px",
+              border: "none",
+              borderRadius: "12px",
               cursor: "pointer",
-              padding: "4px",
+              padding: "0",
+              transition: "all 0.2s ease",
+              boxShadow: "0 2px 8px rgba(0, 0, 0, 0.08), 0 0 0 1px rgba(0, 0, 0, 0.04)",
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.boxShadow = "0 4px 12px rgba(0, 0, 0, 0.12), 0 0 0 1px rgba(0, 0, 0, 0.08)";
+              e.currentTarget.style.transform = "scale(1.05)";
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.boxShadow = "0 2px 8px rgba(0, 0, 0, 0.08), 0 0 0 1px rgba(0, 0, 0, 0.04)";
+              e.currentTarget.style.transform = "scale(1)";
             }}
           />
           <div style={{ flex: 1 }}>
             <div
               style={{
-                fontSize: "12px",
-                color: "#666",
-                marginBottom: "4px",
+                fontSize: "11px",
+                color: "#888",
+                marginBottom: "6px",
+                fontWeight: 500,
               }}
             >
-              Selected: {color.toUpperCase()}
+              {color.toUpperCase()}
             </div>
             <div
               style={{
-                height: "32px",
+                height: "40px",
                 backgroundColor: color,
-                borderRadius: "4px",
-                border: "1px solid rgba(0, 0, 0, 0.1)",
+                borderRadius: "6px",
+                border: "1px solid rgba(0, 0, 0, 0.06)",
+                boxShadow: "inset 0 1px 2px rgba(0, 0, 0, 0.05)",
               }}
             />
           </div>
@@ -108,14 +145,30 @@ export function DrawingPicker({
       <div>
         <label
           style={{
-            display: "block",
-            fontSize: "13px",
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            fontSize: "12px",
             fontWeight: 600,
-            color: "#333",
-            marginBottom: "8px",
+            color: "#555",
+            marginBottom: "10px",
+            letterSpacing: "0.3px",
+            textTransform: "uppercase",
           }}
         >
-          Thickness: {thickness}px
+          <span>Thickness</span>
+          <span
+            style={{
+              fontSize: "13px",
+              fontWeight: 700,
+              color: "#333",
+              backgroundColor: "#f0f0f0",
+              padding: "2px 8px",
+              borderRadius: "4px",
+            }}
+          >
+            {thickness}px
+          </span>
         </label>
         <input
           type="range"
@@ -129,16 +182,20 @@ export function DrawingPicker({
             borderRadius: "3px",
             outline: "none",
             cursor: "pointer",
+            WebkitAppearance: "none",
+            appearance: "none",
+            background: "linear-gradient(to right, #e0e0e0 0%, #e0e0e0 100%)",
           }}
         />
         {/* Preview */}
         <div
           style={{
-            marginTop: "12px",
-            padding: "12px",
+            marginTop: "16px",
+            padding: "16px",
             backgroundColor: "#f8f9fa",
-            borderRadius: "4px",
+            borderRadius: "8px",
             textAlign: "center",
+            border: "1px solid rgba(0, 0, 0, 0.04)",
           }}
         >
           <div
@@ -147,7 +204,8 @@ export function DrawingPicker({
               backgroundColor: color,
               borderRadius: `${thickness / 2}px`,
               margin: "0 auto",
-              maxWidth: "200px",
+              maxWidth: "220px",
+              boxShadow: "0 1px 3px rgba(0, 0, 0, 0.1)",
             }}
           />
         </div>
