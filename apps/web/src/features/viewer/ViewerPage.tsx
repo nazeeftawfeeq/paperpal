@@ -194,7 +194,10 @@ export default function ViewerPage() {
                             height: "100%",
                           }}
                         >
-                          <Icon size={17} strokeWidth={selectedTool === id ? 2.5 : 2} />
+                          <Icon
+                            size={17}
+                            strokeWidth={selectedTool === id ? 2.5 : 2}
+                          />
                         </button>
                         <button
                           onClick={(e) => {
@@ -214,9 +217,10 @@ export default function ViewerPage() {
                             justifyContent: "center",
                             transition: "all 0.15s ease",
                             borderRadius: "0 6px 6px 0",
-                            borderLeft: selectedTool === id
-                              ? "1px solid rgba(255,255,255,0.25)"
-                              : "1px solid rgba(0,0,0,0.08)",
+                            borderLeft:
+                              selectedTool === id
+                                ? "1px solid rgba(255,255,255,0.25)"
+                                : "1px solid rgba(0,0,0,0.08)",
                             height: "100%",
                             minWidth: "24px",
                           }}
@@ -249,7 +253,10 @@ export default function ViewerPage() {
                         borderRadius: "6px",
                       }}
                     >
-                      <Icon size={17} strokeWidth={selectedTool === id ? 2.5 : 2} />
+                      <Icon
+                        size={17}
+                        strokeWidth={selectedTool === id ? 2.5 : 2}
+                      />
                     </button>
                   );
                 })}
@@ -565,7 +572,7 @@ export default function ViewerPage() {
       svg.style.top = `${top}px`;
       svg.style.width = `${width}px`;
       svg.style.height = `${height}px`;
-      svg.style.pointerEvents = selectedTool === "eraser" ? "auto" : "none";
+      svg.style.pointerEvents = "none";
       svg.style.zIndex = "10";
       svg.style.cursor = selectedTool === "eraser" ? "default" : "auto";
       svg.setAttribute("data-annotation-id", annotation.id);
@@ -590,14 +597,17 @@ export default function ViewerPage() {
       path.setAttribute("stroke-linejoin", "round");
 
       const hit = path.cloneNode() as SVGPathElement;
-      hit.setAttribute("stroke", "black");
-      hit.setAttribute("stroke-opacity", "0");
-      hit.setAttribute("stroke-width", "16");
+      hit.setAttribute("stroke", "transparent");
+      hit.setAttribute("stroke-opacity", "1");
+      hit.setAttribute("stroke-width", "20");
       hit.setAttribute(
         "pointer-events",
         selectedTool === "eraser" ? "stroke" : "none"
       );
       hit.setAttribute("fill", "none");
+      hit.setAttribute("stroke-linecap", "round");
+      hit.setAttribute("stroke-linejoin", "round");
+      hit.style.cursor = selectedTool === "eraser" ? "crosshair" : "auto";
       hit.addEventListener("pointerdown", (e: PointerEvent) => {
         if (e.button !== 0) return;
         e.stopPropagation();
