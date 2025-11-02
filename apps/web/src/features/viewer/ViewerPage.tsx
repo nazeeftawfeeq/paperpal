@@ -97,52 +97,48 @@ export default function ViewerPage() {
               <div style={{ padding: "0px 2px" }}>
                 <ShowSearchPopover />
               </div>
-              <div style={{ padding: "0px 2px" }}>
-                <ZoomOut />
-              </div>
-              <div style={{ padding: "0px 2px" }}>
-                <Zoom />
-              </div>
-              <div style={{ padding: "0px 2px" }}>
-                <ZoomIn />
-              </div>
-              <div style={{ padding: "0px 2px", marginLeft: "auto" }}>
-                <GoToPreviousPage />
-              </div>
-              <div style={{ padding: "0px 2px", width: "4rem" }}>
-                <CurrentPageInput />
-              </div>
-              <div style={{ padding: "0px 2px" }}>
-                / <NumberOfPages />
-              </div>
-              <div style={{ padding: "0px 2px" }}>
-                <GoToNextPage />
-              </div>
               <div
                 style={{
-                  padding: "0px 2px",
-                  marginLeft: "auto",
-                  marginRight: "8px",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "4px",
+                  marginLeft: "8px",
                 }}
               >
-                <EnterFullScreen />
-              </div>
-              <div style={{ padding: "0px 2px" }}>
-                <Download />
-              </div>
-              <div style={{ padding: "0px 2px" }}>
-                <Print />
+                <div style={{ padding: "0px 2px" }}>
+                  <GoToPreviousPage />
+                </div>
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "4px",
+                  }}
+                >
+                  <div style={{ width: "3rem" }}>
+                    <CurrentPageInput />
+                  </div>
+                  <span style={{ color: "#666", fontSize: "13px" }}>/</span>
+                  <div style={{ minWidth: "24px", textAlign: "center" }}>
+                    <NumberOfPages />
+                  </div>
+                </div>
+                <div style={{ padding: "0px 2px" }}>
+                  <GoToNextPage />
+                </div>
               </div>
               {/* Annotation Tools */}
               <div
                 style={{
                   borderLeft: "1px solid rgba(0, 0, 0, 0.15)",
-                  marginLeft: "8px",
-                  paddingLeft: "8px",
-                  paddingRight: "8px",
+                  borderRight: "1px solid rgba(0, 0, 0, 0.15)",
+                  marginLeft: "12px",
+                  marginRight: "auto",
+                  paddingLeft: "12px",
+                  paddingRight: "12px",
                   display: "flex",
                   alignItems: "center",
-                  gap: "6px",
+                  gap: "8px",
                 }}
               >
                 {[
@@ -171,17 +167,52 @@ export default function ViewerPage() {
                     }`}
                     title={label}
                     style={{
-                      padding: "6px 8px",
+                      padding: "7px 10px",
                       display: "flex",
                       alignItems: "center",
                       justifyContent: "center",
                       transition: "all 0.15s ease",
-                      minWidth: "32px",
+                      minWidth: "36px",
                     }}
                   >
-                    <Icon size={16} strokeWidth={selectedTool === id ? 2.5 : 2} />
+                    <Icon size={17} strokeWidth={selectedTool === id ? 2.5 : 2} />
                   </button>
                 ))}
+              </div>
+              <div
+                style={{
+                  position: "absolute",
+                  left: "50%",
+                  transform: "translateX(-50%)",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "4px",
+                }}
+              >
+                <div style={{ padding: "0px 2px" }}>
+                  <ZoomOut />
+                </div>
+                <div style={{ padding: "0px 2px" }}>
+                  <Zoom />
+                </div>
+                <div style={{ padding: "0px 2px" }}>
+                  <ZoomIn />
+                </div>
+              </div>
+              <div
+                style={{
+                  padding: "0px 2px",
+                  marginLeft: "auto",
+                  marginRight: "8px",
+                }}
+              >
+                <EnterFullScreen />
+              </div>
+              <div style={{ padding: "0px 2px" }}>
+                <Download />
+              </div>
+              <div style={{ padding: "0px 2px" }}>
+                <Print />
               </div>
             </div>
           );
