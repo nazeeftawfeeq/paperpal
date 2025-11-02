@@ -8,10 +8,15 @@ import "@react-pdf-viewer/core/lib/styles/index.css";
 import "@react-pdf-viewer/default-layout/lib/styles/index.css";
 
 import { useAnnotations } from "./hooks/useAnnotations";
-import { AnnotationToolbar } from "./components/AnnotationToolbar";
 import { NoteDialog } from "./components/NoteDialog";
 import type { SelectionData, Annotation } from "./types/annotations";
-import { MessageSquare } from "lucide-react";
+// Icons used in renderToolbar callback
+import {
+  MessageSquare,
+  Highlighter,
+  Pencil,
+  Eraser,
+} from "lucide-react";
 import { useParams, useLocation, useNavigate } from "react-router-dom";
 
 export default function ViewerPage() {
@@ -64,7 +69,126 @@ export default function ViewerPage() {
     annRef.current = annotations;
   }, [annotations]);
 
-  const layoutPluginInstance = defaultLayoutPlugin();
+  const layoutPluginInstance = defaultLayoutPlugin({
+    renderToolbar: (Toolbar: any) => (
+      <Toolbar>
+        {(slots: any) => {
+          const {
+            CurrentPageInput,
+            Download,
+            EnterFullScreen,
+            GoToNextPage,
+            GoToPreviousPage,
+            NumberOfPages,
+            Print,
+            ShowSearchPopover,
+            Zoom,
+            ZoomIn,
+            ZoomOut,
+          } = slots;
+          return (
+            <div
+              style={{
+                alignItems: "center",
+                display: "flex",
+                width: "100%",
+              }}
+            >
+              <div style={{ padding: "0px 2px" }}>
+                <ShowSearchPopover />
+              </div>
+              <div style={{ padding: "0px 2px" }}>
+                <ZoomOut />
+              </div>
+              <div style={{ padding: "0px 2px" }}>
+                <Zoom />
+              </div>
+              <div style={{ padding: "0px 2px" }}>
+                <ZoomIn />
+              </div>
+              <div style={{ padding: "0px 2px", marginLeft: "auto" }}>
+                <GoToPreviousPage />
+              </div>
+              <div style={{ padding: "0px 2px", width: "4rem" }}>
+                <CurrentPageInput />
+              </div>
+              <div style={{ padding: "0px 2px" }}>
+                / <NumberOfPages />
+              </div>
+              <div style={{ padding: "0px 2px" }}>
+                <GoToNextPage />
+              </div>
+              <div
+                style={{
+                  padding: "0px 2px",
+                  marginLeft: "auto",
+                  marginRight: "8px",
+                }}
+              >
+                <EnterFullScreen />
+              </div>
+              <div style={{ padding: "0px 2px" }}>
+                <Download />
+              </div>
+              <div style={{ padding: "0px 2px" }}>
+                <Print />
+              </div>
+              {/* Annotation Tools */}
+              <div
+                style={{
+                  borderLeft: "1px solid rgba(0, 0, 0, 0.15)",
+                  marginLeft: "8px",
+                  paddingLeft: "8px",
+                  paddingRight: "8px",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "6px",
+                }}
+              >
+                {[
+                  {
+                    id: "highlight" as const,
+                    Icon: Highlighter,
+                    label: "Highlight",
+                  },
+                  {
+                    id: "note" as const,
+                    Icon: MessageSquare,
+                    label: "Note",
+                  },
+                  { id: "draw" as const, Icon: Pencil, label: "Draw" },
+                  { id: "eraser" as const, Icon: Eraser, label: "Eraser" },
+                ].map(({ id, Icon, label }) => (
+                  <button
+                    key={id}
+                    onClick={() =>
+                      setSelectedTool(selectedTool === id ? null : id)
+                    }
+                    className={`btn btn-sm ${
+                      selectedTool === id
+                        ? "btn-primary"
+                        : "btn-light border-0"
+                    }`}
+                    title={label}
+                    style={{
+                      padding: "6px 8px",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      transition: "all 0.15s ease",
+                      minWidth: "32px",
+                    }}
+                  >
+                    <Icon size={16} strokeWidth={selectedTool === id ? 2.5 : 2} />
+                  </button>
+                ))}
+              </div>
+            </div>
+          );
+        }}
+      </Toolbar>
+    ),
+  });
 
   useEffect(() => {
     (async () => {
@@ -930,11 +1054,6 @@ export default function ViewerPage() {
         </div>
         <div className="small text-muted">{doc.mime}</div>
       </div>
-
-      <AnnotationToolbar
-        selectedTool={selectedTool}
-        onToolSelect={setSelectedTool}
-      />
 
       <div
         className="flex-fill position-relative"
