@@ -228,6 +228,9 @@ class Annotation(models.Model):
     # Color (hex code)
     color = models.CharField(max_length=7, default="#FFD700")
 
+    # Stroke width for drawing annotations
+    stroke_width = models.IntegerField(default=4, help_text="Stroke width in pixels for drawing annotations")
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
