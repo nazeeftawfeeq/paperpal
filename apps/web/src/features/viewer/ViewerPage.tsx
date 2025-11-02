@@ -54,6 +54,7 @@ export default function ViewerPage() {
     setSelectedTool,
     loadAnnotations,
     addAnnotation,
+    updateAnnotation,
     deleteAnnotation,
   } = useAnnotations(Number(id));
 
@@ -78,6 +79,23 @@ export default function ViewerPage() {
       setPdfLoaded(false);
     }
   }, [doc, loadAnnotations]);
+
+  // ---------- Duplicate detection helper ----------
+  const findDuplicateAnnotation = (
+    pageIndex: number,
+    text: string,
+    type: "highlight" | "note"
+  ): Annotation | null => {
+    const anns = annRef.current;
+    return (
+      anns.find(
+        (a) =>
+          a.page_index === pageIndex &&
+          a.type === type &&
+          a.text.trim() === text.trim()
+      ) || null
+    );
+  };
 
   // ---------- Rendering helpers ----------
   const renderAllAnnotations = () => {
@@ -304,7 +322,7 @@ export default function ViewerPage() {
     el.style.top = `${top}px`;
     el.style.width = `${width}px`;
     el.style.height = `${height}px`;
-    el.style.pointerEvents = "auto";
+    el.style.pointerEvents = selectedTool === "eraser" ? "auto" : "none";
     el.style.zIndex = "1000";
     el.style.cursor = selectedTool === "eraser" ? "pointer" : "default";
     el.setAttribute("data-annotation-id", annotation.id);
@@ -324,8 +342,9 @@ export default function ViewerPage() {
       const hl = document.createElement("div");
       hl.style.position = "absolute";
       hl.style.inset = "0";
-      hl.style.backgroundColor = annotation.color || "#FFD700";
-      hl.style.opacity = "0.8";
+      hl.style.backgroundColor = annotation.color || "#FFAA00";
+      hl.style.opacity = "0.5";
+      hl.style.mixBlendMode = "multiply";
       hl.style.pointerEvents = "none";
       el.appendChild(hl);
     }
@@ -334,8 +353,9 @@ export default function ViewerPage() {
       const overlay = document.createElement("div");
       overlay.style.position = "absolute";
       overlay.style.inset = "0";
-      overlay.style.backgroundColor = annotation.color || "#1E88E5";
-      overlay.style.opacity = "0.75";
+      overlay.style.backgroundColor = annotation.color || "#2196F3";
+      overlay.style.opacity = "0.4";
+      overlay.style.mixBlendMode = "multiply";
       overlay.style.pointerEvents = "none";
       el.appendChild(overlay);
 
@@ -436,14 +456,27 @@ export default function ViewerPage() {
         setSelectionData(selData);
 
         if (selectedTool === "highlight") {
-          addAnnotation({
-            document: Number(id),
-            page_index: pageIndex,
-            type: "highlight",
-            text: selectedText,
-            position,
-            color: "#FFD700",
-          }).then(() => scheduleRender());
+          // Check for duplicate highlight
+          const duplicate = findDuplicateAnnotation(
+            pageIndex,
+            selectedText,
+            "highlight"
+          );
+
+          if (!duplicate) {
+            // Create new highlight
+            addAnnotation({
+              document: Number(id),
+              page_index: pageIndex,
+              type: "highlight",
+              text: selectedText,
+              position,
+              color: "#FFAA00",
+            }).then(() => scheduleRender());
+          } else {
+            // Already highlighted - just clear selection
+            console.log("Text already highlighted, skipping duplicate");
+          }
 
           selection.removeAllRanges();
           setSelectedTool(null);
@@ -754,15 +787,29 @@ export default function ViewerPage() {
       pageHeight: pageRect.height,
     };
 
-    addAnnotation({
-      document: Number(id),
-      page_index: selectionData.pageIndex,
-      type: "note",
-      text: selectionData.text,
-      note,
-      position,
-      color: "#1E88E5",
-    }).then(() => scheduleRender());
+    // Check for duplicate note
+    const duplicate = findDuplicateAnnotation(
+      selectionData.pageIndex,
+      selectionData.text,
+      "note"
+    );
+
+    if (duplicate) {
+      // Update existing note
+      updateAnnotation(duplicate.id, { note }).then(() => scheduleRender());
+      console.log("Updated existing note for the same text");
+    } else {
+      // Create new note
+      addAnnotation({
+        document: Number(id),
+        page_index: selectionData.pageIndex,
+        type: "note",
+        text: selectionData.text,
+        note,
+        position,
+        color: "#2196F3",
+      }).then(() => scheduleRender());
+    }
 
     setShowNoteDialog(false);
     setSelectionData(null);
