@@ -211,15 +211,85 @@ export default function ViewerPage() {
     };
   }, [pdfLoaded]);
 
-  // Prevent text selection when drawing
+  // Prevent text selection when drawing or erasing and set cursor
   useEffect(() => {
     const viewerContainer = document.querySelector(".rpv-core__viewer");
-    if (selectedTool === "draw" && viewerContainer) {
+    if (!viewerContainer) return;
+
+    const eraserCursor =
+      'url(\'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21" fill="%23dc2626" stroke="%23000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M22 21H7" stroke="%23000" stroke-width="2" stroke-linecap="round"/><path d="m5 11 9 9" stroke="white" stroke-width="1.5"/></svg>\') 10 10, auto';
+
+    const applyCursorToTextLayers = () => {
+      const textLayers = document.querySelectorAll(".rpv-core__text-layer");
+      textLayers.forEach((layer) => {
+        if (selectedTool === "eraser") {
+          (layer as HTMLElement).style.cursor = eraserCursor;
+          (layer as HTMLElement).style.setProperty(
+            "cursor",
+            eraserCursor,
+            "important"
+          );
+          // Also apply to all child elements (spans, divs, svgs)
+          layer.querySelectorAll("*").forEach((child) => {
+            (child as HTMLElement).style.cursor = eraserCursor;
+            (child as HTMLElement).style.setProperty(
+              "cursor",
+              eraserCursor,
+              "important"
+            );
+          });
+        } else if (selectedTool === "draw") {
+          (layer as HTMLElement).style.cursor = "crosshair";
+          (layer as HTMLElement).style.setProperty(
+            "cursor",
+            "crosshair",
+            "important"
+          );
+          // Also apply to all child elements (spans, divs, svgs)
+          layer.querySelectorAll("*").forEach((child) => {
+            (child as HTMLElement).style.cursor = "crosshair";
+            (child as HTMLElement).style.setProperty(
+              "cursor",
+              "crosshair",
+              "important"
+            );
+          });
+        } else {
+          (layer as HTMLElement).style.cursor = "";
+          (layer as HTMLElement).style.removeProperty("cursor");
+          // Reset all child elements
+          layer.querySelectorAll("*").forEach((child) => {
+            (child as HTMLElement).style.cursor = "";
+            (child as HTMLElement).style.removeProperty("cursor");
+          });
+        }
+      });
+    };
+
+    if (selectedTool === "draw" || selectedTool === "eraser") {
       (viewerContainer as HTMLElement).style.userSelect = "none";
       (viewerContainer as HTMLElement).style.webkitUserSelect = "none";
-    } else if (viewerContainer) {
+
+      // Apply cursor initially
+      applyCursorToTextLayers();
+
+      // Watch for new text layers being added
+      const observer = new MutationObserver(() => {
+        applyCursorToTextLayers();
+      });
+
+      observer.observe(viewerContainer, {
+        childList: true,
+        subtree: true,
+      });
+
+      return () => {
+        observer.disconnect();
+      };
+    } else {
       (viewerContainer as HTMLElement).style.userSelect = "auto";
       (viewerContainer as HTMLElement).style.webkitUserSelect = "auto";
+      applyCursorToTextLayers();
     }
   }, [selectedTool]);
 
@@ -324,7 +394,7 @@ export default function ViewerPage() {
     el.style.height = `${height}px`;
     el.style.pointerEvents = selectedTool === "eraser" ? "auto" : "none";
     el.style.zIndex = "1000";
-    el.style.cursor = selectedTool === "eraser" ? "pointer" : "default";
+    // Don't set cursor on annotation elements - let text layer cursor show through
     el.setAttribute("data-annotation-id", annotation.id);
 
     if (selectedTool === "eraser") {
@@ -342,9 +412,9 @@ export default function ViewerPage() {
       const hl = document.createElement("div");
       hl.style.position = "absolute";
       hl.style.inset = "0";
-      hl.style.backgroundColor = annotation.color || "#FFAA00";
-      hl.style.opacity = "0.5";
-      hl.style.mixBlendMode = "multiply";
+      hl.style.backgroundColor = annotation.color || "#FF9500";
+      hl.style.opacity = "0.6";
+      hl.style.mixBlendMode = "darken";
       hl.style.pointerEvents = "none";
       el.appendChild(hl);
     }
@@ -353,25 +423,33 @@ export default function ViewerPage() {
       const overlay = document.createElement("div");
       overlay.style.position = "absolute";
       overlay.style.inset = "0";
-      overlay.style.backgroundColor = annotation.color || "#2196F3";
-      overlay.style.opacity = "0.4";
-      overlay.style.mixBlendMode = "multiply";
+      overlay.style.backgroundColor = annotation.color || "#0D47A1";
+      overlay.style.opacity = "0.65";
+      overlay.style.mixBlendMode = "darken";
       overlay.style.pointerEvents = "none";
       el.appendChild(overlay);
+    }
 
+    textLayer.appendChild(el);
+
+    // Render note button AFTER appending el, so it's not a child of el
+    if (annotation.type === "note") {
       const noteBtn = document.createElement("button");
       noteBtn.type = "button";
-      noteBtn.className = "btn btn-primary btn-sm rounded-circle p-1 shadow";
+      noteBtn.className = "btn btn-primary btn-sm rounded-circle p-1 shadow-lg";
       noteBtn.style.position = "absolute";
-      noteBtn.style.right = "-32px";
-      noteBtn.style.top = "0";
+      noteBtn.style.left = `${left + width - 12}px`;
+      noteBtn.style.top = `${top - 12}px`;
       noteBtn.style.pointerEvents = "auto";
-      noteBtn.style.width = "28px";
-      noteBtn.style.height = "28px";
+      noteBtn.style.width = "32px";
+      noteBtn.style.height = "32px";
       noteBtn.style.display = "flex";
       noteBtn.style.alignItems = "center";
       noteBtn.style.justifyContent = "center";
-      noteBtn.style.zIndex = "1001"; // above overlay
+      noteBtn.style.zIndex = "2000"; // always on top of all annotations
+      noteBtn.style.border = "2px solid white";
+      noteBtn.style.backgroundColor = "#1976D2";
+      noteBtn.setAttribute("data-annotation-id", annotation.id);
 
       noteBtn.innerHTML =
         '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>';
@@ -389,10 +467,8 @@ export default function ViewerPage() {
         { capture: true }
       );
 
-      el.appendChild(noteBtn);
+      textLayer.appendChild(noteBtn);
     }
-
-    textLayer.appendChild(el);
   };
 
   // Handle text selection for highlight and note
@@ -471,7 +547,7 @@ export default function ViewerPage() {
               type: "highlight",
               text: selectedText,
               position,
-              color: "#FFAA00",
+              color: "#FF9500",
             }).then(() => scheduleRender());
           } else {
             // Already highlighted - just clear selection
@@ -807,7 +883,7 @@ export default function ViewerPage() {
         text: selectionData.text,
         note,
         position,
-        color: "#2196F3",
+        color: "#0D47A1",
       }).then(() => scheduleRender());
     }
 
