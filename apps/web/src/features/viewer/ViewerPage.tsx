@@ -322,6 +322,19 @@ export default function ViewerPage() {
     }
   }, [doc, loadAnnotations]);
 
+  // Handle Esc key to deactivate any active tool
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && selectedTool) {
+        setSelectedTool(null);
+        window.getSelection()?.removeAllRanges();
+      }
+    };
+
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [selectedTool, setSelectedTool]);
+
   // ---------- Duplicate detection helper ----------
   const findDuplicateAnnotation = (
     pageIndex: number,
@@ -933,7 +946,7 @@ export default function ViewerPage() {
           }
 
           selection.removeAllRanges();
-          setSelectedTool(null);
+          // Don't deactivate highlight tool - keep it active for multiple highlights
         } else if (selectedTool === "note") {
           setShowNoteDialog(true);
         }
