@@ -193,6 +193,7 @@ export type Annotation = {
     height: number;
     pageWidth: number;
     pageHeight: number;
+    rects?: Array<{ x: number; y: number; width: number; height: number }>;
   };
   drawing_path?: { x: number; y: number }[];
   color?: string;
