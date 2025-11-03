@@ -977,6 +977,10 @@ export default function ViewerPage() {
 
       const pageContainerRef = drawingTextLayer.parentElement;
 
+      // Remove preview immediately to prevent visual mismatch
+      const preview = pageContainerRef?.querySelector("#drawing-preview");
+      if (preview) preview.remove();
+
       addAnnotation({
         document: Number(id),
         page_index: drawingPageIndex,
@@ -988,10 +992,6 @@ export default function ViewerPage() {
         drawing_path: currentDrawingPath,
       }).then(() => {
         scheduleRender();
-        setTimeout(() => {
-          const preview = pageContainerRef?.querySelector("#drawing-preview");
-          if (preview) preview.remove();
-        }, 50);
       });
 
       setIsDrawing(false);
