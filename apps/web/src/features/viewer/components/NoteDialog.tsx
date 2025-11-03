@@ -17,8 +17,12 @@ export function NoteDialog({ selectedText, onSave, onClose }: NoteDialogProps) {
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
       handleSave();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      onClose();
     }
   };
 

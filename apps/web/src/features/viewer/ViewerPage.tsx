@@ -1297,14 +1297,14 @@ export default function ViewerPage() {
     <div className="d-flex flex-column h-100">
       <style>{`
         .pdf-note-btn {
-          transition: transform 0.15s ease, box-shadow 0.15s ease;
+          transition: opacity 0.2s ease, box-shadow 0.2s ease;
         }
         .pdf-note-btn:hover {
-          transform: scale(1.1);
+          opacity: 1 !important;
           box-shadow: 0 4px 12px rgba(33, 150, 243, 0.5);
         }
         .pdf-note-btn:active {
-          transform: scale(1.05);
+          box-shadow: 0 2px 6px rgba(33, 150, 243, 0.4);
         }
       `}</style>
       <div className="border-bottom d-flex align-items-center justify-content-between p-2">
@@ -1440,6 +1440,19 @@ export default function ViewerPage() {
                 <textarea
                   value={editedNoteText}
                   onChange={(e) => setEditedNoteText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault();
+                      updateAnnotation(activeNote.id, { note: editedNoteText }).then(() => {
+                        scheduleRender();
+                        setIsEditingNote(false);
+                        setActiveNote(null);
+                      });
+                    } else if (e.key === "Escape") {
+                      e.preventDefault();
+                      setIsEditingNote(false);
+                    }
+                  }}
                   className="form-control"
                   rows={3}
                   autoFocus
