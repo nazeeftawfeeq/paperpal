@@ -1201,6 +1201,14 @@ export default function ViewerPage() {
     const pageRect = textLayer.getBoundingClientRect();
     const rangeRect = selectionData.boundingRect;
 
+    // Convert DOMRects to relative positions for multi-line support
+    const rects = Array.from(selectionData.rects).map((rect) => ({
+      x: rect.left - pageRect.left,
+      y: rect.top - pageRect.top,
+      width: rect.width,
+      height: rect.height,
+    }));
+
     const position = {
       x: rangeRect.left - pageRect.left,
       y: rangeRect.top - pageRect.top,
@@ -1208,6 +1216,7 @@ export default function ViewerPage() {
       height: rangeRect.height,
       pageWidth: pageRect.width,
       pageHeight: pageRect.height,
+      rects, // Include multi-line rectangles for notes too
     };
 
     // Check for duplicate note
