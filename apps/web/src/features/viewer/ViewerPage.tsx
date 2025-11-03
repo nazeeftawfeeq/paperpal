@@ -334,6 +334,54 @@ export default function ViewerPage() {
     );
   };
 
+  // ---------- Subset detection helper ----------
+  const isSubsetOfExistingHighlight = (
+    pageIndex: number,
+    newRects: Array<{ x: number; y: number; width: number; height: number }>
+  ): boolean => {
+    const anns = annRef.current;
+    const existingHighlights = anns.filter(
+      (a) => a.page_index === pageIndex && a.type === "highlight"
+    );
+
+    // Helper to check if rect1 is completely inside rect2
+    const rectIsInside = (
+      rect1: { x: number; y: number; width: number; height: number },
+      rect2: { x: number; y: number; width: number; height: number }
+    ): boolean => {
+      return (
+        rect1.x >= rect2.x &&
+        rect1.y >= rect2.y &&
+        rect1.x + rect1.width <= rect2.x + rect2.width &&
+        rect1.y + rect1.height <= rect2.y + rect2.height
+      );
+    };
+
+    // Check if ALL new rectangles are completely inside ANY single existing highlight
+    for (const existing of existingHighlights) {
+      // Get existing rects (multi-line) or fallback to single rect
+      const existingRects = existing.position.rects || [
+        {
+          x: existing.position.x,
+          y: existing.position.y,
+          width: existing.position.width,
+          height: existing.position.height,
+        },
+      ];
+
+      // Check if all newRects are inside this existing highlight
+      const allInside = newRects.every((newRect) =>
+        existingRects.some((existingRect) => rectIsInside(newRect, existingRect))
+      );
+
+      if (allInside) {
+        return true; // New selection is a subset
+      }
+    }
+
+    return false; // Not a subset
+  };
+
   // ---------- Rendering helpers ----------
   const renderAllAnnotations = () => {
     // Respect the suppression window
@@ -808,16 +856,6 @@ export default function ViewerPage() {
           height: rect.height,
         }));
 
-        const position = {
-          x: rangeRect.left - pageRect.left,
-          y: rangeRect.top - pageRect.top,
-          width: rangeRect.width,
-          height: rangeRect.height,
-          pageWidth: pageRect.width,
-          pageHeight: pageRect.height,
-          rects, // Store individual rectangles for multi-line rendering
-        };
-
         const selData: SelectionData = {
           text: selectedText,
           pageIndex,
@@ -828,15 +866,23 @@ export default function ViewerPage() {
         setSelectionData(selData);
 
         if (selectedTool === "highlight") {
-          // Check for duplicate highlight
-          const duplicate = findDuplicateAnnotation(
-            pageIndex,
-            selectedText,
-            "highlight"
-          );
+          // Check if selection is a subset of existing highlight
+          const isSubset = isSubsetOfExistingHighlight(pageIndex, rects);
 
-          if (!duplicate) {
-            // Create new highlight
+          if (isSubset) {
+            console.log("Selection is already highlighted (subset), skipping");
+          } else {
+            // Create new highlight (allows partial overlaps)
+            const position = {
+              x: rangeRect.left - pageRect.left,
+              y: rangeRect.top - pageRect.top,
+              width: rangeRect.width,
+              height: rangeRect.height,
+              pageWidth: pageRect.width,
+              pageHeight: pageRect.height,
+              rects,
+            };
+
             addAnnotation({
               document: Number(id),
               page_index: pageIndex,
@@ -845,9 +891,6 @@ export default function ViewerPage() {
               position,
               color: "#FFD700",
             }).then(() => scheduleRender());
-          } else {
-            // Already highlighted - just clear selection
-            console.log("Text already highlighted, skipping duplicate");
           }
 
           selection.removeAllRanges();
