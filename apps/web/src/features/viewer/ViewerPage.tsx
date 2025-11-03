@@ -18,6 +18,9 @@ import {
   Pencil,
   Eraser,
   ChevronDown,
+  X,
+  Trash2,
+  Check,
 } from "lucide-react";
 import { useParams, useLocation, useNavigate } from "react-router-dom";
 
@@ -29,6 +32,8 @@ export default function ViewerPage() {
   );
   const [showNoteDialog, setShowNoteDialog] = useState(false);
   const [activeNote, setActiveNote] = useState<Annotation | null>(null);
+  const [isEditingNote, setIsEditingNote] = useState(false);
+  const [editedNoteText, setEditedNoteText] = useState("");
   const [pdfLoaded, setPdfLoaded] = useState(false);
   const renderTimerRef = useRef<number | null>(null);
 
@@ -332,6 +337,46 @@ export default function ViewerPage() {
           a.text.trim() === text.trim()
       ) || null
     );
+  };
+
+  // ---------- Rectangle merging helper ----------
+  const mergeRectsOnSameLine = (
+    rects: Array<{ x: number; y: number; width: number; height: number }>
+  ) => {
+    if (rects.length === 0) return [];
+
+    // Sort by y position, then by x
+    const sorted = [...rects].sort((a, b) => {
+      const yDiff = a.y - b.y;
+      return Math.abs(yDiff) < 5 ? a.x - b.x : yDiff;
+    });
+
+    const merged: typeof rects = [];
+    let current = { ...sorted[0] };
+
+    for (let i = 1; i < sorted.length; i++) {
+      const rect = sorted[i];
+      // Check if on same line (y and height within 5px tolerance for better merging)
+      const sameLine =
+        Math.abs(rect.y - current.y) < 5 &&
+        Math.abs(rect.height - current.height) < 5;
+
+      if (sameLine) {
+        // Merge by extending the current rectangle
+        const newRight = Math.max(current.x + current.width, rect.x + rect.width);
+        current.x = Math.min(current.x, rect.x);
+        current.width = newRight - current.x;
+        // Use average y and height for more accurate positioning
+        current.y = (current.y + rect.y) / 2;
+        current.height = (current.height + rect.height) / 2;
+      } else {
+        // Different line, push current and start new
+        merged.push(current);
+        current = { ...rect };
+      }
+    }
+    merged.push(current);
+    return merged;
   };
 
   // ---------- Subset detection helper ----------
@@ -753,9 +798,8 @@ export default function ViewerPage() {
     if (annotation.type === "note") {
       const noteBtn = document.createElement("button");
       noteBtn.type = "button";
-      noteBtn.className = "btn btn-primary btn-sm rounded-circle p-1 shadow-lg";
+      noteBtn.className = "pdf-note-btn";
       noteBtn.style.position = "absolute";
-      // Position to the right edge, slightly above the note to avoid covering text
       noteBtn.style.left = `${left + width - 16}px`;
       noteBtn.style.top = `${top - 18}px`;
       noteBtn.style.pointerEvents = "auto";
@@ -764,27 +808,20 @@ export default function ViewerPage() {
       noteBtn.style.display = "flex";
       noteBtn.style.alignItems = "center";
       noteBtn.style.justifyContent = "center";
-      noteBtn.style.zIndex = "9999"; // Much higher to always be on top
-      noteBtn.style.border = "3px solid white";
+      noteBtn.style.zIndex = "9999";
+      noteBtn.style.border = "none";
+      noteBtn.style.borderRadius = "50%";
       noteBtn.style.backgroundColor = "#2196F3";
+      noteBtn.style.color = "white";
       noteBtn.style.opacity = "0.85";
       noteBtn.style.boxShadow = "0 3px 8px rgba(0, 0, 0, 0.3)";
       noteBtn.style.cursor = "pointer";
-      noteBtn.style.transition = "all 0.2s ease";
+      noteBtn.style.padding = "0";
+      noteBtn.style.outline = "none";
       noteBtn.setAttribute("data-annotation-id", annotation.id);
 
       noteBtn.innerHTML =
         '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>';
-
-      // Add hover effect
-      noteBtn.onmouseenter = () => {
-        noteBtn.style.transform = "scale(1.1)";
-        noteBtn.style.boxShadow = "0 4px 12px rgba(33, 150, 243, 0.5)";
-      };
-      noteBtn.onmouseleave = () => {
-        noteBtn.style.transform = "scale(1)";
-        noteBtn.style.boxShadow = "0 3px 8px rgba(0, 0, 0, 0.3)";
-      };
 
       // Use pointerdown (earlier than click) and freeze renders briefly
       noteBtn.addEventListener(
@@ -792,7 +829,6 @@ export default function ViewerPage() {
         (e) => {
           e.stopPropagation();
           e.preventDefault();
-          // freeze renders for a short window to avoid MutationObserver rerender race
           suppressRenderUntil.current = Date.now() + 200;
           setActiveNote(annotation);
         },
@@ -848,13 +884,16 @@ export default function ViewerPage() {
         // Get all client rects for multi-line selections
         const clientRects = Array.from(range.getClientRects());
 
-        // Convert DOMRects to relative positions and store in position
-        const rects = clientRects.map((rect) => ({
+        // Convert DOMRects to relative positions
+        const rawRects = clientRects.map((rect) => ({
           x: rect.left - pageRect.left,
           y: rect.top - pageRect.top,
           width: rect.width,
           height: rect.height,
         }));
+
+        // Merge rectangles on the same line
+        const rects = mergeRectsOnSameLine(rawRects);
 
         const selData: SelectionData = {
           text: selectedText,
@@ -1202,12 +1241,15 @@ export default function ViewerPage() {
     const rangeRect = selectionData.boundingRect;
 
     // Convert DOMRects to relative positions for multi-line support
-    const rects = Array.from(selectionData.rects).map((rect) => ({
+    const rawRects = Array.from(selectionData.rects).map((rect) => ({
       x: rect.left - pageRect.left,
       y: rect.top - pageRect.top,
       width: rect.width,
       height: rect.height,
     }));
+
+    // Merge rectangles on the same line
+    const rects = mergeRectsOnSameLine(rawRects);
 
     const position = {
       x: rangeRect.left - pageRect.left,
@@ -1253,6 +1295,18 @@ export default function ViewerPage() {
 
   return (
     <div className="d-flex flex-column h-100">
+      <style>{`
+        .pdf-note-btn {
+          transition: transform 0.15s ease, box-shadow 0.15s ease;
+        }
+        .pdf-note-btn:hover {
+          transform: scale(1.1);
+          box-shadow: 0 4px 12px rgba(33, 150, 243, 0.5);
+        }
+        .pdf-note-btn:active {
+          transform: scale(1.05);
+        }
+      `}</style>
       <div className="border-bottom d-flex align-items-center justify-content-between p-2">
         <div>
           <button
@@ -1328,65 +1382,152 @@ export default function ViewerPage() {
       {activeNote && (
         <div
           className="position-fixed top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center"
-          style={{ backgroundColor: "rgba(0,0,0,0.5)", zIndex: 9999 }}
-          onClick={() => setActiveNote(null)}
+          style={{ backgroundColor: "rgba(0,0,0,0.3)", zIndex: 9999 }}
+          onClick={() => {
+            setActiveNote(null);
+            setIsEditingNote(false);
+          }}
         >
           <div
-            className="bg-white rounded shadow-lg p-4"
-            style={{ width: "400px", maxWidth: "90vw" }}
+            className="bg-white rounded-3 shadow"
+            style={{ width: "360px", maxWidth: "90vw" }}
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="d-flex justify-content-between align-items-center mb-3">
-              <h5 className="mb-0 d-flex align-items-center gap-2">
-                <MessageSquare size={20} className="text-primary" />
-                Note
-              </h5>
+            {/* Header */}
+            <div
+              className="d-flex justify-content-between align-items-center px-3 py-2"
+              style={{ borderBottom: "1px solid #e9ecef" }}
+            >
+              <span style={{ fontSize: "0.9rem", fontWeight: 500 }}>Note</span>
               <button
-                className="btn btn-sm btn-link text-secondary p-0"
-                onClick={() => setActiveNote(null)}
-              >
-                ×
-              </button>
-            </div>
-
-            <div className="mb-3">
-              <small className="text-muted">Selected text:</small>
-              <p
-                className="small bg-light p-2 rounded mt-1"
-                style={{ fontStyle: "italic" }}
-              >
-                "{activeNote.text.substring(0, 100)}
-                {activeNote.text.length > 100 ? "..." : ""}"
-              </p>
-
-              <small className="text-muted">Your note:</small>
-              <div
-                className="p-3 mt-1 rounded"
-                style={{
-                  backgroundColor: "#E3F2FD",
-                  borderLeft: "4px solid #2196F3",
-                }}
-              >
-                {activeNote.note}
-              </div>
-            </div>
-
-            <div className="d-flex justify-content-between gap-2">
-              <button
-                className="btn btn-sm btn-danger"
+                className="btn btn-sm p-0"
                 onClick={() => {
-                  deleteAnnotation(activeNote.id).then(() => scheduleRender());
                   setActiveNote(null);
+                  setIsEditingNote(false);
+                }}
+                style={{
+                  background: "none",
+                  border: "none",
+                  color: "#6c757d",
+                  width: "24px",
+                  height: "24px",
+                  borderRadius: "50%",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
                 }}
               >
-                Delete
+                <X size={16} />
               </button>
-              <button
-                className="btn btn-sm btn-secondary"
-                onClick={() => setActiveNote(null)}
-              >
-                Close
-              </button>
+            </div>
+
+            {/* Content */}
+            <div className="p-3">
+              <div className="mb-2">
+                <div
+                  style={{
+                    fontSize: "0.8125rem",
+                    fontStyle: "italic",
+                    color: "#6c757d",
+                  }}
+                >
+                  "{activeNote.text.substring(0, 80)}
+                  {activeNote.text.length > 80 ? "..." : ""}"
+                </div>
+              </div>
+
+              {isEditingNote ? (
+                <textarea
+                  value={editedNoteText}
+                  onChange={(e) => setEditedNoteText(e.target.value)}
+                  className="form-control"
+                  rows={3}
+                  autoFocus
+                  style={{
+                    fontSize: "0.875rem",
+                    border: "1px solid #dee2e6",
+                    resize: "none",
+                  }}
+                />
+              ) : (
+                <div
+                  className="p-2 rounded"
+                  style={{
+                    backgroundColor: "#E3F2FD",
+                    borderLeft: "3px solid #2196F3",
+                    fontSize: "0.875rem",
+                    lineHeight: "1.5",
+                    whiteSpace: "pre-wrap",
+                    position: "relative",
+                  }}
+                >
+                  {activeNote.note}
+                  <button
+                    className="btn btn-sm p-0"
+                    onClick={() => {
+                      setEditedNoteText(activeNote.note || "");
+                      setIsEditingNote(true);
+                    }}
+                    style={{
+                      position: "absolute",
+                      top: "6px",
+                      right: "6px",
+                      background: "white",
+                      border: "1px solid #dee2e6",
+                      borderRadius: "4px",
+                      width: "24px",
+                      height: "24px",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      color: "#6c757d",
+                    }}
+                  >
+                    <Pencil size={12} />
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Footer */}
+            <div
+              className="d-flex justify-content-end gap-2 px-3 py-2"
+              style={{ borderTop: "1px solid #e9ecef" }}
+            >
+              {isEditingNote ? (
+                <button
+                  className="btn btn-primary btn-sm d-flex align-items-center gap-1"
+                  onClick={() => {
+                    updateAnnotation(activeNote.id, { note: editedNoteText }).then(() => {
+                      scheduleRender();
+                      setIsEditingNote(false);
+                      setActiveNote(null);
+                    });
+                  }}
+                  style={{
+                    fontSize: "0.8125rem",
+                    padding: "6px 14px",
+                  }}
+                >
+                  <Check size={14} />
+                  Update
+                </button>
+              ) : (
+                <button
+                  className="btn btn-outline-danger btn-sm d-flex align-items-center gap-1"
+                  onClick={() => {
+                    deleteAnnotation(activeNote.id).then(() => scheduleRender());
+                    setActiveNote(null);
+                  }}
+                  style={{
+                    fontSize: "0.8125rem",
+                    padding: "6px 12px",
+                  }}
+                >
+                  <Trash2 size={14} />
+                  Delete
+                </button>
+              )}
             </div>
           </div>
         </div>
