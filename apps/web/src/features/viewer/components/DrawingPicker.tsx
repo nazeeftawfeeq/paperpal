@@ -173,7 +173,7 @@ export function DrawingPicker({
         <input
           type="range"
           min="1"
-          max="12"
+          max="16"
           value={thickness}
           onChange={(e) => onThicknessChange(Number(e.target.value))}
           style={{

@@ -24,6 +24,54 @@ import {
 } from "lucide-react";
 import { useParams, useLocation, useNavigate } from "react-router-dom";
 
+// Mock user data and colors (TODO: Replace with actual user data from backend)
+const USER_COLORS = [
+  "#E74C3C", // Red
+  "#3498DB", // Blue
+  "#2ECC71", // Green
+  "#F39C12", // Orange
+  "#9B59B6", // Purple
+  "#1ABC9C", // Teal
+  "#E91E63", // Pink
+  "#FF5722", // Deep Orange
+];
+
+const YOUR_COLOR = "#FFD700"; // Gold for current user
+
+const MOCK_USERS: Record<
+  string,
+  { name: string; initials: string; color: string }
+> = {
+  current: { name: "You", initials: "YO", color: YOUR_COLOR },
+  user1: { name: "Sarah Kim", initials: "SK", color: USER_COLORS[0] },
+  user2: { name: "Mike Jones", initials: "MJ", color: USER_COLORS[1] },
+  user3: { name: "Jane Doe", initials: "JD", color: USER_COLORS[2] },
+};
+
+const getUserInfo = (annotationId: string) => {
+  // TODO: Get actual user from annotation.user_id
+  // For now, assign users based on annotation ID modulo
+  const userId = parseInt(annotationId) % 4;
+  const userKeys = Object.keys(MOCK_USERS);
+  return MOCK_USERS[userKeys[userId]] || MOCK_USERS["current"];
+};
+
+const formatTimeAgo = (timestamp?: string) => {
+  if (!timestamp) return "just now";
+  const now = new Date();
+  const created = new Date(timestamp);
+  const diffMs = now.getTime() - created.getTime();
+  const diffMins = Math.floor(diffMs / 60000);
+  const diffHours = Math.floor(diffMins / 60);
+  const diffDays = Math.floor(diffHours / 24);
+
+  if (diffMins < 1) return "just now";
+  if (diffMins < 60) return `${diffMins}m ago`;
+  if (diffHours < 24) return `${diffHours}h ago`;
+  if (diffDays < 7) return `${diffDays}d ago`;
+  return created.toLocaleDateString();
+};
+
 export default function ViewerPage() {
   const { id } = useParams();
   const [doc, setDoc] = useState<DocType | null>(null);
@@ -49,8 +97,8 @@ export default function ViewerPage() {
   const [drawingTextLayer, setDrawingTextLayer] = useState<HTMLElement | null>(
     null
   );
-  const [drawingColor, setDrawingColor] = useState("#DC2626");
-  const [drawingThickness, setDrawingThickness] = useState(4);
+  const [drawingColor, setDrawingColor] = useState("#000000");
+  const [drawingThickness, setDrawingThickness] = useState(6);
   const [showDrawingPicker, setShowDrawingPicker] = useState(false);
   const drawButtonRef = useRef<HTMLButtonElement | null>(null);
 
@@ -79,6 +127,12 @@ export default function ViewerPage() {
   useEffect(() => {
     annRef.current = annotations;
   }, [annotations]);
+
+  // Keep latest selectedTool for event handlers
+  const selectedToolRef = useRef<string | null>(null);
+  useEffect(() => {
+    selectedToolRef.current = selectedTool;
+  }, [selectedTool]);
 
   const layoutPluginInstance = defaultLayoutPlugin({
     renderToolbar: (Toolbar: any) => (
@@ -376,7 +430,10 @@ export default function ViewerPage() {
 
       if (sameLine) {
         // Merge by extending the current rectangle
-        const newRight = Math.max(current.x + current.width, rect.x + rect.width);
+        const newRight = Math.max(
+          current.x + current.width,
+          rect.x + rect.width
+        );
         current.x = Math.min(current.x, rect.x);
         current.width = newRight - current.x;
         // Use average y and height for more accurate positioning
@@ -429,7 +486,9 @@ export default function ViewerPage() {
 
       // Check if all newRects are inside this existing highlight
       const allInside = newRects.every((newRect) =>
-        existingRects.some((existingRect) => rectIsInside(newRect, existingRect))
+        existingRects.some((existingRect) =>
+          rectIsInside(newRect, existingRect)
+        )
       );
 
       if (allInside) {
@@ -559,25 +618,22 @@ export default function ViewerPage() {
     const viewerContainer = document.querySelector(".rpv-core__viewer");
     if (!viewerContainer) return;
 
-    const eraserCursor =
-      'url(\'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21" fill="%23dc2626" stroke="%23000" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M22 21H7" stroke="%23000" stroke-width="2" stroke-linecap="round"/><path d="m5 11 9 9" stroke="white" stroke-width="1.5"/></svg>\') 10 10, auto';
-
     const applyCursorToTextLayers = () => {
       const textLayers = document.querySelectorAll(".rpv-core__text-layer");
       textLayers.forEach((layer) => {
         if (selectedTool === "eraser") {
-          (layer as HTMLElement).style.cursor = eraserCursor;
+          (layer as HTMLElement).style.cursor = "pointer";
           (layer as HTMLElement).style.setProperty(
             "cursor",
-            eraserCursor,
+            "pointer",
             "important"
           );
           // Also apply to all child elements (spans, divs, svgs)
           layer.querySelectorAll("*").forEach((child) => {
-            (child as HTMLElement).style.cursor = eraserCursor;
+            (child as HTMLElement).style.cursor = "pointer";
             (child as HTMLElement).style.setProperty(
               "cursor",
-              eraserCursor,
+              "pointer",
               "important"
             );
           });
@@ -706,19 +762,17 @@ export default function ViewerPage() {
       hit.setAttribute("stroke", "transparent");
       hit.setAttribute("stroke-opacity", "1");
       hit.setAttribute("stroke-width", "20");
-      hit.setAttribute(
-        "pointer-events",
-        selectedTool === "eraser" ? "stroke" : "none"
-      );
+      hit.setAttribute("pointer-events", "stroke"); // Always enable for hover
       hit.setAttribute("fill", "none");
       hit.setAttribute("stroke-linecap", "round");
       hit.setAttribute("stroke-linejoin", "round");
-      hit.style.cursor = selectedTool === "eraser" ? "crosshair" : "auto";
+      hit.style.cursor = "pointer"; // Always pointer cursor
       hit.addEventListener("pointerdown", (e: PointerEvent) => {
         if (e.button !== 0) return;
         e.stopPropagation();
         e.preventDefault();
-        if (selectedTool === "eraser") {
+        // Check current tool state via ref
+        if (selectedToolRef.current === "eraser") {
           deleteAnnotation(annotation.id).then(() => scheduleRender());
         }
       });
@@ -726,6 +780,79 @@ export default function ViewerPage() {
       svg.appendChild(path);
       svg.appendChild(hit);
       pageContainer.appendChild(svg);
+
+      // Add floating toolbar that shows on hover
+      const userInfo = getUserInfo(annotation.id);
+      const timeAgo = formatTimeAgo(annotation.created_at);
+
+      const toolbar = document.createElement("div");
+      toolbar.className = "drawing-toolbar";
+      toolbar.setAttribute("data-annotation-id", annotation.id);
+      toolbar.style.position = "absolute";
+      toolbar.style.left = `${minX}px`;
+      toolbar.style.top = `${minY - 32}px`;
+      toolbar.style.opacity = "0";
+      toolbar.style.pointerEvents = "none";
+      toolbar.style.transition = "opacity 0.2s ease";
+      toolbar.style.zIndex = "9999";
+
+      // Toolbar content
+      toolbar.innerHTML = `
+        <div style="
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          background-color: rgba(0,0,0,0.9);
+          color: white;
+          padding: 6px 10px;
+          border-radius: 6px;
+          font-size: 12px;
+          font-weight: 500;
+          box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+          white-space: nowrap;
+        ">
+          <div style="
+            width: 20px;
+            height: 20px;
+            border-radius: 50%;
+            background-color: ${userInfo.color};
+            color: white;
+            font-size: 10px;
+            font-weight: 700;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border: 2px solid white;
+          ">${userInfo.initials}</div>
+          <span>${userInfo.name} • ${timeAgo}</span>
+        </div>
+      `;
+
+      pageContainer.appendChild(toolbar);
+
+      // Show toolbar on hover (when NOT in eraser mode) with delay
+      let showTimeout: number | null = null;
+      const showToolbar = () => {
+        // Check current tool state via ref
+        if (selectedToolRef.current !== "eraser") {
+          showTimeout = window.setTimeout(() => {
+            toolbar.style.opacity = "1";
+          }, 1000); // 1s delay
+        }
+      };
+      const hideToolbar = () => {
+        if (showTimeout) {
+          clearTimeout(showTimeout);
+          showTimeout = null;
+        }
+        toolbar.style.opacity = "0";
+      };
+
+      hit.addEventListener("mouseenter", showToolbar);
+      hit.addEventListener("mouseleave", hideToolbar);
+      svg.addEventListener("mouseenter", showToolbar);
+      svg.addEventListener("mouseleave", hideToolbar);
+
       return;
     }
 
@@ -761,6 +888,7 @@ export default function ViewerPage() {
       el.style.width = `${width}px`;
       el.style.height = `${height}px`;
       el.style.pointerEvents = selectedTool === "eraser" ? "auto" : "none";
+      el.style.cursor = "inherit"; // Always inherit cursor
       el.style.zIndex = "10";
       el.setAttribute("data-annotation-id", annotation.id);
 
@@ -769,7 +897,10 @@ export default function ViewerPage() {
           if ((e as PointerEvent).button !== 0) return;
           e.stopPropagation();
           e.preventDefault();
-          deleteAnnotation(annotation.id).then(() => scheduleRender());
+          // Check current tool state via ref
+          if (selectedToolRef.current === "eraser") {
+            deleteAnnotation(annotation.id).then(() => scheduleRender());
+          }
         };
       } else {
         el.onpointerdown = null;
@@ -802,10 +933,32 @@ export default function ViewerPage() {
       pageContainer.appendChild(el);
     });
 
+    // Get user info for badge
+    const userInfo = getUserInfo(annotation.id);
+    const timeAgo = formatTimeAgo(annotation.created_at);
+
     // Calculate position for note button (use bounding rect)
     const left = annotation.position.x * scaleX;
     const top = annotation.position.y * scaleY;
     const width = annotation.position.width * scaleX;
+
+    // Add badge for highlights (bottom-right corner of last rectangle)
+    if (annotation.type === "highlight") {
+      const lastRect = rectsToRender[rectsToRender.length - 1];
+      const badgeLeft = lastRect.x * scaleX + lastRect.width * scaleX - 12;
+      const badgeTop = lastRect.y * scaleY + lastRect.height * scaleY - 12;
+
+      const badge = document.createElement("div");
+      badge.className = "annotation-badge";
+      badge.style.left = `${badgeLeft}px`;
+      badge.style.top = `${badgeTop}px`;
+      badge.style.backgroundColor = userInfo.color;
+      badge.textContent = userInfo.initials;
+      badge.setAttribute("data-annotation-id", annotation.id);
+      badge.setAttribute("data-tooltip", `${userInfo.name} • ${timeAgo}`);
+
+      pageContainer.appendChild(badge);
+    }
 
     // Render note button AFTER appending el, so it's not a child of el
     if (annotation.type === "note") {
@@ -828,13 +981,22 @@ export default function ViewerPage() {
       noteBtn.style.color = "white";
       noteBtn.style.opacity = "0.85";
       noteBtn.style.boxShadow = "0 3px 8px rgba(0, 0, 0, 0.3)";
-      noteBtn.style.cursor = "pointer";
+      noteBtn.style.cursor = selectedTool === "eraser" ? "inherit" : "pointer";
       noteBtn.style.padding = "0";
       noteBtn.style.outline = "none";
+      noteBtn.style.transition = "opacity 0.2s ease, box-shadow 0.2s ease";
       noteBtn.setAttribute("data-annotation-id", annotation.id);
+      noteBtn.setAttribute("data-tooltip", `${userInfo.name} • ${timeAgo}`);
 
       noteBtn.innerHTML =
         '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>';
+
+      // Add user badge on note button
+      const noteBadge = document.createElement("div");
+      noteBadge.className = "note-btn-badge";
+      noteBadge.style.backgroundColor = userInfo.color;
+      noteBadge.textContent = userInfo.initials;
+      noteBtn.appendChild(noteBadge);
 
       // Use pointerdown (earlier than click) and freeze renders briefly
       noteBtn.addEventListener(
@@ -1319,6 +1481,84 @@ export default function ViewerPage() {
         .pdf-note-btn:active {
           box-shadow: 0 2px 6px rgba(33, 150, 243, 0.4);
         }
+
+        /* Annotation badge styles */
+        .annotation-badge {
+          position: absolute;
+          width: 24px;
+          height: 24px;
+          border-radius: 50%;
+          color: white;
+          font-size: 10px;
+          font-weight: 700;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          border: 2px solid white;
+          box-shadow: 0 2px 6px rgba(0,0,0,0.2);
+          cursor: pointer;
+          z-index: 20;
+          transition: transform 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
+          user-select: none;
+          opacity: 0.75;
+        }
+
+        .annotation-badge:hover {
+          transform: scale(1.2);
+          box-shadow: 0 3px 10px rgba(0,0,0,0.3);
+          opacity: 1;
+        }
+
+        .annotation-badge:active {
+          transform: scale(1.1);
+        }
+
+        /* Tooltip using pseudo-elements (no DOM changes on hover) */
+        .annotation-badge::before,
+        .pdf-note-btn::before {
+          content: attr(data-tooltip);
+          position: absolute;
+          bottom: calc(100% + 4px);
+          left: 50%;
+          transform: translateX(-50%);
+          background-color: rgba(0,0,0,0.9);
+          color: white;
+          padding: 4px 8px;
+          border-radius: 4px;
+          font-size: 11px;
+          font-weight: 500;
+          white-space: nowrap;
+          box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+          pointer-events: none;
+          opacity: 0;
+          transition: opacity 0.15s ease 0.3s;
+          z-index: 10000;
+        }
+
+        .annotation-badge:hover::before,
+        .pdf-note-btn:hover::before {
+          opacity: 1;
+        }
+
+        /* Note button badge (smaller, corner overlay) */
+        .note-btn-badge {
+          position: absolute;
+          top: -6px;
+          right: -6px;
+          width: 20px;
+          height: 20px;
+          border-radius: 50%;
+          color: white;
+          font-size: 9px;
+          font-weight: bold;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          border: 2px solid white;
+          box-shadow: 0 2px 4px rgba(0,0,0,0.2);
+          z-index: 1;
+          pointer-events: none;
+        }
       `}</style>
       <div className="border-bottom d-flex align-items-center justify-content-between p-2">
         <div>
@@ -1456,7 +1696,9 @@ export default function ViewerPage() {
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && !e.shiftKey) {
                       e.preventDefault();
-                      updateAnnotation(activeNote.id, { note: editedNoteText }).then(() => {
+                      updateAnnotation(activeNote.id, {
+                        note: editedNoteText,
+                      }).then(() => {
                         scheduleRender();
                         setIsEditingNote(false);
                         setActiveNote(null);
@@ -1524,7 +1766,9 @@ export default function ViewerPage() {
                 <button
                   className="btn btn-primary btn-sm d-flex align-items-center gap-1"
                   onClick={() => {
-                    updateAnnotation(activeNote.id, { note: editedNoteText }).then(() => {
+                    updateAnnotation(activeNote.id, {
+                      note: editedNoteText,
+                    }).then(() => {
                       scheduleRender();
                       setIsEditingNote(false);
                       setActiveNote(null);
@@ -1542,7 +1786,9 @@ export default function ViewerPage() {
                 <button
                   className="btn btn-outline-danger btn-sm d-flex align-items-center gap-1"
                   onClick={() => {
-                    deleteAnnotation(activeNote.id).then(() => scheduleRender());
+                    deleteAnnotation(activeNote.id).then(() =>
+                      scheduleRender()
+                    );
                     setActiveNote(null);
                   }}
                   style={{
