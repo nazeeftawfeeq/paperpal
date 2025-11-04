@@ -768,7 +768,6 @@ export default function ViewerPage() {
       const width = Math.min(pageWidth - left, maxX - minX + padding * 2);
       const height = Math.min(pageHeight - top, maxY - minY + padding * 2);
 
-      // parent of text layer (page container)
       const pageContainer = textLayer.parentElement;
       if (!pageContainer) return;
 
@@ -842,165 +841,113 @@ export default function ViewerPage() {
       svg.addEventListener("mouseenter", onEnter);
       svg.addEventListener("mouseleave", onLeave);
 
-      // Floating toolbar (will be placed near the visible portion)
+      // --- small tooltip near visible stroke (matches note-btn tooltip) ---
       const userInfo = getUserInfo(annotation.id);
       const timeAgo = formatTimeAgo(annotation.created_at);
 
-      const toolbar = document.createElement("div");
-      toolbar.className = "drawing-toolbar";
-      toolbar.setAttribute("data-annotation-id", annotation.id);
-      toolbar.style.position = "absolute";
-      toolbar.style.opacity = "0";
-      toolbar.style.pointerEvents = "none";
-      toolbar.style.transition = "opacity 0.2s ease";
-      toolbar.style.zIndex = "9999";
-      toolbar.innerHTML = `
-      <div style="
-        display:flex;align-items:center;gap:8px;
-        background-color: rgba(0,0,0,0.9); color:white;
-        padding:6px 10px; border-radius:6px;
-        font-size:12px; font-weight:500; white-space:nowrap;
-        box-shadow:0 2px 8px rgba(0,0,0,0.3);
-      ">
-        <div style="
-          width:20px;height:20px;border-radius:50%;
-          background-color:${userInfo.color};color:white;
-          font-size:10px;font-weight:700;display:flex;
-          align-items:center;justify-content:center;border:2px solid white;
-        ">${userInfo.initials}</div>
-        <span>${userInfo.name} • ${timeAgo}</span>
-      </div>
-    `;
-      pageContainer.appendChild(toolbar);
+      const tip = document.createElement("div");
+      tip.className = "drawing-mini-tip";
+      tip.textContent = `${userInfo.name} • ${timeAgo}`;
+      pageContainer.appendChild(tip);
 
-      // --- smart placement: keep toolbar near the visible part of the stroke
+      // position the tip close to the part of stroke that’s currently visible
       const viewerEl =
         (document.querySelector(".rpv-core__inner-pages") as HTMLElement) ||
         (document.querySelector(".rpv-core__viewer") as HTMLElement);
 
-      // ---- replace this function inside the DRAWING branch ----
-      const positionToolbarNearVisible = () => {
-        if (!viewerEl || !toolbar.isConnected) return;
+      const positionTip = () => {
+        if (!viewerEl || !tip.isConnected) return;
 
         const pcRect = pageContainer.getBoundingClientRect();
         const viewerRect = viewerEl.getBoundingClientRect();
 
-        // helper: is a viewport-space point inside the viewer?
         const inView = (x: number, y: number) =>
           x >= viewerRect.left &&
           x <= viewerRect.right &&
           y >= viewerRect.top &&
           y <= viewerRect.bottom;
 
-        // helper: distance from point to a rect (0 if inside)
         const distToRect = (x: number, y: number, r: DOMRect) => {
           const dx = x < r.left ? r.left - x : x > r.right ? x - r.right : 0;
           const dy = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0;
           return Math.hypot(dx, dy);
         };
 
-        // Build stroke points in *viewport* coordinates so we can test visibility.
-        // relPath are SVG-local; convert to page coords -> viewport coords.
-        // We already have `relPath` and the absolute svg top-left (left, top).
         const pointsVp = relPath.map((p) => {
-          const pageX = left + p.x; // pageContainer local X
-          const pageY = top + p.y; // pageContainer local Y
-          const vpX = pcRect.left + pageX;
-          const vpY = pcRect.top + pageY;
-          return { x: vpX, y: vpY };
+          const pageX = left + p.x;
+          const pageY = top + p.y;
+          return { x: pcRect.left + pageX, y: pcRect.top + pageY };
         });
 
-        // 1) Try to pick the first point that is actually visible
-        // (sample every Nth point for speed on long strokes)
-        const step = Math.max(1, Math.floor(pointsVp.length / 200)); // cap ~200 checks
-        let anchorVp: { x: number; y: number } | null = null;
+        const step = Math.max(1, Math.floor(pointsVp.length / 200));
+        let anchor = pointsVp[0];
+        let found = false;
         for (let i = 0; i < pointsVp.length; i += step) {
-          const pt = pointsVp[i];
-          if (inView(pt.x, pt.y)) {
-            anchorVp = pt;
+          if (inView(pointsVp[i].x, pointsVp[i].y)) {
+            anchor = pointsVp[i];
+            found = true;
             break;
           }
         }
-
-        // 2) If no point is inside, use the closest point to the viewer rect
-        if (!anchorVp) {
-          let best = { x: pointsVp[0].x, y: pointsVp[0].y };
-          let bestD = distToRect(best.x, best.y, viewerRect);
+        if (!found) {
+          let bestD = distToRect(anchor.x, anchor.y, viewerRect);
           for (let i = step; i < pointsVp.length; i += step) {
-            const pt = pointsVp[i];
-            const d = distToRect(pt.x, pt.y, viewerRect);
+            const d = distToRect(pointsVp[i].x, pointsVp[i].y, viewerRect);
             if (d < bestD) {
-              best = pt;
               bestD = d;
+              anchor = pointsVp[i];
             }
           }
-          anchorVp = best;
         }
 
-        // Convert chosen anchor from viewport -> pageContainer coordinates
-        const anchorXpc = anchorVp.x - pcRect.left;
-        const anchorYpc = anchorVp.y - pcRect.top;
+        const ax = anchor.x - pcRect.left;
+        const ay = anchor.y - pcRect.top;
 
         const pad = 8;
-        const tbWidth = toolbar.offsetWidth || 160;
-        const tbHeight = toolbar.offsetHeight || 28;
+        const tbW = tip.offsetWidth || 140;
+        const tbH = tip.offsetHeight || 22;
 
-        // Try above the anchor; if clipped, flip below
-        let leftPx = Math.round(anchorXpc - tbWidth / 2);
-        let topPx = Math.round(anchorYpc - tbHeight - pad);
+        let leftPx = Math.round(ax - tbW / 2);
+        leftPx = Math.max(0, Math.min(leftPx, pageRect.width - tbW));
 
-        // clamp horizontally
-        leftPx = Math.max(0, Math.min(leftPx, pageRect.width - tbWidth));
+        let topPx = Math.round(ay - tbH - pad);
+        if (topPx < 0) topPx = Math.min(ay + pad, pageRect.height - tbH);
 
-        // vertical flip if not enough room
-        if (topPx < 0) {
-          topPx = Math.min(anchorYpc + pad, pageRect.height - tbHeight);
-        }
-
-        toolbar.style.left = `${leftPx}px`;
-        toolbar.style.top = `${topPx}px`;
+        tip.style.left = `${leftPx}px`;
+        tip.style.top = `${topPx}px`;
       };
 
-      // initial placement
-      positionToolbarNearVisible();
+      // show/hide (compute position right before showing)
+      let showTimer: number | null = null;
+      const showTip = () => {
+        if (selectedToolRef.current === "eraser") return;
+        positionTip();
+        showTimer = window.setTimeout(() => (tip.style.opacity = "1"), 1000);
+      };
+      const hideTip = () => {
+        if (showTimer) {
+          clearTimeout(showTimer);
+          showTimer = null;
+        }
+        tip.style.opacity = "0";
+      };
 
-      // keep it glued as the page/viewport changes without global listeners
+      hit.addEventListener("mouseenter", showTip);
+      hit.addEventListener("mouseleave", hideTip);
+      svg.addEventListener("mouseenter", showTip);
+      svg.addEventListener("mouseleave", hideTip);
+
       const io =
         viewerEl &&
-        new IntersectionObserver(() => positionToolbarNearVisible(), {
+        new IntersectionObserver(() => positionTip(), {
           root: viewerEl,
           threshold: [0, 1],
         });
       io && io.observe(svg);
 
-      const ro =
-        viewerEl && new ResizeObserver(() => positionToolbarNearVisible());
+      const ro = viewerEl && new ResizeObserver(() => positionTip());
       ro && ro.observe(viewerEl);
 
-      // show/hide with delay (recompute right before showing)
-      let showTimeout: number | null = null;
-      const showToolbar = () => {
-        if (selectedToolRef.current !== "eraser") {
-          positionToolbarNearVisible();
-          showTimeout = window.setTimeout(() => {
-            toolbar.style.opacity = "1";
-          }, 1000);
-        }
-      };
-      const hideToolbar = () => {
-        if (showTimeout) {
-          clearTimeout(showTimeout);
-          showTimeout = null;
-        }
-        toolbar.style.opacity = "0";
-      };
-
-      hit.addEventListener("mouseenter", showToolbar);
-      hit.addEventListener("mouseleave", hideToolbar);
-      svg.addEventListener("mouseenter", showToolbar);
-      svg.addEventListener("mouseleave", hideToolbar);
-
-      // mild cleanup when the node is removed
       const mo = new MutationObserver(() => {
         if (!svg.isConnected) {
           io && io.disconnect();
@@ -1662,88 +1609,64 @@ export default function ViewerPage() {
           opacity: 1 !important;
           box-shadow: 0 4px 12px rgba(33, 150, 243, 0.5);
         }
-        .pdf-note-btn:active {
-          box-shadow: 0 2px 6px rgba(33, 150, 243, 0.4);
-        }
+        .pdf-note-btn:active { box-shadow: 0 2px 6px rgba(33, 150, 243, 0.4); }
 
-        /* Annotation badge styles */
         .annotation-badge {
           position: absolute;
-          width: 24px;
-          height: 24px;
-          border-radius: 50%;
-          color: white;
-          font-size: 10px;
-          font-weight: 700;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          border: 2px solid white;
-          box-shadow: 0 2px 6px rgba(0,0,0,0.2);
-          cursor: pointer;
-          z-index: 20;
-          transition: transform 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
-          user-select: none;
-          opacity: 0.75;
+          width: 24px; height: 24px; border-radius: 50%;
+          color: #fff; font-size: 10px; font-weight: 700;
+          display: flex; align-items: center; justify-content: center;
+          border: 2px solid #fff; box-shadow: 0 2px 6px rgba(0,0,0,0.2);
+          cursor: pointer; z-index: 20; user-select: none; opacity: .75;
+          transition: transform .15s ease, box-shadow .15s ease, opacity .15s ease;
         }
+        .annotation-badge:hover { transform: scale(1.2); box-shadow: 0 3px 10px rgba(0,0,0,.3); opacity: 1; }
+        .annotation-badge:active { transform: scale(1.1); }
 
-        .annotation-badge:hover {
-          transform: scale(1.2);
-          box-shadow: 0 3px 10px rgba(0,0,0,0.3);
-          opacity: 1;
-        }
-
-        .annotation-badge:active {
-          transform: scale(1.1);
-        }
-
-        /* Tooltip using pseudo-elements (no DOM changes on hover) */
+        /* smaller, unified tooltip for both highlight badge & note button */
         .annotation-badge::before,
         .pdf-note-btn::before {
           content: attr(data-tooltip);
           position: absolute;
           bottom: calc(100% + 4px);
-          left: 50%;
-          transform: translateX(-50%);
-          background-color: rgba(0,0,0,0.9);
-          color: white;
-          padding: 4px 8px;
-          border-radius: 4px;
-          font-size: 11px;
-          font-weight: 500;
+          left: 50%; transform: translateX(-50%);
+          background: rgba(0,0,0,0.9); color: #fff;
+          padding: 2px 5px;              /* smaller */
+          border-radius: 3px;            /* smaller */
+          font-size: 9px;                /* smaller */
+          font-weight: 600; line-height: 1;
           white-space: nowrap;
           box-shadow: 0 2px 8px rgba(0,0,0,0.2);
-          pointer-events: none;
-          opacity: 0;
-          transition: opacity 0.15s ease 0.3s;
+          pointer-events: none; opacity: 0;
+          transition: opacity .15s ease .2s;
           z-index: 10000;
         }
-
         .annotation-badge:hover::before,
-        .pdf-note-btn:hover::before {
-          opacity: 1;
-        }
+        .pdf-note-btn:hover::before { opacity: 1; }
 
-        /* Note button badge (smaller, corner overlay) */
         .note-btn-badge {
-          position: absolute;
-          top: -6px;
-          right: -6px;
-          width: 20px;
-          height: 20px;
-          border-radius: 50%;
-          color: white;
-          font-size: 9px;
-          font-weight: bold;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          border: 2px solid white;
-          box-shadow: 0 2px 4px rgba(0,0,0,0.2);
-          z-index: 1;
+          position: absolute; top: -6px; right: -6px;
+          width: 20px; height: 20px; border-radius: 50%;
+          color: #fff; font-size: 9px; font-weight: 700;
+          display:flex; align-items:center; justify-content:center;
+          border: 2px solid #fff; box-shadow: 0 2px 4px rgba(0,0,0,.2); z-index: 1;
           pointer-events: none;
         }
+
+        /* small HTML tooltip used for drawings */
+        .drawing-mini-tip {
+          position: absolute;
+          background: rgba(0,0,0,0.9); color: #fff;
+          padding: 2px 5px;
+          border-radius: 3px;
+          font-size: 9px; font-weight: 600; line-height: 1;
+          white-space: nowrap;
+          box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+          pointer-events: none; z-index: 10000;
+          opacity: 0; transition: opacity .15s ease;
+        }
       `}</style>
+
       <div className="border-bottom d-flex align-items-center justify-content-between p-2">
         <div>
           <button
