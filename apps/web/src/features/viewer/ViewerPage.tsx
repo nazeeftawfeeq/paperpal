@@ -88,6 +88,9 @@ export default function ViewerPage() {
   // Block renders for a short window to avoid tearing UI during clicks
   const suppressRenderUntil = useRef<number>(0);
 
+  // ✨ While hovering overlays, avoid repaint churn
+  const hoveringOverlayRef = useRef(false); // ✨
+
   // Drawing state
   const [isDrawing, setIsDrawing] = useState(false);
   const [currentDrawingPath, setCurrentDrawingPath] = useState<
@@ -111,6 +114,12 @@ export default function ViewerPage() {
   };
   const fromFolderId = location.state?.folderId;
   const fromViewMode = location.state?.viewMode || "home"; // ADD THIS - default to "home"
+
+  const removeOverlaysInstant = (annId: string) => {
+    document
+      .querySelectorAll<HTMLElement>(`[data-annotation-id="${annId}"]`)
+      .forEach((el) => el.remove());
+  };
 
   const {
     annotations,
@@ -499,13 +508,16 @@ export default function ViewerPage() {
     return false; // Not a subset
   };
 
-  // ---------- Rendering helpers ----------
+  // ---------- Rendering helpers (no blanket clear) ----------
   const renderAllAnnotations = () => {
     // Respect the suppression window
-    if (Date.now() < suppressRenderUntil.current) {
+    if (
+      Date.now() < suppressRenderUntil.current ||
+      hoveringOverlayRef.current
+    ) {
       // reschedule just after the window
-      const delay = suppressRenderUntil.current - Date.now() + 1;
-      window.setTimeout(scheduleRender, Math.max(0, delay));
+      const delay = Math.max(1, suppressRenderUntil.current - Date.now() + 1);
+      window.setTimeout(scheduleRender, delay);
       return;
     }
 
@@ -515,15 +527,33 @@ export default function ViewerPage() {
       return;
     }
 
-    document
-      .querySelectorAll("[data-annotation-id]")
-      .forEach((el) => el.remove());
-
     const anns = annRef.current;
-    if (!anns || anns.length === 0) return;
+    if (!anns || anns.length === 0) {
+      // Remove any leftover overlays
+      document
+        .querySelectorAll("[data-annotation-id]")
+        .forEach((el) => el.remove());
+      return;
+    }
 
+    // Build lookup of what we want rendered
+    const wantedIds = new Set(anns.map((a) => a.id));
+
+    // Gather existing overlays by id (any element that carries the id)
+    const existingById = new Map<string, HTMLElement[]>();
+    document
+      .querySelectorAll<HTMLElement>("[data-annotation-id]")
+      .forEach((el) => {
+        const id = el.getAttribute("data-annotation-id")!;
+        const list = existingById.get(id) || [];
+        list.push(el);
+        existingById.set(id, list);
+      });
+
+    // Create any missing overlays (id not present at all)
     let renderedCount = 0;
     anns.forEach((annotation) => {
+      if (existingById.has(annotation.id)) return; // already present; don't re-create
       const textLayer = document.querySelector(
         `[data-testid="core__page-layer-${annotation.page_index}"] .rpv-core__text-layer`
       ) as HTMLElement | null;
@@ -533,8 +563,19 @@ export default function ViewerPage() {
       }
     });
 
+    // Remove stale overlays (ids we no longer want); keep anything currently hovered to avoid flicker
+    existingById.forEach((els, id) => {
+      if (!wantedIds.has(id)) {
+        els.forEach((el) => {
+          if (!el.matches(":hover")) el.remove();
+        });
+      }
+    });
+
     if (renderedCount > 0) {
-      console.log(`✅ Rendered ${renderedCount}/${anns.length} annotations`);
+      console.log(
+        `✅ Rendered ${renderedCount}/${anns.length} annotations (delta)`
+      );
     }
   };
 
@@ -582,15 +623,18 @@ export default function ViewerPage() {
       timerRef.current = window.setTimeout(fn, delay) as unknown as number;
     };
 
-    const observer = new MutationObserver(() => {
-      debounceTo(() => scheduleAfterLayout(1, 0), 80);
+    // ✨ Only react to childList (structure) changes, not attribute/style churn
+    const observer = new MutationObserver((mutations) => {
+      if (mutations.some((m) => m.type === "childList")) {
+        debounceTo(() => scheduleAfterLayout(1, 0), 80);
+      }
     });
 
     observer.observe(viewer, {
       childList: true,
       subtree: true,
-      attributes: true,
-      attributeFilter: ["style", "class"],
+      // attributes: true,                 // ✨ removed
+      // attributeFilter: ["style","class"]// ✨ removed
     });
 
     const handleScroll = () => debounceTo(() => scheduleAfterLayout(1, 0), 80);
@@ -701,7 +745,7 @@ export default function ViewerPage() {
     const pageHeight = pageRect.height;
     if (!pageWidth || !pageHeight) return;
 
-    // Drawing
+    // === DRAWING ================================================================
     if (annotation.type === "draw" && annotation.drawing_path) {
       const scaleX = pageWidth / annotation.position.pageWidth;
       const scaleY = pageHeight / annotation.position.pageHeight;
@@ -724,7 +768,7 @@ export default function ViewerPage() {
       const width = Math.min(pageWidth - left, maxX - minX + padding * 2);
       const height = Math.min(pageHeight - top, maxY - minY + padding * 2);
 
-      // Get the page container (parent of text layer) to append drawing above text
+      // parent of text layer (page container)
       const pageContainer = textLayer.parentElement;
       if (!pageContainer) return;
 
@@ -734,7 +778,7 @@ export default function ViewerPage() {
       svg.style.top = `${top}px`;
       svg.style.width = `${width}px`;
       svg.style.height = `${height}px`;
-      svg.style.pointerEvents = "none";
+      svg.style.pointerEvents = "auto";
       svg.style.zIndex = "10";
       svg.style.cursor = selectedTool === "eraser" ? "default" : "auto";
       svg.setAttribute("data-annotation-id", annotation.id);
@@ -762,18 +806,21 @@ export default function ViewerPage() {
       hit.setAttribute("stroke", "transparent");
       hit.setAttribute("stroke-opacity", "1");
       hit.setAttribute("stroke-width", "20");
-      hit.setAttribute("pointer-events", "stroke"); // Always enable for hover
+      hit.setAttribute("pointer-events", "stroke");
       hit.setAttribute("fill", "none");
       hit.setAttribute("stroke-linecap", "round");
       hit.setAttribute("stroke-linejoin", "round");
-      hit.style.cursor = "pointer"; // Always pointer cursor
+      hit.style.cursor = "pointer";
+
+      // instant delete on eraser click
       hit.addEventListener("pointerdown", (e: PointerEvent) => {
         if (e.button !== 0) return;
         e.stopPropagation();
         e.preventDefault();
-        // Check current tool state via ref
         if (selectedToolRef.current === "eraser") {
-          deleteAnnotation(annotation.id).then(() => scheduleRender());
+          removeOverlaysInstant(annotation.id);
+          hoveringOverlayRef.current = false;
+          deleteAnnotation(annotation.id).finally(() => scheduleRender());
         }
       });
 
@@ -781,7 +828,21 @@ export default function ViewerPage() {
       svg.appendChild(hit);
       pageContainer.appendChild(svg);
 
-      // Add floating toolbar that shows on hover
+      // hover guards (skip when eraser)
+      const onEnter = () => {
+        if (selectedToolRef.current !== "eraser")
+          hoveringOverlayRef.current = true;
+      };
+      const onLeave = () => {
+        if (selectedToolRef.current !== "eraser")
+          hoveringOverlayRef.current = false;
+      };
+      hit.addEventListener("mouseenter", onEnter);
+      hit.addEventListener("mouseleave", onLeave);
+      svg.addEventListener("mouseenter", onEnter);
+      svg.addEventListener("mouseleave", onLeave);
+
+      // Floating toolbar (will be placed near the visible portion)
       const userInfo = getUserInfo(annotation.id);
       const timeAgo = formatTimeAgo(annotation.created_at);
 
@@ -789,55 +850,141 @@ export default function ViewerPage() {
       toolbar.className = "drawing-toolbar";
       toolbar.setAttribute("data-annotation-id", annotation.id);
       toolbar.style.position = "absolute";
-      toolbar.style.left = `${minX}px`;
-      toolbar.style.top = `${minY - 32}px`;
       toolbar.style.opacity = "0";
       toolbar.style.pointerEvents = "none";
       toolbar.style.transition = "opacity 0.2s ease";
       toolbar.style.zIndex = "9999";
-
-      // Toolbar content
       toolbar.innerHTML = `
+      <div style="
+        display:flex;align-items:center;gap:8px;
+        background-color: rgba(0,0,0,0.9); color:white;
+        padding:6px 10px; border-radius:6px;
+        font-size:12px; font-weight:500; white-space:nowrap;
+        box-shadow:0 2px 8px rgba(0,0,0,0.3);
+      ">
         <div style="
-          display: flex;
-          align-items: center;
-          gap: 8px;
-          background-color: rgba(0,0,0,0.9);
-          color: white;
-          padding: 6px 10px;
-          border-radius: 6px;
-          font-size: 12px;
-          font-weight: 500;
-          box-shadow: 0 2px 8px rgba(0,0,0,0.3);
-          white-space: nowrap;
-        ">
-          <div style="
-            width: 20px;
-            height: 20px;
-            border-radius: 50%;
-            background-color: ${userInfo.color};
-            color: white;
-            font-size: 10px;
-            font-weight: 700;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            border: 2px solid white;
-          ">${userInfo.initials}</div>
-          <span>${userInfo.name} • ${timeAgo}</span>
-        </div>
-      `;
-
+          width:20px;height:20px;border-radius:50%;
+          background-color:${userInfo.color};color:white;
+          font-size:10px;font-weight:700;display:flex;
+          align-items:center;justify-content:center;border:2px solid white;
+        ">${userInfo.initials}</div>
+        <span>${userInfo.name} • ${timeAgo}</span>
+      </div>
+    `;
       pageContainer.appendChild(toolbar);
 
-      // Show toolbar on hover (when NOT in eraser mode) with delay
+      // --- smart placement: keep toolbar near the visible part of the stroke
+      const viewerEl =
+        (document.querySelector(".rpv-core__inner-pages") as HTMLElement) ||
+        (document.querySelector(".rpv-core__viewer") as HTMLElement);
+
+      // ---- replace this function inside the DRAWING branch ----
+      const positionToolbarNearVisible = () => {
+        if (!viewerEl || !toolbar.isConnected) return;
+
+        const pcRect = pageContainer.getBoundingClientRect();
+        const viewerRect = viewerEl.getBoundingClientRect();
+
+        // helper: is a viewport-space point inside the viewer?
+        const inView = (x: number, y: number) =>
+          x >= viewerRect.left &&
+          x <= viewerRect.right &&
+          y >= viewerRect.top &&
+          y <= viewerRect.bottom;
+
+        // helper: distance from point to a rect (0 if inside)
+        const distToRect = (x: number, y: number, r: DOMRect) => {
+          const dx = x < r.left ? r.left - x : x > r.right ? x - r.right : 0;
+          const dy = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0;
+          return Math.hypot(dx, dy);
+        };
+
+        // Build stroke points in *viewport* coordinates so we can test visibility.
+        // relPath are SVG-local; convert to page coords -> viewport coords.
+        // We already have `relPath` and the absolute svg top-left (left, top).
+        const pointsVp = relPath.map((p) => {
+          const pageX = left + p.x; // pageContainer local X
+          const pageY = top + p.y; // pageContainer local Y
+          const vpX = pcRect.left + pageX;
+          const vpY = pcRect.top + pageY;
+          return { x: vpX, y: vpY };
+        });
+
+        // 1) Try to pick the first point that is actually visible
+        // (sample every Nth point for speed on long strokes)
+        const step = Math.max(1, Math.floor(pointsVp.length / 200)); // cap ~200 checks
+        let anchorVp: { x: number; y: number } | null = null;
+        for (let i = 0; i < pointsVp.length; i += step) {
+          const pt = pointsVp[i];
+          if (inView(pt.x, pt.y)) {
+            anchorVp = pt;
+            break;
+          }
+        }
+
+        // 2) If no point is inside, use the closest point to the viewer rect
+        if (!anchorVp) {
+          let best = { x: pointsVp[0].x, y: pointsVp[0].y };
+          let bestD = distToRect(best.x, best.y, viewerRect);
+          for (let i = step; i < pointsVp.length; i += step) {
+            const pt = pointsVp[i];
+            const d = distToRect(pt.x, pt.y, viewerRect);
+            if (d < bestD) {
+              best = pt;
+              bestD = d;
+            }
+          }
+          anchorVp = best;
+        }
+
+        // Convert chosen anchor from viewport -> pageContainer coordinates
+        const anchorXpc = anchorVp.x - pcRect.left;
+        const anchorYpc = anchorVp.y - pcRect.top;
+
+        const pad = 8;
+        const tbWidth = toolbar.offsetWidth || 160;
+        const tbHeight = toolbar.offsetHeight || 28;
+
+        // Try above the anchor; if clipped, flip below
+        let leftPx = Math.round(anchorXpc - tbWidth / 2);
+        let topPx = Math.round(anchorYpc - tbHeight - pad);
+
+        // clamp horizontally
+        leftPx = Math.max(0, Math.min(leftPx, pageRect.width - tbWidth));
+
+        // vertical flip if not enough room
+        if (topPx < 0) {
+          topPx = Math.min(anchorYpc + pad, pageRect.height - tbHeight);
+        }
+
+        toolbar.style.left = `${leftPx}px`;
+        toolbar.style.top = `${topPx}px`;
+      };
+
+      // initial placement
+      positionToolbarNearVisible();
+
+      // keep it glued as the page/viewport changes without global listeners
+      const io =
+        viewerEl &&
+        new IntersectionObserver(() => positionToolbarNearVisible(), {
+          root: viewerEl,
+          threshold: [0, 1],
+        });
+      io && io.observe(svg);
+
+      const ro =
+        viewerEl && new ResizeObserver(() => positionToolbarNearVisible());
+      ro && ro.observe(viewerEl);
+
+      // show/hide with delay (recompute right before showing)
       let showTimeout: number | null = null;
       const showToolbar = () => {
-        // Check current tool state via ref
         if (selectedToolRef.current !== "eraser") {
+          positionToolbarNearVisible();
           showTimeout = window.setTimeout(() => {
             toolbar.style.opacity = "1";
-          }, 1000); // 1s delay
+          }, 1000);
         }
       };
       const hideToolbar = () => {
@@ -853,18 +1000,27 @@ export default function ViewerPage() {
       svg.addEventListener("mouseenter", showToolbar);
       svg.addEventListener("mouseleave", hideToolbar);
 
+      // mild cleanup when the node is removed
+      const mo = new MutationObserver(() => {
+        if (!svg.isConnected) {
+          io && io.disconnect();
+          ro && ro.disconnect();
+          mo.disconnect();
+        }
+      });
+      mo.observe(pageContainer, { childList: true });
+
       return;
     }
+    // === END DRAWING ============================================================
 
-    // Highlight / Note
+    // === HIGHLIGHT / NOTE =======================================================
     const scaleX = pageWidth / annotation.position.pageWidth;
     const scaleY = pageHeight / annotation.position.pageHeight;
 
-    // Get the page container (parent of text layer) to append above text
     const pageContainer = textLayer.parentElement;
     if (!pageContainer) return;
 
-    // Use stored rects if available (multi-line), otherwise fall back to single rect
     const rectsToRender = annotation.position.rects || [
       {
         x: annotation.position.x,
@@ -874,7 +1030,6 @@ export default function ViewerPage() {
       },
     ];
 
-    // Render each rectangle
     rectsToRender.forEach((rect) => {
       const left = rect.x * scaleX;
       const top = rect.y * scaleY;
@@ -888,7 +1043,7 @@ export default function ViewerPage() {
       el.style.width = `${width}px`;
       el.style.height = `${height}px`;
       el.style.pointerEvents = selectedTool === "eraser" ? "auto" : "none";
-      el.style.cursor = "inherit"; // Always inherit cursor
+      el.style.cursor = "inherit";
       el.style.zIndex = "10";
       el.setAttribute("data-annotation-id", annotation.id);
 
@@ -897,7 +1052,6 @@ export default function ViewerPage() {
           if ((e as PointerEvent).button !== 0) return;
           e.stopPropagation();
           e.preventDefault();
-          // Check current tool state via ref
           if (selectedToolRef.current === "eraser") {
             deleteAnnotation(annotation.id).then(() => scheduleRender());
           }
@@ -930,19 +1084,27 @@ export default function ViewerPage() {
         el.appendChild(overlay);
       }
 
+      const onEnter = () => {
+        if (selectedToolRef.current !== "eraser")
+          hoveringOverlayRef.current = true;
+      };
+      const onLeave = () => {
+        if (selectedToolRef.current !== "eraser")
+          hoveringOverlayRef.current = false;
+      };
+      el.addEventListener("mouseenter", onEnter);
+      el.addEventListener("mouseleave", onLeave);
+
       pageContainer.appendChild(el);
     });
 
-    // Get user info for badge
     const userInfo = getUserInfo(annotation.id);
     const timeAgo = formatTimeAgo(annotation.created_at);
 
-    // Calculate position for note button (use bounding rect)
-    const left = annotation.position.x * scaleX;
-    const top = annotation.position.y * scaleY;
-    const width = annotation.position.width * scaleX;
+    const leftHL = annotation.position.x * scaleX;
+    const topHL = annotation.position.y * scaleY;
+    const widthHL = annotation.position.width * scaleX;
 
-    // Add badge for highlights (bottom-right corner of last rectangle)
     if (annotation.type === "highlight") {
       const lastRect = rectsToRender[rectsToRender.length - 1];
       const badgeLeft = lastRect.x * scaleX + lastRect.width * scaleX - 12;
@@ -957,17 +1119,27 @@ export default function ViewerPage() {
       badge.setAttribute("data-annotation-id", annotation.id);
       badge.setAttribute("data-tooltip", `${userInfo.name} • ${timeAgo}`);
 
+      const onBadgeEnter = () => {
+        if (selectedToolRef.current !== "eraser")
+          hoveringOverlayRef.current = true;
+      };
+      const onBadgeLeave = () => {
+        if (selectedToolRef.current !== "eraser")
+          hoveringOverlayRef.current = false;
+      };
+      badge.addEventListener("mouseenter", onBadgeEnter);
+      badge.addEventListener("mouseleave", onBadgeLeave);
+
       pageContainer.appendChild(badge);
     }
 
-    // Render note button AFTER appending el, so it's not a child of el
     if (annotation.type === "note") {
       const noteBtn = document.createElement("button");
       noteBtn.type = "button";
       noteBtn.className = "pdf-note-btn";
       noteBtn.style.position = "absolute";
-      noteBtn.style.left = `${left + width - 16}px`;
-      noteBtn.style.top = `${top - 18}px`;
+      noteBtn.style.left = `${leftHL + widthHL - 16}px`;
+      noteBtn.style.top = `${topHL - 18}px`;
       noteBtn.style.pointerEvents = "auto";
       noteBtn.style.width = "36px";
       noteBtn.style.height = "36px";
@@ -980,31 +1152,39 @@ export default function ViewerPage() {
       noteBtn.style.backgroundColor = "#2196F3";
       noteBtn.style.color = "white";
       noteBtn.style.opacity = "0.85";
-      noteBtn.style.boxShadow = "0 3px 8px rgba(0, 0, 0, 0.3)";
+      noteBtn.style.boxShadow = "0 3px 8px rgba(0,0,0,0.3)";
       noteBtn.style.cursor = selectedTool === "eraser" ? "inherit" : "pointer";
       noteBtn.style.padding = "0";
       noteBtn.style.outline = "none";
       noteBtn.style.transition = "opacity 0.2s ease, box-shadow 0.2s ease";
       noteBtn.setAttribute("data-annotation-id", annotation.id);
       noteBtn.setAttribute("data-tooltip", `${userInfo.name} • ${timeAgo}`);
-
       noteBtn.innerHTML =
         '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>';
 
-      // Add user badge on note button
       const noteBadge = document.createElement("div");
       noteBadge.className = "note-btn-badge";
       noteBadge.style.backgroundColor = userInfo.color;
       noteBadge.textContent = userInfo.initials;
       noteBtn.appendChild(noteBadge);
 
-      // Use pointerdown (earlier than click) and freeze renders briefly
+      const onBtnEnter = () => {
+        if (selectedToolRef.current !== "eraser")
+          hoveringOverlayRef.current = true;
+      };
+      const onBtnLeave = () => {
+        if (selectedToolRef.current !== "eraser")
+          hoveringOverlayRef.current = false;
+      };
+      noteBtn.addEventListener("mouseenter", onBtnEnter);
+      noteBtn.addEventListener("mouseleave", onBtnLeave);
+
       noteBtn.addEventListener(
         "pointerdown",
         (e) => {
           e.stopPropagation();
           e.preventDefault();
-          suppressRenderUntil.current = Date.now() + 200;
+          suppressRenderUntil.current = Date.now() + 250;
           setActiveNote(annotation);
         },
         { capture: true }
@@ -1360,10 +1540,14 @@ export default function ViewerPage() {
 
         const THRESHOLD = 12; // px
         if (minDist <= THRESHOLD) {
+          // 🔧 PATCH START — instant erase feedback
           e.stopPropagation();
           e.preventDefault();
-          deleteAnnotation(ann.id).then(() => scheduleRender());
+          removeOverlaysInstant(ann.id);
+          hoveringOverlayRef.current = false;
+          deleteAnnotation(ann.id).finally(() => scheduleRender());
           return;
+          // 🔧 PATCH END
         }
       }
 
