@@ -1,6 +1,5 @@
 import type { RefObject, MutableRefObject } from "react";
 import type { Annotation } from "../types/annotations";
-import { createStaticTooltip } from "./AnnotationTooltip";
 
 interface HighlightNoteAnnotationProps {
   annotation: Annotation;
@@ -52,6 +51,7 @@ export function renderHighlightNoteAnnotation({
     },
   ];
 
+  // --- Render highlight/note rectangles (overlay layer: below drawings) ----
   rectsToRender.forEach((rect) => {
     const left = rect.x * scaleX;
     const top = rect.y * scaleY;
@@ -59,6 +59,7 @@ export function renderHighlightNoteAnnotation({
     const height = rect.height * scaleY;
 
     const el = document.createElement("div");
+    el.className = "sk-layer-highlight"; // z-index handled by CSS
     el.style.position = "absolute";
     el.style.left = `${left}px`;
     el.style.top = `${top}px`;
@@ -66,7 +67,6 @@ export function renderHighlightNoteAnnotation({
     el.style.height = `${height}px`;
     el.style.pointerEvents = selectedTool === "eraser" ? "auto" : "none";
     el.style.cursor = "inherit";
-    el.style.zIndex = "10";
     el.setAttribute("data-annotation-id", annotation.id);
 
     if (selectedTool === "eraser") {
@@ -106,6 +106,7 @@ export function renderHighlightNoteAnnotation({
       el.appendChild(overlay);
     }
 
+    // Hover guards to suppress re-renders while hovering
     const onEnter = () => {
       if (selectedToolRef.current !== "eraser")
         hoveringOverlayRef.current = true;
@@ -120,6 +121,7 @@ export function renderHighlightNoteAnnotation({
     pageContainer.appendChild(el);
   });
 
+  // --- UI elements (badges / note button) use small tooltip + top UI layer ---
   const userInfo = getUserInfo(annotation.id);
   const timeAgo = formatTimeAgo(annotation.created_at);
 
@@ -133,20 +135,27 @@ export function renderHighlightNoteAnnotation({
     const badgeTop = lastRect.y * scaleY + lastRect.height * scaleY - 12;
 
     const badge = document.createElement("div");
-    badge.className = "annotation-badge";
+    badge.className = "sk-layer-ui sk-tip annotation-badge";
+    badge.style.position = "absolute";
     badge.style.left = `${badgeLeft}px`;
     badge.style.top = `${badgeTop}px`;
+    badge.style.zIndex = "40"; // ensure above overlays
     badge.style.backgroundColor = userInfo.color;
     badge.textContent = userInfo.initials;
     badge.setAttribute("data-annotation-id", annotation.id);
+    // tiny tooltip text (same style as note button)
+    badge.setAttribute("data-tooltip", `${userInfo.name} • ${timeAgo}`);
 
-    // Use unified tooltip system
-    createStaticTooltip(badge, {
-      content: `${userInfo.name} • ${timeAgo}`,
-      positioning: "static",
-      selectedToolRef,
-      hoveringOverlayRef,
-    });
+    const onBadgeEnter = () => {
+      if (selectedToolRef.current !== "eraser")
+        hoveringOverlayRef.current = true;
+    };
+    const onBadgeLeave = () => {
+      if (selectedToolRef.current !== "eraser")
+        hoveringOverlayRef.current = false;
+    };
+    badge.addEventListener("mouseenter", onBadgeEnter);
+    badge.addEventListener("mouseleave", onBadgeLeave);
 
     pageContainer.appendChild(badge);
   }
@@ -154,17 +163,17 @@ export function renderHighlightNoteAnnotation({
   if (annotation.type === "note") {
     const noteBtn = document.createElement("button");
     noteBtn.type = "button";
-    noteBtn.className = "pdf-note-btn";
+    noteBtn.className = "sk-layer-ui sk-tip pdf-note-btn";
     noteBtn.style.position = "absolute";
     noteBtn.style.left = `${leftHL + widthHL - 16}px`;
     noteBtn.style.top = `${topHL - 18}px`;
     noteBtn.style.pointerEvents = "auto";
+    noteBtn.style.zIndex = "40"; // <- sit above everything
     noteBtn.style.width = "36px";
     noteBtn.style.height = "36px";
     noteBtn.style.display = "flex";
     noteBtn.style.alignItems = "center";
     noteBtn.style.justifyContent = "center";
-    noteBtn.style.zIndex = "9999";
     noteBtn.style.border = "none";
     noteBtn.style.borderRadius = "50%";
     noteBtn.style.backgroundColor = "#2196F3";
@@ -174,7 +183,8 @@ export function renderHighlightNoteAnnotation({
     noteBtn.style.cursor = selectedTool === "eraser" ? "inherit" : "pointer";
     noteBtn.style.padding = "0";
     noteBtn.style.outline = "none";
-    noteBtn.style.transition = "opacity 0.2s ease, box-shadow 0.2s ease";
+    // tiny tooltip text (same style as badge)
+    noteBtn.setAttribute("data-tooltip", `${userInfo.name} • ${timeAgo}`);
     noteBtn.setAttribute("data-annotation-id", annotation.id);
     noteBtn.innerHTML =
       '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>';
@@ -185,24 +195,28 @@ export function renderHighlightNoteAnnotation({
     noteBadge.textContent = userInfo.initials;
     noteBtn.appendChild(noteBadge);
 
-    // Use unified tooltip system
-    createStaticTooltip(noteBtn, {
-      content: `${userInfo.name} • ${timeAgo}`,
-      positioning: "static",
-      selectedToolRef,
-      hoveringOverlayRef,
-    });
+    const onBtnEnter = () => {
+      if (selectedToolRef.current !== "eraser")
+        hoveringOverlayRef.current = true;
+    };
+    const onBtnLeave = () => {
+      if (selectedToolRef.current !== "eraser")
+        hoveringOverlayRef.current = false;
+    };
+    noteBtn.addEventListener("mouseenter", onBtnEnter);
+    noteBtn.addEventListener("mouseleave", onBtnLeave);
 
-    noteBtn.addEventListener(
-      "pointerdown",
-      (e) => {
-        e.stopPropagation();
-        e.preventDefault();
-        suppressRenderUntil.current = Date.now() + 250;
-        setActiveNote(annotation);
-      },
-      { capture: true }
-    );
+    // Open note ASAP; also support click as a fallback
+    const openNote = (e: Event) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (selectedToolRef.current === "eraser") return; // don't open while erasing
+      suppressRenderUntil.current = Date.now() + 250;
+      setActiveNote(annotation);
+    };
+
+    noteBtn.addEventListener("pointerdown", openNote, { capture: true });
+    noteBtn.addEventListener("click", openNote);
 
     pageContainer.appendChild(noteBtn);
   }
