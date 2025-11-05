@@ -709,6 +709,24 @@ export default function ViewerPage() {
       });
     };
 
+    // Update drawing hit areas based on selected tool
+    // Note: SVG containers are always pointer-events: none to prevent blocking overlapping drawings
+    const updateDrawingHitAreas = () => {
+      const hitAreas = document.querySelectorAll<SVGPathElement>("[data-drawing-hit]");
+      hitAreas.forEach((hit) => {
+        if (selectedTool === "draw") {
+          hit.setAttribute("pointer-events", "none");
+          hit.style.cursor = "crosshair";
+        } else {
+          hit.setAttribute("pointer-events", "stroke");
+          hit.style.cursor = "pointer";
+        }
+      });
+    };
+
+    // Update hit areas whenever tool changes
+    updateDrawingHitAreas();
+
     if (selectedTool === "draw" || selectedTool === "eraser") {
       (viewerContainer as HTMLElement).style.userSelect = "none";
       (viewerContainer as HTMLElement).style.webkitUserSelect = "none";
@@ -777,10 +795,11 @@ export default function ViewerPage() {
       svg.style.top = `${top}px`;
       svg.style.width = `${width}px`;
       svg.style.height = `${height}px`;
-      svg.style.pointerEvents = "auto";
+      // SVG container should not block pointer events - let them pass through to hit areas
+      svg.style.pointerEvents = "none";
       svg.style.zIndex = "10";
-      svg.style.cursor = selectedTool === "eraser" ? "default" : "auto";
       svg.setAttribute("data-annotation-id", annotation.id);
+      svg.setAttribute("data-drawing-svg", "true"); // Mark for tool updates
       svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
       svg.style.touchAction = "none";
 
@@ -805,11 +824,19 @@ export default function ViewerPage() {
       hit.setAttribute("stroke", "transparent");
       hit.setAttribute("stroke-opacity", "1");
       hit.setAttribute("stroke-width", "20");
-      hit.setAttribute("pointer-events", "stroke");
       hit.setAttribute("fill", "none");
       hit.setAttribute("stroke-linecap", "round");
       hit.setAttribute("stroke-linejoin", "round");
-      hit.style.cursor = "pointer";
+      hit.setAttribute("data-drawing-hit", "true"); // Mark as hit area
+
+      // Set initial pointer events based on current tool
+      if (selectedToolRef.current === "draw") {
+        hit.setAttribute("pointer-events", "none");
+        hit.style.cursor = "crosshair";
+      } else {
+        hit.setAttribute("pointer-events", "stroke");
+        hit.style.cursor = "pointer";
+      }
 
       // instant delete on eraser click
       hit.addEventListener("pointerdown", (e: PointerEvent) => {
@@ -819,7 +846,9 @@ export default function ViewerPage() {
         if (selectedToolRef.current === "eraser") {
           removeOverlaysInstant(annotation.id);
           hoveringOverlayRef.current = false;
-          deleteAnnotation(annotation.id).finally(() => scheduleRender());
+          deleteAnnotation(annotation.id).finally(() => {
+            scheduleRender();
+          });
         }
       });
 
@@ -1358,10 +1387,7 @@ export default function ViewerPage() {
 
       const pageContainerRef = drawingTextLayer.parentElement;
 
-      // Remove preview immediately to prevent visual mismatch
-      const preview = pageContainerRef?.querySelector("#drawing-preview");
-      if (preview) preview.remove();
-
+      // Keep preview visible during optimistic update, remove after render scheduled
       addAnnotation({
         document: Number(id),
         page_index: drawingPageIndex,
@@ -1372,6 +1398,9 @@ export default function ViewerPage() {
         stroke_width: drawingThickness,
         drawing_path: currentDrawingPath,
       }).then(() => {
+        // Remove preview after optimistic annotation is added
+        const preview = pageContainerRef?.querySelector("#drawing-preview");
+        if (preview) preview.remove();
         scheduleRender();
       });
 
