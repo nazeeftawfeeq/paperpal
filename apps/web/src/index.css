@@ -131,40 +131,40 @@ button:focus-visible {
 /* Stacking: highlights < drawings < UI (badges/buttons) */
 .sk-layer-highlight {
   position: absolute;
-  z-index: 20;
+  z-index: 10;
 }
 
 .sk-layer-drawing {
   position: absolute;
-  z-index: 30;
+  z-index: 20;
 }
 
 .sk-layer-ui {
   position: absolute;
   z-index: 40;
+  pointer-events: auto;
 }
 
-/* While drawing/erasing: prevent native text selection flash */
+/* While drawing/erasing: prevent native text selection & span hits */
 .sk-no-select,
 .sk-no-select * {
   user-select: none !important;
   -webkit-user-select: none !important;
 }
 
-/* Kill blue selection paint just in case */
 .sk-no-select *::selection,
 .sk-no-select *::-moz-selection {
   background: transparent !important;
   color: inherit !important;
 }
 
-/* While drawing/erasing: keep PDF text spans from catching events */
+/* Keep PDF text spans from catching events while tools are active */
 .sk-erasing .rpv-core__text-layer span,
 .sk-drawing .rpv-core__text-layer span {
   pointer-events: none !important;
 }
 
-/* Unified tiny tooltip (same size as note button’s) */
+/* ===== Unified tiny tooltip (used by badges + note button) ===== */
 .sk-tip::before {
   content: attr(data-tooltip);
   position: absolute;
@@ -175,8 +175,8 @@ button:focus-visible {
   color: #fff;
   padding: 3px 6px;
   border-radius: 4px;
-  font-size: 11px;
-  font-weight: 500;
+  font-size: 10px;
+  line-height: 1.2;
   white-space: nowrap;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
   opacity: 0;
@@ -185,48 +185,73 @@ button:focus-visible {
   z-index: 10000;
 }
 
-/* Show on hover or when you toggle data-tip-show="1" from JS */
 .sk-tip:hover::before,
 .sk-tip[data-tip-show="1"]::before {
   opacity: 1;
 }
 
-/* layering */
-.sk-layer-highlight {
-  z-index: 10;
-}
+/* ===== Badge & Note button visuals ===== */
 
-.sk-layer-drawing {
-  z-index: 20;
-}
-
-.sk-layer-ui {
-  z-index: 40;
-  pointer-events: auto;
-}
-
-/* small tooltips shared by badges & note button */
-.sk-tip::before {
-  content: attr(data-tooltip);
+/* Small initials badge for highlights */
+.annotation-badge {
   position: absolute;
-  bottom: calc(100% + 4px);
-  left: 50%;
-  transform: translateX(-50%);
-  background-color: rgba(0, 0, 0, 0.9);
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
   color: #fff;
-  padding: 3px 6px;
-  border-radius: 4px;
   font-size: 10px;
-  /* small */
-  line-height: 1.2;
-  white-space: nowrap;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity .15s ease .3s;
-  z-index: 10000;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid #fff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+  cursor: pointer;
+  user-select: none;
+  opacity: .75;
+  transition: transform .15s ease, box-shadow .15s ease, opacity .15s ease;
 }
 
-.sk-tip:hover::before {
+.annotation-badge:hover {
+  transform: scale(1.2);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, .3);
   opacity: 1;
+}
+
+.annotation-badge:active {
+  transform: scale(1.1);
+}
+
+/* Floating circular note button (SVG icon lives inside) */
+.pdf-note-btn {
+  transition: opacity 0.2s ease, box-shadow 0.2s ease;
+}
+
+.pdf-note-btn:hover {
+  opacity: 1 !important;
+  box-shadow: 0 4px 12px rgba(33, 150, 243, 0.5);
+}
+
+.pdf-note-btn:active {
+  box-shadow: 0 2px 6px rgba(33, 150, 243, 0.4);
+}
+
+/* Tiny initials chip on the note button corner */
+.note-btn-badge {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  color: #fff;
+  font-size: 9px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid #fff;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, .2);
+  pointer-events: none;
+  z-index: 1;
 }
