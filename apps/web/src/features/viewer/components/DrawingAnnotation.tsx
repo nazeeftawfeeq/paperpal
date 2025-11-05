@@ -60,20 +60,23 @@ export function renderDrawingAnnotation({
   if (!pageContainer) return;
 
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  // Always on top of highlight/note overlays
+  svg.classList.add("sk-layer-drawing", "sk-tip");
   svg.style.position = "absolute";
   svg.style.left = `${left}px`;
   svg.style.top = `${top}px`;
   svg.style.width = `${width}px`;
   svg.style.height = `${height}px`;
-  // SVG container should not block pointer events - let them pass through to hit areas
-  svg.style.pointerEvents = "none";
-  svg.style.zIndex = "10";
+  svg.style.pointerEvents = "none"; // let hit-path handle events
+  svg.style.zIndex = "30";
   svg.setAttribute("data-annotation-id", annotation.id);
-  svg.setAttribute("data-drawing-svg", "true"); // Mark for tool updates
+  svg.setAttribute("data-drawing-svg", "true");
   svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
   svg.style.touchAction = "none";
 
   const relPath = scaledPath.map((p) => ({ x: p.x - left, y: p.y - top }));
+
+  // visible stroke
   const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
   path.setAttribute(
     "d",
@@ -87,6 +90,7 @@ export function renderDrawingAnnotation({
   path.setAttribute("stroke-linecap", "round");
   path.setAttribute("stroke-linejoin", "round");
 
+  // wide transparent hit path for erasing/hover
   const hit = path.cloneNode() as SVGPathElement;
   hit.setAttribute("stroke", "transparent");
   hit.setAttribute("stroke-opacity", "1");
@@ -94,9 +98,9 @@ export function renderDrawingAnnotation({
   hit.setAttribute("fill", "none");
   hit.setAttribute("stroke-linecap", "round");
   hit.setAttribute("stroke-linejoin", "round");
-  hit.setAttribute("data-drawing-hit", "true"); // Mark as hit area
+  hit.setAttribute("data-drawing-hit", "true");
 
-  // Set initial pointer events based on current tool
+  // tool-aware pointer events
   if (selectedToolRef.current === "draw") {
     hit.setAttribute("pointer-events", "none");
     hit.style.cursor = "crosshair";
@@ -105,7 +109,7 @@ export function renderDrawingAnnotation({
     hit.style.cursor = "pointer";
   }
 
-  // instant delete on eraser click
+  // instant delete on eraser click (prevents underlying highlight blink)
   hit.addEventListener("pointerdown", (e: PointerEvent) => {
     if (e.button !== 0) return;
     e.stopPropagation();
@@ -125,8 +129,7 @@ export function renderDrawingAnnotation({
 
   // hover guards (skip when eraser)
   const onEnter = () => {
-    if (selectedToolRef.current !== "eraser")
-      hoveringOverlayRef.current = true;
+    if (selectedToolRef.current !== "eraser") hoveringOverlayRef.current = true;
   };
   const onLeave = () => {
     if (selectedToolRef.current !== "eraser")
@@ -134,25 +137,26 @@ export function renderDrawingAnnotation({
   };
   hit.addEventListener("mouseenter", onEnter);
   hit.addEventListener("mouseleave", onLeave);
+  svg.addEventListener("mouseenter", onEnter);
+  svg.addEventListener("mouseleave", onLeave);
 
-  // --- small tooltip near visible stroke (matches note-btn tooltip) ---
+  // --- tiny tooltip (same size as note button) with 1s delay, placed near visible stroke
   const userInfo = getUserInfo(annotation.id);
   const timeAgo = formatTimeAgo(annotation.created_at);
-
   const viewerEl =
     (document.querySelector(".rpv-core__inner-pages") as HTMLElement) ||
     (document.querySelector(".rpv-core__viewer") as HTMLElement);
 
-  // Use unified tooltip system with dynamic positioning
   createDynamicTooltip(pageContainer, {
     content: `${userInfo.name} • ${timeAgo}`,
-    delay: 1000, // 1 second delay for drawings
+    delay: 1000, // show after 1s for drawings
     positioning: "dynamic",
     selectedToolRef,
     hoveringOverlayRef,
     hitElement: hit,
     svg,
     viewerEl,
+    // choose an anchor point that is in-view (or closest to viewport) and clamp the tip
     positionCalculator: () => {
       const pcRect = pageContainer.getBoundingClientRect();
       const viewerRect = viewerEl!.getBoundingClientRect();
@@ -169,18 +173,21 @@ export function renderDrawingAnnotation({
         return Math.hypot(dx, dy);
       };
 
+      // stroke points in viewport coordinates
       const pointsVp = relPath.map((p) => {
         const pageX = left + p.x;
         const pageY = top + p.y;
         return { x: pcRect.left + pageX, y: pcRect.top + pageY };
       });
 
+      // sample up to ~200 points for perf
       const step = Math.max(1, Math.floor(pointsVp.length / 200));
       let anchor = pointsVp[0];
       let found = false;
       for (let i = 0; i < pointsVp.length; i += step) {
-        if (inView(pointsVp[i].x, pointsVp[i].y)) {
-          anchor = pointsVp[i];
+        const pt = pointsVp[i];
+        if (inView(pt.x, pt.y)) {
+          anchor = pt;
           found = true;
           break;
         }
@@ -190,20 +197,24 @@ export function renderDrawingAnnotation({
         for (let i = step; i < pointsVp.length; i += step) {
           const d = distToRect(pointsVp[i].x, pointsVp[i].y, viewerRect);
           if (d < bestD) {
-            bestD = d;
             anchor = pointsVp[i];
+            bestD = d;
           }
         }
       }
 
+      // convert anchor back to page-container coords
       const ax = anchor.x - pcRect.left;
       const ay = anchor.y - pcRect.top;
 
       const pad = 8;
-      // Use actual tip dimensions if available
-      const tipEl = pageContainer.querySelector(".drawing-mini-tip");
-      const tbW = (tipEl as HTMLElement)?.offsetWidth || 140;
-      const tbH = (tipEl as HTMLElement)?.offsetHeight || 22;
+      // measure current tooltip if mounted; fall back to small defaults
+      const tipEl =
+        (pageContainer.querySelector(
+          '.sk-mini-tip, .drawing-mini-tip, [data-sk-tip="1"]'
+        ) as HTMLElement) || null;
+      const tbW = tipEl?.offsetWidth || 140;
+      const tbH = tipEl?.offsetHeight || 22;
 
       let leftPx = Math.round(ax - tbW / 2);
       leftPx = Math.max(0, Math.min(leftPx, pageWidth - tbW));
