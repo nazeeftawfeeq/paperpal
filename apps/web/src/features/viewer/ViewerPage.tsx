@@ -838,8 +838,6 @@ export default function ViewerPage() {
       };
       hit.addEventListener("mouseenter", onEnter);
       hit.addEventListener("mouseleave", onLeave);
-      svg.addEventListener("mouseenter", onEnter);
-      svg.addEventListener("mouseleave", onLeave);
 
       // --- small tooltip near visible stroke (matches note-btn tooltip) ---
       const userInfo = getUserInfo(annotation.id);
@@ -932,10 +930,9 @@ export default function ViewerPage() {
         tip.style.opacity = "0";
       };
 
+      // Only attach listeners to hit element to prevent duplicate events
       hit.addEventListener("mouseenter", showTip);
       hit.addEventListener("mouseleave", hideTip);
-      svg.addEventListener("mouseenter", showTip);
-      svg.addEventListener("mouseleave", hideTip);
 
       const io =
         viewerEl &&
