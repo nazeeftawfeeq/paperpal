@@ -10,18 +10,12 @@ import "@react-pdf-viewer/default-layout/lib/styles/index.css";
 import { useAnnotations } from "./hooks/useAnnotations";
 import { NoteDialog } from "./components/NoteDialog";
 import { DrawingPicker } from "./components/DrawingPicker";
+import { ActiveNoteModal } from "./components/ActiveNoteModal";
+import { PdfToolbar } from "./components/PdfToolbar";
 import type { SelectionData, Annotation } from "./types/annotations";
-// Icons used in renderToolbar callback
-import {
-  MessageSquare,
-  Highlighter,
-  Pencil,
-  Eraser,
-  ChevronDown,
-  X,
-  Trash2,
-  Check,
-} from "lucide-react";
+import { getTooltipStyles } from "./components/AnnotationTooltip";
+import { renderDrawingAnnotation } from "./components/DrawingAnnotation";
+import { renderHighlightNoteAnnotation } from "./components/HighlightNoteAnnotation";
 import { useParams, useLocation, useNavigate } from "react-router-dom";
 
 // Mock user data and colors (TODO: Replace with actual user data from backend)
@@ -146,227 +140,16 @@ export default function ViewerPage() {
   const layoutPluginInstance = defaultLayoutPlugin({
     renderToolbar: (Toolbar: any) => (
       <Toolbar>
-        {(slots: any) => {
-          const {
-            CurrentPageInput,
-            Download,
-            EnterFullScreen,
-            GoToNextPage,
-            GoToPreviousPage,
-            NumberOfPages,
-            Print,
-            ShowSearchPopover,
-            Zoom,
-            ZoomIn,
-            ZoomOut,
-          } = slots;
-          return (
-            <div
-              style={{
-                alignItems: "center",
-                display: "flex",
-                width: "100%",
-              }}
-            >
-              <div style={{ padding: "0px 2px" }}>
-                <ShowSearchPopover />
-              </div>
-              <div
-                style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: "4px",
-                  marginLeft: "8px",
-                }}
-              >
-                <div style={{ padding: "0px 2px" }}>
-                  <GoToPreviousPage />
-                </div>
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: "4px",
-                  }}
-                >
-                  <div style={{ width: "3rem" }}>
-                    <CurrentPageInput />
-                  </div>
-                  <span style={{ color: "#666", fontSize: "13px" }}>/</span>
-                  <div style={{ minWidth: "24px", textAlign: "center" }}>
-                    <NumberOfPages />
-                  </div>
-                </div>
-                <div style={{ padding: "0px 2px" }}>
-                  <GoToNextPage />
-                </div>
-              </div>
-              {/* Annotation Tools */}
-              <div
-                style={{
-                  borderLeft: "1px solid rgba(0, 0, 0, 0.15)",
-                  borderRight: "1px solid rgba(0, 0, 0, 0.15)",
-                  marginLeft: "12px",
-                  marginRight: "auto",
-                  paddingLeft: "12px",
-                  paddingRight: "12px",
-                  display: "flex",
-                  alignItems: "center",
-                  gap: "8px",
-                }}
-              >
-                {[
-                  {
-                    id: "highlight" as const,
-                    Icon: Highlighter,
-                    label: "Highlight",
-                  },
-                  {
-                    id: "note" as const,
-                    Icon: MessageSquare,
-                    label: "Note",
-                  },
-                  { id: "draw" as const, Icon: Pencil, label: "Draw" },
-                  { id: "eraser" as const, Icon: Eraser, label: "Eraser" },
-                ].map(({ id, Icon, label }) => {
-                  if (id === "draw") {
-                    return (
-                      <div
-                        key={id}
-                        style={{
-                          display: "flex",
-                          alignItems: "stretch",
-                          gap: "0",
-                          height: "32px",
-                        }}
-                      >
-                        <button
-                          ref={drawButtonRef}
-                          onClick={() =>
-                            setSelectedTool(selectedTool === id ? null : id)
-                          }
-                          className={`btn btn-sm ${
-                            selectedTool === id
-                              ? "btn-primary"
-                              : "btn-light border-0"
-                          }`}
-                          title={label}
-                          style={{
-                            padding: "0 10px",
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "center",
-                            transition: "all 0.15s ease",
-                            minWidth: "32px",
-                            borderRadius: "6px 0 0 6px",
-                            height: "100%",
-                          }}
-                        >
-                          <Icon
-                            size={17}
-                            strokeWidth={selectedTool === id ? 2.5 : 2}
-                          />
-                        </button>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setShowDrawingPicker(!showDrawingPicker);
-                          }}
-                          className={`btn btn-sm ${
-                            selectedTool === id
-                              ? "btn-primary"
-                              : "btn-light border-0"
-                          }`}
-                          title="Drawing options"
-                          style={{
-                            padding: "0 6px",
-                            display: "flex",
-                            alignItems: "center",
-                            justifyContent: "center",
-                            transition: "all 0.15s ease",
-                            borderRadius: "0 6px 6px 0",
-                            borderLeft:
-                              selectedTool === id
-                                ? "1px solid rgba(255,255,255,0.25)"
-                                : "1px solid rgba(0,0,0,0.08)",
-                            height: "100%",
-                            minWidth: "24px",
-                          }}
-                        >
-                          <ChevronDown size={12} strokeWidth={2.5} />
-                        </button>
-                      </div>
-                    );
-                  }
-                  return (
-                    <button
-                      key={id}
-                      onClick={() =>
-                        setSelectedTool(selectedTool === id ? null : id)
-                      }
-                      className={`btn btn-sm ${
-                        selectedTool === id
-                          ? "btn-primary"
-                          : "btn-light border-0"
-                      }`}
-                      title={label}
-                      style={{
-                        padding: "0 10px",
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        transition: "all 0.15s ease",
-                        minWidth: "32px",
-                        height: "32px",
-                        borderRadius: "6px",
-                      }}
-                    >
-                      <Icon
-                        size={17}
-                        strokeWidth={selectedTool === id ? 2.5 : 2}
-                      />
-                    </button>
-                  );
-                })}
-              </div>
-              <div
-                style={{
-                  position: "absolute",
-                  left: "50%",
-                  transform: "translateX(-50%)",
-                  display: "flex",
-                  alignItems: "center",
-                  gap: "4px",
-                }}
-              >
-                <div style={{ padding: "0px 2px" }}>
-                  <ZoomOut />
-                </div>
-                <div style={{ padding: "0px 2px" }}>
-                  <Zoom />
-                </div>
-                <div style={{ padding: "0px 2px" }}>
-                  <ZoomIn />
-                </div>
-              </div>
-              <div
-                style={{
-                  padding: "0px 2px",
-                  marginLeft: "auto",
-                  marginRight: "8px",
-                }}
-              >
-                <EnterFullScreen />
-              </div>
-              <div style={{ padding: "0px 2px" }}>
-                <Download />
-              </div>
-              <div style={{ padding: "0px 2px" }}>
-                <Print />
-              </div>
-            </div>
-          );
-        }}
+        {(slots: any) => (
+          <PdfToolbar
+            slots={slots}
+            selectedTool={selectedTool}
+            setSelectedTool={setSelectedTool}
+            showDrawingPicker={showDrawingPicker}
+            setShowDrawingPicker={setShowDrawingPicker}
+            drawButtonRef={drawButtonRef}
+          />
+        )}
       </Toolbar>
     ),
   });
@@ -712,7 +495,8 @@ export default function ViewerPage() {
     // Update drawing hit areas based on selected tool
     // Note: SVG containers are always pointer-events: none to prevent blocking overlapping drawings
     const updateDrawingHitAreas = () => {
-      const hitAreas = document.querySelectorAll<SVGPathElement>("[data-drawing-hit]");
+      const hitAreas =
+        document.querySelectorAll<SVGPathElement>("[data-drawing-hit]");
       hitAreas.forEach((hit) => {
         if (selectedTool === "draw") {
           hit.setAttribute("pointer-events", "none");
@@ -764,407 +548,39 @@ export default function ViewerPage() {
     if (!pageWidth || !pageHeight) return;
 
     // === DRAWING ================================================================
-    if (annotation.type === "draw" && annotation.drawing_path) {
-      const scaleX = pageWidth / annotation.position.pageWidth;
-      const scaleY = pageHeight / annotation.position.pageHeight;
-
-      const scaledPath = annotation.drawing_path.map((point) => ({
-        x: point.x * scaleX,
-        y: point.y * scaleY,
-      }));
-
-      const xs = scaledPath.map((p) => p.x);
-      const ys = scaledPath.map((p) => p.y);
-      const minX = Math.min(...xs);
-      const minY = Math.min(...ys);
-      const maxX = Math.max(...xs);
-      const maxY = Math.max(...ys);
-
-      const padding = 20;
-      const left = Math.max(0, minX - padding);
-      const top = Math.max(0, minY - padding);
-      const width = Math.min(pageWidth - left, maxX - minX + padding * 2);
-      const height = Math.min(pageHeight - top, maxY - minY + padding * 2);
-
-      const pageContainer = textLayer.parentElement;
-      if (!pageContainer) return;
-
-      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-      svg.style.position = "absolute";
-      svg.style.left = `${left}px`;
-      svg.style.top = `${top}px`;
-      svg.style.width = `${width}px`;
-      svg.style.height = `${height}px`;
-      // SVG container should not block pointer events - let them pass through to hit areas
-      svg.style.pointerEvents = "none";
-      svg.style.zIndex = "10";
-      svg.setAttribute("data-annotation-id", annotation.id);
-      svg.setAttribute("data-drawing-svg", "true"); // Mark for tool updates
-      svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
-      svg.style.touchAction = "none";
-
-      const relPath = scaledPath.map((p) => ({ x: p.x - left, y: p.y - top }));
-      const path = document.createElementNS(
-        "http://www.w3.org/2000/svg",
-        "path"
-      );
-      path.setAttribute(
-        "d",
-        relPath.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x} ${p.y}`).join(" ")
-      );
-      path.setAttribute("pointer-events", "none");
-      path.setAttribute("stroke", annotation.color || "#DC2626");
-      path.setAttribute("stroke-opacity", "1");
-      path.setAttribute("stroke-width", String(annotation.stroke_width || 4));
-      path.setAttribute("fill", "none");
-      path.setAttribute("stroke-linecap", "round");
-      path.setAttribute("stroke-linejoin", "round");
-
-      const hit = path.cloneNode() as SVGPathElement;
-      hit.setAttribute("stroke", "transparent");
-      hit.setAttribute("stroke-opacity", "1");
-      hit.setAttribute("stroke-width", "20");
-      hit.setAttribute("fill", "none");
-      hit.setAttribute("stroke-linecap", "round");
-      hit.setAttribute("stroke-linejoin", "round");
-      hit.setAttribute("data-drawing-hit", "true"); // Mark as hit area
-
-      // Set initial pointer events based on current tool
-      if (selectedToolRef.current === "draw") {
-        hit.setAttribute("pointer-events", "none");
-        hit.style.cursor = "crosshair";
-      } else {
-        hit.setAttribute("pointer-events", "stroke");
-        hit.style.cursor = "pointer";
-      }
-
-      // instant delete on eraser click
-      hit.addEventListener("pointerdown", (e: PointerEvent) => {
-        if (e.button !== 0) return;
-        e.stopPropagation();
-        e.preventDefault();
-        if (selectedToolRef.current === "eraser") {
-          removeOverlaysInstant(annotation.id);
-          hoveringOverlayRef.current = false;
-          deleteAnnotation(annotation.id).finally(() => {
-            scheduleRender();
-          });
-        }
+    if (annotation.type === "draw") {
+      renderDrawingAnnotation({
+        annotation,
+        textLayer,
+        pageWidth,
+        pageHeight,
+        selectedToolRef,
+        hoveringOverlayRef,
+        getUserInfo,
+        formatTimeAgo,
+        removeOverlaysInstant,
+        deleteAnnotation,
+        scheduleRender,
       });
-
-      svg.appendChild(path);
-      svg.appendChild(hit);
-      pageContainer.appendChild(svg);
-
-      // hover guards (skip when eraser)
-      const onEnter = () => {
-        if (selectedToolRef.current !== "eraser")
-          hoveringOverlayRef.current = true;
-      };
-      const onLeave = () => {
-        if (selectedToolRef.current !== "eraser")
-          hoveringOverlayRef.current = false;
-      };
-      hit.addEventListener("mouseenter", onEnter);
-      hit.addEventListener("mouseleave", onLeave);
-
-      // --- small tooltip near visible stroke (matches note-btn tooltip) ---
-      const userInfo = getUserInfo(annotation.id);
-      const timeAgo = formatTimeAgo(annotation.created_at);
-
-      const tip = document.createElement("div");
-      tip.className = "drawing-mini-tip";
-      tip.textContent = `${userInfo.name} • ${timeAgo}`;
-      pageContainer.appendChild(tip);
-
-      // position the tip close to the part of stroke that’s currently visible
-      const viewerEl =
-        (document.querySelector(".rpv-core__inner-pages") as HTMLElement) ||
-        (document.querySelector(".rpv-core__viewer") as HTMLElement);
-
-      const positionTip = () => {
-        if (!viewerEl || !tip.isConnected) return;
-
-        const pcRect = pageContainer.getBoundingClientRect();
-        const viewerRect = viewerEl.getBoundingClientRect();
-
-        const inView = (x: number, y: number) =>
-          x >= viewerRect.left &&
-          x <= viewerRect.right &&
-          y >= viewerRect.top &&
-          y <= viewerRect.bottom;
-
-        const distToRect = (x: number, y: number, r: DOMRect) => {
-          const dx = x < r.left ? r.left - x : x > r.right ? x - r.right : 0;
-          const dy = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0;
-          return Math.hypot(dx, dy);
-        };
-
-        const pointsVp = relPath.map((p) => {
-          const pageX = left + p.x;
-          const pageY = top + p.y;
-          return { x: pcRect.left + pageX, y: pcRect.top + pageY };
-        });
-
-        const step = Math.max(1, Math.floor(pointsVp.length / 200));
-        let anchor = pointsVp[0];
-        let found = false;
-        for (let i = 0; i < pointsVp.length; i += step) {
-          if (inView(pointsVp[i].x, pointsVp[i].y)) {
-            anchor = pointsVp[i];
-            found = true;
-            break;
-          }
-        }
-        if (!found) {
-          let bestD = distToRect(anchor.x, anchor.y, viewerRect);
-          for (let i = step; i < pointsVp.length; i += step) {
-            const d = distToRect(pointsVp[i].x, pointsVp[i].y, viewerRect);
-            if (d < bestD) {
-              bestD = d;
-              anchor = pointsVp[i];
-            }
-          }
-        }
-
-        const ax = anchor.x - pcRect.left;
-        const ay = anchor.y - pcRect.top;
-
-        const pad = 8;
-        const tbW = tip.offsetWidth || 140;
-        const tbH = tip.offsetHeight || 22;
-
-        let leftPx = Math.round(ax - tbW / 2);
-        leftPx = Math.max(0, Math.min(leftPx, pageRect.width - tbW));
-
-        let topPx = Math.round(ay - tbH - pad);
-        if (topPx < 0) topPx = Math.min(ay + pad, pageRect.height - tbH);
-
-        tip.style.left = `${leftPx}px`;
-        tip.style.top = `${topPx}px`;
-      };
-
-      // show/hide (compute position right before showing)
-      let showTimer: number | null = null;
-      const showTip = () => {
-        if (selectedToolRef.current === "eraser") return;
-        positionTip();
-        showTimer = window.setTimeout(() => (tip.style.opacity = "1"), 1000);
-      };
-      const hideTip = () => {
-        if (showTimer) {
-          clearTimeout(showTimer);
-          showTimer = null;
-        }
-        tip.style.opacity = "0";
-      };
-
-      // Only attach listeners to hit element to prevent duplicate events
-      hit.addEventListener("mouseenter", showTip);
-      hit.addEventListener("mouseleave", hideTip);
-
-      const io =
-        viewerEl &&
-        new IntersectionObserver(() => positionTip(), {
-          root: viewerEl,
-          threshold: [0, 1],
-        });
-      io && io.observe(svg);
-
-      const ro = viewerEl && new ResizeObserver(() => positionTip());
-      ro && ro.observe(viewerEl);
-
-      const mo = new MutationObserver(() => {
-        if (!svg.isConnected) {
-          io && io.disconnect();
-          ro && ro.disconnect();
-          mo.disconnect();
-        }
-      });
-      mo.observe(pageContainer, { childList: true });
-
       return;
     }
-    // === END DRAWING ============================================================
 
     // === HIGHLIGHT / NOTE =======================================================
-    const scaleX = pageWidth / annotation.position.pageWidth;
-    const scaleY = pageHeight / annotation.position.pageHeight;
-
-    const pageContainer = textLayer.parentElement;
-    if (!pageContainer) return;
-
-    const rectsToRender = annotation.position.rects || [
-      {
-        x: annotation.position.x,
-        y: annotation.position.y,
-        width: annotation.position.width,
-        height: annotation.position.height,
-      },
-    ];
-
-    rectsToRender.forEach((rect) => {
-      const left = rect.x * scaleX;
-      const top = rect.y * scaleY;
-      const width = rect.width * scaleX;
-      const height = rect.height * scaleY;
-
-      const el = document.createElement("div");
-      el.style.position = "absolute";
-      el.style.left = `${left}px`;
-      el.style.top = `${top}px`;
-      el.style.width = `${width}px`;
-      el.style.height = `${height}px`;
-      el.style.pointerEvents = selectedTool === "eraser" ? "auto" : "none";
-      el.style.cursor = "inherit";
-      el.style.zIndex = "10";
-      el.setAttribute("data-annotation-id", annotation.id);
-
-      if (selectedTool === "eraser") {
-        el.onpointerdown = (e) => {
-          if ((e as PointerEvent).button !== 0) return;
-          e.stopPropagation();
-          e.preventDefault();
-          if (selectedToolRef.current === "eraser") {
-            deleteAnnotation(annotation.id).then(() => scheduleRender());
-          }
-        };
-      } else {
-        el.onpointerdown = null;
-      }
-
-      if (annotation.type === "highlight") {
-        const hl = document.createElement("div");
-        hl.style.position = "absolute";
-        hl.style.inset = "0";
-        hl.style.backgroundColor = annotation.color || "#FFD700";
-        hl.style.opacity = "0.4";
-        hl.style.mixBlendMode = "normal";
-        hl.style.pointerEvents = "none";
-        hl.style.borderRadius = "2px";
-        el.appendChild(hl);
-      }
-
-      if (annotation.type === "note") {
-        const overlay = document.createElement("div");
-        overlay.style.position = "absolute";
-        overlay.style.inset = "0";
-        overlay.style.backgroundColor = annotation.color || "#4A90E2";
-        overlay.style.opacity = "0.35";
-        overlay.style.mixBlendMode = "normal";
-        overlay.style.pointerEvents = "none";
-        overlay.style.borderRadius = "2px";
-        el.appendChild(overlay);
-      }
-
-      const onEnter = () => {
-        if (selectedToolRef.current !== "eraser")
-          hoveringOverlayRef.current = true;
-      };
-      const onLeave = () => {
-        if (selectedToolRef.current !== "eraser")
-          hoveringOverlayRef.current = false;
-      };
-      el.addEventListener("mouseenter", onEnter);
-      el.addEventListener("mouseleave", onLeave);
-
-      pageContainer.appendChild(el);
+    renderHighlightNoteAnnotation({
+      annotation,
+      textLayer,
+      pageWidth,
+      pageHeight,
+      selectedTool,
+      selectedToolRef,
+      hoveringOverlayRef,
+      suppressRenderUntil,
+      getUserInfo,
+      formatTimeAgo,
+      deleteAnnotation,
+      scheduleRender,
+      setActiveNote,
     });
-
-    const userInfo = getUserInfo(annotation.id);
-    const timeAgo = formatTimeAgo(annotation.created_at);
-
-    const leftHL = annotation.position.x * scaleX;
-    const topHL = annotation.position.y * scaleY;
-    const widthHL = annotation.position.width * scaleX;
-
-    if (annotation.type === "highlight") {
-      const lastRect = rectsToRender[rectsToRender.length - 1];
-      const badgeLeft = lastRect.x * scaleX + lastRect.width * scaleX - 12;
-      const badgeTop = lastRect.y * scaleY + lastRect.height * scaleY - 12;
-
-      const badge = document.createElement("div");
-      badge.className = "annotation-badge";
-      badge.style.left = `${badgeLeft}px`;
-      badge.style.top = `${badgeTop}px`;
-      badge.style.backgroundColor = userInfo.color;
-      badge.textContent = userInfo.initials;
-      badge.setAttribute("data-annotation-id", annotation.id);
-      badge.setAttribute("data-tooltip", `${userInfo.name} • ${timeAgo}`);
-
-      const onBadgeEnter = () => {
-        if (selectedToolRef.current !== "eraser")
-          hoveringOverlayRef.current = true;
-      };
-      const onBadgeLeave = () => {
-        if (selectedToolRef.current !== "eraser")
-          hoveringOverlayRef.current = false;
-      };
-      badge.addEventListener("mouseenter", onBadgeEnter);
-      badge.addEventListener("mouseleave", onBadgeLeave);
-
-      pageContainer.appendChild(badge);
-    }
-
-    if (annotation.type === "note") {
-      const noteBtn = document.createElement("button");
-      noteBtn.type = "button";
-      noteBtn.className = "pdf-note-btn";
-      noteBtn.style.position = "absolute";
-      noteBtn.style.left = `${leftHL + widthHL - 16}px`;
-      noteBtn.style.top = `${topHL - 18}px`;
-      noteBtn.style.pointerEvents = "auto";
-      noteBtn.style.width = "36px";
-      noteBtn.style.height = "36px";
-      noteBtn.style.display = "flex";
-      noteBtn.style.alignItems = "center";
-      noteBtn.style.justifyContent = "center";
-      noteBtn.style.zIndex = "9999";
-      noteBtn.style.border = "none";
-      noteBtn.style.borderRadius = "50%";
-      noteBtn.style.backgroundColor = "#2196F3";
-      noteBtn.style.color = "white";
-      noteBtn.style.opacity = "0.85";
-      noteBtn.style.boxShadow = "0 3px 8px rgba(0,0,0,0.3)";
-      noteBtn.style.cursor = selectedTool === "eraser" ? "inherit" : "pointer";
-      noteBtn.style.padding = "0";
-      noteBtn.style.outline = "none";
-      noteBtn.style.transition = "opacity 0.2s ease, box-shadow 0.2s ease";
-      noteBtn.setAttribute("data-annotation-id", annotation.id);
-      noteBtn.setAttribute("data-tooltip", `${userInfo.name} • ${timeAgo}`);
-      noteBtn.innerHTML =
-        '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>';
-
-      const noteBadge = document.createElement("div");
-      noteBadge.className = "note-btn-badge";
-      noteBadge.style.backgroundColor = userInfo.color;
-      noteBadge.textContent = userInfo.initials;
-      noteBtn.appendChild(noteBadge);
-
-      const onBtnEnter = () => {
-        if (selectedToolRef.current !== "eraser")
-          hoveringOverlayRef.current = true;
-      };
-      const onBtnLeave = () => {
-        if (selectedToolRef.current !== "eraser")
-          hoveringOverlayRef.current = false;
-      };
-      noteBtn.addEventListener("mouseenter", onBtnEnter);
-      noteBtn.addEventListener("mouseleave", onBtnLeave);
-
-      noteBtn.addEventListener(
-        "pointerdown",
-        (e) => {
-          e.stopPropagation();
-          e.preventDefault();
-          suppressRenderUntil.current = Date.now() + 250;
-          setActiveNote(annotation);
-        },
-        { capture: true }
-      );
-
-      pageContainer.appendChild(noteBtn);
-    }
   };
 
   // Handle text selection for highlight and note
@@ -1649,27 +1065,6 @@ export default function ViewerPage() {
         .annotation-badge:hover { transform: scale(1.2); box-shadow: 0 3px 10px rgba(0,0,0,.3); opacity: 1; }
         .annotation-badge:active { transform: scale(1.1); }
 
-        /* smaller, unified tooltip for both highlight badge & note button */
-        .annotation-badge::before,
-        .pdf-note-btn::before {
-          content: attr(data-tooltip);
-          position: absolute;
-          bottom: calc(100% + 4px);
-          left: 50%; transform: translateX(-50%);
-          background: rgba(0,0,0,0.9); color: #fff;
-          padding: 2px 5px;              /* smaller */
-          border-radius: 3px;            /* smaller */
-          font-size: 9px;                /* smaller */
-          font-weight: 600; line-height: 1;
-          white-space: nowrap;
-          box-shadow: 0 2px 8px rgba(0,0,0,0.2);
-          pointer-events: none; opacity: 0;
-          transition: opacity .15s ease .2s;
-          z-index: 10000;
-        }
-        .annotation-badge:hover::before,
-        .pdf-note-btn:hover::before { opacity: 1; }
-
         .note-btn-badge {
           position: absolute; top: -6px; right: -6px;
           width: 20px; height: 20px; border-radius: 50%;
@@ -1679,18 +1074,8 @@ export default function ViewerPage() {
           pointer-events: none;
         }
 
-        /* small HTML tooltip used for drawings */
-        .drawing-mini-tip {
-          position: absolute;
-          background: rgba(0,0,0,0.9); color: #fff;
-          padding: 2px 5px;
-          border-radius: 3px;
-          font-size: 9px; font-weight: 600; line-height: 1;
-          white-space: nowrap;
-          box-shadow: 0 2px 8px rgba(0,0,0,0.2);
-          pointer-events: none; z-index: 10000;
-          opacity: 0; transition: opacity .15s ease;
-        }
+        /* Unified tooltip styles - all tooltips now look identical */
+        ${getTooltipStyles()}
       `}</style>
 
       <div className="border-bottom d-flex align-items-center justify-content-between p-2">
@@ -1766,176 +1151,34 @@ export default function ViewerPage() {
       )}
 
       {activeNote && (
-        <div
-          className="position-fixed top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center"
-          style={{ backgroundColor: "rgba(0,0,0,0.3)", zIndex: 9999 }}
-          onClick={() => {
+        <ActiveNoteModal
+          activeNote={activeNote}
+          isEditingNote={isEditingNote}
+          editedNoteText={editedNoteText}
+          onClose={() => {
             setActiveNote(null);
             setIsEditingNote(false);
           }}
-        >
-          <div
-            className="bg-white rounded-3 shadow"
-            style={{ width: "360px", maxWidth: "90vw" }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Header */}
-            <div
-              className="d-flex justify-content-between align-items-center px-3 py-2"
-              style={{ borderBottom: "1px solid #e9ecef" }}
-            >
-              <span style={{ fontSize: "0.9rem", fontWeight: 500 }}>Note</span>
-              <button
-                className="btn btn-sm p-0"
-                onClick={() => {
-                  setActiveNote(null);
-                  setIsEditingNote(false);
-                }}
-                style={{
-                  background: "none",
-                  border: "none",
-                  color: "#6c757d",
-                  width: "24px",
-                  height: "24px",
-                  borderRadius: "50%",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
-              >
-                <X size={16} />
-              </button>
-            </div>
-
-            {/* Content */}
-            <div className="p-3">
-              <div className="mb-2">
-                <div
-                  style={{
-                    fontSize: "0.8125rem",
-                    fontStyle: "italic",
-                    color: "#6c757d",
-                  }}
-                >
-                  "{activeNote.text.substring(0, 80)}
-                  {activeNote.text.length > 80 ? "..." : ""}"
-                </div>
-              </div>
-
-              {isEditingNote ? (
-                <textarea
-                  value={editedNoteText}
-                  onChange={(e) => setEditedNoteText(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.shiftKey) {
-                      e.preventDefault();
-                      updateAnnotation(activeNote.id, {
-                        note: editedNoteText,
-                      }).then(() => {
-                        scheduleRender();
-                        setIsEditingNote(false);
-                        setActiveNote(null);
-                      });
-                    } else if (e.key === "Escape") {
-                      e.preventDefault();
-                      setIsEditingNote(false);
-                    }
-                  }}
-                  className="form-control"
-                  rows={3}
-                  autoFocus
-                  style={{
-                    fontSize: "0.875rem",
-                    border: "1px solid #dee2e6",
-                    resize: "none",
-                  }}
-                />
-              ) : (
-                <div
-                  className="p-2 rounded"
-                  style={{
-                    backgroundColor: "#E3F2FD",
-                    borderLeft: "3px solid #2196F3",
-                    fontSize: "0.875rem",
-                    lineHeight: "1.5",
-                    whiteSpace: "pre-wrap",
-                    position: "relative",
-                  }}
-                >
-                  {activeNote.note}
-                  <button
-                    className="btn btn-sm p-0"
-                    onClick={() => {
-                      setEditedNoteText(activeNote.note || "");
-                      setIsEditingNote(true);
-                    }}
-                    style={{
-                      position: "absolute",
-                      top: "6px",
-                      right: "6px",
-                      background: "white",
-                      border: "1px solid #dee2e6",
-                      borderRadius: "4px",
-                      width: "24px",
-                      height: "24px",
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      color: "#6c757d",
-                    }}
-                  >
-                    <Pencil size={12} />
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {/* Footer */}
-            <div
-              className="d-flex justify-content-end gap-2 px-3 py-2"
-              style={{ borderTop: "1px solid #e9ecef" }}
-            >
-              {isEditingNote ? (
-                <button
-                  className="btn btn-primary btn-sm d-flex align-items-center gap-1"
-                  onClick={() => {
-                    updateAnnotation(activeNote.id, {
-                      note: editedNoteText,
-                    }).then(() => {
-                      scheduleRender();
-                      setIsEditingNote(false);
-                      setActiveNote(null);
-                    });
-                  }}
-                  style={{
-                    fontSize: "0.8125rem",
-                    padding: "6px 14px",
-                  }}
-                >
-                  <Check size={14} />
-                  Update
-                </button>
-              ) : (
-                <button
-                  className="btn btn-outline-danger btn-sm d-flex align-items-center gap-1"
-                  onClick={() => {
-                    deleteAnnotation(activeNote.id).then(() =>
-                      scheduleRender()
-                    );
-                    setActiveNote(null);
-                  }}
-                  style={{
-                    fontSize: "0.8125rem",
-                    padding: "6px 12px",
-                  }}
-                >
-                  <Trash2 size={14} />
-                  Delete
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
+          onEditTextChange={setEditedNoteText}
+          onStartEdit={() => {
+            setEditedNoteText(activeNote.note || "");
+            setIsEditingNote(true);
+          }}
+          onCancelEdit={() => setIsEditingNote(false)}
+          onUpdate={() => {
+            updateAnnotation(activeNote.id, {
+              note: editedNoteText,
+            }).then(() => {
+              scheduleRender();
+              setIsEditingNote(false);
+              setActiveNote(null);
+            });
+          }}
+          onDelete={() => {
+            deleteAnnotation(activeNote.id).then(() => scheduleRender());
+            setActiveNote(null);
+          }}
+        />
       )}
 
       {showDrawingPicker && (
