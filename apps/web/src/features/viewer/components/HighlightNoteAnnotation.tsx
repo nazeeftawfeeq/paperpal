@@ -140,11 +140,11 @@ export function renderHighlightNoteAnnotation({
   if (annotation.type === "highlight") {
     const lastRect = rectsToRender[rectsToRender.length - 1];
 
-    // Scale badge size based on page scale (min 20px, max 28px for circular avatar)
-    const baseSize = 24;
-    const scaledSize = Math.max(20, Math.min(28, baseSize * Math.min(scaleX, scaleY)));
-    const fontSize = Math.max(9, Math.min(12, scaledSize * 0.42));
-    const borderWidth = Math.max(1.5, Math.min(2.5, scaledSize * 0.08));
+    // Smaller badge size (same as note badges)
+    const baseSize = 18;
+    const scaledSize = Math.max(16, Math.min(20, baseSize * Math.min(scaleX, scaleY)));
+    const fontSize = Math.max(7, Math.min(9, scaledSize * 0.42));
+    const borderWidth = Math.max(1, Math.min(1.5, scaledSize * 0.08));
 
     // Position badge exactly half-in, half-out at bottom-right corner
     const badgeLeft = lastRect.x * scaleX + lastRect.width * scaleX - scaledSize / 2;
@@ -152,18 +152,22 @@ export function renderHighlightNoteAnnotation({
 
     const badge = document.createElement("div");
     badge.className = "sk-layer-ui annotation-badge";
+    if (!selectedTool) {
+      badge.classList.add("sk-tip");
+      badge.setAttribute("data-tooltip", `${userInfo.name} • ${timeAgo}`);
+    }
     badge.style.position = "absolute";
     badge.style.left = `${badgeLeft}px`;
     badge.style.top = `${badgeTop}px`;
     badge.style.width = `${scaledSize}px`;
     badge.style.height = `${scaledSize}px`;
     badge.style.fontSize = `${fontSize}px`;
-    badge.style.zIndex = "40"; // ensure above overlays
-    badge.style.pointerEvents = "none"; // non-functional
-    badge.style.backgroundColor = userInfo.color; // User color background (like ShareModal)
-    badge.style.color = "#ffffff"; // White text
-    badge.style.border = `${borderWidth}px solid #ffffff`; // White border
-    badge.style.borderRadius = "50%"; // Circular
+    badge.style.zIndex = "40";
+    badge.style.pointerEvents = selectedTool ? "none" : "auto"; // Enable hover when no tool selected
+    badge.style.backgroundColor = userInfo.color;
+    badge.style.color = "#ffffff";
+    badge.style.border = `${borderWidth}px solid #ffffff`;
+    badge.style.borderRadius = "50%";
     badge.style.boxShadow = "0 1px 3px rgba(0, 0, 0, 0.2)";
     badge.style.display = "flex";
     badge.style.alignItems = "center";
@@ -173,18 +177,34 @@ export function renderHighlightNoteAnnotation({
     badge.textContent = userInfo.initials;
     badge.setAttribute("data-annotation-id", annotation.id);
 
+    // Add hover guards to suppress re-renders while hovering
+    const onBadgeEnter = () => {
+      if (selectedToolRef.current !== "eraser" && !selectedTool)
+        hoveringOverlayRef.current = true;
+    };
+    const onBadgeLeave = () => {
+      if (selectedToolRef.current !== "eraser" && !selectedTool)
+        hoveringOverlayRef.current = false;
+    };
+    badge.addEventListener("mouseenter", onBadgeEnter);
+    badge.addEventListener("mouseleave", onBadgeLeave);
+
     pageContainer.appendChild(badge);
   }
 
   if (annotation.type === "note") {
     const noteBtn = document.createElement("button");
     noteBtn.type = "button";
-    noteBtn.className = "sk-layer-ui sk-tip pdf-note-btn";
+    noteBtn.className = "sk-layer-ui pdf-note-btn";
+    if (!selectedTool) {
+      noteBtn.classList.add("sk-tip");
+      noteBtn.setAttribute("data-tooltip", `${userInfo.name} • ${timeAgo}`);
+    }
     noteBtn.style.position = "absolute";
     noteBtn.style.left = `${leftHL + widthHL - 16}px`;
     noteBtn.style.top = `${topHL - 18}px`;
-    noteBtn.style.pointerEvents = "auto";
-    noteBtn.style.zIndex = "40"; // <- sit above everything
+    noteBtn.style.pointerEvents = selectedTool ? "none" : "auto"; // Disable when any tool is active
+    noteBtn.style.zIndex = "40";
     noteBtn.style.width = "36px";
     noteBtn.style.height = "36px";
     noteBtn.style.display = "flex";
@@ -196,18 +216,38 @@ export function renderHighlightNoteAnnotation({
     noteBtn.style.color = "white";
     noteBtn.style.opacity = "0.85";
     noteBtn.style.boxShadow = "0 3px 8px rgba(0,0,0,0.3)";
-    noteBtn.style.cursor = selectedTool === "eraser" ? "inherit" : "pointer";
+    noteBtn.style.cursor = selectedTool ? "inherit" : "pointer";
     noteBtn.style.padding = "0";
     noteBtn.style.outline = "none";
-    // tiny tooltip text (same style as badge)
-    noteBtn.setAttribute("data-tooltip", `${userInfo.name} • ${timeAgo}`);
     noteBtn.setAttribute("data-annotation-id", annotation.id);
     noteBtn.innerHTML =
       '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>';
 
+    // Add user badge on top-right corner (matching highlight badge styling)
+    const badgeSize = 18; // Same as highlight badges
+    const badgeFontSize = Math.max(7, Math.min(9, badgeSize * 0.42));
+    const badgeBorderWidth = Math.max(1, Math.min(1.5, badgeSize * 0.08));
+
     const noteBadge = document.createElement("div");
     noteBadge.className = "note-btn-badge";
+    noteBadge.style.position = "absolute";
+    noteBadge.style.top = "-4px";
+    noteBadge.style.right = "-4px";
+    noteBadge.style.width = `${badgeSize}px`;
+    noteBadge.style.height = `${badgeSize}px`;
+    noteBadge.style.borderRadius = "50%";
     noteBadge.style.backgroundColor = userInfo.color;
+    noteBadge.style.color = "#fff";
+    noteBadge.style.fontSize = `${badgeFontSize}px`;
+    noteBadge.style.fontWeight = "600";
+    noteBadge.style.display = "flex";
+    noteBadge.style.alignItems = "center";
+    noteBadge.style.justifyContent = "center";
+    noteBadge.style.border = `${badgeBorderWidth}px solid #fff`;
+    noteBadge.style.boxShadow = "0 1px 3px rgba(0, 0, 0, 0.2)";
+    noteBadge.style.pointerEvents = "none";
+    noteBadge.style.zIndex = "1";
+    noteBadge.style.lineHeight = "1";
     noteBadge.textContent = userInfo.initials;
     noteBtn.appendChild(noteBadge);
 
