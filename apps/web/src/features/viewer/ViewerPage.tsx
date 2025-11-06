@@ -1087,37 +1087,7 @@ export default function ViewerPage() {
   return (
     <div className="d-flex flex-column h-100">
       <style>{`
-        .pdf-note-btn {
-          transition: opacity 0.2s ease, box-shadow 0.2s ease;
-        }
-        .pdf-note-btn:hover {
-          opacity: 1 !important;
-          box-shadow: 0 4px 12px rgba(33, 150, 243, 0.5);
-        }
-        .pdf-note-btn:active { box-shadow: 0 2px 6px rgba(33, 150, 243, 0.4); }
-
-        .annotation-badge {
-          position: absolute;
-          width: 24px; height: 24px; border-radius: 50%;
-          color: #fff; font-size: 10px; font-weight: 700;
-          display: flex; align-items: center; justify-content: center;
-          border: 2px solid #fff; box-shadow: 0 2px 6px rgba(0,0,0,0.2);
-          cursor: pointer; z-index: 20; user-select: none; opacity: .75;
-          transition: transform .15s ease, box-shadow .15s ease, opacity .15s ease;
-        }
-        .annotation-badge:hover { transform: scale(1.2); box-shadow: 0 3px 10px rgba(0,0,0,.3); opacity: 1; }
-        .annotation-badge:active { transform: scale(1.1); }
-
-        .note-btn-badge {
-          position: absolute; top: -6px; right: -6px;
-          width: 20px; height: 20px; border-radius: 50%;
-          color: #fff; font-size: 9px; font-weight: 700;
-          display:flex; align-items:center; justify-content:center;
-          border: 2px solid #fff; box-shadow: 0 2px 4px rgba(0,0,0,.2); z-index: 1;
-          pointer-events: none;
-        }
-
-        /* Unified tooltip styles - all tooltips now look identical */
+        /* Unified tooltip styles */
         ${getTooltipStyles()}
       `}</style>
 
