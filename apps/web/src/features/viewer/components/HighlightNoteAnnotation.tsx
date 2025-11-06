@@ -139,31 +139,39 @@ export function renderHighlightNoteAnnotation({
 
   if (annotation.type === "highlight") {
     const lastRect = rectsToRender[rectsToRender.length - 1];
-    const badgeLeft = lastRect.x * scaleX + lastRect.width * scaleX - 12;
-    const badgeTop = lastRect.y * scaleY + lastRect.height * scaleY - 12;
+
+    // Scale badge size based on page scale (min 20px, max 28px for circular avatar)
+    const baseSize = 24;
+    const scaledSize = Math.max(20, Math.min(28, baseSize * Math.min(scaleX, scaleY)));
+    const fontSize = Math.max(9, Math.min(12, scaledSize * 0.42));
+    const borderWidth = Math.max(1.5, Math.min(2.5, scaledSize * 0.08));
+
+    // Position badge exactly half-in, half-out at bottom-right corner
+    const badgeLeft = lastRect.x * scaleX + lastRect.width * scaleX - scaledSize / 2;
+    const badgeTop = lastRect.y * scaleY + lastRect.height * scaleY - scaledSize / 2;
 
     const badge = document.createElement("div");
-    badge.className = "sk-layer-ui sk-tip annotation-badge";
+    badge.className = "sk-layer-ui annotation-badge";
     badge.style.position = "absolute";
     badge.style.left = `${badgeLeft}px`;
     badge.style.top = `${badgeTop}px`;
+    badge.style.width = `${scaledSize}px`;
+    badge.style.height = `${scaledSize}px`;
+    badge.style.fontSize = `${fontSize}px`;
     badge.style.zIndex = "40"; // ensure above overlays
-    badge.style.backgroundColor = userInfo.color;
+    badge.style.pointerEvents = "none"; // non-functional
+    badge.style.backgroundColor = userInfo.color; // User color background (like ShareModal)
+    badge.style.color = "#ffffff"; // White text
+    badge.style.border = `${borderWidth}px solid #ffffff`; // White border
+    badge.style.borderRadius = "50%"; // Circular
+    badge.style.boxShadow = "0 1px 3px rgba(0, 0, 0, 0.2)";
+    badge.style.display = "flex";
+    badge.style.alignItems = "center";
+    badge.style.justifyContent = "center";
+    badge.style.fontWeight = "600";
+    badge.style.lineHeight = "1";
     badge.textContent = userInfo.initials;
     badge.setAttribute("data-annotation-id", annotation.id);
-    // tiny tooltip text (same style as note button)
-    badge.setAttribute("data-tooltip", `${userInfo.name} • ${timeAgo}`);
-
-    const onBadgeEnter = () => {
-      if (selectedToolRef.current !== "eraser")
-        hoveringOverlayRef.current = true;
-    };
-    const onBadgeLeave = () => {
-      if (selectedToolRef.current !== "eraser")
-        hoveringOverlayRef.current = false;
-    };
-    badge.addEventListener("mouseenter", onBadgeEnter);
-    badge.addEventListener("mouseleave", onBadgeLeave);
 
     pageContainer.appendChild(badge);
   }
