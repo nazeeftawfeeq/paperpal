@@ -46,6 +46,44 @@ import {
 type Row = { kind: "folder"; folder: Folder } | { kind: "doc"; doc: Document };
 type ViewMode = "home" | "shared-with-me";
 
+/* -------------------------------------------
+   Avatar + helpers (ShareModal style, smaller)
+-------------------------------------------- */
+const getInitials = (name: string) =>
+  name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((n) => n[0]?.toUpperCase() || "")
+    .join("")
+    .slice(0, 2);
+
+const ShareModalAvatar: React.FC<{ name: string; size?: number }> = ({
+  name,
+  size = 26, // slightly smaller than before (was 32)
+}) => (
+  <div
+    className="rounded-circle bg-primary text-white d-flex align-items-center justify-content-center flex-shrink-0"
+    style={{
+      width: size,
+      height: size,
+      fontSize: "0.72rem",
+      fontWeight: 600,
+      lineHeight: 1,
+    }}
+    title={name}
+  >
+    {getInitials(name)}
+  </div>
+);
+
+const prettyDate = (iso: string) =>
+  new Intl.DateTimeFormat(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "2-digit",
+  }).format(new Date(iso));
+
 export default function LibraryPage() {
   const { folderId } = useParams();
   const navigate = useNavigate();
@@ -76,7 +114,6 @@ export default function LibraryPage() {
 
   // Sidebar state
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  // Initialize viewMode from location.state if available, otherwise default to "home"
   const [viewMode, setViewMode] = useState<ViewMode>(
     () => (location.state as any)?.viewMode || "home"
   );
@@ -92,7 +129,7 @@ export default function LibraryPage() {
     null
   );
   const [moveBulk, setMoveBulk] = useState(false);
-  const [_shareBulk, setShareBulk] = useState(false); // TODO: implement bulk share
+  const [_shareBulk, setShareBulk] = useState(false); // TODO
   const canBulkMoveOrShare = viewMode === "home";
 
   const [actionKind, setActionKind] = useState<"delete" | "remove">("delete");
@@ -150,10 +187,7 @@ export default function LibraryPage() {
       window.dispatchEvent(evt);
     };
 
-    // Whenever context menu opens, trigger row menu close
     if (contextMenu) closeAllRowMenus();
-
-    // Also allow other triggers (like clicking background)
     return () => {};
   }, [contextMenu]);
 
@@ -174,18 +208,13 @@ export default function LibraryPage() {
 
   useEffect(() => {
     if (!selectionMode) return;
-
     const handleGlobalClick = (e: MouseEvent) => {
       const target = e.target as HTMLElement;
-
-      // elements inside file rows, checkboxes, context menu, or floating toolbar are safe
       const isInsideTable =
         target.closest("tbody") || target.closest(".table-responsive");
       const isInsideToolbar = target.closest(".position-fixed");
       const isInsideContextMenu = target.closest(".dropdown-menu");
-      const isInsideModal = target.closest(".modal, .bg-white.shadow-lg"); // for MoveModal, ShareModal, etc.
-
-      // If click happens outside all these, block it and clear selection mode
+      const isInsideModal = target.closest(".modal, .bg-white.shadow-lg");
       if (
         !isInsideTable &&
         !isInsideToolbar &&
@@ -197,69 +226,11 @@ export default function LibraryPage() {
         clearSelection();
       }
     };
-
-    // 🔹 Capture phase = intercept before React handlers fire
     document.addEventListener("click", handleGlobalClick, true);
     return () => document.removeEventListener("click", handleGlobalClick, true);
   }, [selectionMode]);
 
-  // Whenever viewMode changes, reset folder navigation state
-  useEffect(() => {
-    // Reset crumbs and selection when switching between Home / Shared-with-me
-    setCrumbs([]);
-    setFocusedRow(null);
-    setSel(null);
-
-    // Navigate to root when switching modes (prevent ghost folder)
-    navigate("/library", { state: { viewMode }, replace: true });
-  }, [viewMode]);
-
-  const humanSize = (n: number) => {
-    const u = ["B", "KB", "MB", "GB"];
-    let i = 0,
-      x = n;
-    while (x >= 1024 && i < u.length - 1) {
-      x /= 1024;
-      i++;
-    }
-    return `${x.toFixed(1)} ${u[i]}`;
-  };
-
-  // Helper to check if item is shared
-  const isShared = (item: Folder | Document) => {
-    return item.is_shared || (item.my_role && item.my_role !== "owner");
-  };
-
-  // Helper to check if user is the owner
-  const isOwner = (item: Folder | Document) => {
-    return !item.my_role || item.my_role === "owner";
-  };
-
-  // Helper to get owner display name
-  const getOwnerName = (item: Folder | Document) => {
-    // If user owns it, show "me"
-    if (!item.my_role || item.my_role === "owner") {
-      return "me";
-    }
-    // If shared with user, show owner's username (owner is a string in the API)
-    return item.owner || item.share_info?.shared_by || "Shared";
-  };
-
-  async function load() {
-    setLoading(true);
-    try {
-      const [d, f] = await Promise.all([
-        listDocumentsByFolder(currentFolderId ?? null, viewMode),
-        listFolders(currentFolderId ?? null, viewMode),
-      ]);
-      setDocs(d);
-      setFolders(f);
-      if (!d.length) setSel(null);
-    } finally {
-      setLoading(false);
-    }
-  }
-
+  // Load on (folderId, viewMode)
   useEffect(() => {
     load();
     loadBreadcrumb();
@@ -267,17 +238,13 @@ export default function LibraryPage() {
     setSelectedItems([]);
     setFocusedRow(null);
 
-    // Track navigation history (skip if we're navigating via back/forward buttons)
     if (!isNavigatingRef.current) {
       const newEntry = { folderId: currentFolderId, viewMode };
       const currentEntry = navigationHistory[historyIndex];
-
-      // Only add if different from current
       if (
         currentEntry?.folderId !== currentFolderId ||
         currentEntry?.viewMode !== viewMode
       ) {
-        // Remove any forward history when navigating to a new location
         const newHistory = navigationHistory.slice(0, historyIndex + 1);
         newHistory.push(newEntry);
         setNavigationHistory(newHistory);
@@ -289,9 +256,7 @@ export default function LibraryPage() {
   }, [folderId, viewMode]);
 
   useEffect(() => {
-    if (sel) {
-      setDetailsPanelOpen(true);
-    }
+    if (sel) setDetailsPanelOpen(true);
   }, [sel]);
 
   async function loadBreadcrumb() {
@@ -349,16 +314,11 @@ export default function LibraryPage() {
   const onUploadFiles = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const fileList = Array.from(e.target.files || []);
     if (!fileList.length) return;
-
-    // Close the dropdown immediately
     setShowNewMenu(false);
-
-    // If in shared-with-me mode, switch to home and upload to root
     if (viewMode === "shared-with-me") {
       setViewMode("home");
       navigate("/library");
     }
-
     setUploading(true);
     setUploadComplete(false);
     try {
@@ -368,7 +328,6 @@ export default function LibraryPage() {
           !file.name.toLowerCase().endsWith(".pdf")
         )
           continue;
-        // Upload to root (null) if we switched from shared-with-me
         await uploadDocumentToFolder(
           file.name.replace(/\.[^.]+$/, ""),
           file,
@@ -376,33 +335,22 @@ export default function LibraryPage() {
         );
       }
       await load();
-
-      // Show completion checkmark
       setUploadComplete(true);
-      setTimeout(() => {
-        setUploadComplete(false);
-      }, 1500);
+      setTimeout(() => setUploadComplete(false), 1500);
     } finally {
       setUploading(false);
-      if (e.target) {
-        e.target.value = "";
-      }
+      if (e.target) e.target.value = "";
     }
   };
 
   const onUploadFolder = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
     if (!files.length) return;
-
-    // Close the dropdown immediately
     setShowNewMenu(false);
-
-    // If in shared-with-me mode, switch to home and upload to root
     if (viewMode === "shared-with-me") {
       setViewMode("home");
       navigate("/library");
     }
-
     const pdfs = files.filter(
       (f: any) =>
         f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf")
@@ -411,30 +359,22 @@ export default function LibraryPage() {
     setUploading(true);
     setUploadComplete(false);
     try {
-      // Upload to root (null) if we switched from shared-with-me
       await bulkUpload(
         pdfs as File[],
         paths,
         viewMode === "shared-with-me" ? null : currentFolderId
       );
       await load();
-
-      // Show completion checkmark
       setUploadComplete(true);
-      setTimeout(() => {
-        setUploadComplete(false);
-      }, 1500);
+      setTimeout(() => setUploadComplete(false), 1500);
     } finally {
       setUploading(false);
-      if (e.target) {
-        e.target.value = "";
-      }
+      if (e.target) e.target.value = "";
     }
   };
 
   const removeDoc = async (id: number) => {
     if (!confirm("Delete this document?")) return;
-
     setDeleting(true);
     setDeleteComplete(false);
     try {
@@ -442,14 +382,10 @@ export default function LibraryPage() {
       setSel((s) => (s?.id === id ? null : s));
       setFocusedRow((r) => (r?.kind === "doc" && r.doc.id === id ? null : r));
       await load();
-
-      // Show completion feedback
       setDeleting(false);
       setDeletedCount(1);
       setDeleteComplete(true);
-      setTimeout(() => {
-        setDeleteComplete(false);
-      }, 1500);
+      setTimeout(() => setDeleteComplete(false), 1500);
     } catch (error) {
       setDeleting(false);
       throw error;
@@ -458,13 +394,11 @@ export default function LibraryPage() {
 
   const removeFromShared = async (kind: "folder" | "document", id: number) => {
     if (!confirm(`Remove this ${kind} from your shared items?`)) return;
-
     setActionKind("remove");
     setDeleting(true);
     setDeleteComplete(false);
-
     try {
-      await removeMyShareAccess(kind, id); // you already import this
+      await removeMyShareAccess(kind, id);
       setFocusedRow((r) => {
         if (kind === "folder" && r?.kind === "folder" && r.folder.id === id)
           return null;
@@ -473,10 +407,7 @@ export default function LibraryPage() {
         return r;
       });
       if (kind === "document") setSel((s) => (s?.id === id ? null : s));
-
       await load();
-
-      // completion feedback
       setDeletedCount(1);
       setDeleteComplete(true);
       setTimeout(() => setDeleteComplete(false), 1500);
@@ -485,24 +416,18 @@ export default function LibraryPage() {
       alert("Failed to remove item from shared. Please try again.");
     } finally {
       setDeleting(false);
-      // reset mode for next time
       setActionKind("delete");
     }
   };
 
   const onCreateFolder = async () => {
-    // Close the dropdown immediately
     setShowNewMenu(false);
-
-    // If in shared-with-me mode, switch to home and create in root
     if (viewMode === "shared-with-me") {
       setViewMode("home");
       navigate("/library");
     }
-
     const name = prompt("New folder name?");
     if (!name) return;
-    // Create in root (null) if we switched from shared-with-me
     await createFolder(
       name,
       viewMode === "shared-with-me" ? null : currentFolderId ?? null
@@ -515,7 +440,6 @@ export default function LibraryPage() {
 
   const onDeleteFolder = async (f: Folder) => {
     if (!confirm(`Delete folder "${f.name}" and ALL of its contents?`)) return;
-
     setDeleting(true);
     setDeleteComplete(false);
     try {
@@ -528,14 +452,10 @@ export default function LibraryPage() {
       } else {
         await load();
       }
-
-      // Show completion feedback
       setDeleting(false);
       setDeletedCount(1);
       setDeleteComplete(true);
-      setTimeout(() => {
-        setDeleteComplete(false);
-      }, 1500);
+      setTimeout(() => setDeleteComplete(false), 1500);
     } catch (error) {
       setDeleting(false);
       throw error;
@@ -545,17 +465,13 @@ export default function LibraryPage() {
   async function refreshAfterFolderRename(renamedFolderId: number) {
     const renamed = await getFolder(renamedFolderId);
     const parentId = (renamed.parent as unknown as number) ?? null;
-
     const tasks: Promise<any>[] = [];
-
     if (currentFolderId === parentId) {
       tasks.push(listFolders(currentFolderId, viewMode).then(setFolders));
     }
-
     if (crumbs.some((c) => c.id === renamedFolderId)) {
       tasks.push(loadBreadcrumb());
     }
-
     await Promise.all(tasks);
   }
 
@@ -565,10 +481,9 @@ export default function LibraryPage() {
       e.stopPropagation();
       return;
     }
-
     e.stopPropagation();
 
-    // Handle shift+click for range selection
+    // shift+click range
     if (e.shiftKey && lastSelectedIndex !== null) {
       const currentIndex = rows.findIndex((r) => {
         if (r.kind === "folder" && row.kind === "folder") {
@@ -579,7 +494,6 @@ export default function LibraryPage() {
         }
         return false;
       });
-
       const start = Math.min(lastSelectedIndex, currentIndex);
       const end = Math.max(lastSelectedIndex, currentIndex);
       const rangeItems = rows
@@ -589,13 +503,12 @@ export default function LibraryPage() {
             ? { kind: "folder" as const, id: r.folder.id }
             : { kind: "doc" as const, id: r.doc.id }
         );
-
       setSelectedItems(rangeItems);
       setSelectionMode(true);
       return;
     }
 
-    // Handle ctrl/cmd+click for multi-select
+    // ctrl/cmd multi
     if (e.ctrlKey || e.metaKey) {
       const currentIndex = rows.findIndex((r) => {
         if (r.kind === "folder" && row.kind === "folder") {
@@ -607,15 +520,13 @@ export default function LibraryPage() {
         return false;
       });
       setLastSelectedIndex(currentIndex);
-
       if (row.kind === "folder") toggleSelect("folder", row.folder.id);
       else toggleSelect("doc", row.doc.id);
-
       setSelectionMode(true);
       return;
     }
 
-    // Regular selection mode click
+    // regular selection mode click
     if (selectionMode) {
       const currentIndex = rows.findIndex((r) => {
         if (r.kind === "folder" && row.kind === "folder") {
@@ -627,7 +538,6 @@ export default function LibraryPage() {
         return false;
       });
       setLastSelectedIndex(currentIndex);
-
       if (row.kind === "folder") toggleSelect("folder", row.folder.id);
       else toggleSelect("doc", row.doc.id);
       return;
@@ -649,9 +559,7 @@ export default function LibraryPage() {
       if (row.kind === "folder") {
         setSel(null);
         setFocusedRow(null);
-        navigate(`/library/f/${row.folder.id}`, {
-          state: { viewMode },
-        });
+        navigate(`/library/f/${row.folder.id}`, { state: { viewMode } });
       } else {
         navigate(`/doc/${row.doc.id}`, {
           state: { folderId: currentFolderId ?? null, viewMode },
@@ -679,9 +587,7 @@ export default function LibraryPage() {
         if (row.kind === "folder") {
           setSel(null);
           setFocusedRow(null);
-          navigate(`/library/f/${row.folder.id}`, {
-            state: { viewMode },
-          });
+          navigate(`/library/f/${row.folder.id}`, { state: { viewMode } });
         } else {
           navigate(`/doc/${row.doc.id}`, {
             state: { folderId: currentFolderId ?? null, viewMode },
@@ -788,20 +694,17 @@ export default function LibraryPage() {
 
     try {
       if (viewMode === "shared-with-me") {
-        // remove my access
         await Promise.all([
           ...docIds.map((id) => removeMyShareAccess("document", id)),
           ...folderIds.map((id) => removeMyShareAccess("folder", id)),
         ]);
       } else {
-        // real delete (owner)
         await Promise.all(docIds.map((id) => deleteDocument(id)));
         await Promise.all(folderIds.map((id) => deleteFolder(id)));
       }
 
       await load();
 
-      // completion feedback
       setDeletedCount(count);
       setDeleteComplete(true);
       setTimeout(() => {
@@ -819,16 +722,14 @@ export default function LibraryPage() {
 
   const handleBulkShare = () => {
     if (selectedItems.length === 0) return;
-
-    // For now, show a message that bulk sharing will open individual share modals
     alert(
       `Bulk sharing is currently in development. Please select items one at a time to share them.`
     );
     setShareBulk(false);
   };
 
+  // Three-path handler for Home/Shared nav (fixes "clicking Home in Home" empties list)
   const handleViewModeChange = (mode: ViewMode) => {
-    // 1) Switching between Home <-> Shared: change mode and go to root
     if (mode !== viewMode) {
       isNavigatingRef.current = true;
       setSel(null);
@@ -836,13 +737,10 @@ export default function LibraryPage() {
       setCrumbs([]);
       setSelectedItems([]);
       setSelectionMode(false);
-
       navigate("/library", { state: { viewMode: mode }, replace: true });
       setViewMode(mode);
-      return; // [folderId, viewMode] effect will call load()
+      return;
     }
-
-    // 2) Same mode, but currently inside a folder: navigate to root and let effect load()
     if (currentFolderId !== null) {
       isNavigatingRef.current = true;
       setSel(null);
@@ -850,14 +748,10 @@ export default function LibraryPage() {
       setCrumbs([]);
       setSelectedItems([]);
       setSelectionMode(false);
-
       navigate("/library", { state: { viewMode }, replace: true });
-      return; // [folderId] changes to null -> effect calls load()
+      return;
     }
-
-    // 3) Same mode AND already at root: just refresh in place
-    //    (DON'T clear docs/folders; just call load())
-    load(); // uses currentFolderId === null correctly
+    load();
   };
 
   const goBack = () => {
@@ -917,12 +811,47 @@ export default function LibraryPage() {
   const canGoBack = historyIndex > 0;
   const canGoForward = historyIndex < navigationHistory.length - 1;
 
-  const toggleDetailsPanel = () => {
-    setDetailsPanelOpen(!detailsPanelOpen);
+  const toggleDetailsPanel = () => setDetailsPanelOpen(!detailsPanelOpen);
+
+  // Shared/Owner helpers
+  const isShared = (item: Folder | Document) =>
+    item.is_shared || (item.my_role && item.my_role !== "owner");
+
+  const isOwner = (item: Folder | Document) =>
+    !item.my_role || item.my_role === "owner";
+
+  const getOwnerDisplay = (item: Folder | Document) => {
+    if (!item.my_role || item.my_role === "owner") return "me";
+    return item.owner || item.share_info?.shared_by || "Shared";
   };
+
+  const getOwnerAvatarName = (item: Folder | Document) =>
+    item.owner || item.share_info?.shared_by || "User";
+
+  async function load() {
+    setLoading(true);
+    try {
+      const [d, f] = await Promise.all([
+        listDocumentsByFolder(currentFolderId ?? null, viewMode),
+        listFolders(currentFolderId ?? null, viewMode),
+      ]);
+      setDocs(d);
+      setFolders(f);
+      if (!d.length) setSel(null);
+    } finally {
+      setLoading(false);
+    }
+  }
 
   return (
     <div className="h-100 d-flex">
+      <style>
+        {`
+          .row-elevate:hover td { background: #f8f9fa !important; }
+          .table tbody tr.row-elevate:hover { box-shadow: 0 1px 0 rgba(0,0,0,0.02) inset; }
+        `}
+      </style>
+
       {/* SIDEBAR */}
       <div
         className="border-end bg-light d-flex flex-column"
@@ -950,12 +879,11 @@ export default function LibraryPage() {
           </button>
         </div>
 
-        {/* New button */}
+        {/* New */}
         <div className="p-2 position-relative" ref={newMenuRef}>
           <button
             className="btn btn-white border w-100 d-flex align-items-center gap-2 shadow-sm"
             onClick={() => {
-              // If in shared-with-me mode, switch to home first
               if (viewMode === "shared-with-me") {
                 setViewMode("home");
                 navigate("/library");
@@ -976,11 +904,7 @@ export default function LibraryPage() {
               <div
                 className="spinner-border spinner-border-sm"
                 role="status"
-                style={{
-                  width: 20,
-                  height: 20,
-                  animationDuration: "1.5s",
-                }}
+                style={{ width: 20, height: 20, animationDuration: "1.5s" }}
               >
                 <span className="visually-hidden">Loading...</span>
               </div>
@@ -996,7 +920,6 @@ export default function LibraryPage() {
             )}
           </button>
 
-          {/* Dropdown menu */}
           {showNewMenu && (
             <div
               className="position-absolute bg-white border rounded shadow-lg"
@@ -1105,7 +1028,7 @@ export default function LibraryPage() {
 
         {!sidebarCollapsed && (
           <div className="p-3 border-top bg-white">
-            <small className="text-muted">
+            <small className="text-body-secondary">
               {docs.length} document{docs.length !== 1 ? "s" : ""}
               <br />
               {folders.length} folder{folders.length !== 1 ? "s" : ""}
@@ -1114,16 +1037,15 @@ export default function LibraryPage() {
         )}
       </div>
 
-      {/* MAIN CONTENT */}
+      {/* MAIN */}
       <div
         className="flex-grow-1 p-3"
         style={{ minWidth: 600 }}
         onClick={handleMainClick}
       >
-        {/* Breadcrumbs + actions */}
+        {/* Top bar */}
         <div className="d-flex align-items-center justify-content-between mb-3">
           <div className="d-flex align-items-center gap-2">
-            {/* Back/Forward buttons */}
             <div className="d-flex align-items-center gap-1">
               <button
                 className="btn btn-sm btn-light border-0"
@@ -1277,7 +1199,6 @@ export default function LibraryPage() {
             </nav>
           </div>
 
-          {/* Action buttons */}
           <div className="d-flex align-items-center gap-2">
             {!selectionMode && (
               <button
@@ -1332,23 +1253,33 @@ export default function LibraryPage() {
           />
         </div>
 
-        {/* Table with Google Drive style */}
+        {/* Table */}
         <div
           className="table-responsive d-flex align-items-center justify-content-center"
           style={{
             maxHeight: "calc(100vh - 260px)",
             overflow: "auto",
             position: "relative",
+            width: "100%",
           }}
         >
           {loading ? (
-            <div className="d-flex flex-column align-items-center justify-content-center py-5 text-muted fade-in">
-              <div
-                className="spinner-border text-primary mb-3"
-                role="status"
-                style={{ width: 40, height: 40 }}
-              />
-              <div style={{ fontSize: "0.9rem" }}>Loading your files...</div>
+            <div className="w-100 px-2">
+              {[...Array(8)].map((_, i) => (
+                <div
+                  key={i}
+                  className="d-flex align-items-center gap-3 px-3 py-2 placeholder-glow"
+                >
+                  <span
+                    className="placeholder col-1 rounded-pill"
+                    style={{ height: 28 }}
+                  ></span>
+                  <span className="placeholder col-6"></span>
+                  <span className="placeholder col-2"></span>
+                  <span className="placeholder col-1"></span>
+                  <span className="placeholder col-2"></span>
+                </div>
+              ))}
             </div>
           ) : (
             <table className="table table-hover align-middle">
@@ -1383,8 +1314,10 @@ export default function LibraryPage() {
                     ) : null}
                   </th>
                   <th>Name</th>
-                  <th style={{ width: 140 }}>Owner</th>
-                  <th style={{ width: 100 }}>Size</th>
+                  <th style={{ width: 200 }}>
+                    {viewMode === "home" ? "Owner" : "Shared by"}
+                  </th>
+                  <th style={{ width: 110 }}>Size</th>
                   <th style={{ width: 160 }}>Modified</th>
                   <th style={{ width: 56 }}></th>
                 </tr>
@@ -1394,7 +1327,7 @@ export default function LibraryPage() {
                   r.kind === "folder" ? (
                     <tr
                       key={`f-${r.folder.id}`}
-                      className={
+                      className={`row-elevate ${
                         selectionMode
                           ? isSelected("folder", r.folder.id)
                             ? "table-primary"
@@ -1402,7 +1335,7 @@ export default function LibraryPage() {
                           : isRowFocused(r)
                           ? "table-active"
                           : ""
-                      }
+                      }`}
                       style={{ cursor: "pointer" }}
                       onClick={(e) => handleRowClick(r, e)}
                       onContextMenu={(e) => handleContextMenu(r, e)}
@@ -1416,6 +1349,7 @@ export default function LibraryPage() {
                             onClick={(e) => e.stopPropagation()}
                           />
                         ) : (
+                          // RESTORED: original folder icon
                           <FolderIcon
                             size={20}
                             className="text-warning"
@@ -1424,25 +1358,45 @@ export default function LibraryPage() {
                           />
                         )}
                       </td>
-                      <td className="text-truncate">
+
+                      {/* Name */}
+                      <td className="text-truncate" style={{ maxWidth: 520 }}>
                         <div className="d-flex align-items-center gap-2">
-                          <span>{r.folder.name}</span>
-                          {isShared(r.folder) && (
-                            <span title="Shared">
-                              <Users
-                                size={14}
-                                className="text-muted"
-                                style={{ opacity: 0.6 }}
-                              />
+                          <div className="d-flex align-items-center gap-2 text-truncate">
+                            <span
+                              className="fw-medium text-truncate"
+                              title={r.folder.name}
+                            >
+                              {r.folder.name}
                             </span>
-                          )}
+                            {isShared(r.folder) && (
+                              <span
+                                className="badge rounded-pill bg-secondary-subtle text-secondary"
+                                title="Shared"
+                                style={{ fontSize: "0.72rem" }}
+                              >
+                                Shared
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </td>
-                      <td className="text-muted small">
-                        {getOwnerName(r.folder)}
+
+                      {/* Owned by / Shared by (avatar + text) */}
+                      <td className="text-body-secondary small">
+                        <div className="d-flex align-items-center gap-2 text-truncate">
+                          <ShareModalAvatar
+                            name={getOwnerAvatarName(r.folder)}
+                          />
+                          <span className="text-truncate">
+                            {getOwnerDisplay(r.folder)}
+                          </span>
+                        </div>
                       </td>
-                      <td className="text-muted small">—</td>
-                      <td className="text-muted small">—</td>
+
+                      <td className="text-body-secondary small">—</td>
+                      <td className="text-body-secondary small">—</td>
+
                       <td className="text-end">
                         {!selectionMode && selectedItems.length === 0 && (
                           <RowMenu
@@ -1489,7 +1443,7 @@ export default function LibraryPage() {
                   ) : (
                     <tr
                       key={`d-${r.doc.id}`}
-                      className={
+                      className={`row-elevate ${
                         selectionMode
                           ? isSelected("doc", r.doc.id)
                             ? "table-primary"
@@ -1499,7 +1453,7 @@ export default function LibraryPage() {
                           : isRowFocused(r)
                           ? "table-active"
                           : ""
-                      }
+                      }`}
                       style={{ cursor: "pointer" }}
                       onClick={(e) => handleRowClick(r, e)}
                       onContextMenu={(e) => handleContextMenu(r, e)}
@@ -1513,6 +1467,7 @@ export default function LibraryPage() {
                             onClick={(e) => e.stopPropagation()}
                           />
                         ) : (
+                          // RESTORED: original file icon
                           <FileText
                             size={20}
                             className="text-danger"
@@ -1520,29 +1475,47 @@ export default function LibraryPage() {
                           />
                         )}
                       </td>
+
+                      {/* Name */}
                       <td className="text-truncate" style={{ maxWidth: 520 }}>
                         <div className="d-flex align-items-center gap-2">
-                          <span>{r.doc.title}</span>
-                          {isShared(r.doc) && (
-                            <span title="Shared">
-                              <Users
-                                size={14}
-                                className="text-muted"
-                                style={{ opacity: 0.6 }}
-                              />
+                          <div className="d-flex align-items-center gap-2 text-truncate">
+                            <span
+                              className="fw-medium text-truncate"
+                              title={r.doc.title}
+                            >
+                              {r.doc.title}
                             </span>
-                          )}
+                            {isShared(r.doc) && (
+                              <span
+                                className="badge rounded-pill bg-secondary-subtle text-secondary"
+                                title="Shared"
+                                style={{ fontSize: "0.72rem" }}
+                              >
+                                Shared
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </td>
-                      <td className="text-muted small">
-                        {getOwnerName(r.doc)}
+
+                      {/* Owned by / Shared by (avatar + text) */}
+                      <td className="text-body-secondary small">
+                        <div className="d-flex align-items-center gap-2 text-truncate">
+                          <ShareModalAvatar name={getOwnerAvatarName(r.doc)} />
+                          <span className="text-truncate">
+                            {getOwnerDisplay(r.doc)}
+                          </span>
+                        </div>
                       </td>
-                      <td className="text-muted small">
+
+                      <td className="text-body-secondary small">
                         {humanSize(r.doc.size_bytes)}
                       </td>
-                      <td className="text-muted small">
-                        {new Date(r.doc.created_at).toLocaleDateString()}
+                      <td className="text-body-secondary small">
+                        {prettyDate(r.doc.created_at)}
                       </td>
+
                       <td className="text-end">
                         {!selectionMode && selectedItems.length === 0 && (
                           <RowMenu
@@ -1589,10 +1562,34 @@ export default function LibraryPage() {
 
                 {!rows.length && !loading && (
                   <tr>
-                    <td colSpan={6} className="text-muted py-5 text-center">
-                      {viewMode === "home"
-                        ? "Empty"
-                        : "No documents shared with you"}
+                    <td colSpan={6} className="py-5">
+                      <div className="text-center">
+                        <div
+                          style={{
+                            fontSize: 32,
+                            opacity: 0.7,
+                            marginBottom: 8,
+                          }}
+                        >
+                          📄
+                        </div>
+                        <div
+                          className="fw-semibold"
+                          style={{ fontSize: "0.98rem" }}
+                        >
+                          {viewMode === "home"
+                            ? "Your library is empty"
+                            : "No items shared with you yet"}
+                        </div>
+                        <div
+                          className="text-body-secondary"
+                          style={{ fontSize: "0.9rem" }}
+                        >
+                          {viewMode === "home"
+                            ? "Create a folder or upload PDFs to get started."
+                            : "Ask someone to share a folder or document with you."}
+                        </div>
+                      </div>
                     </td>
                   </tr>
                 )}
@@ -1616,7 +1613,7 @@ export default function LibraryPage() {
           {sel ? (
             <>
               <h5 className="mb-3">{sel.title}</h5>
-              <div className="small text-muted mb-3">
+              <div className="small text-body-secondary mb-3">
                 {sel.mime} • {humanSize(sel.size_bytes)} <br />
                 Added {new Date(sel.created_at).toLocaleString()}
               </div>
@@ -1646,7 +1643,9 @@ export default function LibraryPage() {
               </div>
             </>
           ) : (
-            <div className="text-muted">Select a document to see details</div>
+            <div className="text-body-secondary">
+              Select a document to see details
+            </div>
           )}
         </div>
       </div>
@@ -1691,17 +1690,13 @@ export default function LibraryPage() {
           })()}
           onDelete={() => {
             if (contextMenu.row.kind === "folder") {
-              if (isOwner(contextMenu.row.folder)) {
+              if (isOwner(contextMenu.row.folder))
                 onDeleteFolder(contextMenu.row.folder);
-              } else {
-                removeFromShared("folder", contextMenu.row.folder.id);
-              }
+              else removeFromShared("folder", contextMenu.row.folder.id);
             } else {
-              if (isOwner(contextMenu.row.doc)) {
+              if (isOwner(contextMenu.row.doc))
                 removeDoc(contextMenu.row.doc.id);
-              } else {
-                removeFromShared("document", contextMenu.row.doc.id);
-              }
+              else removeFromShared("document", contextMenu.row.doc.id);
             }
             setContextMenu(null);
           }}
@@ -1768,7 +1763,6 @@ export default function LibraryPage() {
         onClose={() => setRenameTarget(null)}
         onConfirm={async (next) => {
           if (!renameTarget) return;
-
           setFolders((prev) =>
             prev.map((f) =>
               f.id === renameTarget.id ? { ...f, name: next } : f
@@ -1779,10 +1773,8 @@ export default function LibraryPage() {
               c.id === renameTarget.id ? { ...c, name: next } : c
             )
           );
-
           await renameFolder(renameTarget.id, next);
           setRenameTarget(null);
-
           await refreshAfterFolderRename(renameTarget.id);
         }}
       />
@@ -1879,7 +1871,6 @@ export default function LibraryPage() {
         onSharesChange={load}
       />
 
-      {/* Floating toolbar for bulk actions */}
       {(selectionMode || deleting || deleteComplete) && (
         <div
           className="position-fixed bg-white border rounded-4 shadow-lg d-flex align-items-center gap-3 px-4 py-3"
@@ -1934,7 +1925,6 @@ export default function LibraryPage() {
               />
 
               {canBulkMoveOrShare ? (
-                // Home: Move, Share, Delete
                 <div className="d-flex align-items-center gap-2">
                   <button
                     className="btn btn-sm btn-light d-flex align-items-center gap-2"
@@ -1967,7 +1957,6 @@ export default function LibraryPage() {
                   </button>
                 </div>
               ) : (
-                // Shared-with-me: only Remove
                 <div className="d-flex align-items-center gap-2">
                   <button
                     className="btn btn-sm btn-light d-flex align-items-center gap-2 text-danger"
@@ -1999,4 +1988,15 @@ export default function LibraryPage() {
       )}
     </div>
   );
+
+  function humanSize(n: number) {
+    const u = ["B", "KB", "MB", "GB"];
+    let i = 0,
+      x = n;
+    while (x >= 1024 && i < u.length - 1) {
+      x /= 1024;
+      i++;
+    }
+    return `${x.toFixed(1)} ${u[i]}`;
+  }
 }
