@@ -10,15 +10,17 @@ interface HighlightNoteAnnotationProps {
   selectedToolRef: RefObject<string | null>;
   hoveringOverlayRef: MutableRefObject<boolean>;
   suppressRenderUntil: MutableRefObject<number>;
-  getUserInfo: (annotationId: string) => {
+  getUserInfo: (annotation: Annotation) => {
     name: string;
     initials: string;
     color: string;
+    isCurrentUser: boolean;
   };
   formatTimeAgo: (timestamp?: string) => string;
   deleteAnnotation: (annotationId: string) => Promise<void>;
   scheduleRender: () => void;
   setActiveNote: (annotation: Annotation) => void;
+  canDelete: boolean;
 }
 
 export function renderHighlightNoteAnnotation({
@@ -35,6 +37,7 @@ export function renderHighlightNoteAnnotation({
   deleteAnnotation,
   scheduleRender,
   setActiveNote,
+  canDelete,
 }: HighlightNoteAnnotationProps): void {
   const scaleX = pageWidth / annotation.position.pageWidth;
   const scaleY = pageHeight / annotation.position.pageHeight;
@@ -66,7 +69,7 @@ export function renderHighlightNoteAnnotation({
     el.style.width = `${width}px`;
     el.style.height = `${height}px`;
     el.style.pointerEvents = selectedTool === "eraser" ? "auto" : "none";
-    el.style.cursor = "inherit";
+    el.style.cursor = selectedTool === "eraser" && !canDelete ? "not-allowed" : "inherit";
     el.setAttribute("data-annotation-id", annotation.id);
 
     if (selectedTool === "eraser") {
@@ -75,6 +78,11 @@ export function renderHighlightNoteAnnotation({
         e.stopPropagation();
         e.preventDefault();
         if (selectedToolRef.current === "eraser") {
+          // Only allow deletion if user has permission
+          if (!canDelete) {
+            console.log("You can only delete your own annotations");
+            return;
+          }
           deleteAnnotation(annotation.id).then(() => scheduleRender());
         }
       };
@@ -122,7 +130,7 @@ export function renderHighlightNoteAnnotation({
   });
 
   // --- UI elements (badges / note button) use small tooltip + top UI layer ---
-  const userInfo = getUserInfo(annotation.id);
+  const userInfo = getUserInfo(annotation);
   const timeAgo = formatTimeAgo(annotation.created_at);
 
   const leftHL = annotation.position.x * scaleX;

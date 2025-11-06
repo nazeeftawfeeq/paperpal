@@ -40,7 +40,11 @@ const hardLogout = () => {
   localStorage.removeItem("access");
   localStorage.removeItem("refresh");
   // Hard redirect so in-memory state is cleared too
-  window.location.replace("/login");
+  // Only redirect if not already on login page to prevent reload loops
+  if (!window.location.pathname.includes("/login") &&
+      !window.location.pathname.includes("/register")) {
+    window.location.replace("/login");
+  }
 };
 
 /* -------- single-flight refresh to avoid stampedes -------- */
@@ -181,7 +185,13 @@ export type Annotation = {
   id: string;
   document: number;
   document_title: string;
-  user: string;
+  user: {
+    id: number;
+    username: string;
+    email: string;
+    first_name?: string;
+    last_name?: string;
+  };
   type: "highlight" | "note" | "draw" | "append";
   page_index: number;
   text: string;
