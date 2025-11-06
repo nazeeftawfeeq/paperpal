@@ -808,16 +808,21 @@ export default function LibraryPage() {
     setSel(null);
     setFocusedRow(null);
     setCrumbs([]);
-    setDocs([]);
-    setFolders([]);
     setSelectedItems([]);
     setSelectionMode(false);
 
-    // switch mode if needed
-    if (!sameMode) setViewMode(mode);
-
     // ALWAYS go to root of that mode
     navigate("/library", { state: { viewMode: mode }, replace: true });
+
+    // If clicking same mode, manually reload (since viewMode won't trigger useEffect)
+    if (sameMode) {
+      setDocs([]);
+      setFolders([]);
+      load();
+    } else {
+      // switching mode - let useEffect handle it
+      setViewMode(mode);
+    }
   };
 
   const toggleDetailsPanel = () => {
