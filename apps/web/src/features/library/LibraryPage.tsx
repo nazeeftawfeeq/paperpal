@@ -828,27 +828,36 @@ export default function LibraryPage() {
   };
 
   const handleViewModeChange = (mode: ViewMode) => {
-    const sameMode = viewMode === mode;
+    // 1) Switching between Home <-> Shared: change mode and go to root
+    if (mode !== viewMode) {
+      isNavigatingRef.current = true;
+      setSel(null);
+      setFocusedRow(null);
+      setCrumbs([]);
+      setSelectedItems([]);
+      setSelectionMode(false);
 
-    // clear UI state
-    setSel(null);
-    setFocusedRow(null);
-    setCrumbs([]);
-    setSelectedItems([]);
-    setSelectionMode(false);
-
-    // ALWAYS go to root of that mode
-    navigate("/library", { state: { viewMode: mode }, replace: true });
-
-    // If clicking same mode, manually reload (since viewMode won't trigger useEffect)
-    if (sameMode) {
-      setDocs([]);
-      setFolders([]);
-      load();
-    } else {
-      // switching mode - let useEffect handle it
+      navigate("/library", { state: { viewMode: mode }, replace: true });
       setViewMode(mode);
+      return; // [folderId, viewMode] effect will call load()
     }
+
+    // 2) Same mode, but currently inside a folder: navigate to root and let effect load()
+    if (currentFolderId !== null) {
+      isNavigatingRef.current = true;
+      setSel(null);
+      setFocusedRow(null);
+      setCrumbs([]);
+      setSelectedItems([]);
+      setSelectionMode(false);
+
+      navigate("/library", { state: { viewMode }, replace: true });
+      return; // [folderId] changes to null -> effect calls load()
+    }
+
+    // 3) Same mode AND already at root: just refresh in place
+    //    (DON'T clear docs/folders; just call load())
+    load(); // uses currentFolderId === null correctly
   };
 
   const goBack = () => {
@@ -864,7 +873,10 @@ export default function LibraryPage() {
       setSelectionMode(false);
 
       if (entry.folderId === null) {
-        navigate("/library", { state: { viewMode: entry.viewMode }, replace: true });
+        navigate("/library", {
+          state: { viewMode: entry.viewMode },
+          replace: true,
+        });
       } else {
         navigate(`/library/f/${entry.folderId}`, {
           state: { viewMode: entry.viewMode },
@@ -888,7 +900,10 @@ export default function LibraryPage() {
       setSelectionMode(false);
 
       if (entry.folderId === null) {
-        navigate("/library", { state: { viewMode: entry.viewMode }, replace: true });
+        navigate("/library", {
+          state: { viewMode: entry.viewMode },
+          replace: true,
+        });
       } else {
         navigate(`/library/f/${entry.folderId}`, {
           state: { viewMode: entry.viewMode },
@@ -1151,102 +1166,114 @@ export default function LibraryPage() {
                 className="breadcrumb mb-0 d-flex align-items-center"
                 style={{ fontSize: "0.9375rem" }}
               >
-              {viewMode === "home" ? (
-                <>
-                  <li className="breadcrumb-item">
-                    <button
-                      className="btn btn-link text-decoration-none p-0 d-flex align-items-center"
-                      onClick={() => handleViewModeChange("home")}
-                      disabled={loading}
-                      style={{
-                        color: currentFolderId === null ? "#212529" : "#0d6efd",
-                        fontWeight: currentFolderId === null ? 600 : 400,
-                        opacity: loading ? 0.6 : 1,
-                      }}
-                    >
-                      <Home size={16} className="me-1" strokeWidth={2} />
-                      Home
-                    </button>
-                  </li>
-
-                  {crumbs.map((f, idx) => {
-                    const isLast = idx === crumbs.length - 1;
-                    return (
-                      <li
-                        key={f.id}
-                        className={`breadcrumb-item ${isLast ? "active" : ""}`}
+                {viewMode === "home" ? (
+                  <>
+                    <li className="breadcrumb-item">
+                      <button
+                        className="btn btn-link text-decoration-none p-0 d-flex align-items-center"
+                        onClick={() => handleViewModeChange("home")}
+                        disabled={loading}
+                        style={{
+                          color:
+                            currentFolderId === null ? "#212529" : "#0d6efd",
+                          fontWeight: currentFolderId === null ? 600 : 400,
+                          opacity: loading ? 0.6 : 1,
+                        }}
                       >
-                        {isLast ? (
-                          <span style={{ fontWeight: 600 }}>{f.name}</span>
-                        ) : (
-                          <button
-                            className="btn btn-link text-decoration-none p-0"
-                            onClick={() => {
-                              setSel(null);
-                              setFocusedRow(null);
-                              navigate(`/library/f/${f.id}`, {
-                                state: { viewMode },
-                              });
-                            }}
-                            disabled={loading}
-                            style={{ color: "#0d6efd", opacity: loading ? 0.6 : 1 }}
-                          >
-                            {f.name}
-                          </button>
-                        )}
-                      </li>
-                    );
-                  })}
-                </>
-              ) : (
-                <>
-                  <li className="breadcrumb-item">
-                    <button
-                      className="btn btn-link text-decoration-none p-0 d-flex align-items-center"
-                      onClick={() => handleViewModeChange("shared-with-me")}
-                      disabled={loading}
-                      style={{
-                        color: currentFolderId === null ? "#212529" : "#0d6efd",
-                        fontWeight: currentFolderId === null ? 600 : 400,
-                        opacity: loading ? 0.6 : 1,
-                      }}
-                    >
-                      <Users size={16} className="me-1" strokeWidth={2} />
-                      Shared with me
-                    </button>
-                  </li>
+                        <Home size={16} className="me-1" strokeWidth={2} />
+                        Home
+                      </button>
+                    </li>
 
-                  {crumbs.map((f, idx) => {
-                    const isLast = idx === crumbs.length - 1;
-                    return (
-                      <li
-                        key={f.id}
-                        className={`breadcrumb-item ${isLast ? "active" : ""}`}
+                    {crumbs.map((f, idx) => {
+                      const isLast = idx === crumbs.length - 1;
+                      return (
+                        <li
+                          key={f.id}
+                          className={`breadcrumb-item ${
+                            isLast ? "active" : ""
+                          }`}
+                        >
+                          {isLast ? (
+                            <span style={{ fontWeight: 600 }}>{f.name}</span>
+                          ) : (
+                            <button
+                              className="btn btn-link text-decoration-none p-0"
+                              onClick={() => {
+                                setSel(null);
+                                setFocusedRow(null);
+                                navigate(`/library/f/${f.id}`, {
+                                  state: { viewMode },
+                                });
+                              }}
+                              disabled={loading}
+                              style={{
+                                color: "#0d6efd",
+                                opacity: loading ? 0.6 : 1,
+                              }}
+                            >
+                              {f.name}
+                            </button>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </>
+                ) : (
+                  <>
+                    <li className="breadcrumb-item">
+                      <button
+                        className="btn btn-link text-decoration-none p-0 d-flex align-items-center"
+                        onClick={() => handleViewModeChange("shared-with-me")}
+                        disabled={loading}
+                        style={{
+                          color:
+                            currentFolderId === null ? "#212529" : "#0d6efd",
+                          fontWeight: currentFolderId === null ? 600 : 400,
+                          opacity: loading ? 0.6 : 1,
+                        }}
                       >
-                        {isLast ? (
-                          <span style={{ fontWeight: 600 }}>{f.name}</span>
-                        ) : (
-                          <button
-                            className="btn btn-link text-decoration-none p-0"
-                            onClick={() => {
-                              setSel(null);
-                              setFocusedRow(null);
-                              navigate(`/library/f/${f.id}`, {
-                                state: { viewMode },
-                              });
-                            }}
-                            disabled={loading}
-                            style={{ color: "#0d6efd", opacity: loading ? 0.6 : 1 }}
-                          >
-                            {f.name}
-                          </button>
-                        )}
-                      </li>
-                    );
-                  })}
-                </>
-              )}
-            </ol>
+                        <Users size={16} className="me-1" strokeWidth={2} />
+                        Shared with me
+                      </button>
+                    </li>
+
+                    {crumbs.map((f, idx) => {
+                      const isLast = idx === crumbs.length - 1;
+                      return (
+                        <li
+                          key={f.id}
+                          className={`breadcrumb-item ${
+                            isLast ? "active" : ""
+                          }`}
+                        >
+                          {isLast ? (
+                            <span style={{ fontWeight: 600 }}>{f.name}</span>
+                          ) : (
+                            <button
+                              className="btn btn-link text-decoration-none p-0"
+                              onClick={() => {
+                                setSel(null);
+                                setFocusedRow(null);
+                                navigate(`/library/f/${f.id}`, {
+                                  state: { viewMode },
+                                });
+                              }}
+                              disabled={loading}
+                              style={{
+                                color: "#0d6efd",
+                                opacity: loading ? 0.6 : 1,
+                              }}
+                            >
+                              {f.name}
+                            </button>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </>
+                )}
+              </ol>
             </nav>
           </div>
 
