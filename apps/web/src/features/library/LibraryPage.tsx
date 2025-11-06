@@ -110,6 +110,13 @@ export default function LibraryPage() {
   const lastClickRef = useRef<{ row: Row; time: number } | null>(null);
   const newMenuRef = useRef<HTMLDivElement | null>(null);
 
+  // Navigation history state
+  const [navigationHistory, setNavigationHistory] = useState<
+    Array<{ folderId: number | null; viewMode: ViewMode }>
+  >([{ folderId: null, viewMode: "home" }]);
+  const [historyIndex, setHistoryIndex] = useState(0);
+  const isNavigatingRef = useRef(false);
+
   // Restore viewMode from location state
   useEffect(() => {
     const state = location.state as any;
@@ -259,6 +266,25 @@ export default function LibraryPage() {
     setSelectionMode(false);
     setSelectedItems([]);
     setFocusedRow(null);
+
+    // Track navigation history (skip if we're navigating via back/forward buttons)
+    if (!isNavigatingRef.current) {
+      const newEntry = { folderId: currentFolderId, viewMode };
+      const currentEntry = navigationHistory[historyIndex];
+
+      // Only add if different from current
+      if (
+        currentEntry?.folderId !== currentFolderId ||
+        currentEntry?.viewMode !== viewMode
+      ) {
+        // Remove any forward history when navigating to a new location
+        const newHistory = navigationHistory.slice(0, historyIndex + 1);
+        newHistory.push(newEntry);
+        setNavigationHistory(newHistory);
+        setHistoryIndex(newHistory.length - 1);
+      }
+    }
+    isNavigatingRef.current = false;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [folderId, viewMode]);
 
@@ -825,6 +851,57 @@ export default function LibraryPage() {
     }
   };
 
+  const goBack = () => {
+    if (historyIndex > 0) {
+      const newIndex = historyIndex - 1;
+      const entry = navigationHistory[newIndex];
+      isNavigatingRef.current = true;
+      setHistoryIndex(newIndex);
+
+      setSel(null);
+      setFocusedRow(null);
+      setSelectedItems([]);
+      setSelectionMode(false);
+
+      if (entry.folderId === null) {
+        navigate("/library", { state: { viewMode: entry.viewMode }, replace: true });
+      } else {
+        navigate(`/library/f/${entry.folderId}`, {
+          state: { viewMode: entry.viewMode },
+          replace: true,
+        });
+      }
+      setViewMode(entry.viewMode);
+    }
+  };
+
+  const goForward = () => {
+    if (historyIndex < navigationHistory.length - 1) {
+      const newIndex = historyIndex + 1;
+      const entry = navigationHistory[newIndex];
+      isNavigatingRef.current = true;
+      setHistoryIndex(newIndex);
+
+      setSel(null);
+      setFocusedRow(null);
+      setSelectedItems([]);
+      setSelectionMode(false);
+
+      if (entry.folderId === null) {
+        navigate("/library", { state: { viewMode: entry.viewMode }, replace: true });
+      } else {
+        navigate(`/library/f/${entry.folderId}`, {
+          state: { viewMode: entry.viewMode },
+          replace: true,
+        });
+      }
+      setViewMode(entry.viewMode);
+    }
+  };
+
+  const canGoBack = historyIndex > 0;
+  const canGoForward = historyIndex < navigationHistory.length - 1;
+
   const toggleDetailsPanel = () => {
     setDetailsPanelOpen(!detailsPanelOpen);
   };
@@ -1030,11 +1107,50 @@ export default function LibraryPage() {
       >
         {/* Breadcrumbs + actions */}
         <div className="d-flex align-items-center justify-content-between mb-3">
-          <nav aria-label="breadcrumb">
-            <ol
-              className="breadcrumb mb-0 d-flex align-items-center"
-              style={{ fontSize: "0.9375rem" }}
-            >
+          <div className="d-flex align-items-center gap-2">
+            {/* Back/Forward buttons */}
+            <div className="d-flex align-items-center gap-1">
+              <button
+                className="btn btn-sm btn-light border-0"
+                onClick={goBack}
+                disabled={!canGoBack || loading}
+                title="Go back"
+                style={{
+                  width: 28,
+                  height: 28,
+                  padding: 0,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  opacity: !canGoBack || loading ? 0.4 : 1,
+                }}
+              >
+                <ChevronLeft size={16} strokeWidth={2} />
+              </button>
+              <button
+                className="btn btn-sm btn-light border-0"
+                onClick={goForward}
+                disabled={!canGoForward || loading}
+                title="Go forward"
+                style={{
+                  width: 28,
+                  height: 28,
+                  padding: 0,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  opacity: !canGoForward || loading ? 0.4 : 1,
+                }}
+              >
+                <ChevronRight size={16} strokeWidth={2} />
+              </button>
+            </div>
+
+            <nav aria-label="breadcrumb">
+              <ol
+                className="breadcrumb mb-0 d-flex align-items-center"
+                style={{ fontSize: "0.9375rem" }}
+              >
               {viewMode === "home" ? (
                 <>
                   <li className="breadcrumb-item">
@@ -1131,7 +1247,8 @@ export default function LibraryPage() {
                 </>
               )}
             </ol>
-          </nav>
+            </nav>
+          </div>
 
           {/* Action buttons */}
           <div className="d-flex align-items-center gap-2">
