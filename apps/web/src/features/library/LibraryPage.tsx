@@ -979,9 +979,11 @@ export default function LibraryPage() {
                 : "btn-link text-secondary text-decoration-none"
             }`}
             onClick={() => handleViewModeChange("home")}
+            disabled={loading}
             style={{
               padding: sidebarCollapsed ? "10px" : "10px 12px",
               justifyContent: sidebarCollapsed ? "center" : "flex-start",
+              opacity: loading ? 0.6 : 1,
             }}
             title="Home"
           >
@@ -996,9 +998,11 @@ export default function LibraryPage() {
                 : "btn-link text-secondary text-decoration-none"
             }`}
             onClick={() => handleViewModeChange("shared-with-me")}
+            disabled={loading}
             style={{
               padding: sidebarCollapsed ? "10px" : "10px 12px",
               justifyContent: sidebarCollapsed ? "center" : "flex-start",
+              opacity: loading ? 0.6 : 1,
             }}
             title="Shared with me"
           >
@@ -1037,9 +1041,11 @@ export default function LibraryPage() {
                     <button
                       className="btn btn-link text-decoration-none p-0 d-flex align-items-center"
                       onClick={() => handleViewModeChange("home")}
+                      disabled={loading}
                       style={{
                         color: currentFolderId === null ? "#212529" : "#0d6efd",
                         fontWeight: currentFolderId === null ? 600 : 400,
+                        opacity: loading ? 0.6 : 1,
                       }}
                     >
                       <Home size={16} className="me-1" strokeWidth={2} />
@@ -1066,7 +1072,8 @@ export default function LibraryPage() {
                                 state: { viewMode },
                               });
                             }}
-                            style={{ color: "#0d6efd" }}
+                            disabled={loading}
+                            style={{ color: "#0d6efd", opacity: loading ? 0.6 : 1 }}
                           >
                             {f.name}
                           </button>
@@ -1081,9 +1088,11 @@ export default function LibraryPage() {
                     <button
                       className="btn btn-link text-decoration-none p-0 d-flex align-items-center"
                       onClick={() => handleViewModeChange("shared-with-me")}
+                      disabled={loading}
                       style={{
                         color: currentFolderId === null ? "#212529" : "#0d6efd",
                         fontWeight: currentFolderId === null ? 600 : 400,
+                        opacity: loading ? 0.6 : 1,
                       }}
                     >
                       <Users size={16} className="me-1" strokeWidth={2} />
@@ -1110,7 +1119,8 @@ export default function LibraryPage() {
                                 state: { viewMode },
                               });
                             }}
-                            style={{ color: "#0d6efd" }}
+                            disabled={loading}
+                            style={{ color: "#0d6efd", opacity: loading ? 0.6 : 1 }}
                           >
                             {f.name}
                           </button>
