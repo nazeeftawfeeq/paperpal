@@ -33,13 +33,21 @@ const USER_COLORS = [
 
 const YOUR_COLOR = "#FFD700"; // Gold for current user
 
+// Inline cursor for eraser (data URL SVG)
+const ERASER_CURSOR =
+  "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none'><path d='M16 3l5 5-9 9H7l-5-5 9-9h5z' stroke='black' stroke-width='2' fill='white' /></svg>";
+
 // Simple hash function to generate consistent color for each user
 const hashUserId = (userId: number): number => {
   // Simple hash that distributes user IDs across color palette
   return userId % USER_COLORS.length;
 };
 
-const getInitials = (firstName: string | undefined, lastName: string | undefined, username: string): string => {
+const getInitials = (
+  firstName: string | undefined,
+  lastName: string | undefined,
+  username: string
+): string => {
   // Try to get initials from first and last name
   if (firstName && lastName) {
     return (firstName[0] + lastName[0]).toUpperCase();
@@ -51,7 +59,11 @@ const getInitials = (firstName: string | undefined, lastName: string | undefined
   return username.substring(0, 1).toUpperCase();
 };
 
-const getDisplayName = (firstName: string | undefined, lastName: string | undefined, username: string): string => {
+const getDisplayName = (
+  firstName: string | undefined,
+  lastName: string | undefined,
+  username: string
+): string => {
   // Try to get full name
   if (firstName && lastName) {
     return `${firstName} ${lastName}`;
@@ -72,7 +84,11 @@ const getUserInfo = (
   const isCurrentUser = currentUserId === user.id;
 
   const initials = getInitials(user.first_name, user.last_name, user.username);
-  const displayName = getDisplayName(user.first_name, user.last_name, user.username);
+  const displayName = getDisplayName(
+    user.first_name,
+    user.last_name,
+    user.username
+  );
 
   return {
     name: isCurrentUser && showYou ? "You" : displayName,
@@ -414,6 +430,20 @@ export default function ViewerPage() {
     scheduleRender();
   }, [annotations]);
 
+  // Tag the viewer root to suppress static tooltips while tools (except eraser) are active
+  useEffect(() => {
+    const root =
+      (document.querySelector(".rpv-core__inner-pages") as HTMLElement) ||
+      (document.querySelector(".rpv-core__viewer") as HTMLElement);
+    if (!root) return;
+
+    const toolsActive =
+      selectedTool === "highlight" ||
+      selectedTool === "note" ||
+      selectedTool === "draw";
+    root.setAttribute("data-sk-tools-active", toolsActive ? "1" : "0");
+  }, [selectedTool]);
+
   // Monitor DOM for text layer changes (zoom, scroll, page changes)
   useEffect(() => {
     if (!pdfLoaded) return;
@@ -482,18 +512,22 @@ export default function ViewerPage() {
       const textLayers = document.querySelectorAll(".rpv-core__text-layer");
       textLayers.forEach((layer) => {
         if (selectedTool === "eraser") {
-          (layer as HTMLElement).style.cursor = "pointer";
+          (
+            layer as HTMLElement
+          ).style.cursor = `url(${ERASER_CURSOR}) 8 8, auto`;
           (layer as HTMLElement).style.setProperty(
             "cursor",
-            "pointer",
+            `url(${ERASER_CURSOR}) 8 8, auto`,
             "important"
           );
           // Also apply to all child elements (spans, divs, svgs)
           layer.querySelectorAll("*").forEach((child) => {
-            (child as HTMLElement).style.cursor = "pointer";
+            (
+              child as HTMLElement
+            ).style.cursor = `url(${ERASER_CURSOR}) 8 8, auto`;
             (child as HTMLElement).style.setProperty(
               "cursor",
-              "pointer",
+              `url(${ERASER_CURSOR}) 8 8, auto`,
               "important"
             );
           });
@@ -546,7 +580,10 @@ export default function ViewerPage() {
 
     if (selectedTool === "draw" || selectedTool === "eraser") {
       (viewerContainer as HTMLElement).style.userSelect = "none";
-      (viewerContainer as HTMLElement).style.webkitUserSelect = "none";
+      (viewerContainer as HTMLElement).style.cursor =
+        selectedTool === "eraser"
+          ? `url(${ERASER_CURSOR}) 8 8, auto`
+          : "crosshair";
 
       // Apply cursor initially
       applyCursorToTextLayers();
@@ -567,6 +604,7 @@ export default function ViewerPage() {
     } else {
       (viewerContainer as HTMLElement).style.userSelect = "auto";
       (viewerContainer as HTMLElement).style.webkitUserSelect = "auto";
+      (viewerContainer as HTMLElement).style.cursor = "";
       applyCursorToTextLayers();
     }
   }, [selectedTool]);
@@ -583,8 +621,9 @@ export default function ViewerPage() {
     // Determine if user can delete this annotation
     // Owners can delete anyone's annotations
     // Commenters can only delete their own annotations
-    const isOwner = doc?.my_role === 'owner';
-    const isAnnotationOwner = currentUser && annotation.user.id === currentUser.id;
+    const isOwner = doc?.my_role === "owner";
+    const isAnnotationOwner =
+      currentUser && annotation.user.id === currentUser.id;
     const canDelete = !!(isOwner || isAnnotationOwner);
 
     // === DRAWING ================================================================
@@ -1089,6 +1128,10 @@ export default function ViewerPage() {
       <style>{`
         /* Unified tooltip styles */
         ${getTooltipStyles()}
+        /* Hide static/dynamic tips while a tool is active (except eraser) */
+        [data-sk-tools-active="1"] .sk-tip[data-tooltip]::after,
+        [data-sk-tools-active="1"] .sk-tip[data-tooltip]::before { display: none !important; }
+        [data-sk-tools-active="1"] .sk-mini-tip { display: none !important; }
       `}</style>
 
       <div className="border-bottom d-flex align-items-center justify-content-between p-2">
@@ -1127,12 +1170,7 @@ export default function ViewerPage() {
         className="flex-fill position-relative"
         style={{
           minHeight: 0,
-          cursor:
-            selectedTool === "draw"
-              ? "crosshair"
-              : selectedTool === "eraser"
-              ? "pointer"
-              : "default",
+          cursor: "default",
         }}
       >
         <Worker workerUrl="https://unpkg.com/pdfjs-dist@3.11.174/build/pdf.worker.min.js">
