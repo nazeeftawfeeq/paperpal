@@ -206,12 +206,42 @@ class AnnotationViewSet(viewsets.ModelViewSet):
     permission_classes = [permissions.IsAuthenticated, AnnotationPermission]
 
     def get_queryset(self):
-        queryset = Annotation.objects.filter(user=self.request.user)
+        # Fetch all annotations for documents the user has access to
+        # (instead of just the current user's annotations)
+        user = self.request.user
 
+        # Get document_id filter if provided
         document_id = self.request.query_params.get('document_id', None)
-        if document_id:
-            queryset = queryset.filter(document_id=document_id)
 
+        if document_id:
+            # Filter annotations for this specific document only if user has access
+            try:
+                document = Document.objects.get(id=document_id)
+                # Check if user has access (owner or shared with them)
+                is_owner = document.owner_id == user.id
+                has_shared_access = effective_role_for_document(user, document) is not None
+
+                if is_owner or has_shared_access:
+                    # Return ALL annotations for this document (not just user's own)
+                    queryset = Annotation.objects.filter(document_id=document_id)
+                else:
+                    # No access - return empty queryset
+                    queryset = Annotation.objects.none()
+            except Document.DoesNotExist:
+                queryset = Annotation.objects.none()
+        else:
+            # No document_id filter - return annotations for all accessible documents
+            # This includes: documents owned by user + documents shared with user
+            from django.db.models import Q
+            accessible_doc_ids = Document.objects.filter(
+                Q(owner=user) |
+                Q(shares__user=user) |
+                Q(folder__shares__user=user)
+            ).distinct().values_list('id', flat=True)
+
+            queryset = Annotation.objects.filter(document_id__in=accessible_doc_ids)
+
+        # Apply additional filters
         annotation_type = self.request.query_params.get('type', None)
         if annotation_type:
             queryset = queryset.filter(type=annotation_type)
@@ -220,7 +250,7 @@ class AnnotationViewSet(viewsets.ModelViewSet):
         if page_index is not None:
             queryset = queryset.filter(page_index=int(page_index))
 
-        return queryset.order_by('page_index', 'created_at')
+        return queryset.select_related('user').order_by('page_index', 'created_at')
 
     def perform_create(self, serializer):
         document = serializer.validated_data['document']

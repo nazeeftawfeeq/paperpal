@@ -11,6 +11,13 @@ def role_at_least(role: str | None, minimum: str) -> bool:
     return ROLE_ORDER.get(role, 0) >= ROLE_ORDER.get(minimum, 0)
 
 
+# Simple user serializer used by annotations and shares
+class SimpleUserSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = User
+        fields = ["id", "username", "email", "first_name", "last_name"]
+
+
 class DocumentSerializer(serializers.ModelSerializer):
     owner = serializers.ReadOnlyField(source="owner.username")
     file_url = serializers.SerializerMethodField()
@@ -98,7 +105,7 @@ class DocumentSerializer(serializers.ModelSerializer):
 
 
 class AnnotationSerializer(serializers.ModelSerializer):
-    user = serializers.ReadOnlyField(source="user.username")
+    user = SimpleUserSerializer(read_only=True)
     document_title = serializers.ReadOnlyField(source="document.title")
 
     class Meta:
@@ -203,12 +210,6 @@ class FolderSerializer(serializers.ModelSerializer):
 
 
 # --- Shares (unchanged from your version) ------------------------------------
-
-class SimpleUserSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = User
-        fields = ["id", "username", "email", "first_name", "last_name"]
-
 
 class FolderShareSerializer(serializers.ModelSerializer):
     user = SimpleUserSerializer(read_only=True)

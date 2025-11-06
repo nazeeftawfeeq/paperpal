@@ -17,8 +17,9 @@ import { getTooltipStyles } from "./components/AnnotationTooltip";
 import { renderDrawingAnnotation } from "./components/DrawingAnnotation";
 import { renderHighlightNoteAnnotation } from "./components/HighlightNoteAnnotation";
 import { useParams, useLocation, useNavigate } from "react-router-dom";
+import { useUser } from "../../contexts/UserContext";
 
-// Mock user data and colors (TODO: Replace with actual user data from backend)
+// User color palette for collaborative annotations
 const USER_COLORS = [
   "#E74C3C", // Red
   "#3498DB", // Blue
@@ -32,22 +33,53 @@ const USER_COLORS = [
 
 const YOUR_COLOR = "#FFD700"; // Gold for current user
 
-const MOCK_USERS: Record<
-  string,
-  { name: string; initials: string; color: string }
-> = {
-  current: { name: "You", initials: "YO", color: YOUR_COLOR },
-  user1: { name: "Sarah Kim", initials: "SK", color: USER_COLORS[0] },
-  user2: { name: "Mike Jones", initials: "MJ", color: USER_COLORS[1] },
-  user3: { name: "Jane Doe", initials: "JD", color: USER_COLORS[2] },
+// Simple hash function to generate consistent color for each user
+const hashUserId = (userId: number): number => {
+  // Simple hash that distributes user IDs across color palette
+  return userId % USER_COLORS.length;
 };
 
-const getUserInfo = (annotationId: string) => {
-  // TODO: Get actual user from annotation.user_id
-  // For now, assign users based on annotation ID modulo
-  const userId = parseInt(annotationId) % 4;
-  const userKeys = Object.keys(MOCK_USERS);
-  return MOCK_USERS[userKeys[userId]] || MOCK_USERS["current"];
+const getInitials = (firstName: string | undefined, lastName: string | undefined, username: string): string => {
+  // Try to get initials from first and last name
+  if (firstName && lastName) {
+    return (firstName[0] + lastName[0]).toUpperCase();
+  }
+  // Fallback to first 2 chars of username
+  if (username.length >= 2) {
+    return username.substring(0, 2).toUpperCase();
+  }
+  return username.substring(0, 1).toUpperCase();
+};
+
+const getDisplayName = (firstName: string | undefined, lastName: string | undefined, username: string): string => {
+  // Try to get full name
+  if (firstName && lastName) {
+    return `${firstName} ${lastName}`;
+  }
+  if (firstName) {
+    return firstName;
+  }
+  // Fallback to username
+  return username;
+};
+
+const getUserInfo = (
+  annotation: Annotation,
+  currentUserId: number | null | undefined,
+  showYou: boolean = true
+) => {
+  const user = annotation.user;
+  const isCurrentUser = currentUserId === user.id;
+
+  const initials = getInitials(user.first_name, user.last_name, user.username);
+  const displayName = getDisplayName(user.first_name, user.last_name, user.username);
+
+  return {
+    name: isCurrentUser && showYou ? "You" : displayName,
+    initials,
+    color: isCurrentUser ? YOUR_COLOR : USER_COLORS[hashUserId(user.id)],
+    isCurrentUser,
+  };
 };
 
 const formatTimeAgo = (timestamp?: string) => {
@@ -68,6 +100,7 @@ const formatTimeAgo = (timestamp?: string) => {
 
 export default function ViewerPage() {
   const { id } = useParams();
+  const { currentUser } = useUser();
   const [doc, setDoc] = useState<DocType | null>(null);
   const [selectionData, setSelectionData] = useState<SelectionData | null>(
     null
@@ -547,6 +580,13 @@ export default function ViewerPage() {
     const pageHeight = pageRect.height;
     if (!pageWidth || !pageHeight) return;
 
+    // Determine if user can delete this annotation
+    // Owners can delete anyone's annotations
+    // Commenters can only delete their own annotations
+    const isOwner = doc?.my_role === 'owner';
+    const isAnnotationOwner = currentUser && annotation.user.id === currentUser.id;
+    const canDelete = !!(isOwner || isAnnotationOwner);
+
     // === DRAWING ================================================================
     if (annotation.type === "draw") {
       renderDrawingAnnotation({
@@ -556,11 +596,12 @@ export default function ViewerPage() {
         pageHeight,
         selectedToolRef,
         hoveringOverlayRef,
-        getUserInfo,
+        getUserInfo: (ann) => getUserInfo(ann, currentUser?.id),
         formatTimeAgo,
         removeOverlaysInstant,
         deleteAnnotation,
         scheduleRender,
+        canDelete,
       });
       return;
     }
@@ -575,11 +616,12 @@ export default function ViewerPage() {
       selectedToolRef,
       hoveringOverlayRef,
       suppressRenderUntil,
-      getUserInfo,
+      getUserInfo: (ann) => getUserInfo(ann, currentUser?.id),
       formatTimeAgo,
       deleteAnnotation,
       scheduleRender,
       setActiveNote,
+      canDelete,
     });
   };
 
@@ -803,7 +845,11 @@ export default function ViewerPage() {
 
       const pageContainerRef = drawingTextLayer.parentElement;
 
-      // Keep preview visible during optimistic update, remove after render scheduled
+      // Remove preview immediately (non-optimistic)
+      const preview = pageContainerRef?.querySelector("#drawing-preview");
+      if (preview) preview.remove();
+
+      // Add annotation and wait for server response
       addAnnotation({
         document: Number(id),
         page_index: drawingPageIndex,
@@ -814,9 +860,6 @@ export default function ViewerPage() {
         stroke_width: drawingThickness,
         drawing_path: currentDrawingPath,
       }).then(() => {
-        // Remove preview after optimistic annotation is added
-        const preview = pageContainerRef?.querySelector("#drawing-preview");
-        if (preview) preview.remove();
         scheduleRender();
       });
 

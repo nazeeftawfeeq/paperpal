@@ -9,15 +9,17 @@ interface DrawingAnnotationProps {
   pageHeight: number;
   selectedToolRef: RefObject<string | null>;
   hoveringOverlayRef: MutableRefObject<boolean>;
-  getUserInfo: (annotationId: string) => {
+  getUserInfo: (annotation: Annotation) => {
     name: string;
     initials: string;
     color: string;
+    isCurrentUser: boolean;
   };
   formatTimeAgo: (timestamp?: string) => string;
   removeOverlaysInstant: (annotationId: string) => void;
   deleteAnnotation: (annotationId: string) => Promise<void>;
   scheduleRender: () => void;
+  canDelete: boolean;
 }
 
 export function renderDrawingAnnotation({
@@ -32,6 +34,7 @@ export function renderDrawingAnnotation({
   removeOverlaysInstant,
   deleteAnnotation,
   scheduleRender,
+  canDelete,
 }: DrawingAnnotationProps): void {
   if (!annotation.drawing_path) return;
 
@@ -104,6 +107,10 @@ export function renderDrawingAnnotation({
   if (selectedToolRef.current === "draw") {
     hit.setAttribute("pointer-events", "none");
     hit.style.cursor = "crosshair";
+  } else if (selectedToolRef.current === "eraser" && !canDelete) {
+    // Show not-allowed cursor for annotations user cannot delete
+    hit.setAttribute("pointer-events", "stroke");
+    hit.style.cursor = "not-allowed";
   } else {
     hit.setAttribute("pointer-events", "stroke");
     hit.style.cursor = "pointer";
@@ -115,6 +122,12 @@ export function renderDrawingAnnotation({
     e.stopPropagation();
     e.preventDefault();
     if (selectedToolRef.current === "eraser") {
+      // Only allow deletion if user has permission
+      if (!canDelete) {
+        // Show a brief visual feedback that deletion is not allowed
+        console.log("You can only delete your own annotations");
+        return;
+      }
       removeOverlaysInstant(annotation.id);
       hoveringOverlayRef.current = false;
       deleteAnnotation(annotation.id).finally(() => {
@@ -141,7 +154,7 @@ export function renderDrawingAnnotation({
   svg.addEventListener("mouseleave", onLeave);
 
   // --- tiny tooltip (same size as note button) with 1s delay, placed near visible stroke
-  const userInfo = getUserInfo(annotation.id);
+  const userInfo = getUserInfo(annotation);
   const timeAgo = formatTimeAgo(annotation.created_at);
   const viewerEl =
     (document.querySelector(".rpv-core__inner-pages") as HTMLElement) ||

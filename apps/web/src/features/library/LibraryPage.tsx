@@ -92,7 +92,7 @@ export default function LibraryPage() {
     null
   );
   const [moveBulk, setMoveBulk] = useState(false);
-  const [shareBulk, setShareBulk] = useState(false);
+  const [_shareBulk, setShareBulk] = useState(false); // TODO: implement bulk share
   const canBulkMoveOrShare = viewMode === "home";
 
   const [actionKind, setActionKind] = useState<"delete" | "remove">("delete");
