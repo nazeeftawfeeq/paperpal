@@ -186,6 +186,9 @@ export default function ViewerPage() {
     selectedToolRef.current = selectedTool;
   }, [selectedTool]);
 
+  // Determine if user can annotate (owners and commenters can, viewers cannot)
+  const canAnnotate = doc?.my_role !== "viewer";
+
   const layoutPluginInstance = defaultLayoutPlugin({
     renderToolbar: (Toolbar: any) => (
       <Toolbar>
@@ -197,6 +200,7 @@ export default function ViewerPage() {
             showDrawingPicker={showDrawingPicker}
             setShowDrawingPicker={setShowDrawingPicker}
             drawButtonRef={drawButtonRef}
+            canAnnotate={canAnnotate}
           />
         )}
       </Toolbar>
