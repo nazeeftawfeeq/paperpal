@@ -129,10 +129,20 @@ export function renderDrawingAnnotation({
     const viewerEl =
       (document.querySelector(".rpv-core__viewer") as HTMLElement) || null;
 
-    // Keep original behavior: 1s delay, top-center of path bbox, clamped to page
+    // Track mouse position relative to the page container
+    let lastMouseX = 0;
+    let lastMouseY = 0;
+    const updateMouse = (e: MouseEvent) => {
+      const rect = pageContainer.getBoundingClientRect();
+      lastMouseX = e.clientX - rect.left;
+      lastMouseY = e.clientY - rect.top;
+    };
+    hit.addEventListener("mouseenter", updateMouse);
+    hit.addEventListener("mousemove", updateMouse);
+
     createDynamicTooltip(pageContainer, {
       content: `${info.name} • ${timeAgo}`,
-      delay: 1000, // ← restore 1s hover delay
+      delay: 1000,
       positioning: "dynamic",
       selectedToolRef,
       hoveringOverlayRef,
@@ -140,10 +150,6 @@ export function renderDrawingAnnotation({
       svg,
       viewerEl,
       positionCalculator: () => {
-        const bbox = hit.getBBox(); // SVG bbox in page-local coords
-        const anchorX = bbox.x + bbox.width / 2;
-        const anchorY = bbox.y; // top of stroke
-
         const pad = 8;
 
         // Size guess (first render) or measured (subsequent)
@@ -153,11 +159,13 @@ export function renderDrawingAnnotation({
         const tbW = tipEl?.offsetWidth || 140;
         const tbH = tipEl?.offsetHeight || 22;
 
-        let leftPx = Math.round(anchorX - tbW / 2);
+        // Center tooltip horizontally on mouse position
+        let leftPx = Math.round(lastMouseX - tbW / 2);
         leftPx = Math.max(0, Math.min(leftPx, pageWidth - tbW));
 
-        let topPx = Math.round(anchorY - tbH - pad);
-        if (topPx < 0) topPx = Math.min(anchorY + pad, pageHeight - tbH);
+        // Position tooltip above mouse position
+        let topPx = Math.round(lastMouseY - tbH - pad);
+        if (topPx < 0) topPx = Math.min(lastMouseY + pad, pageHeight - tbH);
 
         return { left: leftPx, top: topPx };
       },
