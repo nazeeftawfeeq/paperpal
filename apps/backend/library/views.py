@@ -359,18 +359,31 @@ class FolderShareViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         u = self.request.user
-        
+
         # Support filtering by folder_id
         folder_id = self.request.query_params.get('folder')
         if folder_id:
-            return (
-                FolderShare.objects
-                .select_related("folder", "user", "created_by")
-                .filter(folder_id=folder_id)
-                .filter(Q(created_by=u) | Q(folder__owner=u))
-                .order_by("-created_at")
-            )
-        
+            try:
+                folder = Folder.objects.get(id=folder_id)
+                # Check if user has any access to the folder
+                is_owner = folder.owner_id == u.id
+                has_shared_access = effective_role_for_folder(u, folder) is not None
+
+                if is_owner or has_shared_access:
+                    # User has access - show all shares for this folder
+                    return (
+                        FolderShare.objects
+                        .select_related("folder", "user", "created_by")
+                        .filter(folder_id=folder_id)
+                        .order_by("-created_at")
+                    )
+            except Folder.DoesNotExist:
+                pass
+
+            # No access - return empty queryset
+            return FolderShare.objects.none()
+
+        # Without a specific folder_id, only show shares created by or owned by user
         return (
             FolderShare.objects
             .select_related("folder", "user", "created_by")
@@ -538,18 +551,31 @@ class DocumentShareViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         u = self.request.user
-        
+
         # Support filtering by document_id
         document_id = self.request.query_params.get('document')
         if document_id:
-            return (
-                DocumentShare.objects
-                .select_related("document", "user", "created_by")
-                .filter(document_id=document_id)
-                .filter(Q(created_by=u) | Q(document__owner=u))
-                .order_by("-created_at")
-            )
-        
+            try:
+                document = Document.objects.get(id=document_id)
+                # Check if user has any access to the document
+                is_owner = document.owner_id == u.id
+                has_shared_access = effective_role_for_document(u, document) is not None
+
+                if is_owner or has_shared_access:
+                    # User has access - show all shares for this document
+                    return (
+                        DocumentShare.objects
+                        .select_related("document", "user", "created_by")
+                        .filter(document_id=document_id)
+                        .order_by("-created_at")
+                    )
+            except Document.DoesNotExist:
+                pass
+
+            # No access - return empty queryset
+            return DocumentShare.objects.none()
+
+        # Without a specific document_id, only show shares created by or owned by user
         return (
             DocumentShare.objects
             .select_related("document", "user", "created_by")
