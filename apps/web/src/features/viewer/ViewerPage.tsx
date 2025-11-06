@@ -1,6 +1,6 @@
 import { useEffect, useState, useRef } from "react";
 import type { Document as DocType } from "../../lib/api";
-import { getDocument } from "../../lib/api";
+import { getDocument, listDocumentShares } from "../../lib/api";
 
 import { Worker, Viewer, SpecialZoomLevel } from "@react-pdf-viewer/core";
 import { defaultLayoutPlugin } from "@react-pdf-viewer/default-layout";
@@ -18,6 +18,8 @@ import { renderDrawingAnnotation } from "./components/DrawingAnnotation";
 import { renderHighlightNoteAnnotation } from "./components/HighlightNoteAnnotation";
 import { useParams, useLocation, useNavigate } from "react-router-dom";
 import { useUser } from "../../contexts/UserContext";
+import { CollaboratorAvatars } from "./components/CollaboratorAvatars";
+import ShareModal from "../library/components/ShareModal";
 
 // User color palette for collaborative annotations
 const USER_COLORS = [
@@ -114,6 +116,30 @@ const formatTimeAgo = (timestamp?: string) => {
   return created.toLocaleDateString();
 };
 
+type ShareRow = {
+  id: number;
+  user: {
+    id: number;
+    username: string;
+    email?: string;
+    first_name?: string;
+    last_name?: string;
+  };
+  role: "viewer" | "commenter";
+  can_reshare: boolean;
+};
+
+type CollaboratorInfo = {
+  user: {
+    id: number;
+    username: string;
+    email?: string;
+    first_name?: string;
+    last_name?: string;
+  };
+  role: "owner" | "viewer" | "commenter";
+};
+
 export default function ViewerPage() {
   const { id } = useParams();
   const { currentUser } = useUser();
@@ -127,6 +153,10 @@ export default function ViewerPage() {
   const [editedNoteText, setEditedNoteText] = useState("");
   const [pdfLoaded, setPdfLoaded] = useState(false);
   const renderTimerRef = useRef<number | null>(null);
+
+  // Collaborator state
+  const [collaborators, setCollaborators] = useState<CollaboratorInfo[]>([]);
+  const [showShareModal, setShowShareModal] = useState(false);
 
   // Block renders for a short window to avoid tearing UI during clicks
   const suppressRenderUntil = useRef<number>(0);
@@ -213,6 +243,62 @@ export default function ViewerPage() {
       setDoc(document);
     })();
   }, [id]);
+
+  // Load collaborators (owner + shares)
+  useEffect(() => {
+    if (!doc) return;
+
+    (async () => {
+      try {
+        const shares = await listDocumentShares(Number(id));
+
+        // Build collaborators list: owner first, then shares
+        const collabList: CollaboratorInfo[] = [];
+
+        // Determine if current user is the owner
+        const isOwner = doc.my_role === "owner";
+
+        // Add owner (only if we have owner info and owner is not in shares list)
+        if (doc.owner && isOwner) {
+          // Current user is the owner - add them with full info
+          collabList.push({
+            user: {
+              id: currentUser?.id || 0,
+              username: currentUser?.username || doc.owner,
+              first_name: currentUser?.first_name,
+              last_name: currentUser?.last_name,
+              email: currentUser?.email,
+            },
+            role: "owner",
+          });
+        } else if (doc.owner && !isOwner) {
+          // Someone else is the owner - add with minimal info
+          collabList.push({
+            user: {
+              id: 0, // We don't have owner's ID
+              username: doc.owner,
+              first_name: undefined,
+              last_name: undefined,
+              email: undefined,
+            },
+            role: "owner",
+          });
+        }
+
+        // Add shared users
+        shares.forEach((share: ShareRow) => {
+          collabList.push({
+            user: share.user,
+            role: share.role,
+          });
+        });
+
+        setCollaborators(collabList);
+      } catch (error) {
+        console.error("Failed to load collaborators:", error);
+      }
+    })();
+  }, [doc, id, currentUser]);
 
   useEffect(() => {
     if (doc) {
@@ -1139,9 +1225,9 @@ export default function ViewerPage() {
       `}</style>
 
       <div className="border-bottom d-flex align-items-center justify-content-between p-2">
-        <div>
+        <div className="d-flex align-items-center gap-2">
           <button
-            className="btn btn-sm btn-outline-secondary me-2"
+            className="btn btn-sm btn-outline-secondary"
             onClick={() => {
               console.log(
                 "[ViewerPage] Back button clicked. fromFolderId:",
@@ -1166,6 +1252,11 @@ export default function ViewerPage() {
             ← Back
           </button>
           <strong>{doc.title}</strong>
+          <CollaboratorAvatars
+            collaborators={collaborators}
+            onClick={() => setShowShareModal(true)}
+            maxVisible={3}
+          />
         </div>
         <div className="small text-muted">{doc.mime}</div>
       </div>
@@ -1244,6 +1335,63 @@ export default function ViewerPage() {
           onThicknessChange={setDrawingThickness}
           onClose={() => setShowDrawingPicker(false)}
           anchorEl={drawButtonRef.current}
+        />
+      )}
+
+      {showShareModal && (
+        <ShareModal
+          kind="document"
+          targetId={Number(id)}
+          targetName={doc.title}
+          isOpen={showShareModal}
+          onClose={() => setShowShareModal(false)}
+          readOnly={doc?.my_role !== "owner"} // Only owners can modify shares
+          onSharesChange={() => {
+            // Reload collaborators when shares change
+            (async () => {
+              try {
+                const shares = await listDocumentShares(Number(id));
+                const collabList: CollaboratorInfo[] = [];
+
+                const isOwner = doc.my_role === "owner";
+
+                if (doc.owner && isOwner) {
+                  collabList.push({
+                    user: {
+                      id: currentUser?.id || 0,
+                      username: currentUser?.username || doc.owner,
+                      first_name: currentUser?.first_name,
+                      last_name: currentUser?.last_name,
+                      email: currentUser?.email,
+                    },
+                    role: "owner",
+                  });
+                } else if (doc.owner && !isOwner) {
+                  collabList.push({
+                    user: {
+                      id: 0,
+                      username: doc.owner,
+                      first_name: undefined,
+                      last_name: undefined,
+                      email: undefined,
+                    },
+                    role: "owner",
+                  });
+                }
+
+                shares.forEach((share: ShareRow) => {
+                  collabList.push({
+                    user: share.user,
+                    role: share.role,
+                  });
+                });
+
+                setCollaborators(collabList);
+              } catch (error) {
+                console.error("Failed to reload collaborators:", error);
+              }
+            })();
+          }}
         />
       )}
     </div>
