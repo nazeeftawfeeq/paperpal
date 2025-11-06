@@ -27,6 +27,7 @@ interface PdfToolbarProps {
   showDrawingPicker: boolean;
   setShowDrawingPicker: (show: boolean) => void;
   drawButtonRef: RefObject<HTMLButtonElement | null>;
+  canAnnotate?: boolean;
 }
 
 export function PdfToolbar({
@@ -36,6 +37,7 @@ export function PdfToolbar({
   showDrawingPicker,
   setShowDrawingPicker,
   drawButtonRef,
+  canAnnotate = true,
 }: PdfToolbarProps) {
   const {
     CurrentPageInput,
@@ -119,6 +121,7 @@ export function PdfToolbar({
           display: "flex",
           alignItems: "center",
           gap: "8px",
+          cursor: !canAnnotate ? "not-allowed" : "default",
         }}
       >
         {annotationTools.map(({ id, Icon, label }) => {
@@ -136,12 +139,13 @@ export function PdfToolbar({
                 <button
                   ref={drawButtonRef}
                   onClick={() =>
-                    setSelectedTool(selectedTool === id ? null : id)
+                    canAnnotate && setSelectedTool(selectedTool === id ? null : id)
                   }
                   className={`btn btn-sm ${
                     selectedTool === id ? "btn-primary" : "btn-light border-0"
                   }`}
-                  title={label}
+                  title={canAnnotate ? label : "Viewers cannot annotate documents"}
+                  disabled={!canAnnotate}
                   style={{
                     padding: "0 10px",
                     display: "flex",
@@ -151,19 +155,25 @@ export function PdfToolbar({
                     minWidth: "32px",
                     borderRadius: "6px 0 0 6px",
                     height: "100%",
+                    opacity: !canAnnotate ? 0.5 : 1,
+                    cursor: !canAnnotate ? "not-allowed" : "pointer",
+                    pointerEvents: "auto",
                   }}
                 >
                   <Icon size={17} strokeWidth={selectedTool === id ? 2.5 : 2} />
                 </button>
                 <button
                   onClick={(e) => {
-                    e.stopPropagation();
-                    setShowDrawingPicker(!showDrawingPicker);
+                    if (canAnnotate) {
+                      e.stopPropagation();
+                      setShowDrawingPicker(!showDrawingPicker);
+                    }
                   }}
                   className={`btn btn-sm ${
                     selectedTool === id ? "btn-primary" : "btn-light border-0"
                   }`}
-                  title="Drawing options"
+                  title={canAnnotate ? "Drawing options" : "Viewers cannot annotate documents"}
+                  disabled={!canAnnotate}
                   style={{
                     padding: "0 6px",
                     display: "flex",
@@ -177,6 +187,9 @@ export function PdfToolbar({
                         : "1px solid rgba(0,0,0,0.08)",
                     height: "100%",
                     minWidth: "24px",
+                    opacity: !canAnnotate ? 0.5 : 1,
+                    cursor: !canAnnotate ? "not-allowed" : "pointer",
+                    pointerEvents: "auto",
                   }}
                 >
                   <ChevronDown size={12} strokeWidth={2.5} />
@@ -187,11 +200,12 @@ export function PdfToolbar({
           return (
             <button
               key={id}
-              onClick={() => setSelectedTool(selectedTool === id ? null : id)}
+              onClick={() => canAnnotate && setSelectedTool(selectedTool === id ? null : id)}
               className={`btn btn-sm ${
                 selectedTool === id ? "btn-primary" : "btn-light border-0"
               }`}
-              title={label}
+              title={canAnnotate ? label : "Viewers cannot annotate documents"}
+              disabled={!canAnnotate}
               style={{
                 padding: "0 10px",
                 display: "flex",
@@ -201,6 +215,9 @@ export function PdfToolbar({
                 minWidth: "32px",
                 height: "32px",
                 borderRadius: "6px",
+                opacity: !canAnnotate ? 0.5 : 1,
+                cursor: !canAnnotate ? "not-allowed" : "pointer",
+                pointerEvents: "auto",
               }}
             >
               <Icon size={17} strokeWidth={selectedTool === id ? 2.5 : 2} />
