@@ -20,6 +20,7 @@ import { useParams, useLocation, useNavigate } from "react-router-dom";
 import { useUser } from "../../contexts/UserContext";
 import { CollaboratorAvatars } from "./components/CollaboratorAvatars";
 import ShareModal from "../library/components/ShareModal";
+import { ArrowLeft, FileText } from "lucide-react";
 
 // User color palette for collaborative annotations
 const USER_COLORS = [
@@ -1224,10 +1225,10 @@ export default function ViewerPage() {
         [data-sk-tools-active="1"] .sk-mini-tip { display: none !important; }
       `}</style>
 
-      <div className="border-bottom d-flex align-items-center justify-content-between p-2">
-        <div className="d-flex align-items-center gap-2">
+      <div className="border-bottom d-flex align-items-center justify-content-between px-3 py-2" style={{ backgroundColor: "#f8f9fa" }}>
+        <div className="d-flex align-items-center gap-3">
           <button
-            className="btn btn-sm btn-outline-secondary"
+            className="btn btn-sm btn-light border-0 d-flex align-items-center justify-content-center p-2"
             onClick={() => {
               console.log(
                 "[ViewerPage] Back button clicked. fromFolderId:",
@@ -1248,17 +1249,26 @@ export default function ViewerPage() {
               // CRITICAL FIX: Pass viewMode in navigation state
               nav(to, { state: { viewMode: fromViewMode } });
             }}
+            style={{ width: "32px", height: "32px", borderRadius: "6px" }}
+            title="Back to library"
           >
-            ← Back
+            <ArrowLeft size={18} />
           </button>
-          <strong>{doc.title}</strong>
+          <div className="d-flex align-items-center gap-2">
+            <FileText size={20} className="text-muted" />
+            <strong className="mb-0">{doc.title}</strong>
+          </div>
           <CollaboratorAvatars
             collaborators={collaborators}
             onClick={() => setShowShareModal(true)}
             maxVisible={3}
           />
         </div>
-        <div className="small text-muted">{doc.mime}</div>
+        <div className="d-flex align-items-center gap-2">
+          <span className="badge bg-secondary text-white px-2 py-1" style={{ fontSize: "0.75rem", fontWeight: "500" }}>
+            {doc.mime === "application/pdf" ? "PDF" : doc.mime.split("/")[1]?.toUpperCase() || doc.mime}
+          </span>
+        </div>
       </div>
 
       <div
