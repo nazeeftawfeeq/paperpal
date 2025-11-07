@@ -1,3 +1,4 @@
+// nazeeftawfeeq/personal-research-assistant/nazeeftawfeeq-personal-research-assistant-399bff99ec5c488ff984b45adc208e61a7473cd7/apps/web/src/features/library/LibraryPage.tsx
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Document, Folder } from "../../lib/api";
 import {
@@ -113,7 +114,10 @@ export default function LibraryPage() {
   } | null>(null);
 
   // Sidebar state
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  // MODIFIED: Initial collapsed state depends on window width (true if mobile)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(
+    window.innerWidth < 768
+  );
   const [viewMode, setViewMode] = useState<ViewMode>(
     () => (location.state as any)?.viewMode || "home"
   );
@@ -161,6 +165,18 @@ export default function LibraryPage() {
       setViewMode(state.viewMode);
     }
   }, [location.state]);
+
+  // Handle window resize for dynamic collapsing on desktop
+  useEffect(() => {
+    const handleResize = () => {
+      if (window.innerWidth < 768) {
+        setSidebarCollapsed(true); // Force collapsed on mobile
+      }
+      // On desktop (>= 768px), don't change the state here, let the user toggle it.
+    };
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
+  }, []);
 
   // Auto-detect viewMode from breadcrumbs
   useEffect(() => {
@@ -854,9 +870,11 @@ export default function LibraryPage() {
 
       {/* SIDEBAR */}
       <div
-        className="border-end bg-light d-flex flex-column"
+        className="border-end bg-light d-flex flex-column" // MODIFIED: Always visible (d-flex)
         style={{
           width: sidebarCollapsed ? 60 : 240,
+          minWidth: sidebarCollapsed ? 60 : 240, // ADDED: to prevent resize flicker
+          maxWidth: sidebarCollapsed ? 60 : 240, // ADDED: to prevent resize flicker
           transition: "width 0.3s ease",
           position: "relative",
         }}
@@ -868,8 +886,15 @@ export default function LibraryPage() {
           {!sidebarCollapsed && <h6 className="mb-0 fw-semibold">Library</h6>}
           <button
             className="btn btn-sm btn-link text-secondary p-0"
-            onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
+            onClick={() => {
+              if (window.innerWidth >= 768) {
+                // Only allow toggle on desktop/laptop
+                setSidebarCollapsed(!sidebarCollapsed);
+              }
+            }}
             title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+            // DISABLED: on mobile, to keep it permanently collapsed
+            disabled={window.innerWidth < 768 && !sidebarCollapsed}
           >
             {sidebarCollapsed ? (
               <ChevronRight size={20} />
@@ -879,8 +904,11 @@ export default function LibraryPage() {
           </button>
         </div>
 
-        {/* New */}
-        <div className="p-2 position-relative" ref={newMenuRef}>
+        {/* New - HIDE on mobile sidebar, only desktop sidebar has the menu */}
+        <div
+          className="p-2 position-relative d-none d-md-block"
+          ref={newMenuRef}
+        >
           <button
             className="btn btn-white border w-100 d-flex align-items-center gap-2 shadow-sm"
             onClick={() => {
@@ -1038,11 +1066,7 @@ export default function LibraryPage() {
       </div>
 
       {/* MAIN */}
-      <div
-        className="flex-grow-1 p-3"
-        style={{ minWidth: 600 }}
-        onClick={handleMainClick}
-      >
+      <div className="flex-grow-1 p-3" onClick={handleMainClick}>
         {/* Top bar */}
         <div className="d-flex align-items-center justify-content-between mb-3">
           <div className="d-flex align-items-center gap-2">
@@ -1221,14 +1245,13 @@ export default function LibraryPage() {
             )}
 
             <button
-              className="btn btn-sm btn-light border-0"
+              className="btn btn-sm btn-light border-0 d-none d-lg-flex" // HIDE on mobile, only desktop/tablet+ has the details panel
               onClick={toggleDetailsPanel}
               title={detailsPanelOpen ? "Hide details" : "Show details"}
               style={{
                 width: 32,
                 height: 32,
                 padding: 0,
-                display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
               }}
@@ -1314,10 +1337,16 @@ export default function LibraryPage() {
                     ) : null}
                   </th>
                   <th>Name</th>
-                  <th style={{ width: 200 }}>
+                  <th style={{ width: 200 }} className="d-none d-md-table-cell">
+                    {" "}
+                    {/* HIDE on mobile */}
                     {viewMode === "home" ? "Owner" : "Shared by"}
                   </th>
-                  <th style={{ width: 110 }}>Size</th>
+                  <th style={{ width: 110 }} className="d-none d-lg-table-cell">
+                    {" "}
+                    {/* HIDE on mobile/tablet */}
+                    Size
+                  </th>
                   <th style={{ width: 160 }}>Modified</th>
                   <th style={{ width: 56 }}></th>
                 </tr>
@@ -1358,7 +1387,6 @@ export default function LibraryPage() {
                           />
                         )}
                       </td>
-
                       {/* Name */}
                       <td className="text-truncate" style={{ maxWidth: 520 }}>
                         <div className="d-flex align-items-center gap-2">
@@ -1381,9 +1409,10 @@ export default function LibraryPage() {
                           </div>
                         </div>
                       </td>
-
                       {/* Owned by / Shared by (avatar + text) */}
-                      <td className="text-body-secondary small">
+                      <td className="text-body-secondary small d-none d-md-table-cell">
+                        {" "}
+                        {/* HIDE on mobile */}
                         <div className="d-flex align-items-center gap-2 text-truncate">
                           <ShareModalAvatar
                             name={getOwnerAvatarName(r.folder)}
@@ -1393,10 +1422,11 @@ export default function LibraryPage() {
                           </span>
                         </div>
                       </td>
-
+                      <td className="text-body-secondary small d-none d-lg-table-cell">
+                        —
+                      </td>{" "}
+                      {/* HIDE on mobile/tablet */}
                       <td className="text-body-secondary small">—</td>
-                      <td className="text-body-secondary small">—</td>
-
                       <td className="text-end">
                         {!selectionMode && selectedItems.length === 0 && (
                           <RowMenu
@@ -1500,7 +1530,9 @@ export default function LibraryPage() {
                       </td>
 
                       {/* Owned by / Shared by (avatar + text) */}
-                      <td className="text-body-secondary small">
+                      <td className="text-body-secondary small d-none d-md-table-cell">
+                        {" "}
+                        {/* HIDE on mobile */}
                         <div className="d-flex align-items-center gap-2 text-truncate">
                           <ShareModalAvatar name={getOwnerAvatarName(r.doc)} />
                           <span className="text-truncate">
@@ -1509,7 +1541,9 @@ export default function LibraryPage() {
                         </div>
                       </td>
 
-                      <td className="text-body-secondary small">
+                      <td className="text-body-secondary small d-none d-lg-table-cell">
+                        {" "}
+                        {/* HIDE on mobile/tablet */}
                         {humanSize(r.doc.size_bytes)}
                       </td>
                       <td className="text-body-secondary small">
@@ -1601,7 +1635,7 @@ export default function LibraryPage() {
 
       {/* RIGHT: details panel */}
       <div
-        className="border-start"
+        className="border-start d-none d-lg-block" // HIDE on mobile/tablet
         style={{
           width: detailsPanelOpen ? 360 : 0,
           minWidth: detailsPanelOpen ? 360 : 0,
@@ -1648,6 +1682,116 @@ export default function LibraryPage() {
             </div>
           )}
         </div>
+      </div>
+
+      {/* Floating Mobile "New" Button (FAB) - Added for mobile accessibility */}
+      <div
+        className="position-fixed d-md-none"
+        style={{ bottom: 20, right: 20, zIndex: 1030 }}
+      >
+        <button
+          className="btn btn-primary rounded-circle shadow-lg"
+          onClick={() => {
+            if (viewMode === "shared-with-me") {
+              setViewMode("home");
+              navigate("/library");
+            }
+            setShowNewMenu(!showNewMenu);
+          }}
+          style={{
+            width: 56,
+            height: 56,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+          title="New"
+          disabled={uploading || selectionMode}
+        >
+          {uploading ? (
+            <div
+              className="spinner-border spinner-border-sm"
+              role="status"
+              style={{ width: 20, height: 20, animationDuration: "1.5s" }}
+            >
+              <span className="visually-hidden">Loading...</span>
+            </div>
+          ) : uploadComplete ? (
+            <Check size={24} strokeWidth={2} />
+          ) : (
+            <Plus size={24} strokeWidth={2} />
+          )}
+        </button>
+
+        {/* Repositioned New Menu dropdown for the FAB */}
+        {showNewMenu && (
+          <div
+            className="position-absolute bg-white border rounded shadow-lg animate-fadeIn"
+            style={{
+              bottom: 72,
+              right: 0,
+              minWidth: 200,
+              zIndex: 1050,
+            }}
+            ref={newMenuRef}
+          >
+            {/* Duplicated New Folder action */}
+            <button
+              className="btn btn-link text-decoration-none text-dark w-100 text-start d-flex align-items-center gap-2 px-3 py-2"
+              onClick={onCreateFolder}
+              style={{ borderRadius: 0 }}
+            >
+              <FolderPlus size={18} />
+              <span>New Folder</span>
+            </button>
+
+            <hr className="my-0" />
+
+            {/* Duplicated Upload Folder action */}
+            <label
+              className="btn btn-link text-decoration-none text-dark w-100 text-start d-flex align-items-center gap-2 px-3 py-2 mb-0"
+              style={{
+                borderRadius: 0,
+                cursor: uploading ? "not-allowed" : "pointer",
+              }}
+            >
+              <FolderUp size={18} />
+              <span>{uploading ? "Uploading..." : "Upload Folder"}</span>
+              <input
+                ref={folderInputRef}
+                type="file"
+                className="d-none"
+                multiple
+                accept="application/pdf,.pdf"
+                // @ts-ignore
+                webkitdirectory=""
+                onChange={onUploadFolder}
+                disabled={uploading}
+              />
+            </label>
+
+            {/* Duplicated Upload Files action */}
+            <label
+              className="btn btn-link text-decoration-none text-dark w-100 text-start d-flex align-items-center gap-2 px-3 py-2 mb-0"
+              style={{
+                borderRadius: 0,
+                cursor: uploading ? "not-allowed" : "pointer",
+              }}
+            >
+              <Upload size={18} />
+              <span>{uploading ? "Uploading..." : "Upload Files"}</span>
+              <input
+                ref={filesInputRef}
+                type="file"
+                accept="application/pdf,.pdf"
+                className="d-none"
+                multiple
+                onChange={onUploadFiles}
+                disabled={uploading}
+              />
+            </label>
+          </div>
+        )}
       </div>
 
       {/* Context Menu */}
