@@ -50,6 +50,15 @@ class DocumentSerializer(serializers.ModelSerializer):
 
     def get_file_url(self, obj):
         request = self.context.get("request")
+        
+        # FIX: Check if the request's host is a loopback address or common dev hosts.
+        # If so, return a relative URL to ensure the client (mobile) uses the correct IP.
+        if request:
+            host = request.get_host()
+            if '127.0.0.1' in host or 'localhost' in host:
+                return obj.file.url # Returns /media/path/to/file.pdf
+        
+        # Default: return absolute URI (needed for production/R2, etc.)
         return request.build_absolute_uri(obj.file.url) if request else obj.file.url
     
     def get_is_shared(self, obj):
