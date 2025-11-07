@@ -1,5 +1,3 @@
-import { Users } from "lucide-react";
-
 type Person = {
   id: number;
   username: string;
@@ -77,7 +75,9 @@ export function CollaboratorAvatars({
         gap: "0",
         position: "relative",
       }}
-      title={`${collaborators.length} ${collaborators.length === 1 ? "person has" : "people have"} access - Click to view`}
+      title={`${collaborators.length} ${
+        collaborators.length === 1 ? "person has" : "people have"
+      } access - Click to view`}
     >
       {visibleCollaborators.map((collab, index) => {
         const initials = getInitials(collab.user);
