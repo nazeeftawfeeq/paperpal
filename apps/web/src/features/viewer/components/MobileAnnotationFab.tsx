@@ -14,6 +14,8 @@ interface MobileAnnotationFabProps {
   setSelectedTool: (tool: ToolType | null) => void;
   canAnnotate: boolean;
   onOpenDrawingPicker: () => void;
+  hasPendingSelection: boolean;
+  onConfirmSelection: () => void;
 }
 
 /**
@@ -24,6 +26,8 @@ export function MobileAnnotationFab({
   setSelectedTool,
   canAnnotate,
   onOpenDrawingPicker,
+  hasPendingSelection,
+  onConfirmSelection,
 }: MobileAnnotationFabProps) {
   const [isOpen, setIsOpen] = useState(false);
 
@@ -51,6 +55,29 @@ export function MobileAnnotationFab({
       className="position-fixed d-md-none"
       style={{ bottom: 20, right: 20, zIndex: 1030 }}
     >
+      {/* ✅ Confirm button for mobile text selection */}
+      {hasPendingSelection &&
+        (selectedTool === "highlight" || selectedTool === "note") && (
+          <button
+            type="button"
+            className="btn btn-success rounded-circle shadow"
+            style={{
+              position: "absolute",
+              right: 68, // a bit to the left of main FAB
+              bottom: 4,
+              width: 44,
+              height: 44,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+            }}
+            onClick={onConfirmSelection}
+            title="Apply selection"
+          >
+            <Check size={22} />
+          </button>
+        )}
+
       {/* Tool Buttons Dropdown */}
       {isOpen && (
         <div
@@ -59,7 +86,7 @@ export function MobileAnnotationFab({
             bottom: 68,
             right: 0,
             width: "auto",
-            minWidth: 170,
+            minWidth: 150,
             transformOrigin: "bottom right",
           }}
         >
@@ -121,9 +148,6 @@ export function MobileAnnotationFab({
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        // 🔥 Do NOT close the menu here.
-                        // Menu stays open (isOpen remains true), so when the
-                        // bottom sheet closes, the menu is still visible.
                         onOpenDrawingPicker();
                       }}
                       className="btn btn-sm btn-light border"
@@ -201,13 +225,7 @@ export function MobileAnnotationFab({
           justifyContent: "center",
           boxShadow: "0 4px 12px rgba(0,0,0,0.2) !important",
         }}
-        title={
-          isOpen
-            ? "Close tools"
-            : selectedTool
-            ? "Tap to clear tool, tap again to open tools"
-            : "Open annotation tools"
-        }
+        title={isOpen ? "Close tools" : "Open annotation tools"}
       >
         {isOpen ? <X size={28} /> : <FabIconComponent size={28} />}
       </button>

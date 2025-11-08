@@ -142,6 +142,19 @@ type CollaboratorInfo = {
   role: "owner" | "viewer" | "commenter";
 };
 
+type NoteTarget = {
+  selection: SelectionData;
+  position: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    pageWidth: number;
+    pageHeight: number;
+    rects?: Array<{ x: number; y: number; width: number; height: number }>;
+  };
+};
+
 export default function ViewerPage() {
   const { id } = useParams();
   const { currentUser } = useUser();
@@ -149,12 +162,14 @@ export default function ViewerPage() {
   const [selectionData, setSelectionData] = useState<SelectionData | null>(
     null
   );
+  const noteTargetRef = useRef<NoteTarget | null>(null);
   const [showNoteDialog, setShowNoteDialog] = useState(false);
   const [activeNote, setActiveNote] = useState<Annotation | null>(null);
   const [isEditingNote, setIsEditingNote] = useState(false);
   const [editedNoteText, setEditedNoteText] = useState("");
   const [pdfLoaded, setPdfLoaded] = useState(false);
   const renderTimerRef = useRef<number | null>(null);
+  const noteSelected = selectionData || noteTargetRef.current?.selection;
 
   // Collaborator state
   const [collaborators, setCollaborators] = useState<CollaboratorInfo[]>([]);
@@ -184,11 +199,11 @@ export default function ViewerPage() {
   const location = useLocation() as {
     state?: {
       folderId?: number | null;
-      viewMode?: string; // ADD THIS
+      viewMode?: string;
     };
   };
   const fromFolderId = location.state?.folderId;
-  const fromViewMode = location.state?.viewMode || "home"; // ADD THIS - default to "home"
+  const fromViewMode = location.state?.viewMode || "home";
 
   const removeOverlaysInstant = (annId: string) => {
     document
@@ -571,8 +586,6 @@ export default function ViewerPage() {
     observer.observe(viewer, {
       childList: true,
       subtree: true,
-      // attributes: true,                 // ✨ removed
-      // attributeFilter: ["style","class"]// ✨ removed
     });
 
     const handleScroll = () => debounceTo(() => scheduleAfterLayout(1, 0), 80);
@@ -663,121 +676,8 @@ export default function ViewerPage() {
       });
     };
 
-    // 🔵 NEW: toggle sk-no-select for draw/eraser
+    // toggle sk-no-select for draw/eraser
     if (selectedTool === "draw" || selectedTool === "eraser") {
-      // This will apply `user-select: none` (incl. -webkit) to the whole area,
-      // which blocks long-press text selection on mobile.
-      viewerContainer.classList.add("sk-no-select");
-    } else {
-      viewerContainer.classList.remove("sk-no-select");
-    }
-
-    // Update hit areas whenever tool changes
-    updateDrawingHitAreas();
-
-    if (selectedTool === "draw" || selectedTool === "eraser") {
-      (viewerContainer as HTMLElement).style.userSelect = "none";
-      (viewerContainer as HTMLElement).style.webkitUserSelect = "none";
-      (viewerContainer as HTMLElement).style.cursor =
-        selectedTool === "eraser"
-          ? `url(${ERASER_CURSOR}) 8 8, auto`
-          : "crosshair";
-
-      // Apply cursor initially
-      applyCursorToTextLayers();
-
-      // Watch for new text layers being added
-      const observer = new MutationObserver(() => {
-        applyCursorToTextLayers();
-      });
-
-      observer.observe(viewerContainer, {
-        childList: true,
-        subtree: true,
-      });
-
-      return () => {
-        observer.disconnect();
-      };
-    } else {
-      (viewerContainer as HTMLElement).style.userSelect = "auto";
-      (viewerContainer as HTMLElement).style.webkitUserSelect = "auto";
-      (viewerContainer as HTMLElement).style.cursor = "";
-      applyCursorToTextLayers();
-    }
-  }, [selectedTool]);
-  // Prevent text selection when drawing or erasing and set cursor
-  useEffect(() => {
-    const viewerContainer = document.querySelector(".rpv-core__viewer");
-    if (!viewerContainer) return;
-
-    const applyCursorToTextLayers = () => {
-      const textLayers = document.querySelectorAll(".rpv-core__text-layer");
-      textLayers.forEach((layer) => {
-        if (selectedTool === "eraser") {
-          (
-            layer as HTMLElement
-          ).style.cursor = `url(${ERASER_CURSOR}) 8 8, auto`;
-          (layer as HTMLElement).style.setProperty(
-            "cursor",
-            `url(${ERASER_CURSOR}) 8 8, auto`,
-            "important"
-          );
-          layer.querySelectorAll("*").forEach((child) => {
-            (
-              child as HTMLElement
-            ).style.cursor = `url(${ERASER_CURSOR}) 8 8, auto`;
-            (child as HTMLElement).style.setProperty(
-              "cursor",
-              `url(${ERASER_CURSOR}) 8 8, auto`,
-              "important"
-            );
-          });
-        } else if (selectedTool === "draw") {
-          (layer as HTMLElement).style.cursor = "crosshair";
-          (layer as HTMLElement).style.setProperty(
-            "cursor",
-            "crosshair",
-            "important"
-          );
-          layer.querySelectorAll("*").forEach((child) => {
-            (child as HTMLElement).style.cursor = "crosshair";
-            (child as HTMLElement).style.setProperty(
-              "cursor",
-              "crosshair",
-              "important"
-            );
-          });
-        } else {
-          (layer as HTMLElement).style.cursor = "";
-          (layer as HTMLElement).style.removeProperty("cursor");
-          layer.querySelectorAll("*").forEach((child) => {
-            (child as HTMLElement).style.cursor = "";
-            (child as HTMLElement).style.removeProperty("cursor");
-          });
-        }
-      });
-    };
-
-    // Update drawing hit areas based on selected tool
-    const updateDrawingHitAreas = () => {
-      const hitAreas =
-        document.querySelectorAll<SVGPathElement>("[data-drawing-hit]");
-      hitAreas.forEach((hit) => {
-        if (selectedTool === "draw") {
-          hit.setAttribute("pointer-events", "none");
-          hit.style.cursor = "crosshair";
-        } else {
-          hit.setAttribute("pointer-events", "stroke");
-          hit.style.cursor = "pointer";
-        }
-      });
-    };
-
-    // 🔵 NEW: toggle sk-no-select for draw/eraser
-    if (selectedTool === "draw" || selectedTool === "eraser") {
-      // This will apply `user-select: none` (incl. -webkit) to the whole area,
-      // which blocks long-press text selection on mobile.
       viewerContainer.classList.add("sk-no-select");
     } else {
       viewerContainer.classList.remove("sk-no-select");
@@ -873,11 +773,18 @@ export default function ViewerPage() {
     });
   };
 
-  // Handle text selection for highlight and note
+  // Handle text selection for highlight and note (mouse + touch via Pointer Events)
   useEffect(() => {
     if (selectedTool !== "highlight" && selectedTool !== "note") return;
 
-    const handleMouseUp = () => {
+    const handlePointerUp = (e: PointerEvent) => {
+      if (!e.isPrimary) return;
+      // For mouse, only left button
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+
+      const pointerType = e.pointerType;
+
+      // Let the browser finish updating the selection first
       setTimeout(() => {
         const selection = window.getSelection();
         if (!selection || selection.isCollapsed) return;
@@ -888,6 +795,7 @@ export default function ViewerPage() {
         const range = selection.getRangeAt(0);
         let element = range.commonAncestorContainer as HTMLElement;
 
+        // Find the text layer
         while (element && element !== document.body) {
           if (
             element.classList &&
@@ -900,6 +808,7 @@ export default function ViewerPage() {
         if (!element || !element.classList.contains("rpv-core__text-layer"))
           return;
 
+        // Find page index from data-testid
         let pageContainer = element.parentElement;
         while (pageContainer && !pageContainer.hasAttribute("data-testid")) {
           pageContainer = pageContainer.parentElement;
@@ -909,16 +818,14 @@ export default function ViewerPage() {
         if (pageContainer) {
           const testId = pageContainer.getAttribute("data-testid") || "";
           const match = testId.match(/core__page-layer-(\d+)/);
-          if (match) pageIndex = parseInt(match[1]);
+          if (match) pageIndex = parseInt(match[1], 10);
         }
 
         const pageRect = element.getBoundingClientRect();
         const rangeRect = range.getBoundingClientRect();
 
-        // Get all client rects for multi-line selections
+        // Multi-line support
         const clientRects = Array.from(range.getClientRects());
-
-        // Convert DOMRects to relative positions
         const rawRects = clientRects.map((rect) => ({
           x: rect.left - pageRect.left,
           y: rect.top - pageRect.top,
@@ -926,7 +833,6 @@ export default function ViewerPage() {
           height: rect.height,
         }));
 
-        // Merge rectangles on the same line
         const rects = mergeRectsOnSameLine(rawRects);
 
         const selData: SelectionData = {
@@ -936,47 +842,134 @@ export default function ViewerPage() {
           boundingRect: rangeRect,
         };
 
+        // Always store the latest selection
         setSelectionData(selData);
 
-        if (selectedTool === "highlight") {
-          // Check if selection is a subset of existing highlight
-          const isSubset = isSubsetOfExistingHighlight(pageIndex, rects);
+        const isMouse = pointerType === "mouse";
 
-          if (isSubset) {
-            console.log("Selection is already highlighted (subset), skipping");
-          } else {
-            // Create new highlight (allows partial overlaps)
-            const position = {
-              x: rangeRect.left - pageRect.left,
-              y: rangeRect.top - pageRect.top,
-              width: rangeRect.width,
-              height: rangeRect.height,
-              pageWidth: pageRect.width,
-              pageHeight: pageRect.height,
-              rects,
-            };
+        if (isMouse) {
+          // 🔵 DESKTOP: keep old behavior – apply immediately
+          if (selectedTool === "highlight") {
+            const isSubset = isSubsetOfExistingHighlight(pageIndex, rects);
 
-            addAnnotation({
-              document: Number(id),
-              page_index: pageIndex,
-              type: "highlight",
-              text: selectedText,
-              position,
-              color: "#FFD700",
-            }).then(() => scheduleRender());
+            if (!isSubset) {
+              const position = {
+                x: rangeRect.left - pageRect.left,
+                y: rangeRect.top - pageRect.top,
+                width: rangeRect.width,
+                height: rangeRect.height,
+                pageWidth: pageRect.width,
+                pageHeight: pageRect.height,
+                rects,
+              };
+
+              addAnnotation({
+                document: Number(id),
+                page_index: pageIndex,
+                type: "highlight",
+                text: selectedText,
+                position,
+                color: "#FFD700",
+              }).then(() => scheduleRender());
+            } else {
+              console.log(
+                "Selection is already highlighted (subset), skipping"
+              );
+            }
+
+            selection.removeAllRanges();
+            // keep tool active
+          } else if (selectedTool === "note") {
+            setShowNoteDialog(true);
           }
-
-          selection.removeAllRanges();
-          // Don't deactivate highlight tool - keep it active for multiple highlights
-        } else if (selectedTool === "note") {
-          setShowNoteDialog(true);
+        } else {
+          // 🔶 MOBILE (touch/pen):
+          // Just store selection; user will tap ✅ to confirm.
+          // Don't clear the selection or open dialogs here.
         }
       }, 10);
     };
 
-    document.addEventListener("mouseup", handleMouseUp);
-    return () => document.removeEventListener("mouseup", handleMouseUp);
+    document.addEventListener("pointerup", handlePointerUp);
+    return () => {
+      document.removeEventListener("pointerup", handlePointerUp);
+    };
   }, [selectedTool, id, addAnnotation, setSelectedTool]);
+
+  // Apply current selection for highlight/note (used by mobile ✅)
+  const handleConfirmSelection = () => {
+    if (!selectionData || !selectedTool) return;
+
+    const { pageIndex, rects, boundingRect, text } = selectionData;
+
+    const textLayer = document.querySelector(
+      `[data-testid="core__page-layer-${pageIndex}"] .rpv-core__text-layer`
+    ) as HTMLElement | null;
+    if (!textLayer) return;
+
+    const pageRect = textLayer.getBoundingClientRect();
+    const rangeRect = boundingRect;
+
+    const rawRects = Array.from(rects).map((rect) => ({
+      x: rect.left - pageRect.left,
+      y: rect.top - pageRect.top,
+      width: rect.width,
+      height: rect.height,
+    }));
+
+    const mergedRects = mergeRectsOnSameLine(rawRects);
+
+    // HIGHLIGHT: create immediately
+    if (selectedTool === "highlight") {
+      const isSubset = isSubsetOfExistingHighlight(pageIndex, mergedRects);
+
+      if (!isSubset) {
+        const position = {
+          x: rangeRect.left - pageRect.left,
+          y: rangeRect.top - pageRect.top,
+          width: rangeRect.width,
+          height: rangeRect.height,
+          pageWidth: pageRect.width,
+          pageHeight: pageRect.height,
+          rects: mergedRects,
+        };
+
+        addAnnotation({
+          document: Number(id),
+          page_index: pageIndex,
+          type: "highlight",
+          text,
+          position,
+          color: "#FFD700",
+        }).then(() => scheduleRender());
+      }
+
+      setSelectionData(null);
+      window.getSelection()?.removeAllRanges();
+      return;
+    }
+
+    // NOTE: compute once and store for later save
+    if (selectedTool === "note") {
+      const position = {
+        x: rangeRect.left - pageRect.left,
+        y: rangeRect.top - pageRect.top,
+        width: rangeRect.width,
+        height: rangeRect.height,
+        pageWidth: pageRect.width,
+        pageHeight: pageRect.height,
+        rects: mergedRects,
+      };
+
+      noteTargetRef.current = {
+        selection: selectionData,
+        position,
+      };
+
+      setShowNoteDialog(true);
+      return;
+    }
+  };
 
   // Handle drawing (mouse + touch via Pointer Events)
   useEffect(() => {
@@ -1182,8 +1175,6 @@ export default function ViewerPage() {
       html.style.touchAction = "none";
       body.style.touchAction = "none";
       body.style.overscrollBehavior = "contain";
-      // (optional) If you *really* want, you can also:
-      // body.style.overflow = "hidden";
     } else {
       // Restore defaults
       if (viewerInner) {
@@ -1282,14 +1273,12 @@ export default function ViewerPage() {
 
         const THRESHOLD = 12; // px
         if (minDist <= THRESHOLD) {
-          // 🔧 PATCH START — instant erase feedback
           e.stopPropagation();
           e.preventDefault();
           removeOverlaysInstant(ann.id);
           hoveringOverlayRef.current = false;
           deleteAnnotation(ann.id).finally(() => scheduleRender());
           return;
-          // 🔧 PATCH END
         }
       }
 
@@ -1331,63 +1320,34 @@ export default function ViewerPage() {
   }, [selectedTool, deleteAnnotation]);
 
   const handleSaveNote = (note: string) => {
-    if (!selectionData) return;
+    const target = noteTargetRef.current;
+    if (!target) return;
 
-    const textLayer = document.querySelector(
-      `[data-testid="core__page-layer-${selectionData.pageIndex}"] .rpv-core__text-layer`
-    ) as HTMLElement;
-    if (!textLayer) return;
+    const { selection, position } = target;
+    const { pageIndex, text } = selection;
 
-    const pageRect = textLayer.getBoundingClientRect();
-    const rangeRect = selectionData.boundingRect;
-
-    // Convert DOMRects to relative positions for multi-line support
-    const rawRects = Array.from(selectionData.rects).map((rect) => ({
-      x: rect.left - pageRect.left,
-      y: rect.top - pageRect.top,
-      width: rect.width,
-      height: rect.height,
-    }));
-
-    // Merge rectangles on the same line
-    const rects = mergeRectsOnSameLine(rawRects);
-
-    const position = {
-      x: rangeRect.left - pageRect.left,
-      y: rangeRect.top - pageRect.top,
-      width: rangeRect.width,
-      height: rangeRect.height,
-      pageWidth: pageRect.width,
-      pageHeight: pageRect.height,
-      rects, // Include multi-line rectangles for notes too
-    };
-
-    // Check for duplicate note
-    const duplicate = findDuplicateAnnotation(
-      selectionData.pageIndex,
-      selectionData.text,
-      "note"
-    );
+    // Check for duplicate note on same text
+    const duplicate = findDuplicateAnnotation(pageIndex, text, "note");
 
     if (duplicate) {
-      // Update existing note
       updateAnnotation(duplicate.id, { note }).then(() => scheduleRender());
       console.log("Updated existing note for the same text");
     } else {
-      // Create new note
       addAnnotation({
         document: Number(id),
-        page_index: selectionData.pageIndex,
+        page_index: pageIndex,
         type: "note",
-        text: selectionData.text,
+        text,
         note,
-        position,
+        position, // use precomputed, stable position
         color: "#4A90E2",
       }).then(() => scheduleRender());
     }
 
+    // Clean up after save
     setShowNoteDialog(false);
     setSelectionData(null);
+    noteTargetRef.current = null;
     setSelectedTool(null);
     window.getSelection()?.removeAllRanges();
   };
@@ -1591,15 +1551,21 @@ export default function ViewerPage() {
         setSelectedTool={setSelectedTool}
         canAnnotate={canAnnotate}
         onOpenDrawingPicker={() => setShowDrawingPicker(true)}
+        hasPendingSelection={
+          !!selectionData &&
+          (selectedTool === "highlight" || selectedTool === "note")
+        }
+        onConfirmSelection={handleConfirmSelection}
       />
 
-      {showNoteDialog && selectionData && (
+      {showNoteDialog && noteSelected && (
         <NoteDialog
-          selectedText={selectionData.text}
+          selectedText={noteSelected.text}
           onSave={handleSaveNote}
           onClose={() => {
             setShowNoteDialog(false);
             setSelectionData(null);
+            noteTargetRef.current = null;
             setSelectedTool(null);
             window.getSelection()?.removeAllRanges();
           }}
