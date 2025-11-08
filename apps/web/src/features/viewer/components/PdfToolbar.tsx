@@ -6,6 +6,8 @@ import {
   Pencil,
   Eraser,
   ChevronDown,
+  Minus,
+  Plus,
 } from "lucide-react";
 
 interface PdfToolbarProps {
@@ -54,28 +56,31 @@ export function PdfToolbar({
   } = slots;
 
   const annotationTools = [
-    {
-      id: "highlight" as const,
-      Icon: Highlighter,
-      label: "Highlight",
-    },
-    {
-      id: "note" as const,
-      Icon: MessageSquare,
-      label: "Note",
-    },
+    { id: "highlight" as const, Icon: Highlighter, label: "Highlight" },
+    { id: "note" as const, Icon: MessageSquare, label: "Note" },
     { id: "draw" as const, Icon: Pencil, label: "Draw" },
     { id: "eraser" as const, Icon: Eraser, label: "Eraser" },
   ];
+
+  // Helper: trigger the underlying viewer zoom buttons (even if hidden)
+  const triggerZoomButton = (ariaLabel: string) => {
+    const btn = document.querySelector<HTMLButtonElement>(
+      `button[aria-label="${ariaLabel}"]`
+    );
+    btn?.click();
+  };
 
   return (
     <div
       className="d-flex align-items-center w-100 bg-light border-bottom px-2 py-1"
       style={{ minHeight: "40px" }}
     >
+      {/* Search (desktop only) */}
       <div className="d-none d-md-block" style={{ padding: "0px 2px" }}>
         <ShowSearchPopover />
       </div>
+
+      {/* Page navigation (both desktop + mobile) */}
       <div
         className="d-flex align-items-center gap-1"
         style={{ marginLeft: "8px" }}
@@ -102,7 +107,8 @@ export function PdfToolbar({
           <GoToNextPage />
         </div>
       </div>
-      {/* Annotation Tools */}
+
+      {/* Annotation Tools (desktop only – mobile uses FAB) */}
       <div
         className="d-none d-md-flex align-items-center gap-2"
         style={{
@@ -112,9 +118,6 @@ export function PdfToolbar({
           marginRight: "auto",
           paddingLeft: "12px",
           paddingRight: "12px",
-          display: "flex",
-          alignItems: "center",
-          gap: "8px",
           cursor: !canAnnotate ? "not-allowed" : "default",
         }}
       >
@@ -148,13 +151,9 @@ export function PdfToolbar({
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
-                    transition: "all 0.15s ease",
-                    minWidth: "32px",
                     borderRadius: "6px 0 0 6px",
                     height: "100%",
                     opacity: !canAnnotate ? 0.5 : 1,
-                    cursor: !canAnnotate ? "not-allowed" : "pointer",
-                    pointerEvents: "auto",
                   }}
                 >
                   <Icon size={17} strokeWidth={selectedTool === id ? 2.5 : 2} />
@@ -180,7 +179,6 @@ export function PdfToolbar({
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
-                    transition: "all 0.15s ease",
                     borderRadius: "0 6px 6px 0",
                     borderLeft:
                       selectedTool === id
@@ -189,8 +187,6 @@ export function PdfToolbar({
                     height: "100%",
                     minWidth: "24px",
                     opacity: !canAnnotate ? 0.5 : 1,
-                    cursor: !canAnnotate ? "not-allowed" : "pointer",
-                    pointerEvents: "auto",
                   }}
                 >
                   <ChevronDown size={12} strokeWidth={2.5} />
@@ -198,6 +194,7 @@ export function PdfToolbar({
               </div>
             );
           }
+
           return (
             <button
               key={id}
@@ -214,13 +211,9 @@ export function PdfToolbar({
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
-                transition: "all 0.15s ease",
-                minWidth: "32px",
-                height: "32px",
                 borderRadius: "6px",
+                height: "32px",
                 opacity: !canAnnotate ? 0.5 : 1,
-                cursor: !canAnnotate ? "not-allowed" : "pointer",
-                pointerEvents: "auto",
               }}
             >
               <Icon size={17} strokeWidth={selectedTool === id ? 2.5 : 2} />
@@ -228,6 +221,8 @@ export function PdfToolbar({
           );
         })}
       </div>
+
+      {/* === DESKTOP ZOOM (centered) ============================= */}
       <div
         className="d-none d-md-flex align-items-center gap-1"
         style={{
@@ -247,20 +242,52 @@ export function PdfToolbar({
         </div>
       </div>
 
-      {/* 4b. Zoom Controls (Mobile Flowing) - d-md-none on desktop, flowing on mobile */}
-      <div
-        className="d-flex d-md-none align-items-center gap-1 ms-auto" // Flowing on mobile, pushed right by ms-auto
-      >
-        <div style={{ padding: "0px 2px" }}>
-          <ZoomOut />
-        </div>
-        <div style={{ padding: "0px 2px" }}>
+      {/* === MOBILE ZOOM (clean layout, no nested buttons) ======== */}
+      <div className="d-flex d-md-none align-items-center gap-1 ms-auto">
+        <button
+          type="button"
+          className="btn btn-sm btn-light border-0 sk-mobile-zoom-btn"
+          style={{
+            width: 32,
+            height: 32,
+            borderRadius: 8,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+          onClick={() => triggerZoomButton("Zoom out")}
+        >
+          <Minus size={16} />
+        </button>
+
+        <div
+          className="sk-mobile-zoom-select"
+          style={{
+            minWidth: 60,
+            textAlign: "center",
+          }}
+        >
           <Zoom />
         </div>
-        <div style={{ padding: "0px 2px" }}>
-          <ZoomIn />
-        </div>
+
+        <button
+          type="button"
+          className="btn btn-sm btn-light border-0 sk-mobile-zoom-btn"
+          style={{
+            width: 32,
+            height: 32,
+            borderRadius: 8,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+          onClick={() => triggerZoomButton("Zoom in")}
+        >
+          <Plus size={16} />
+        </button>
       </div>
+
+      {/* Desktop-only utility buttons on the far right */}
       <div
         className="d-none d-md-block"
         style={{
