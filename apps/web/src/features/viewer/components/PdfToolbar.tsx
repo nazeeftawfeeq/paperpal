@@ -72,7 +72,7 @@ export function PdfToolbar({
 
   return (
     <div
-      className="d-flex align-items-center w-100 bg-light border-bottom px-2 py-1"
+      className="d-flex align-items-center w-100 bg-light border-bottom px-2 py-1 sk-pdf-toolbar"
       style={{ minHeight: "40px" }}
     >
       {/* Search (desktop only) */}
@@ -82,7 +82,7 @@ export function PdfToolbar({
 
       {/* Page navigation (both desktop + mobile) */}
       <div
-        className="d-flex align-items-center gap-1"
+        className="d-flex align-items-center gap-1 sk-page-nav"
         style={{ marginLeft: "8px" }}
       >
         <div style={{ padding: "0px 2px" }}>
@@ -243,7 +243,7 @@ export function PdfToolbar({
       </div>
 
       {/* === MOBILE ZOOM (clean layout, no nested buttons) ======== */}
-      <div className="d-flex d-md-none align-items-center gap-1 ms-auto">
+      <div className="d-flex d-md-none align-items-center gap-1 ms-auto sk-mobile-zoom-group">
         <button
           type="button"
           className="btn btn-sm btn-light border-0 sk-mobile-zoom-btn"
