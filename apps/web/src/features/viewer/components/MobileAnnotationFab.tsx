@@ -13,7 +13,7 @@ interface MobileAnnotationFabProps {
   selectedTool: ToolType | null;
   setSelectedTool: (tool: ToolType | null) => void;
   canAnnotate: boolean;
-  onOpenDrawingPicker: () => void; // NEW
+  onOpenDrawingPicker: () => void;
 }
 
 /**
@@ -37,7 +37,7 @@ export function MobileAnnotationFab({
   }
 
   const handleFabClick = () => {
-    // If a tool is selected and menu is closed, first tap clears the tool
+    // If a tool is selected and menu is closed, first tap clears selection
     if (!isOpen && selectedTool) {
       setSelectedTool(null);
       return;
@@ -56,7 +56,7 @@ export function MobileAnnotationFab({
         <div
           className="position-absolute bg-white border rounded-3 shadow-lg p-2 animate-fadeIn"
           style={{
-            bottom: 68, // Positions the menu above the FAB
+            bottom: 68,
             right: 0,
             width: "auto",
             minWidth: 170,
@@ -82,7 +82,7 @@ export function MobileAnnotationFab({
                     <button
                       onClick={() => {
                         setSelectedTool(isActive ? null : id);
-                        setIsOpen(false);
+                        setIsOpen(false); // selecting tool closes menu
                       }}
                       className={`btn btn-sm text-start flex-fill d-flex align-items-center gap-2 ${
                         isActive ? "btn-primary text-white" : "btn-light border"
@@ -116,12 +116,14 @@ export function MobileAnnotationFab({
                       )}
                     </button>
 
-                    {/* Small settings button to open DrawingPicker */}
+                    {/* Settings button to open DrawingPicker */}
                     <button
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        setIsOpen(false);
+                        // 🔥 Do NOT close the menu here.
+                        // Menu stays open (isOpen remains true), so when the
+                        // bottom sheet closes, the menu is still visible.
                         onOpenDrawingPicker();
                       }}
                       className="btn btn-sm btn-light border"
@@ -192,7 +194,7 @@ export function MobileAnnotationFab({
         }`}
         onClick={handleFabClick}
         style={{
-          width: 56, // Larger for touch
+          width: 56,
           height: 56,
           display: "flex",
           alignItems: "center",

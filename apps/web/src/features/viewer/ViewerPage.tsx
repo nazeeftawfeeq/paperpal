@@ -919,7 +919,7 @@ export default function ViewerPage() {
       svg.style.width = "100%";
       svg.style.height = "100%";
       svg.style.pointerEvents = "none";
-      svg.style.zIndex = "10";
+      svg.style.zIndex = "40";
 
       const path = document.createElementNS(
         "http://www.w3.org/2000/svg",
@@ -976,10 +976,6 @@ export default function ViewerPage() {
 
       const pageContainerRef = drawingTextLayer.parentElement;
 
-      // Remove preview immediately (non-optimistic)
-      const preview = pageContainerRef?.querySelector("#drawing-preview");
-      if (preview) preview.remove();
-
       // Add annotation and wait for server response
       addAnnotation({
         document: Number(id),
@@ -991,7 +987,12 @@ export default function ViewerPage() {
         stroke_width: drawingThickness,
         drawing_path: currentDrawingPath,
       }).then(() => {
+        // First render the real annotation overlay
         scheduleRender();
+
+        // Then remove the preview once overlays are up
+        const preview = pageContainerRef?.querySelector("#drawing-preview");
+        if (preview) preview.remove();
       });
 
       setIsDrawing(false);
