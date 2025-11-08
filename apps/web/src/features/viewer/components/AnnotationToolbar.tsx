@@ -1,15 +1,40 @@
-import {
-  Highlighter,
-  MessageSquare,
-  Pencil,
-  Eraser,
-} from "lucide-react";
+import { Highlighter, MessageSquare, Pencil, Eraser } from "lucide-react";
 import type { ToolType } from "../types/annotations";
 
 interface AnnotationToolbarProps {
   selectedTool: ToolType;
   onToolSelect: (tool: ToolType) => void;
 }
+
+const tools = [
+  // ... (Your existing tools array structure)
+  {
+    id: "highlight" as const,
+    icon: Highlighter,
+    label: "Highlight",
+    hint: "Select text to highlight",
+  },
+  {
+    id: "note" as const,
+    icon: MessageSquare,
+    label: "Note",
+    hint: "Select text to add a note",
+  },
+  {
+    id: "draw" as const,
+    icon: Pencil,
+    label: "Draw",
+    hint: "Click and drag to draw",
+  },
+  {
+    id: "eraser" as const,
+    icon: Eraser,
+    label: "Eraser",
+    hint: "Click annotations to remove",
+  },
+];
+
+export const AnnotationTools = tools;
 
 export function AnnotationToolbar({
   selectedTool,
@@ -47,7 +72,7 @@ export function AnnotationToolbar({
   };
 
   return (
-    <div className="d-flex align-items-center gap-2 px-2 py-1 border-bottom bg-light">
+    <div className="d-none d-md-flex align-items-center gap-2 px-2 py-1 border-bottom bg-light">
       <div className="d-flex align-items-center gap-1">
         {tools.map(({ id, icon: Icon, label, hint }) => (
           <button

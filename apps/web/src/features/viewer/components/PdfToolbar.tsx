@@ -22,8 +22,8 @@ interface PdfToolbarProps {
     ZoomIn: any;
     ZoomOut: any;
   };
-  selectedTool: ToolType;
-  setSelectedTool: (tool: ToolType) => void;
+  selectedTool: ToolType | null;
+  setSelectedTool: (tool: ToolType | null) => void;
   showDrawingPicker: boolean;
   setShowDrawingPicker: (show: boolean) => void;
   drawButtonRef: RefObject<HTMLButtonElement | null>;
@@ -70,22 +70,15 @@ export function PdfToolbar({
 
   return (
     <div
-      style={{
-        alignItems: "center",
-        display: "flex",
-        width: "100%",
-      }}
+      className="d-flex align-items-center w-100 bg-light border-bottom px-2 py-1"
+      style={{ minHeight: "40px" }}
     >
-      <div style={{ padding: "0px 2px" }}>
+      <div className="d-none d-md-block" style={{ padding: "0px 2px" }}>
         <ShowSearchPopover />
       </div>
       <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: "4px",
-          marginLeft: "8px",
-        }}
+        className="d-flex align-items-center gap-1"
+        style={{ marginLeft: "8px" }}
       >
         <div style={{ padding: "0px 2px" }}>
           <GoToPreviousPage />
@@ -111,6 +104,7 @@ export function PdfToolbar({
       </div>
       {/* Annotation Tools */}
       <div
+        className="d-none d-md-flex align-items-center gap-2"
         style={{
           borderLeft: "1px solid rgba(0, 0, 0, 0.15)",
           borderRight: "1px solid rgba(0, 0, 0, 0.15)",
@@ -139,12 +133,15 @@ export function PdfToolbar({
                 <button
                   ref={drawButtonRef}
                   onClick={() =>
-                    canAnnotate && setSelectedTool(selectedTool === id ? null : id)
+                    canAnnotate &&
+                    setSelectedTool(selectedTool === id ? null : id)
                   }
                   className={`btn btn-sm ${
                     selectedTool === id ? "btn-primary" : "btn-light border-0"
                   }`}
-                  title={canAnnotate ? label : "Viewers cannot annotate documents"}
+                  title={
+                    canAnnotate ? label : "Viewers cannot annotate documents"
+                  }
                   disabled={!canAnnotate}
                   style={{
                     padding: "0 10px",
@@ -172,7 +169,11 @@ export function PdfToolbar({
                   className={`btn btn-sm ${
                     selectedTool === id ? "btn-primary" : "btn-light border-0"
                   }`}
-                  title={canAnnotate ? "Drawing options" : "Viewers cannot annotate documents"}
+                  title={
+                    canAnnotate
+                      ? "Drawing options"
+                      : "Viewers cannot annotate documents"
+                  }
                   disabled={!canAnnotate}
                   style={{
                     padding: "0 6px",
@@ -200,7 +201,9 @@ export function PdfToolbar({
           return (
             <button
               key={id}
-              onClick={() => canAnnotate && setSelectedTool(selectedTool === id ? null : id)}
+              onClick={() =>
+                canAnnotate && setSelectedTool(selectedTool === id ? null : id)
+              }
               className={`btn btn-sm ${
                 selectedTool === id ? "btn-primary" : "btn-light border-0"
               }`}
@@ -226,13 +229,11 @@ export function PdfToolbar({
         })}
       </div>
       <div
+        className="d-none d-md-flex align-items-center gap-1"
         style={{
           position: "absolute",
           left: "50%",
           transform: "translateX(-50%)",
-          display: "flex",
-          alignItems: "center",
-          gap: "4px",
         }}
       >
         <div style={{ padding: "0px 2px" }}>
@@ -245,7 +246,23 @@ export function PdfToolbar({
           <ZoomIn />
         </div>
       </div>
+
+      {/* 4b. Zoom Controls (Mobile Flowing) - d-md-none on desktop, flowing on mobile */}
       <div
+        className="d-flex d-md-none align-items-center gap-1 ms-auto" // Flowing on mobile, pushed right by ms-auto
+      >
+        <div style={{ padding: "0px 2px" }}>
+          <ZoomOut />
+        </div>
+        <div style={{ padding: "0px 2px" }}>
+          <Zoom />
+        </div>
+        <div style={{ padding: "0px 2px" }}>
+          <ZoomIn />
+        </div>
+      </div>
+      <div
+        className="d-none d-md-block"
         style={{
           padding: "0px 2px",
           marginLeft: "auto",
@@ -254,10 +271,10 @@ export function PdfToolbar({
       >
         <EnterFullScreen />
       </div>
-      <div style={{ padding: "0px 2px" }}>
+      <div className="d-none d-md-block" style={{ padding: "0px 2px" }}>
         <Download />
       </div>
-      <div style={{ padding: "0px 2px" }}>
+      <div className="d-none d-md-block" style={{ padding: "0px 2px" }}>
         <Print />
       </div>
     </div>

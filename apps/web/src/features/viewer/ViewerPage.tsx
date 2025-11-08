@@ -21,6 +21,7 @@ import { useUser } from "../../contexts/UserContext";
 import { CollaboratorAvatars } from "./components/CollaboratorAvatars";
 import ShareModal from "../library/components/ShareModal";
 import { ArrowLeft, FileText } from "lucide-react";
+import { MobileAnnotationFab } from "./components/MobileAnnotationFab";
 
 // User color palette for collaborative annotations
 const USER_COLORS = [
@@ -1219,10 +1220,40 @@ export default function ViewerPage() {
       <style>{`
         /* Unified tooltip styles */
         ${getTooltipStyles()}
-        /* Hide static/dynamic tips while a tool is active (except eraser) */
+
+        /* Hide our SKIDE mini tooltips while a tool is active (except eraser) */
         [data-sk-tools-active="1"] .sk-tip[data-tooltip]::after,
-        [data-sk-tools-active="1"] .sk-tip[data-tooltip]::before { display: none !important; }
-        [data-sk-tools-active="1"] .sk-mini-tip { display: none !important; }
+        [data-sk-tools-active="1"] .sk-tip[data-tooltip]::before {
+          display: none !important;
+        }
+        [data-sk-tools-active="1"] .sk-mini-tip {
+          display: none !important;
+        }
+
+        @media (max-width: 768px) {
+          /* === 1) Hide left PDF sidebar on mobile === */
+          [data-testid="default-layout__sidebar"],
+          [data-testid="default-layout__sidebar"] * {
+            display: none !important;
+          }
+
+          .rpv-default-layout__main {
+            width: 100% !important;
+            flex: 1 1 auto !important;
+          }
+
+          /* === 2) Kill PDF viewer tooltips on mobile (Zoom in/out etc.) === */
+          .rpv-core__tooltip-body,
+          .rpv-core__tooltip-body * {
+            display: none !important;
+            pointer-events: none !important;
+          }
+
+          /* === 3) Hint browser to treat taps as clicks (no double-tap weirdness) === */
+          .rpv-default-layout__toolbar button {
+            touch-action: manipulation;
+          }
+        }
       `}</style>
 
       <div
@@ -1301,7 +1332,11 @@ export default function ViewerPage() {
           <Viewer
             fileUrl={doc.file}
             plugins={[layoutPluginInstance]}
-            defaultScale={SpecialZoomLevel.ActualSize}
+            defaultScale={
+              window.innerWidth < 768
+                ? SpecialZoomLevel.PageFit // fills width on mobile
+                : SpecialZoomLevel.ActualSize
+            }
             onDocumentLoad={() => {
               setPdfLoaded(true);
               setTimeout(scheduleRender, 0);
@@ -1311,6 +1346,12 @@ export default function ViewerPage() {
           />
         </Worker>
       </div>
+
+      <MobileAnnotationFab
+        selectedTool={selectedTool}
+        setSelectedTool={setSelectedTool}
+        canAnnotate={canAnnotate}
+      />
 
       {showNoteDialog && selectionData && (
         <NoteDialog
