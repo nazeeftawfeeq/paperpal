@@ -1413,6 +1413,7 @@ export default function ViewerPage() {
         selectedTool={selectedTool}
         setSelectedTool={setSelectedTool}
         canAnnotate={canAnnotate}
+        onOpenDrawingPicker={() => setShowDrawingPicker(true)}
       />
 
       {showNoteDialog && selectionData && (
