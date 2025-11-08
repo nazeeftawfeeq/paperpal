@@ -612,7 +612,6 @@ export default function ViewerPage() {
             `url(${ERASER_CURSOR}) 8 8, auto`,
             "important"
           );
-          // Also apply to all child elements (spans, divs, svgs)
           layer.querySelectorAll("*").forEach((child) => {
             (
               child as HTMLElement
@@ -630,7 +629,6 @@ export default function ViewerPage() {
             "crosshair",
             "important"
           );
-          // Also apply to all child elements (spans, divs, svgs)
           layer.querySelectorAll("*").forEach((child) => {
             (child as HTMLElement).style.cursor = "crosshair";
             (child as HTMLElement).style.setProperty(
@@ -642,7 +640,6 @@ export default function ViewerPage() {
         } else {
           (layer as HTMLElement).style.cursor = "";
           (layer as HTMLElement).style.removeProperty("cursor");
-          // Reset all child elements
           layer.querySelectorAll("*").forEach((child) => {
             (child as HTMLElement).style.cursor = "";
             (child as HTMLElement).style.removeProperty("cursor");
@@ -652,7 +649,6 @@ export default function ViewerPage() {
     };
 
     // Update drawing hit areas based on selected tool
-    // Note: SVG containers are always pointer-events: none to prevent blocking overlapping drawings
     const updateDrawingHitAreas = () => {
       const hitAreas =
         document.querySelectorAll<SVGPathElement>("[data-drawing-hit]");
@@ -667,11 +663,132 @@ export default function ViewerPage() {
       });
     };
 
+    // 🔵 NEW: toggle sk-no-select for draw/eraser
+    if (selectedTool === "draw" || selectedTool === "eraser") {
+      // This will apply `user-select: none` (incl. -webkit) to the whole area,
+      // which blocks long-press text selection on mobile.
+      viewerContainer.classList.add("sk-no-select");
+    } else {
+      viewerContainer.classList.remove("sk-no-select");
+    }
+
     // Update hit areas whenever tool changes
     updateDrawingHitAreas();
 
     if (selectedTool === "draw" || selectedTool === "eraser") {
       (viewerContainer as HTMLElement).style.userSelect = "none";
+      (viewerContainer as HTMLElement).style.webkitUserSelect = "none";
+      (viewerContainer as HTMLElement).style.cursor =
+        selectedTool === "eraser"
+          ? `url(${ERASER_CURSOR}) 8 8, auto`
+          : "crosshair";
+
+      // Apply cursor initially
+      applyCursorToTextLayers();
+
+      // Watch for new text layers being added
+      const observer = new MutationObserver(() => {
+        applyCursorToTextLayers();
+      });
+
+      observer.observe(viewerContainer, {
+        childList: true,
+        subtree: true,
+      });
+
+      return () => {
+        observer.disconnect();
+      };
+    } else {
+      (viewerContainer as HTMLElement).style.userSelect = "auto";
+      (viewerContainer as HTMLElement).style.webkitUserSelect = "auto";
+      (viewerContainer as HTMLElement).style.cursor = "";
+      applyCursorToTextLayers();
+    }
+  }, [selectedTool]);
+  // Prevent text selection when drawing or erasing and set cursor
+  useEffect(() => {
+    const viewerContainer = document.querySelector(".rpv-core__viewer");
+    if (!viewerContainer) return;
+
+    const applyCursorToTextLayers = () => {
+      const textLayers = document.querySelectorAll(".rpv-core__text-layer");
+      textLayers.forEach((layer) => {
+        if (selectedTool === "eraser") {
+          (
+            layer as HTMLElement
+          ).style.cursor = `url(${ERASER_CURSOR}) 8 8, auto`;
+          (layer as HTMLElement).style.setProperty(
+            "cursor",
+            `url(${ERASER_CURSOR}) 8 8, auto`,
+            "important"
+          );
+          layer.querySelectorAll("*").forEach((child) => {
+            (
+              child as HTMLElement
+            ).style.cursor = `url(${ERASER_CURSOR}) 8 8, auto`;
+            (child as HTMLElement).style.setProperty(
+              "cursor",
+              `url(${ERASER_CURSOR}) 8 8, auto`,
+              "important"
+            );
+          });
+        } else if (selectedTool === "draw") {
+          (layer as HTMLElement).style.cursor = "crosshair";
+          (layer as HTMLElement).style.setProperty(
+            "cursor",
+            "crosshair",
+            "important"
+          );
+          layer.querySelectorAll("*").forEach((child) => {
+            (child as HTMLElement).style.cursor = "crosshair";
+            (child as HTMLElement).style.setProperty(
+              "cursor",
+              "crosshair",
+              "important"
+            );
+          });
+        } else {
+          (layer as HTMLElement).style.cursor = "";
+          (layer as HTMLElement).style.removeProperty("cursor");
+          layer.querySelectorAll("*").forEach((child) => {
+            (child as HTMLElement).style.cursor = "";
+            (child as HTMLElement).style.removeProperty("cursor");
+          });
+        }
+      });
+    };
+
+    // Update drawing hit areas based on selected tool
+    const updateDrawingHitAreas = () => {
+      const hitAreas =
+        document.querySelectorAll<SVGPathElement>("[data-drawing-hit]");
+      hitAreas.forEach((hit) => {
+        if (selectedTool === "draw") {
+          hit.setAttribute("pointer-events", "none");
+          hit.style.cursor = "crosshair";
+        } else {
+          hit.setAttribute("pointer-events", "stroke");
+          hit.style.cursor = "pointer";
+        }
+      });
+    };
+
+    // 🔵 NEW: toggle sk-no-select for draw/eraser
+    if (selectedTool === "draw" || selectedTool === "eraser") {
+      // This will apply `user-select: none` (incl. -webkit) to the whole area,
+      // which blocks long-press text selection on mobile.
+      viewerContainer.classList.add("sk-no-select");
+    } else {
+      viewerContainer.classList.remove("sk-no-select");
+    }
+
+    // Update hit areas whenever tool changes
+    updateDrawingHitAreas();
+
+    if (selectedTool === "draw" || selectedTool === "eraser") {
+      (viewerContainer as HTMLElement).style.userSelect = "none";
+      (viewerContainer as HTMLElement).style.webkitUserSelect = "none";
       (viewerContainer as HTMLElement).style.cursor =
         selectedTool === "eraser"
           ? `url(${ERASER_CURSOR}) 8 8, auto`
@@ -861,17 +978,22 @@ export default function ViewerPage() {
     return () => document.removeEventListener("mouseup", handleMouseUp);
   }, [selectedTool, id, addAnnotation, setSelectedTool]);
 
-  // Handle drawing
+  // Handle drawing (mouse + touch via Pointer Events)
   useEffect(() => {
     if (selectedTool !== "draw") return;
 
-    const handleMouseDown = (e: MouseEvent) => {
+    const handlePointerDown = (e: PointerEvent) => {
+      // Only primary pointer + left button
+      if (!e.isPrimary || e.button !== 0) return;
+
       const target = e.target as HTMLElement;
       const textLayer = target.closest(".rpv-core__text-layer") as HTMLElement;
       if (!textLayer) return;
 
+      // Prevent scrolling/selection/start-of-gesture
       e.preventDefault();
 
+      // Find page index
       let pageContainer = textLayer.parentElement;
       while (pageContainer && !pageContainer.hasAttribute("data-testid")) {
         pageContainer = pageContainer.parentElement;
@@ -881,7 +1003,7 @@ export default function ViewerPage() {
       if (pageContainer) {
         const testId = pageContainer.getAttribute("data-testid") || "";
         const match = testId.match(/core__page-layer-(\d+)/);
-        if (match) pageIndex = parseInt(match[1]);
+        if (match) pageIndex = parseInt(match[1], 10);
       }
 
       const rect = textLayer.getBoundingClientRect();
@@ -894,8 +1016,10 @@ export default function ViewerPage() {
       setCurrentDrawingPath([{ x, y }]);
     };
 
-    const handleMouseMove = (e: MouseEvent) => {
+    const handlePointerMove = (e: PointerEvent) => {
       if (!isDrawing || !drawingTextLayer) return;
+      if (!e.isPrimary) return;
+
       e.preventDefault();
 
       const rect = drawingTextLayer.getBoundingClientRect();
@@ -904,13 +1028,14 @@ export default function ViewerPage() {
 
       setCurrentDrawingPath((prev) => [...prev, { x, y }]);
 
-      // Get page container to render preview above text
       const pageContainer = drawingTextLayer.parentElement;
       if (!pageContainer) return;
 
+      // Remove old preview
       const existingPreview = pageContainer.querySelector("#drawing-preview");
       if (existingPreview) existingPreview.remove();
 
+      // Create new preview on top of everything
       const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
       svg.id = "drawing-preview";
       svg.style.position = "absolute";
@@ -919,7 +1044,7 @@ export default function ViewerPage() {
       svg.style.width = "100%";
       svg.style.height = "100%";
       svg.style.pointerEvents = "none";
-      svg.style.zIndex = "40";
+      svg.style.zIndex = "40"; // keep preview above permanent drawings
 
       const path = document.createElementNS(
         "http://www.w3.org/2000/svg",
@@ -940,7 +1065,7 @@ export default function ViewerPage() {
       pageContainer.appendChild(svg);
     };
 
-    const handleMouseUp = () => {
+    const finishStroke = () => {
       if (
         !isDrawing ||
         currentDrawingPath.length < 2 ||
@@ -976,7 +1101,7 @@ export default function ViewerPage() {
 
       const pageContainerRef = drawingTextLayer.parentElement;
 
-      // Add annotation and wait for server response
+      // Save annotation, then let overlays render, then drop preview
       addAnnotation({
         document: Number(id),
         page_index: drawingPageIndex,
@@ -987,10 +1112,7 @@ export default function ViewerPage() {
         stroke_width: drawingThickness,
         drawing_path: currentDrawingPath,
       }).then(() => {
-        // First render the real annotation overlay
         scheduleRender();
-
-        // Then remove the preview once overlays are up
         const preview = pageContainerRef?.querySelector("#drawing-preview");
         if (preview) preview.remove();
       });
@@ -1001,14 +1123,21 @@ export default function ViewerPage() {
       setDrawingTextLayer(null);
     };
 
-    document.addEventListener("mousedown", handleMouseDown);
-    document.addEventListener("mousemove", handleMouseMove);
-    document.addEventListener("mouseup", handleMouseUp);
+    const handlePointerUp = (e: PointerEvent) => {
+      if (!e.isPrimary) return;
+      finishStroke();
+    };
+
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("pointermove", handlePointerMove);
+    document.addEventListener("pointerup", handlePointerUp);
+    document.addEventListener("pointercancel", handlePointerUp);
 
     return () => {
-      document.removeEventListener("mousedown", handleMouseDown);
-      document.removeEventListener("mousemove", handleMouseMove);
-      document.removeEventListener("mouseup", handleMouseUp);
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("pointermove", handlePointerMove);
+      document.removeEventListener("pointerup", handlePointerUp);
+      document.removeEventListener("pointercancel", handlePointerUp);
     };
   }, [
     selectedTool,
@@ -1021,6 +1150,55 @@ export default function ViewerPage() {
     id,
     addAnnotation,
   ]);
+
+  // When Draw tool is active, prevent touch scrolling on the PDF surface (mobile)
+  useEffect(() => {
+    const viewerInner =
+      (document.querySelector(
+        ".rpv-core__inner-pages"
+      ) as HTMLElement | null) ||
+      (document.querySelector(".rpv-core__viewer") as HTMLElement | null);
+
+    const html = document.documentElement;
+    const body = document.body;
+
+    // All page/text layers where the pointer actually starts
+    const layers = Array.from(
+      document.querySelectorAll<HTMLElement>(
+        ".rpv-core__page-layer, .rpv-core__text-layer"
+      )
+    );
+
+    if (selectedTool === "draw") {
+      // 1) Lock the PDF surface
+      if (viewerInner) {
+        viewerInner.style.touchAction = "none";
+      }
+      layers.forEach((el) => {
+        el.style.touchAction = "none";
+      });
+
+      // 2) Also strongly discourage page scroll / overscroll
+      html.style.touchAction = "none";
+      body.style.touchAction = "none";
+      body.style.overscrollBehavior = "contain";
+      // (optional) If you *really* want, you can also:
+      // body.style.overflow = "hidden";
+    } else {
+      // Restore defaults
+      if (viewerInner) {
+        viewerInner.style.touchAction = "";
+      }
+      layers.forEach((el) => {
+        el.style.touchAction = "";
+      });
+
+      html.style.touchAction = "";
+      body.style.touchAction = "";
+      body.style.overscrollBehavior = "";
+      body.style.overflow = "";
+    }
+  }, [selectedTool]);
 
   // Robust eraser hit-testing (draw paths + highlight/note rectangles)
   useEffect(() => {
