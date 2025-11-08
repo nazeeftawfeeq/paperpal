@@ -1,7 +1,6 @@
 import { useState } from "react";
 import type { ToolType } from "../types/annotations";
 import { MessageSquare, X, Check, SquarePen } from "lucide-react";
-// Import the shared tools array from AnnotationToolbar.tsx (you must apply the change in step 2 first)
 import { AnnotationTools } from "./AnnotationToolbar";
 
 interface MobileAnnotationFabProps {
@@ -25,11 +24,22 @@ export function MobileAnnotationFab({
   // Determine the icon for the FAB itself
   let FabIconComponent = SquarePen;
   if (selectedTool) {
-    // Show the icon of the actively selected tool
     FabIconComponent =
       AnnotationTools.find((t) => t.id === selectedTool)?.icon || MessageSquare;
   }
-  // If open, show X, otherwise show the current tool icon or default MessageSquare
+
+  const handleFabClick = () => {
+    // ❗ New behavior:
+    // If a tool is selected and the menu is closed,
+    // first tap on the FAB just clears the selection
+    // (no menu open). Second tap (when nothing selected)
+    // opens the menu.
+    if (!isOpen && selectedTool) {
+      setSelectedTool(null);
+      return;
+    }
+    setIsOpen((prev) => !prev);
+  };
 
   return (
     // Only visible on small screens (d-md-none)
@@ -42,13 +52,22 @@ export function MobileAnnotationFab({
         <div
           className="position-absolute bg-white border rounded-3 shadow-lg p-2 animate-fadeIn"
           style={{
-            bottom: 68, // Positions the menu above the FAB
+            bottom: 68, // Above the FAB
             right: 0,
             width: "auto",
-            minWidth: 150,
+            minWidth: 170,
             transformOrigin: "bottom right",
           }}
         >
+          {/* Small header for clarity */}
+          <div
+            className="d-flex align-items-center justify-content-between mb-1"
+            style={{ fontSize: "0.75rem", color: "#6c757d" }}
+          >
+            <span>Annotation tools</span>
+            {selectedTool && <span style={{ fontWeight: 500 }}>Active</span>}
+          </div>
+
           <div className="d-flex flex-column gap-1">
             {AnnotationTools.map(({ id, icon: Icon, label }) => {
               const isActive = selectedTool === id;
@@ -57,21 +76,34 @@ export function MobileAnnotationFab({
                   key={id}
                   onClick={() => {
                     setSelectedTool(isActive ? null : id);
-                    // Close menu always on tool selection/deselection
+                    // Close menu after picking / clearing a tool
                     setIsOpen(false);
                   }}
-                  // Menu-style button for vertical layout
                   className={`btn btn-sm text-start w-100 d-flex align-items-center gap-2 ${
-                    isActive ? "btn-primary" : "btn-light border"
+                    isActive ? "btn-primary text-white" : "btn-light border"
                   }`}
                   style={{
                     fontSize: "0.85rem",
                     padding: "0.3rem 0.5rem",
+                    borderRadius: 8,
                   }}
                 >
-                  <Icon size={16} />
+                  <div
+                    style={{
+                      width: 22,
+                      height: 22,
+                      borderRadius: "999px",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      backgroundColor: isActive
+                        ? "rgba(255,255,255,0.2)"
+                        : "#fff",
+                    }}
+                  >
+                    <Icon size={15} />
+                  </div>
                   <span>{label}</span>
-                  {/* Visual indicator for active tool */}
                   {isActive && (
                     <div className="ms-auto">
                       <Check size={16} />
@@ -87,20 +119,26 @@ export function MobileAnnotationFab({
       {/* FAB Button */}
       <button
         className={`btn rounded-circle shadow-lg ${
-          selectedTool ? "btn-warning text-dark" : "btn-primary" // Use warning/yellow for an actively selected tool
+          selectedTool ? "btn-warning text-dark" : "btn-primary"
         }`}
-        onClick={() => setIsOpen(!isOpen)}
+        onClick={handleFabClick}
         style={{
-          width: 56, // Larger for touch target
+          width: 56,
           height: 56,
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
           boxShadow: "0 4px 12px rgba(0,0,0,0.2) !important",
         }}
-        title={isOpen ? "Close tools" : "Open annotation tools"}
+        title={
+          isOpen
+            ? "Close tools"
+            : selectedTool
+            ? "Tap to clear tool, tap again to open tools"
+            : "Open annotation tools"
+        }
       >
-        {/* Always show X if open, otherwise show tool icon */}
+        {/* Always show X if menu open, otherwise active tool icon or default pen */}
         {isOpen ? <X size={28} /> : <FabIconComponent size={28} />}
       </button>
     </div>
