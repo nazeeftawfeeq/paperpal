@@ -9,6 +9,15 @@ interface DrawingPickerProps {
   anchorEl: HTMLElement | null;
 }
 
+const PRESET_COLORS = [
+  "#000000",
+  "#1D4ED8", // blue
+  "#DC2626", // red
+  "#16A34A", // green
+  "#F59E0B", // amber
+  "#7C3AED", // purple
+];
+
 export function DrawingPicker({
   color,
   thickness,
@@ -18,6 +27,7 @@ export function DrawingPicker({
   anchorEl,
 }: DrawingPickerProps) {
   const pickerRef = useRef<HTMLDivElement>(null);
+  const colorInputRef = useRef<HTMLInputElement | null>(null);
 
   const isMobile = typeof window !== "undefined" && window.innerWidth < 768;
 
@@ -36,13 +46,12 @@ export function DrawingPicker({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, [onClose, anchorEl]);
 
-  // On desktop we still need an anchor; on mobile we’ll use a bottom sheet
+  // Desktop still needs anchor; mobile uses bottom sheet
   if (!isMobile && !anchorEl) return null;
 
-  // Desktop positioning
   const rect = !isMobile && anchorEl ? anchorEl.getBoundingClientRect() : null;
 
-  // Add custom styles for color picker (once globally)
+  // Global color input tweaks
   const styleEl = document.getElementById("color-picker-styles");
   if (!styleEl) {
     const style = document.createElement("style");
@@ -50,130 +59,216 @@ export function DrawingPicker({
     style.textContent = `
       .custom-color-picker::-webkit-color-swatch-wrapper {
         padding: 0;
-        border-radius: 8px;
+        border-radius: 10px;
       }
       .custom-color-picker::-webkit-color-swatch {
         border: none;
-        border-radius: 8px;
+        border-radius: 10px;
       }
       .custom-color-picker::-moz-color-swatch {
         border: none;
-        border-radius: 8px;
+        border-radius: 10px;
       }
     `;
     document.head.appendChild(style);
   }
 
-  // Shared content (color + thickness UI), styled more compactly on mobile
   const content = (
     <>
-      {/* Header / grab handle on mobile */}
-      {isMobile && (
-        <div
-          style={{
-            width: "100%",
-            display: "flex",
-            justifyContent: "center",
-            marginBottom: 10,
-          }}
-        >
+      {/* Header */}
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          marginBottom: isMobile ? 8 : 12,
+          gap: 8,
+        }}
+      >
+        <div>
           <div
             style={{
-              width: 36,
-              height: 4,
-              borderRadius: 999,
-              backgroundColor: "#e0e0e0",
+              fontSize: "0.8rem",
+              fontWeight: 600,
+              letterSpacing: "0.04em",
+              textTransform: "uppercase",
+              color: "#6B7280",
             }}
-          />
+          >
+            Drawing style
+          </div>
+          <div
+            style={{
+              fontSize: "0.75rem",
+              color: "#9CA3AF",
+              marginTop: 2,
+            }}
+          >
+            Adjust color & thickness
+          </div>
         </div>
-      )}
+        {!isMobile && (
+          <button
+            type="button"
+            onClick={onClose}
+            style={{
+              border: "none",
+              background: "transparent",
+              width: 24,
+              height: 24,
+              borderRadius: 999,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              cursor: "pointer",
+              fontSize: 18,
+              lineHeight: 1,
+              color: "#6B7280",
+            }}
+            aria-label="Close drawing picker"
+          >
+            ×
+          </button>
+        )}
+      </div>
 
-      {/* Color Picker */}
+      {/* Quick colors + custom color */}
       <div style={{ marginBottom: 16 }}>
-        <label
+        <div
           style={{
-            display: "block",
-            fontSize: "11px",
+            fontSize: "0.7rem",
             fontWeight: 600,
-            color: "#555",
-            marginBottom: 8,
-            letterSpacing: "0.3px",
+            letterSpacing: "0.08em",
             textTransform: "uppercase",
+            color: "#9CA3AF",
+            marginBottom: 6,
           }}
         >
-          Color
-        </label>
-        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-          <input
-            type="color"
-            value={color}
-            onChange={(e) => onColorChange(e.target.value)}
-            className="custom-color-picker"
+          Colors
+        </div>
+
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 10,
+            flexWrap: "wrap",
+          }}
+        >
+          {/* Preset swatches */}
+          <div style={{ display: "flex", gap: 8 }}>
+            {PRESET_COLORS.map((c) => {
+              const isActive = c.toLowerCase() === color.toLowerCase();
+              return (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => onColorChange(c)}
+                  style={{
+                    width: 26,
+                    height: 26,
+                    borderRadius: "999px",
+                    border: isActive
+                      ? "2px solid #0D6EFD"
+                      : "1px solid rgba(0,0,0,0.12)",
+                    padding: 0,
+                    backgroundColor: "#fff",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    cursor: "pointer",
+                  }}
+                >
+                  <div
+                    style={{
+                      width: 18,
+                      height: 18,
+                      borderRadius: "999px",
+                      backgroundColor: c,
+                    }}
+                  />
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Custom color square + hex pill */}
+          <div
             style={{
-              width: isMobile ? 48 : 56,
-              height: isMobile ? 48 : 56,
-              border: "none",
-              borderRadius: 12,
-              cursor: "pointer",
-              padding: 0,
-              transition: "all 0.2s ease",
-              boxShadow:
-                "0 2px 8px rgba(0, 0, 0, 0.08), 0 0 0 1px rgba(0, 0, 0, 0.04)",
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              marginLeft: 4,
             }}
-          />
-          <div style={{ flex: 1 }}>
-            <div
+          >
+            <input
+              ref={colorInputRef}
+              type="color"
+              value={color}
+              onChange={(e) => onColorChange(e.target.value)}
+              className="custom-color-picker"
               style={{
-                fontSize: "11px",
-                color: "#888",
-                marginBottom: 4,
+                width: 34,
+                height: 34,
+                border: "none",
+                borderRadius: 10,
+                cursor: "pointer",
+                padding: 0,
+                boxShadow:
+                  "0 2px 8px rgba(0, 0, 0, 0.08), 0 0 0 1px rgba(0, 0, 0, 0.04)",
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => colorInputRef.current?.click()}
+              style={{
+                border: "none",
+                backgroundColor: "#F3F4F6",
+                borderRadius: 999,
+                padding: "2px 8px",
+                fontSize: "0.75rem",
                 fontWeight: 500,
+                color: "#111827",
+                cursor: "pointer",
               }}
             >
               {color.toUpperCase()}
-            </div>
-            <div
-              style={{
-                height: 34,
-                backgroundColor: color,
-                borderRadius: 6,
-                border: "1px solid rgba(0, 0, 0, 0.06)",
-                boxShadow: "inset 0 1px 2px rgba(0, 0, 0, 0.05)",
-              }}
-            />
+            </button>
           </div>
         </div>
       </div>
 
-      {/* Thickness Slider */}
+      {/* Thickness */}
       <div>
-        <label
+        <div
           style={{
             display: "flex",
             justifyContent: "space-between",
             alignItems: "center",
-            fontSize: "11px",
-            fontWeight: 600,
-            color: "#555",
             marginBottom: 8,
-            letterSpacing: "0.3px",
-            textTransform: "uppercase",
           }}
         >
-          <span>Thickness</span>
           <span
             style={{
-              fontSize: "12px",
-              fontWeight: 700,
-              color: "#333",
-              backgroundColor: "#f0f0f0",
-              padding: "2px 8px",
-              borderRadius: 4,
+              fontSize: "0.7rem",
+              fontWeight: 600,
+              letterSpacing: "0.08em",
+              textTransform: "uppercase",
+              color: "#9CA3AF",
+            }}
+          >
+            Thickness
+          </span>
+          <span
+            style={{
+              fontSize: "0.8rem",
+              fontWeight: 600,
+              color: "#111827",
             }}
           >
             {thickness}px
           </span>
-        </label>
+        </div>
         <input
           type="range"
           min="1"
@@ -183,22 +278,20 @@ export function DrawingPicker({
           style={{
             width: "100%",
             height: 6,
-            borderRadius: 3,
+            borderRadius: 999,
             outline: "none",
             cursor: "pointer",
             WebkitAppearance: "none",
             appearance: "none",
-            background: "linear-gradient(to right, #e0e0e0 0%, #e0e0e0 100%)",
+            background: "linear-gradient(to right, #E5E7EB 0%, #E5E7EB 100%)",
           }}
         />
-        {/* Preview */}
         <div
           style={{
-            marginTop: 12,
+            marginTop: 14,
             padding: 12,
-            backgroundColor: "#f8f9fa",
-            borderRadius: 8,
-            textAlign: "center",
+            backgroundColor: "#F9FAFB",
+            borderRadius: 10,
             border: "1px solid rgba(0, 0, 0, 0.04)",
           }}
         >
@@ -215,14 +308,13 @@ export function DrawingPicker({
         </div>
       </div>
 
-      {/* Mobile-only footer with Done button */}
+      {/* Mobile footer */}
       {isMobile && (
         <div
           style={{
             marginTop: 16,
             display: "flex",
             justifyContent: "flex-end",
-            gap: 8,
           }}
         >
           <button
@@ -230,10 +322,10 @@ export function DrawingPicker({
             onClick={onClose}
             style={{
               border: "none",
-              backgroundColor: "#0d6efd",
+              backgroundColor: "#0D6EFD",
               color: "#fff",
               borderRadius: 999,
-              padding: "6px 16px",
+              padding: "7px 18px",
               fontSize: "0.85rem",
               fontWeight: 500,
             }}
@@ -245,7 +337,7 @@ export function DrawingPicker({
     </>
   );
 
-  // === DESKTOP POPOVER ======================================================
+  // Desktop popover
   if (!isMobile && rect) {
     return (
       <div
@@ -254,14 +346,14 @@ export function DrawingPicker({
           position: "fixed",
           top: `${rect.bottom + 4}px`,
           left: `${rect.left}px`,
-          backgroundColor: "white",
+          backgroundColor: "#ffffff",
           border: "1px solid rgba(0, 0, 0, 0.08)",
-          borderRadius: 12,
-          padding: 20,
+          borderRadius: 14,
+          padding: 18,
           boxShadow:
-            "0 8px 24px rgba(0, 0, 0, 0.12), 0 2px 8px rgba(0, 0, 0, 0.08)",
+            "0 12px 30px rgba(0, 0, 0, 0.18), 0 2px 8px rgba(0, 0, 0, 0.08)",
           zIndex: 10000,
-          minWidth: 300,
+          minWidth: 320,
         }}
       >
         {content}
@@ -269,7 +361,7 @@ export function DrawingPicker({
     );
   }
 
-  // === MOBILE BOTTOM SHEET ==================================================
+  // Mobile bottom sheet
   return (
     <div
       ref={pickerRef}
@@ -282,7 +374,6 @@ export function DrawingPicker({
         justifyContent: "center",
       }}
     >
-      {/* dimmed backdrop */}
       <div
         onClick={onClose}
         style={{
@@ -291,18 +382,26 @@ export function DrawingPicker({
           backgroundColor: "rgba(0,0,0,0.25)",
         }}
       />
-      {/* sheet */}
       <div
         style={{
           position: "relative",
           width: "100%",
           maxWidth: 480,
-          backgroundColor: "#fff",
+          backgroundColor: "#ffffff",
           borderRadius: "16px 16px 0 0",
           padding: "12px 16px 18px",
           boxShadow: "0 -4px 18px rgba(0,0,0,0.18)",
         }}
       >
+        <div
+          style={{
+            width: 40,
+            height: 4,
+            borderRadius: 999,
+            backgroundColor: "#E5E7EB",
+            margin: "0 auto 8px",
+          }}
+        />
         {content}
       </div>
     </div>
