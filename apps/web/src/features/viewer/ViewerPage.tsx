@@ -1253,7 +1253,53 @@ export default function ViewerPage() {
           .rpv-default-layout__toolbar button {
             touch-action: manipulation;
           }
+          /* Make toolbar buttons respond instantly on tap */
+          .rpv-default-layout__toolbar button,
+          .rpv-core__toolbar button,
+          .rpv-core__dropdown button,
+          .rpv-core__menu-item {
+            touch-action: manipulation !important;
+            pointer-events: auto !important;
+          }
+
+          /* Disable hover/focus tooltip delays on mobile */
+          .rpv-core__tooltip,
+          .rpv-core__tooltip-body,
+          .rpv-core__tooltip-arrow {
+            pointer-events: none !important;
+          }
+
+          /* Force dropdowns (like zoom options) to open with one tap */
+          .rpv-core__dropdown[aria-expanded="false"] button:active,
+          .rpv-core__dropdown[aria-expanded="false"] button:focus {
+            pointer-events: auto !important;
+          }
+
+          /* Optional: prevent accidental zoom gestures (pinch) while using toolbar */
+          .rpv-default-layout__toolbar {
+            touch-action: pan-y !important;
+          }
+          
+          .sk-mobile-zoom-btn {
+            box-shadow: none !important;
+            -webkit-tap-highlight-color: transparent;
+            touch-action: manipulation;
+          }
+
+          .sk-mobile-zoom-btn:active {
+            transform: scale(0.96);
+          }
+
+          /* Make the Zoom dropdown look like a compact pill */
+          .sk-mobile-zoom-select .rpv-core__minimal-button {
+            border-radius: 8px !important;
+            height: 32px !important;
+            padding: 0 8px !important;
+            font-size: 0.8rem !important;
+          }
         }
+        
+
       `}</style>
 
       <div
