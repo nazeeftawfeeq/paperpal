@@ -1250,10 +1250,6 @@ export default function ViewerPage() {
           }
 
           /* === 3) Hint browser to treat taps as clicks (no double-tap weirdness) === */
-          .rpv-default-layout__toolbar button {
-            touch-action: manipulation;
-          }
-          /* Make toolbar buttons respond instantly on tap */
           .rpv-default-layout__toolbar button,
           .rpv-core__toolbar button,
           .rpv-core__dropdown button,
@@ -1279,7 +1275,29 @@ export default function ViewerPage() {
           .rpv-default-layout__toolbar {
             touch-action: pan-y !important;
           }
-          
+
+          /* === Custom mobile toolbar tweaks === */
+
+          /* Center zoom group */
+          .sk-mobile-zoom-group {
+            margin-left: auto;
+            margin-right: auto;
+          }
+
+          /* Compact page count */
+          .sk-page-nav .rpv-core__textbox {
+            width: 28px !important;
+            font-size: 0.75rem !important;
+            padding: 0 !important;
+            text-align: center !important;
+          }
+
+          .sk-page-nav span,
+          .sk-page-nav div {
+            font-size: 0.75rem;
+          }
+
+          /* Mobile zoom buttons */
           .sk-mobile-zoom-btn {
             box-shadow: none !important;
             -webkit-tap-highlight-color: transparent;
@@ -1287,19 +1305,17 @@ export default function ViewerPage() {
           }
 
           .sk-mobile-zoom-btn:active {
-            transform: scale(0.96);
+            transform: scale(0.94);
           }
 
-          /* Make the Zoom dropdown look like a compact pill */
+          /* Zoom dropdown pill */
           .sk-mobile-zoom-select .rpv-core__minimal-button {
-            border-radius: 8px !important;
+            border-radius: 10px !important;
             height: 32px !important;
             padding: 0 8px !important;
-            font-size: 0.8rem !important;
+            font-size: 0.85rem !important;
           }
         }
-        
-
       `}</style>
 
       <div
