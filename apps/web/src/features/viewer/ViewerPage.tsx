@@ -1501,9 +1501,7 @@ export default function ViewerPage() {
         className="border-bottom d-flex align-items-center justify-content-between px-3 py-2"
         style={{ backgroundColor: "#f8f9fa" }}
       >
-        <div className="d-flex align-items-center gap-3 flex-grow-1 overflow-hidden">
-          {" "}
-          {/* ADDED: flex-grow-1 overflow-hidden to contain content */}
+        <div className="d-flex align-items-center flex-grow-1 overflow-hidden gap-3">
           <button
             className="btn btn-sm btn-light border-0 d-flex align-items-center justify-content-center p-2 flex-shrink-0"
             onClick={() => {
@@ -1523,7 +1521,6 @@ export default function ViewerPage() {
                   ? "/library"
                   : `/library/f/${folderId}`;
 
-              // CRITICAL FIX: Pass viewMode in navigation state
               nav(to, { state: { viewMode: fromViewMode } });
             }}
             style={{ width: "32px", height: "32px", borderRadius: "6px" }}
@@ -1531,26 +1528,27 @@ export default function ViewerPage() {
           >
             <ArrowLeft size={18} />
           </button>
+
+          {/* Title + avatars in one row */}
           <div
-            className="d-flex align-items-center gap-2 text-truncate me-auto"
+            className="d-flex align-items-center gap-2 text-truncate"
             style={{ minWidth: 0 }}
           >
-            {" "}
-            {/* ADDED: text-truncate, me-auto, and minWidth: 0 to force truncation */}
-            <FileText size={20} className="text-muted flex-shrink-0" />{" "}
-            {/* ADDED: flex-shrink-0 to prevent icon from shrinking */}
-            <strong className="mb-0 text-truncate">{doc.title}</strong>{" "}
-            {/* ADDED: text-truncate */}
+            <FileText size={20} className="text-muted flex-shrink-0" />
+            <strong className="mb-0 text-truncate">{doc.title}</strong>
+
+            {/* Avatars sit right after title */}
+            <div className="ms-1 flex-shrink-0">
+              <CollaboratorAvatars
+                collaborators={collaborators}
+                onClick={() => setShowShareModal(true)}
+                maxVisible={3}
+              />
+            </div>
           </div>
-          <CollaboratorAvatars
-            collaborators={collaborators}
-            onClick={() => setShowShareModal(true)}
-            maxVisible={3}
-          />
         </div>
+
         <div className="d-flex align-items-center gap-2 flex-shrink-0">
-          {" "}
-          {/* ADDED: flex-shrink-0 to keep the badge in place */}
           <span
             className="badge bg-secondary text-white px-2 py-1"
             style={{ fontSize: "0.75rem", fontWeight: "500" }}
