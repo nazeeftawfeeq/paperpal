@@ -1,12 +1,19 @@
 import { useState } from "react";
 import type { ToolType } from "../types/annotations";
-import { MessageSquare, X, Check, SquarePen } from "lucide-react";
+import {
+  MessageSquare,
+  X,
+  Check,
+  SquarePen,
+  SlidersHorizontal,
+} from "lucide-react";
 import { AnnotationTools } from "./AnnotationToolbar";
 
 interface MobileAnnotationFabProps {
   selectedTool: ToolType | null;
   setSelectedTool: (tool: ToolType | null) => void;
   canAnnotate: boolean;
+  onOpenDrawingPicker: () => void; // NEW
 }
 
 /**
@@ -16,6 +23,7 @@ export function MobileAnnotationFab({
   selectedTool,
   setSelectedTool,
   canAnnotate,
+  onOpenDrawingPicker,
 }: MobileAnnotationFabProps) {
   const [isOpen, setIsOpen] = useState(false);
 
@@ -29,11 +37,7 @@ export function MobileAnnotationFab({
   }
 
   const handleFabClick = () => {
-    // ❗ New behavior:
-    // If a tool is selected and the menu is closed,
-    // first tap on the FAB just clears the selection
-    // (no menu open). Second tap (when nothing selected)
-    // opens the menu.
+    // If a tool is selected and menu is closed, first tap clears the tool
     if (!isOpen && selectedTool) {
       setSelectedTool(null);
       return;
@@ -52,14 +56,13 @@ export function MobileAnnotationFab({
         <div
           className="position-absolute bg-white border rounded-3 shadow-lg p-2 animate-fadeIn"
           style={{
-            bottom: 68, // Above the FAB
+            bottom: 68, // Positions the menu above the FAB
             right: 0,
             width: "auto",
             minWidth: 170,
             transformOrigin: "bottom right",
           }}
         >
-          {/* Small header for clarity */}
           <div
             className="d-flex align-items-center justify-content-between mb-1"
             style={{ fontSize: "0.75rem", color: "#6c757d" }}
@@ -71,12 +74,78 @@ export function MobileAnnotationFab({
           <div className="d-flex flex-column gap-1">
             {AnnotationTools.map(({ id, icon: Icon, label }) => {
               const isActive = selectedTool === id;
+
+              // Special layout for DRAW tool: add settings button
+              if (id === "draw") {
+                return (
+                  <div key={id} className="d-flex gap-1">
+                    <button
+                      onClick={() => {
+                        setSelectedTool(isActive ? null : id);
+                        setIsOpen(false);
+                      }}
+                      className={`btn btn-sm text-start flex-fill d-flex align-items-center gap-2 ${
+                        isActive ? "btn-primary text-white" : "btn-light border"
+                      }`}
+                      style={{
+                        fontSize: "0.85rem",
+                        padding: "0.3rem 0.5rem",
+                        borderRadius: 8,
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: 22,
+                          height: 22,
+                          borderRadius: "999px",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "center",
+                          backgroundColor: isActive
+                            ? "rgba(255,255,255,0.2)"
+                            : "#fff",
+                        }}
+                      >
+                        <Icon size={15} />
+                      </div>
+                      <span>{label}</span>
+                      {isActive && (
+                        <div className="ms-auto">
+                          <Check size={16} />
+                        </div>
+                      )}
+                    </button>
+
+                    {/* Small settings button to open DrawingPicker */}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setIsOpen(false);
+                        onOpenDrawingPicker();
+                      }}
+                      className="btn btn-sm btn-light border"
+                      style={{
+                        width: 36,
+                        borderRadius: 8,
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                      }}
+                      title="Drawing settings"
+                    >
+                      <SlidersHorizontal size={16} />
+                    </button>
+                  </div>
+                );
+              }
+
+              // Default layout for other tools
               return (
                 <button
                   key={id}
                   onClick={() => {
                     setSelectedTool(isActive ? null : id);
-                    // Close menu after picking / clearing a tool
                     setIsOpen(false);
                   }}
                   className={`btn btn-sm text-start w-100 d-flex align-items-center gap-2 ${
@@ -123,7 +192,7 @@ export function MobileAnnotationFab({
         }`}
         onClick={handleFabClick}
         style={{
-          width: 56,
+          width: 56, // Larger for touch
           height: 56,
           display: "flex",
           alignItems: "center",
@@ -138,7 +207,6 @@ export function MobileAnnotationFab({
             : "Open annotation tools"
         }
       >
-        {/* Always show X if menu open, otherwise active tool icon or default pen */}
         {isOpen ? <X size={28} /> : <FabIconComponent size={28} />}
       </button>
     </div>
