@@ -10,7 +10,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.exceptions import PermissionDenied
 
-from .models import Document, Annotation, Folder, FolderShare, DocumentShare
+from .models import Document, Annotation, Folder, FolderShare, DocumentShare, ProcessingStatus
 from .serializers import (
     DocumentSerializer,
     AnnotationSerializer,
@@ -90,6 +90,10 @@ class DocumentViewSet(viewsets.ModelViewSet):
                 .order_by("-created_at")
             )
 
+        # Only show completed documents in list view
+        if self.action == 'list':
+            qs = qs.filter(processing_status=ProcessingStatus.COMPLETED)
+
         # Accept ?folder= or ?folder_id=
         folder = self.request.query_params.get("folder", "__MISSING__")
         folder_id = self.request.query_params.get("folder_id", "__MISSING__")
@@ -106,7 +110,11 @@ class DocumentViewSet(viewsets.ModelViewSet):
         return qs
 
     def perform_create(self, serializer):
-        serializer.save(owner=self.request.user)
+        document = serializer.save(owner=self.request.user)
+
+        # Trigger async processing task
+        from .tasks import process_document_task
+        process_document_task.delay(document.id)
 
     def perform_update(self, serializer):
         """
@@ -213,6 +221,18 @@ class DocumentViewSet(viewsets.ModelViewSet):
         serializer = AnnotationSerializer(anns, many=True, context={'request': request})
         return Response(serializer.data)
 
+    @action(detail=True, methods=['get'])
+    def processing_status(self, request, pk=None):
+        """Get the processing status of a document."""
+        document = self.get_object()
+        return Response({
+            'status': document.processing_status,
+            'progress': document.processing_progress,
+            'error': document.processing_error,
+            'completed': document.processing_status == ProcessingStatus.COMPLETED,
+            'processed_at': document.processed_at
+        })
+
     @action(detail=False, methods=["post"], parser_classes=[MultiPartParser, FormParser])
     def bulk_upload(self, request):
         files = request.FILES.getlist("files")
@@ -274,6 +294,10 @@ class DocumentViewSet(viewsets.ModelViewSet):
                     doc = Document(owner=request.user, folder=parent, title=Path(filename).stem)
                     doc.file.save(filename, f)
                     doc.save()
+
+                # Trigger processing
+                from .tasks import process_document_task
+                process_document_task.delay(doc.id)
 
                 created.append({
                     "id": doc.id,

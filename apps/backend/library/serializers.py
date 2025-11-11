@@ -40,11 +40,17 @@ class DocumentSerializer(serializers.ModelSerializer):
             "id", "title", "file", "file_url", "mime", "size_bytes",
             "page_count", "owner", "created_at", "updated_at",
             "folder", "folder_path",
-            "is_shared", "share_count", "my_role", "is_in_shared_folder"  # NEW
+            "is_shared", "share_count", "my_role", "is_in_shared_folder",
+            # Processing fields
+            "processing_status", "processing_progress", "processing_error", "processed_at",
+            "summary", "extracted_title", "author", "publication_year", "was_ocr_processed"
         ]
         read_only_fields = [
             "mime", "size_bytes", "page_count", "owner",
             "created_at", "updated_at", "folder_path",
+            # Processing fields are read-only
+            "processing_status", "processing_progress", "processing_error", "processed_at",
+            "full_text", "summary", "extracted_title", "author", "publication_year", "was_ocr_processed"
         ]
         validators = []
 
