@@ -89,6 +89,15 @@ def doc_upload_to(instance, filename: str):
 
 
 
+class ProcessingStatus(models.TextChoices):
+    PENDING = 'pending', 'Pending'
+    EXTRACTING_TEXT = 'extracting', 'Extracting Text'
+    RUNNING_OCR = 'ocr', 'Running OCR'
+    SUMMARIZING = 'summarizing', 'Generating Summary'
+    COMPLETED = 'completed', 'Completed'
+    FAILED = 'failed', 'Failed'
+
+
 class Document(models.Model):
     owner  = models.ForeignKey(User, on_delete=models.CASCADE, related_name="documents")
     folder = models.ForeignKey("Folder", null=True, blank=True,
@@ -100,6 +109,28 @@ class Document(models.Model):
     page_count = models.IntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    # Processing fields
+    processing_status = models.CharField(
+        max_length=20,
+        choices=ProcessingStatus.choices,
+        default=ProcessingStatus.PENDING
+    )
+    processing_progress = models.IntegerField(default=0)  # 0-100
+    processing_error = models.TextField(blank=True)
+    processed_at = models.DateTimeField(null=True, blank=True)
+
+    # Extracted content
+    full_text = models.TextField(blank=True)
+    summary = models.TextField(blank=True)
+
+    # Metadata
+    extracted_title = models.CharField(max_length=500, blank=True)
+    author = models.CharField(max_length=500, blank=True)
+    publication_year = models.IntegerField(null=True, blank=True)
+
+    # OCR tracking
+    was_ocr_processed = models.BooleanField(default=False)
 
     class Meta:
         indexes = [
