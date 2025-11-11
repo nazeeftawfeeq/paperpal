@@ -23,6 +23,7 @@ from .permissions import (
     AnnotationPermission,
     FolderPermission,
     effective_role_for_document,
+    effective_role_for_folder,
     ShareRole,
 )
 
@@ -106,6 +107,100 @@ class DocumentViewSet(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         serializer.save(owner=self.request.user)
+
+    def perform_update(self, serializer):
+        """
+        Check if moving document breaks share visibility.
+        If so, require confirmation and unshare.
+        """
+        instance = self.get_object()
+
+        # Only check if user is the owner
+        if instance.owner_id != self.request.user.id:
+            serializer.save()
+            return
+
+        old_folder_id = instance.folder_id
+        new_folder_id = serializer.validated_data.get('folder')
+
+        # Check if folder is actually changing
+        if new_folder_id is None and old_folder_id is None:
+            # Both None, no change
+            serializer.save()
+            return
+
+        if new_folder_id and old_folder_id and new_folder_id.id == old_folder_id:
+            # Same folder, no change
+            serializer.save()
+            return
+
+        # Folder is changing - check if document has shares
+        shares = DocumentShare.objects.filter(document=instance).select_related('user')
+
+        if not shares.exists():
+            # No shares, proceed normally
+            serializer.save()
+            return
+
+        # Check if this move breaks share visibility
+        should_unshare = self._should_unshare_on_move(old_folder_id, new_folder_id)
+
+        if should_unshare:
+            # Require explicit confirmation
+            confirmed = self.request.query_params.get('confirm_unshare') == 'true'
+
+            if not confirmed:
+                # Return conflict status with information
+                shared_users = [
+                    {
+                        'id': s.user.id,
+                        'username': s.user.username,
+                        'email': s.user.email
+                    }
+                    for s in shares
+                ]
+                raise PermissionDenied({
+                    'requires_confirmation': True,
+                    'share_count': len(shared_users),
+                    'shared_users': shared_users,
+                    'message': 'Moving this document will unshare it. Add ?confirm_unshare=true to proceed.'
+                })
+
+            # Confirmed - delete shares
+            shares.delete()
+
+        serializer.save()
+
+    def _should_unshare_on_move(self, old_folder_id, new_folder_id):
+        """
+        Determine if moving from old_folder to new_folder breaks share visibility.
+
+        Rules:
+        1. Moving FROM a shared folder → Unshare (leaving shared context)
+        2. Moving TO an unshared folder (from anywhere) → Unshare (becomes invisible)
+        3. Moving TO root from shared folder → Unshare
+        4. Moving within same context → Keep shares
+        """
+        # Check if old folder was shared
+        old_folder_is_shared = False
+        if old_folder_id:
+            old_folder_is_shared = FolderShare.objects.filter(folder_id=old_folder_id).exists()
+
+        # Check if new folder is shared (or root)
+        new_folder_is_shared = False
+        if new_folder_id:
+            new_folder_is_shared = FolderShare.objects.filter(folder_id=new_folder_id.id).exists()
+
+        # Rule 1: Moving FROM shared folder → unshare
+        if old_folder_is_shared:
+            return True
+
+        # Rule 2: Moving TO unshared folder (and new folder exists) → unshare
+        if new_folder_id and not new_folder_is_shared:
+            return True
+
+        # Otherwise, keep shares
+        return False
 
     @action(detail=True, methods=['get'])
     def annotations(self, request, pk=None):
