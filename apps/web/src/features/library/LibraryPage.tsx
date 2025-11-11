@@ -41,8 +41,6 @@ import {
   FolderInput,
   Share2,
   CheckSquare,
-  MoreVertical,
-  Pencil,
 } from "lucide-react";
 
 type Row = { kind: "folder"; folder: Folder } | { kind: "doc"; doc: Document };
@@ -91,18 +89,6 @@ export default function LibraryPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const currentFolderId = folderId ? Number(folderId) : null;
-
-  // 🔹 Mobile detection
-  const [isMobile, setIsMobile] = useState(
-    typeof window !== "undefined" ? window.innerWidth < 768 : false
-  );
-  useEffect(() => {
-    const onResize = () => {
-      setIsMobile(window.innerWidth < 768);
-    };
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, []);
 
   const [loading, setLoading] = useState(true);
   const [crumbs, setCrumbs] = useState<Folder[]>([]);
@@ -155,9 +141,6 @@ export default function LibraryPage() {
     row: Row;
   } | null>(null);
 
-  // 🔹 Mobile action sheet row
-  const [mobileActionRow, setMobileActionRow] = useState<Row | null>(null);
-
   const filesInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const clickTimerRef = useRef<number | null>(null);
@@ -170,10 +153,6 @@ export default function LibraryPage() {
   >([{ folderId: null, viewMode: "home" }]);
   const [historyIndex, setHistoryIndex] = useState(0);
   const isNavigatingRef = useRef(false);
-
-  // Derived sidebar collapsed flag (mobile is always collapsed)
-  const isSidebarCollapsed = isMobile || sidebarCollapsed;
-  const sidebarWidth = isSidebarCollapsed ? 60 : 240;
 
   // Restore viewMode from location state
   useEffect(() => {
@@ -277,8 +256,8 @@ export default function LibraryPage() {
   }, [folderId, viewMode]);
 
   useEffect(() => {
-    if (sel && !isMobile) setDetailsPanelOpen(true);
-  }, [sel, isMobile]);
+    if (sel) setDetailsPanelOpen(true);
+  }, [sel]);
 
   async function loadBreadcrumb() {
     if (currentFolderId === null) {
@@ -572,8 +551,7 @@ export default function LibraryPage() {
         focusedRow?.kind === "doc" &&
         row.doc.id === focusedRow.doc.id);
 
-    if (isAlreadyFocused && !isMobile) {
-      // desktop: double-click style behavior
+    if (isAlreadyFocused) {
       if (clickTimerRef.current) {
         clearTimeout(clickTimerRef.current);
         clickTimerRef.current = null;
@@ -601,7 +579,7 @@ export default function LibraryPage() {
             lastClick.row.kind === "doc" &&
             row.doc.id === lastClick.row.doc.id));
 
-      if (isDoubleClick && !isMobile) {
+      if (isDoubleClick) {
         if (clickTimerRef.current) {
           clearTimeout(clickTimerRef.current);
           clickTimerRef.current = null;
@@ -619,27 +597,18 @@ export default function LibraryPage() {
       } else {
         lastClickRef.current = { row, time: now };
         if (clickTimerRef.current) clearTimeout(clickTimerRef.current);
-
-        // On mobile: single tap should just focus & show floating details
-        if (isMobile) {
+        clickTimerRef.current = window.setTimeout(() => {
           setFocusedRow(row);
           if (row.kind === "doc") setSel(row.doc);
           else setSel(null);
           clickTimerRef.current = null;
-        } else {
-          clickTimerRef.current = window.setTimeout(() => {
-            setFocusedRow(row);
-            if (row.kind === "doc") setSel(row.doc);
-            else setSel(null);
-            clickTimerRef.current = null;
-          }, 300);
-        }
+        }, 300);
       }
     }
   };
 
   const handleContextMenu = (row: Row, e: React.MouseEvent) => {
-    if (selectionMode || isMobile) return; // no desktop context menu on mobile
+    if (selectionMode) return;
     e.preventDefault();
     e.stopPropagation();
 
@@ -874,184 +843,12 @@ export default function LibraryPage() {
     }
   }
 
-  // Mobile action sheet renderer
-  const renderMobileActionSheet = () => {
-    if (!isMobile || !mobileActionRow) return null;
-    const row = mobileActionRow;
-    const owned =
-      row.kind === "folder" ? isOwner(row.folder) : isOwner(row.doc);
-    const sharedItem =
-      row.kind === "folder" ? isShared(row.folder) : isShared(row.doc);
-
-    const closeSheet = () => setMobileActionRow(null);
-
-    const handleOpen = () => {
-      closeSheet();
-      if (row.kind === "folder") {
-        setSel(null);
-        setFocusedRow(null);
-        navigate(`/library/f/${row.folder.id}`, { state: { viewMode } });
-      } else {
-        navigate(`/doc/${row.doc.id}`, {
-          state: { folderId: currentFolderId ?? null, viewMode },
-        });
-      }
-    };
-
-    const handleRename = () => {
-      if (!owned) return;
-      closeSheet();
-      if (row.kind === "folder") onRenameFolder(row.folder);
-      else onRenameDoc(row.doc);
-    };
-
-    const handleMove = () => {
-      if (!owned) return;
-      closeSheet();
-      if (row.kind === "folder") setMoveFolderTarget(row.folder);
-      else setMoveDoc(row.doc);
-    };
-
-    const handleShare = () => {
-      if (!owned) return;
-      closeSheet();
-      if (row.kind === "folder") {
-        setShareTarget({
-          kind: "folder",
-          id: row.folder.id,
-          name: row.folder.name,
-        });
-      } else {
-        setShareTarget({
-          kind: "document",
-          id: row.doc.id,
-          name: row.doc.title,
-        });
-      }
-    };
-
-    const handleDeleteOrRemove = () => {
-      closeSheet();
-      if (row.kind === "folder") {
-        if (owned) onDeleteFolder(row.folder);
-        else removeFromShared("folder", row.folder.id);
-      } else {
-        if (owned) removeDoc(row.doc.id);
-        else removeFromShared("document", row.doc.id);
-      }
-    };
-
-    return (
-      <div
-        className="position-fixed top-0 start-0 w-100 h-100"
-        style={{ backgroundColor: "rgba(0,0,0,0.35)", zIndex: 1045 }}
-        onClick={closeSheet}
-      >
-        <div
-          className="position-absolute bottom-0 start-0 end-0 bg-white rounded-top-4 shadow-lg p-3"
-          style={{ maxHeight: "70vh" }}
-          onClick={(e) => e.stopPropagation()}
-        >
-          <div className="d-flex justify-content-between align-items-center mb-2">
-            <span className="fw-semibold">
-              {row.kind === "folder" ? row.folder.name : row.doc.title}
-            </span>
-            <button
-              className="btn btn-sm btn-light border-0"
-              onClick={closeSheet}
-            >
-              <X size={16} />
-            </button>
-          </div>
-
-          <div className="vstack gap-2">
-            <button
-              className="btn btn-light w-100 d-flex align-items-center justify-content-between"
-              onClick={handleOpen}
-            >
-              <span className="d-flex align-items-center gap-2">
-                <FileText size={18} />
-                <span>Open</span>
-              </span>
-            </button>
-
-            {owned && (
-              <>
-                <button
-                  className="btn btn-light w-100 d-flex align-items-center justify-content-between"
-                  onClick={handleRename}
-                >
-                  <span className="d-flex align-items-center gap-2">
-                    <Pencil size={18} />
-                    <span>Rename</span>
-                  </span>
-                </button>
-
-                <button
-                  className="btn btn-light w-100 d-flex align-items-center justify-content-between"
-                  onClick={handleMove}
-                >
-                  <span className="d-flex align-items-center gap-2">
-                    <FolderInput size={18} />
-                    <span>Move</span>
-                  </span>
-                </button>
-
-                <button
-                  className="btn btn-light w-100 d-flex align-items-center justify-content-between"
-                  onClick={handleShare}
-                >
-                  <span className="d-flex align-items-center gap-2">
-                    <Share2 size={18} />
-                    <span>Share</span>
-                  </span>
-                </button>
-              </>
-            )}
-
-            <button
-              className="btn btn-light w-100 d-flex align-items-center justify-content-between text-danger"
-              onClick={handleDeleteOrRemove}
-            >
-              <span className="d-flex align-items-center gap-2">
-                <Trash2 size={18} />
-                <span>{sharedItem && !owned ? "Remove" : "Delete"}</span>
-              </span>
-            </button>
-
-            <button
-              className="btn btn-outline-secondary w-100 mt-1"
-              onClick={closeSheet}
-            >
-              Cancel
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  };
-
   return (
     <div className="h-100 d-flex">
       <style>
         {`
           .row-elevate:hover td { background: #f8f9fa !important; }
           .table tbody tr.row-elevate:hover { box-shadow: 0 1px 0 rgba(0,0,0,0.02) inset; }
-
-          /* Mobile table tweaks: hide size & modified, keep rows tight */
-          @media (max-width: 767.98px) {
-            .sk-lib-table th:nth-child(4),
-            .sk-lib-table td:nth-child(4),
-            .sk-lib-table th:nth-child(5),
-            .sk-lib-table td:nth-child(5) {
-              display: none !important;
-            }
-
-            .sk-lib-table th,
-            .sk-lib-table td {
-              white-space: nowrap;
-            }
-          }
         `}
       </style>
 
@@ -1059,7 +856,7 @@ export default function LibraryPage() {
       <div
         className="border-end bg-light d-flex flex-column"
         style={{
-          width: sidebarWidth,
+          width: sidebarCollapsed ? 60 : 240,
           transition: "width 0.3s ease",
           position: "relative",
         }}
@@ -1068,20 +865,18 @@ export default function LibraryPage() {
           className="p-3 border-bottom bg-white d-flex align-items-center justify-content-between"
           style={{ height: 60 }}
         >
-          {!isSidebarCollapsed && <h6 className="mb-0 fw-semibold">Library</h6>}
-          {!isMobile && (
-            <button
-              className="btn btn-sm btn-link text-secondary p-0"
-              onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
-              title={isSidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-            >
-              {isSidebarCollapsed ? (
-                <ChevronRight size={20} />
-              ) : (
-                <ChevronLeft size={20} />
-              )}
-            </button>
-          )}
+          {!sidebarCollapsed && <h6 className="mb-0 fw-semibold">Library</h6>}
+          <button
+            className="btn btn-sm btn-link text-secondary p-0"
+            onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
+            title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+          >
+            {sidebarCollapsed ? (
+              <ChevronRight size={20} />
+            ) : (
+              <ChevronLeft size={20} />
+            )}
+          </button>
         </div>
 
         {/* New */}
@@ -1096,8 +891,8 @@ export default function LibraryPage() {
               setShowNewMenu(!showNewMenu);
             }}
             style={{
-              padding: isSidebarCollapsed ? "12px" : "12px 20px",
-              justifyContent: isSidebarCollapsed ? "center" : "flex-start",
+              padding: sidebarCollapsed ? "12px" : "12px 20px",
+              justifyContent: sidebarCollapsed ? "center" : "flex-start",
               borderRadius: 24,
             }}
             title={
@@ -1118,7 +913,7 @@ export default function LibraryPage() {
             ) : (
               <Plus size={20} strokeWidth={2} />
             )}
-            {!isSidebarCollapsed && (
+            {!sidebarCollapsed && (
               <span className="fw-medium">
                 {uploading ? "Uploading" : uploadComplete ? "Uploaded" : "New"}
               </span>
@@ -1129,8 +924,8 @@ export default function LibraryPage() {
             <div
               className="position-absolute bg-white border rounded shadow-lg"
               style={{
-                top: isSidebarCollapsed ? 60 : 68,
-                left: isSidebarCollapsed ? 60 : 12,
+                top: sidebarCollapsed ? 60 : 68,
+                left: sidebarCollapsed ? 60 : 12,
                 minWidth: 200,
                 zIndex: 1050,
               }}
@@ -1201,14 +996,14 @@ export default function LibraryPage() {
             onClick={() => handleViewModeChange("home")}
             disabled={loading}
             style={{
-              padding: isSidebarCollapsed ? "10px" : "10px 12px",
-              justifyContent: isSidebarCollapsed ? "center" : "flex-start",
+              padding: sidebarCollapsed ? "10px" : "10px 12px",
+              justifyContent: sidebarCollapsed ? "center" : "flex-start",
               opacity: loading ? 0.6 : 1,
             }}
             title="Home"
           >
             <Home size={20} strokeWidth={2} />
-            {!isSidebarCollapsed && <span>Home</span>}
+            {!sidebarCollapsed && <span>Home</span>}
           </button>
 
           <button
@@ -1220,18 +1015,18 @@ export default function LibraryPage() {
             onClick={() => handleViewModeChange("shared-with-me")}
             disabled={loading}
             style={{
-              padding: isSidebarCollapsed ? "10px" : "10px 12px",
-              justifyContent: isSidebarCollapsed ? "center" : "flex-start",
+              padding: sidebarCollapsed ? "10px" : "10px 12px",
+              justifyContent: sidebarCollapsed ? "center" : "flex-start",
               opacity: loading ? 0.6 : 1,
             }}
             title="Shared with me"
           >
             <Users size={20} strokeWidth={2} />
-            {!isSidebarCollapsed && <span>Shared with me</span>}
+            {!sidebarCollapsed && <span>Shared with me</span>}
           </button>
         </nav>
 
-        {!isSidebarCollapsed && (
+        {!sidebarCollapsed && (
           <div className="p-3 border-top bg-white">
             <small className="text-body-secondary">
               {docs.length} document{docs.length !== 1 ? "s" : ""}
@@ -1245,7 +1040,7 @@ export default function LibraryPage() {
       {/* MAIN */}
       <div
         className="flex-grow-1 p-3"
-        style={{ minWidth: isMobile ? 0 : 600 }}
+        style={{ minWidth: 600 }}
         onClick={handleMainClick}
       >
         {/* Top bar */}
@@ -1425,27 +1220,25 @@ export default function LibraryPage() {
               </button>
             )}
 
-            {!isMobile && (
-              <button
-                className="btn btn-sm btn-light border-0"
-                onClick={toggleDetailsPanel}
-                title={detailsPanelOpen ? "Hide details" : "Show details"}
-                style={{
-                  width: 32,
-                  height: 32,
-                  padding: 0,
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
-              >
-                {detailsPanelOpen ? (
-                  <PanelRightClose size={16} strokeWidth={2} />
-                ) : (
-                  <PanelRightOpen size={16} strokeWidth={2} />
-                )}
-              </button>
-            )}
+            <button
+              className="btn btn-sm btn-light border-0"
+              onClick={toggleDetailsPanel}
+              title={detailsPanelOpen ? "Hide details" : "Show details"}
+              style={{
+                width: 32,
+                height: 32,
+                padding: 0,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              {detailsPanelOpen ? (
+                <PanelRightClose size={16} strokeWidth={2} />
+              ) : (
+                <PanelRightOpen size={16} strokeWidth={2} />
+              )}
+            </button>
           </div>
         </div>
 
@@ -1489,7 +1282,7 @@ export default function LibraryPage() {
               ))}
             </div>
           ) : (
-            <table className="table table-hover align-middle sk-lib-table">
+            <table className="table table-hover align-middle">
               <thead className="table-light position-sticky top-0">
                 <tr>
                   <th style={{ width: 36 }}>
@@ -1556,6 +1349,7 @@ export default function LibraryPage() {
                             onClick={(e) => e.stopPropagation()}
                           />
                         ) : (
+                          // RESTORED: original folder icon
                           <FolderIcon
                             size={20}
                             className="text-warning"
@@ -1566,14 +1360,7 @@ export default function LibraryPage() {
                       </td>
 
                       {/* Name */}
-                      <td
-                        className="text-truncate"
-                        style={{
-                          maxWidth: isMobile ? "100%" : 520,
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
-                        }}
-                      >
+                      <td className="text-truncate" style={{ maxWidth: 520 }}>
                         <div className="d-flex align-items-center gap-2">
                           <div className="d-flex align-items-center gap-2 text-truncate">
                             <span
@@ -1595,7 +1382,7 @@ export default function LibraryPage() {
                         </div>
                       </td>
 
-                      {/* Owner / Shared by */}
+                      {/* Owned by / Shared by (avatar + text) */}
                       <td className="text-body-secondary small">
                         <div className="d-flex align-items-center gap-2 text-truncate">
                           <ShareModalAvatar
@@ -1611,58 +1398,46 @@ export default function LibraryPage() {
                       <td className="text-body-secondary small">—</td>
 
                       <td className="text-end">
-                        {!selectionMode &&
-                          selectedItems.length === 0 &&
-                          (isMobile ? (
-                            <button
-                              className="btn btn-sm btn-link text-muted p-0"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setMobileActionRow(r);
-                              }}
-                            >
-                              <MoreVertical size={18} />
-                            </button>
-                          ) : (
-                            <RowMenu
-                              kind="folder"
-                              onOpen={() => {
-                                setSel(null);
-                                setFocusedRow(null);
-                                navigate(`/library/f/${r.folder.id}`, {
-                                  state: { viewMode },
-                                });
-                              }}
-                              onRename={
-                                isOwner(r.folder)
-                                  ? () => onRenameFolder(r.folder)
-                                  : undefined
-                              }
-                              onDelete={() =>
-                                isOwner(r.folder)
-                                  ? onDeleteFolder(r.folder)
-                                  : removeFromShared("folder", r.folder.id)
-                              }
-                              onMove={
-                                isOwner(r.folder)
-                                  ? () => setMoveFolderTarget(r.folder)
-                                  : undefined
-                              }
-                              onShare={
-                                isOwner(r.folder)
-                                  ? () => {
-                                      setShareTarget({
-                                        kind: "folder",
-                                        id: r.folder.id,
-                                        name: r.folder.name,
-                                      });
-                                      setContextMenu(null);
-                                    }
-                                  : undefined
-                              }
-                              isOwned={isOwner(r.folder)}
-                            />
-                          ))}
+                        {!selectionMode && selectedItems.length === 0 && (
+                          <RowMenu
+                            kind="folder"
+                            onOpen={() => {
+                              setSel(null);
+                              setFocusedRow(null);
+                              navigate(`/library/f/${r.folder.id}`, {
+                                state: { viewMode },
+                              });
+                            }}
+                            onRename={
+                              isOwner(r.folder)
+                                ? () => onRenameFolder(r.folder)
+                                : undefined
+                            }
+                            onDelete={() =>
+                              isOwner(r.folder)
+                                ? onDeleteFolder(r.folder)
+                                : removeFromShared("folder", r.folder.id)
+                            }
+                            onMove={
+                              isOwner(r.folder)
+                                ? () => setMoveFolderTarget(r.folder)
+                                : undefined
+                            }
+                            onShare={
+                              isOwner(r.folder)
+                                ? () => {
+                                    setShareTarget({
+                                      kind: "folder",
+                                      id: r.folder.id,
+                                      name: r.folder.name,
+                                    });
+                                    setContextMenu(null);
+                                  }
+                                : undefined
+                            }
+                            isOwned={isOwner(r.folder)}
+                          />
+                        )}
                       </td>
                     </tr>
                   ) : (
@@ -1692,6 +1467,7 @@ export default function LibraryPage() {
                             onClick={(e) => e.stopPropagation()}
                           />
                         ) : (
+                          // RESTORED: original file icon
                           <FileText
                             size={20}
                             className="text-danger"
@@ -1701,14 +1477,7 @@ export default function LibraryPage() {
                       </td>
 
                       {/* Name */}
-                      <td
-                        className="text-truncate"
-                        style={{
-                          maxWidth: isMobile ? "100%" : 520,
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
-                        }}
-                      >
+                      <td className="text-truncate" style={{ maxWidth: 520 }}>
                         <div className="d-flex align-items-center gap-2">
                           <div className="d-flex align-items-center gap-2 text-truncate">
                             <span
@@ -1730,7 +1499,7 @@ export default function LibraryPage() {
                         </div>
                       </td>
 
-                      {/* Owner / Shared by */}
+                      {/* Owned by / Shared by (avatar + text) */}
                       <td className="text-body-secondary small">
                         <div className="d-flex align-items-center gap-2 text-truncate">
                           <ShareModalAvatar name={getOwnerAvatarName(r.doc)} />
@@ -1748,56 +1517,44 @@ export default function LibraryPage() {
                       </td>
 
                       <td className="text-end">
-                        {!selectionMode &&
-                          selectedItems.length === 0 &&
-                          (isMobile ? (
-                            <button
-                              className="btn btn-sm btn-link text-muted p-0"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setMobileActionRow(r);
-                              }}
-                            >
-                              <MoreVertical size={18} />
-                            </button>
-                          ) : (
-                            <RowMenu
-                              kind="doc"
-                              docTo={`/doc/${r.doc.id}`}
-                              docState={{
-                                folderId: currentFolderId ?? null,
-                                viewMode,
-                              }}
-                              onRename={
-                                isOwner(r.doc)
-                                  ? () => onRenameDoc(r.doc)
-                                  : undefined
-                              }
-                              onDelete={() =>
-                                isOwner(r.doc)
-                                  ? removeDoc(r.doc.id)
-                                  : removeFromShared("document", r.doc.id)
-                              }
-                              onMove={
-                                isOwner(r.doc)
-                                  ? () => setMoveDoc(r.doc)
-                                  : undefined
-                              }
-                              onShare={
-                                isOwner(r.doc)
-                                  ? () => {
-                                      setShareTarget({
-                                        kind: "document",
-                                        id: r.doc.id,
-                                        name: r.doc.title,
-                                      });
-                                      setContextMenu(null);
-                                    }
-                                  : undefined
-                              }
-                              isOwned={isOwner(r.doc)}
-                            />
-                          ))}
+                        {!selectionMode && selectedItems.length === 0 && (
+                          <RowMenu
+                            kind="doc"
+                            docTo={`/doc/${r.doc.id}`}
+                            docState={{
+                              folderId: currentFolderId ?? null,
+                              viewMode,
+                            }}
+                            onRename={
+                              isOwner(r.doc)
+                                ? () => onRenameDoc(r.doc)
+                                : undefined
+                            }
+                            onDelete={() =>
+                              isOwner(r.doc)
+                                ? removeDoc(r.doc.id)
+                                : removeFromShared("document", r.doc.id)
+                            }
+                            onMove={
+                              isOwner(r.doc)
+                                ? () => setMoveDoc(r.doc)
+                                : undefined
+                            }
+                            onShare={
+                              isOwner(r.doc)
+                                ? () => {
+                                    setShareTarget({
+                                      kind: "document",
+                                      id: r.doc.id,
+                                      name: r.doc.title,
+                                    });
+                                    setContextMenu(null);
+                                  }
+                                : undefined
+                            }
+                            isOwned={isOwner(r.doc)}
+                          />
+                        )}
                       </td>
                     </tr>
                   )
@@ -1842,139 +1599,59 @@ export default function LibraryPage() {
         </div>
       </div>
 
-      {/* RIGHT: details panel (desktop only) */}
-      {!isMobile && (
-        <div
-          className="border-start"
-          style={{
-            width: detailsPanelOpen ? 360 : 0,
-            minWidth: detailsPanelOpen ? 360 : 0,
-            transition: "width 0.3s ease, min-width 0.3s ease",
-            overflow: "hidden",
-          }}
-        >
-          <div className="p-3" style={{ width: 360 }}>
-            {sel ? (
-              <>
-                <h5 className="mb-3">{sel.title}</h5>
-                <div className="small text-body-secondary mb-3">
-                  {sel.mime} • {humanSize(sel.size_bytes)} <br />
-                  Added {new Date(sel.created_at).toLocaleString()}
-                </div>
-
-                <div className="vstack gap-2 mb-3">
-                  <Link
-                    className="btn btn-primary"
-                    to={`/doc/${sel.id}`}
-                    state={{ folderId: currentFolderId ?? null, viewMode }}
-                  >
-                    Open
-                  </Link>
-                  <button className="btn btn-outline-secondary" disabled>
-                    Summarize (soon)
-                  </button>
-                  <button className="btn btn-outline-secondary" disabled>
-                    Chatbot (soon)
-                  </button>
-                </div>
-
-                <div className="ratio ratio-16x9 border rounded overflow-hidden">
-                  <iframe
-                    title="preview"
-                    src={sel.file}
-                    className="w-100 h-100"
-                  />
-                </div>
-              </>
-            ) : (
-              <div className="text-body-secondary">
-                Select a document to see details
+      {/* RIGHT: details panel */}
+      <div
+        className="border-start"
+        style={{
+          width: detailsPanelOpen ? 360 : 0,
+          minWidth: detailsPanelOpen ? 360 : 0,
+          transition: "width 0.3s ease, min-width 0.3s ease",
+          overflow: "hidden",
+        }}
+      >
+        <div className="p-3" style={{ width: 360 }}>
+          {sel ? (
+            <>
+              <h5 className="mb-3">{sel.title}</h5>
+              <div className="small text-body-secondary mb-3">
+                {sel.mime} • {humanSize(sel.size_bytes)} <br />
+                Added {new Date(sel.created_at).toLocaleString()}
               </div>
-            )}
-          </div>
-        </div>
-      )}
 
-      {/* Mobile floating details panel (doc only) */}
-      {isMobile && sel && (
-        <div
-          className="position-fixed start-0 end-0 px-3 pb-3"
-          style={{ bottom: 16, zIndex: 1040, pointerEvents: "none" }}
-        >
-          <div
-            className="bg-white border rounded-4 shadow-lg p-3"
-            style={{
-              maxWidth: 520,
-              margin: "0 auto",
-              pointerEvents: "auto",
-            }}
-          >
-            <div className="d-flex justify-content-between align-items-start mb-2">
-              <div className="me-2">
-                <div className="d-flex align-items-center gap-2 mb-1">
-                  <FileText size={18} className="text-muted" />
-                  <span className="fw-semibold text-truncate">{sel.title}</span>
-                  {isOwner(sel) && (
-                    <button
-                      className="btn btn-sm btn-link p-0 ms-1"
-                      onClick={() => onRenameDoc(sel)}
-                      title="Rename"
-                    >
-                      <Pencil size={16} />
-                    </button>
-                  )}
-                </div>
-                <div className="small text-body-secondary">
-                  {humanSize(sel.size_bytes)} • {prettyDate(sel.created_at)}
-                </div>
-              </div>
-              <button
-                className="btn btn-sm btn-light border-0"
-                onClick={() => setSel(null)}
-              >
-                <X size={16} />
-              </button>
-            </div>
-
-            <div className="d-flex align-items-center justify-content-between mb-3">
-              <div className="d-flex align-items-center gap-2">
-                <ShareModalAvatar name={getOwnerAvatarName(sel)} />
-                <span className="small text-body-secondary">
-                  {viewMode === "home" ? "Owner" : "Shared by"}{" "}
-                  <strong>{getOwnerDisplay(sel)}</strong>
-                </span>
-              </div>
-            </div>
-
-            <div className="d-flex gap-2">
-              <Link
-                className="btn btn-primary flex-fill"
-                to={`/doc/${sel.id}`}
-                state={{ folderId: currentFolderId ?? null, viewMode }}
-              >
-                Open
-              </Link>
-              {isOwner(sel) && (
-                <button
-                  className="btn btn-outline-secondary flex-fill"
-                  onClick={() =>
-                    setShareTarget({
-                      kind: "document",
-                      id: sel.id,
-                      name: sel.title,
-                    })
-                  }
+              <div className="vstack gap-2 mb-3">
+                <Link
+                  className="btn btn-primary"
+                  to={`/doc/${sel.id}`}
+                  state={{ folderId: currentFolderId ?? null, viewMode }}
                 >
-                  Share
+                  Open
+                </Link>
+                <button className="btn btn-outline-secondary" disabled>
+                  Summarize (soon)
                 </button>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+                <button className="btn btn-outline-secondary" disabled>
+                  Chatbot (soon)
+                </button>
+              </div>
 
-      {/* Context Menu (desktop only) */}
-      {contextMenu && !selectionMode && !isMobile && (
+              <div className="ratio ratio-16x9 border rounded overflow-hidden">
+                <iframe
+                  title="preview"
+                  src={sel.file}
+                  className="w-100 h-100"
+                />
+              </div>
+            </>
+          ) : (
+            <div className="text-body-secondary">
+              Select a document to see details
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Context Menu */}
+      {contextMenu && !selectionMode && (
         <ContextMenu
           x={contextMenu.x}
           y={contextMenu.y}
@@ -2309,9 +1986,6 @@ export default function LibraryPage() {
           )}
         </div>
       )}
-
-      {/* Mobile kebab action sheet */}
-      {renderMobileActionSheet()}
     </div>
   );
 
