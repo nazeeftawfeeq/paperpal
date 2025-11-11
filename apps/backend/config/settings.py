@@ -39,9 +39,10 @@ INSTALLED_APPS = [
     'django.contrib.messages',
     'django.contrib.staticfiles',
     'django_cleanup.apps.CleanupConfig',
-    'rest_framework', 
+    'rest_framework',
     'corsheaders',
-    'accounts', 
+    'django_celery_results',
+    'accounts',
     'library'
 ]
 
@@ -193,3 +194,48 @@ if USE_R2:
     else:
         MEDIA_URL = f"{AWS_S3_ENDPOINT_URL}/{AWS_STORAGE_BUCKET_NAME}/"
     MEDIA_ROOT = ""   # not used with R2
+
+
+# ============================================================================
+# CELERY CONFIGURATION
+# ============================================================================
+
+CELERY_BROKER_URL = os.getenv('REDIS_URL', 'redis://localhost:6379/0')
+CELERY_RESULT_BACKEND = 'django-db'
+CELERY_CACHE_BACKEND = 'django-cache'
+
+# Task execution settings
+CELERY_TASK_TRACK_STARTED = True
+CELERY_TASK_TIME_LIMIT = 30 * 60  # 30 minutes max per task
+CELERY_TASK_SOFT_TIME_LIMIT = 25 * 60  # Soft limit at 25 minutes
+
+# Result backend settings
+CELERY_RESULT_EXTENDED = True
+CELERY_RESULT_EXPIRES = 24 * 60 * 60  # Results expire after 24 hours
+
+# Task serialization
+CELERY_ACCEPT_CONTENT = ['json']
+CELERY_TASK_SERIALIZER = 'json'
+CELERY_RESULT_SERIALIZER = 'json'
+
+# Timezone
+CELERY_TIMEZONE = TIME_ZONE
+CELERY_ENABLE_UTC = True
+
+
+# ============================================================================
+# OPENAI CONFIGURATION
+# ============================================================================
+
+OPENAI_API_KEY = os.getenv('OPENAI_API_KEY', '')
+
+
+# ============================================================================
+# DOCUMENT PROCESSING CONFIGURATION
+# ============================================================================
+
+# Enable/disable OCR processing
+ENABLE_OCR = os.getenv('ENABLE_OCR', '1') == '1'
+
+# Tesseract path (for Windows, may need to set explicitly)
+# TESSERACT_CMD = r'C:\Program Files\Tesseract-OCR\tesseract.exe'
