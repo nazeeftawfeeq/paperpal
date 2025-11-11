@@ -234,7 +234,7 @@ class FolderShareSerializer(serializers.ModelSerializer):
             "id", "folder", "user", "user_id", "role", "can_reshare",
             "created_by", "created_at", "role_choices"
         ]
-    read_only_fields = ["id", "created_by", "created_at", "user", "role_choices"]
+        read_only_fields = ["id", "created_by", "created_at", "user", "role_choices"]
 
     def get_role_choices(self, obj):
         return [{"value": c.value, "label": c.label} for c in ShareRole]

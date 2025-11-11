@@ -310,10 +310,17 @@ export async function renameDocument(id: number, title: string) {
   return r.data;
 }
 
-export async function moveDocument(id: number, destFolderId: number | null) {
-  const r = await api.patch<Document>(`/library/documents/${id}/`, {
-    folder: destFolderId,
-  });
+export async function moveDocument(
+  id: number,
+  destFolderId: number | null,
+  options?: { confirm_unshare?: boolean }
+) {
+  const params = options?.confirm_unshare ? { confirm_unshare: 'true' } : {};
+  const r = await api.patch<Document>(
+    `/library/documents/${id}/`,
+    { folder: destFolderId },
+    { params }
+  );
   return r.data;
 }
 

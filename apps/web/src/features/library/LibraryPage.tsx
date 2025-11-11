@@ -1806,9 +1806,35 @@ export default function LibraryPage() {
             setMoveDoc(null);
             return;
           }
-          await moveDocument(moveDoc.id, destId ?? null);
-          setMoveDoc(null);
-          await load();
+
+          try {
+            await moveDocument(moveDoc.id, destId ?? null);
+            setMoveDoc(null);
+            await load();
+          } catch (err: any) {
+            // Check if this requires unshare confirmation
+            if (err.response?.status === 403 && err.response?.data?.requires_confirmation) {
+              const data = err.response.data;
+              const userList = data.shared_users
+                .map((u: any) => u.username)
+                .join(', ');
+
+              const confirmed = confirm(
+                `⚠️ This document is shared with ${data.share_count} ${data.share_count === 1 ? 'person' : 'people'}:\n\n` +
+                `${userList}\n\n` +
+                `Moving it here will unshare the document. Do you want to continue?`
+              );
+
+              if (confirmed) {
+                await moveDocument(moveDoc.id, destId ?? null, { confirm_unshare: true });
+                setMoveDoc(null);
+                await load();
+              }
+            } else {
+              console.error('Failed to move document:', err);
+              alert('Failed to move document: ' + (err.response?.data?.message || err.message));
+            }
+          }
         }}
       />
 
@@ -1848,14 +1874,42 @@ export default function LibraryPage() {
             return;
           }
 
-          const docMoves = selectedDocIds.map((id) =>
-            moveDocument(id, destId ?? null)
-          );
-          const folderMoves = selectedFolderIds.map((id) =>
-            moveFolder(id, destId ?? null)
-          );
+          // Handle documents that might need unshare confirmation
+          let unshareCount = 0;
+          let confirmed = true;
 
-          await Promise.all([...docMoves, ...folderMoves]);
+          for (const id of selectedDocIds) {
+            try {
+              await moveDocument(id, destId ?? null);
+            } catch (err: any) {
+              if (err.response?.status === 403 && err.response?.data?.requires_confirmation) {
+                unshareCount++;
+                if (confirmed) {
+                  // Ask once for all shared documents
+                  confirmed = confirm(
+                    `⚠️ Some documents in your selection are shared.\n\n` +
+                    `Moving them will unshare them. Do you want to continue?`
+                  );
+                }
+                if (confirmed) {
+                  await moveDocument(id, destId ?? null, { confirm_unshare: true });
+                } else {
+                  break; // Stop moving if user cancelled
+                }
+              } else {
+                throw err;
+              }
+            }
+          }
+
+          if (confirmed) {
+            // Move folders
+            const folderMoves = selectedFolderIds.map((id) =>
+              moveFolder(id, destId ?? null)
+            );
+            await Promise.all(folderMoves);
+          }
+
           setMoveBulk(false);
           clearSelection();
           await load();
