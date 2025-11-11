@@ -880,6 +880,29 @@ export default function ViewerPage() {
             selection.removeAllRanges();
             // keep tool active
           } else if (selectedTool === "note") {
+            // Store selection data and position for note
+            const position = {
+              x: rangeRect.left - pageRect.left,
+              y: rangeRect.top - pageRect.top,
+              width: rangeRect.width,
+              height: rangeRect.height,
+              pageWidth: pageRect.width,
+              pageHeight: pageRect.height,
+              rects,
+            };
+
+            const selectionData: SelectionData = {
+              text: selectedText,
+              pageIndex,
+              rects: clientRects,
+              boundingRect: rangeRect,
+            };
+
+            noteTargetRef.current = {
+              selection: selectionData,
+              position,
+            };
+
             setShowNoteDialog(true);
           }
         } else {
