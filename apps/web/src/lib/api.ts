@@ -168,7 +168,7 @@ export type Document = {
   updated_at: string;
   folder?: number | null;
   folder_path?: string;
-  // NEW FIELDS:
+  // Sharing fields:
   is_shared?: boolean;
   share_count?: number;
   my_role?: 'owner' | 'viewer' | 'commenter' | 'editor' | null;
@@ -180,6 +180,16 @@ export type Document = {
     shared_at: string;
     message?: string;
   };
+  // Processing fields:
+  processing_status?: 'pending' | 'extracting' | 'ocr' | 'summarizing' | 'completed' | 'failed';
+  processing_progress?: number;
+  processing_error?: string;
+  processed_at?: string;
+  summary?: string;
+  extracted_title?: string;
+  author?: string;
+  publication_year?: number;
+  was_ocr_processed?: boolean;
 };
 export type Annotation = {
   id: string;
@@ -298,6 +308,17 @@ export async function uploadDocumentToFolder(
 
 export async function getDocument(id: number) {
   const r = await api.get<Document>(`/library/documents/${id}/`);
+  return r.data;
+}
+
+export async function getDocumentProcessingStatus(id: number) {
+  const r = await api.get<{
+    status: string;
+    progress: number;
+    error: string;
+    completed: boolean;
+    processed_at: string | null;
+  }>(`/library/documents/${id}/processing_status/`);
   return r.data;
 }
 
