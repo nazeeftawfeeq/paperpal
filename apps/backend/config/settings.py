@@ -237,5 +237,22 @@ OPENAI_API_KEY = os.getenv('OPENAI_API_KEY', '')
 # Enable/disable OCR processing
 ENABLE_OCR = os.getenv('ENABLE_OCR', '1') == '1'
 
+# OCR strategy: 'smart' (default), 'always', 'never'
+# - 'smart': Run OCR only when text extraction yields insufficient content
+# - 'always': Always run OCR on all PDFs
+# - 'never': Never run OCR (skip OCR step entirely)
+OCR_STRATEGY = os.getenv('OCR_STRATEGY', 'smart')
+
+# Minimum characters per page threshold for OCR decision
+# If extracted text has fewer chars/page than this, OCR will be triggered
+# Recommended values: 50 (aggressive), 100 (balanced), 200 (conservative)
+OCR_MIN_CHARS_PER_PAGE = int(os.getenv('OCR_MIN_CHARS_PER_PAGE', '100'))
+
+# Maximum characters to use for metadata extraction (title, author, year)
+METADATA_CHARS_LIMIT = int(os.getenv('METADATA_CHARS_LIMIT', '3000'))
+
+# Maximum characters to use for summary generation
+SUMMARY_CHARS_LIMIT = int(os.getenv('SUMMARY_CHARS_LIMIT', '30000'))
+
 # Tesseract path (for Windows, may need to set explicitly)
 # TESSERACT_CMD = r'C:\Program Files\Tesseract-OCR\tesseract.exe'

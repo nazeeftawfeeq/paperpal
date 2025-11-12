@@ -1,5 +1,5 @@
 import { X, Minimize2, Maximize2 } from "lucide-react";
-import { useState } from "react";
+import { useState, useEffect, useRef } from "react";
 import type { UploadItem } from "../types/upload";
 import { UploadProgressItem } from "./UploadProgressItem";
 
@@ -11,6 +11,7 @@ interface UploadProgressModalProps {
   onRetry: (id: number) => void;
   onCancel: (id: number) => void;
   onClose: () => void;
+  anchorRef?: React.RefObject<HTMLButtonElement | null>;
 }
 
 export function UploadProgressModal({
@@ -19,8 +20,36 @@ export function UploadProgressModal({
   onRetry,
   onCancel,
   onClose,
+  anchorRef,
 }: UploadProgressModalProps) {
   const [isMinimized, setIsMinimized] = useState(false);
+  const [position, setPosition] = useState({ top: 110, right: 16 });
+  const modalRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const updatePosition = () => {
+      if (anchorRef?.current && modalRef.current) {
+        const anchorRect = anchorRef.current.getBoundingClientRect();
+
+        // Position modal below the anchor button, aligned to the right edge of the button
+        // Add 8px gap below the button
+        const top = anchorRect.bottom + 8;
+        const right = window.innerWidth - anchorRect.right;
+
+        setPosition({ top, right });
+      }
+    };
+
+    // Update position on mount and when window resizes
+    updatePosition();
+    window.addEventListener("resize", updatePosition);
+    window.addEventListener("scroll", updatePosition);
+
+    return () => {
+      window.removeEventListener("resize", updatePosition);
+      window.removeEventListener("scroll", updatePosition);
+    };
+  }, [anchorRef]);
 
   if (uploads.length === 0) {
     return null;
@@ -34,10 +63,11 @@ export function UploadProgressModal({
 
   return (
     <div
-      className="position-absolute bg-white border rounded shadow-lg"
+      ref={modalRef}
+      className="position-fixed bg-white border rounded shadow-lg"
       style={{
-        top: 110,
-        right: 16,
+        top: position.top,
+        right: position.right,
         width: 384,
         maxHeight: 500,
         zIndex: 1050,

@@ -134,6 +134,7 @@ export default function LibraryPage() {
   // Upload progress tracking (global context)
   const { uploads, addUpload, removeUpload } = useUploadProgressContext();
   const [showUploadModal, setShowUploadModal] = useState(false);
+  const uploadButtonRef = useRef<HTMLButtonElement>(null);
 
   const [loading, setLoading] = useState(true);
   const [crumbs, setCrumbs] = useState<Folder[]>([]);
@@ -1273,6 +1274,7 @@ export default function LibraryPage() {
           <div className="d-flex align-items-center gap-2">
             {uploads.length > 0 && (
               <button
+                ref={uploadButtonRef}
                 className="btn btn-sm btn-light border-0 position-relative"
                 onClick={() => setShowUploadModal(!showUploadModal)}
                 title="Show uploads"
@@ -2276,6 +2278,7 @@ export default function LibraryPage() {
           uploads={uploads}
           onRemove={removeUpload}
           onClose={() => setShowUploadModal(false)}
+          anchorRef={uploadButtonRef}
           onRetry={async (id) => {
             try {
               await retryDocumentProcessing(id);
