@@ -236,14 +236,27 @@ def process_document_task(self, document_id: int):
         metadata = extract_metadata_with_llm(extracted_text)
 
         if metadata:
-            document.extracted_title = metadata.get('title', '')[:500]
-            document.author = metadata.get('author', '')[:500]
+            # Handle title
+            title = metadata.get('title')
+            if title:
+                document.extracted_title = str(title)[:500]
+
+            # Handle author (could be string or list)
+            author = metadata.get('author')
+            if author:
+                if isinstance(author, list):
+                    document.author = ', '.join(str(a) for a in author)[:500]
+                else:
+                    document.author = str(author)[:500]
+
+            # Handle year
             year = metadata.get('year')
             if year and isinstance(year, (int, str)):
                 try:
                     document.publication_year = int(year)
                 except (ValueError, TypeError):
                     pass
+
             document.save(update_fields=['extracted_title', 'author', 'publication_year'])
 
         # Step 4: Summarization

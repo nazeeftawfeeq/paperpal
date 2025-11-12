@@ -6,6 +6,7 @@ export function useUploadProgress() {
   const [uploads, setUploads] = useState<UploadItem[]>([]);
   const pollingInterval = useRef<ReturnType<typeof setInterval> | null>(null);
   const completedTimeouts = useRef<Map<number, ReturnType<typeof setTimeout>>>(new Map());
+  const isPolling = useRef(false); // Prevent overlapping polls
 
   // Add a new upload to track
   const addUpload = useCallback((upload: UploadItem) => {
@@ -48,24 +49,46 @@ export function useUploadProgress() {
 
   // Poll for status updates
   useEffect(() => {
-    const poll = async () => {
-      const activeUploads = uploads.filter(
-        (u) => u.status !== "completed" && u.status !== "failed"
-      );
+    const abortController = new AbortController();
 
-      for (const upload of activeUploads) {
-        try {
-          const status = await getDocumentProcessingStatus(upload.id);
-          updateUploadStatus(
-            upload.id,
-            status.status as UploadItem["status"],
-            status.progress,
-            status.error
-          );
-        } catch (error) {
-          console.error(`Failed to fetch status for document ${upload.id}:`, error);
-        }
+    const poll = async () => {
+      // Prevent overlapping polls
+      if (isPolling.current) {
+        return;
       }
+
+      isPolling.current = true;
+
+      // Get current uploads snapshot
+      setUploads((currentUploads) => {
+        const activeUploads = currentUploads.filter(
+          (u) => u.status !== "completed" && u.status !== "failed"
+        );
+
+        // Poll all active uploads in parallel with abort signal
+        Promise.all(
+          activeUploads.map(async (upload) => {
+            try {
+              const status = await getDocumentProcessingStatus(upload.id, abortController.signal);
+              updateUploadStatus(
+                upload.id,
+                status.status as UploadItem["status"],
+                status.progress,
+                status.error
+              );
+            } catch (error: any) {
+              // Don't log errors if request was aborted
+              if (error.name !== 'CanceledError' && error.name !== 'AbortError') {
+                console.error(`Failed to fetch status for document ${upload.id}:`, error);
+              }
+            }
+          })
+        ).finally(() => {
+          isPolling.current = false;
+        });
+
+        return currentUploads; // Don't modify state here
+      });
     };
 
     // Start polling if there are active uploads
@@ -73,21 +96,22 @@ export function useUploadProgress() {
       (u) => u.status !== "completed" && u.status !== "failed"
     );
 
-    if (hasActiveUploads) {
-      // Poll immediately, then every 2 seconds
-      poll();
+    if (hasActiveUploads && !pollingInterval.current) {
+      // Start polling every 2 seconds (don't poll immediately to avoid race condition)
       pollingInterval.current = setInterval(poll, 2000);
-    } else {
+    } else if (!hasActiveUploads && pollingInterval.current) {
       // Stop polling if no active uploads
-      if (pollingInterval.current) {
-        clearInterval(pollingInterval.current);
-        pollingInterval.current = null;
-      }
+      clearInterval(pollingInterval.current);
+      pollingInterval.current = null;
     }
 
     return () => {
+      // Cancel any in-flight requests
+      abortController.abort();
+
       if (pollingInterval.current) {
         clearInterval(pollingInterval.current);
+        pollingInterval.current = null;
       }
     };
   }, [uploads, updateUploadStatus]);
