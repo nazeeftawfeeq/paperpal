@@ -51,6 +51,9 @@ import {
   Loader,
   AlertCircle,
   ArrowRight,
+  ChevronDown,
+  ChevronUp,
+  Maximize2,
 } from "lucide-react";
 
 type Row = { kind: "folder"; folder: Folder } | { kind: "doc"; doc: Document };
@@ -165,6 +168,8 @@ export default function LibraryPage() {
   );
   const [detailsPanelOpen, setDetailsPanelOpen] = useState(false);
   const [showNewMenu, setShowNewMenu] = useState(false);
+  const [summaryExpanded, setSummaryExpanded] = useState(false);
+  const [showDetailModal, setShowDetailModal] = useState(false);
 
   // Multi-select
   const [selectionMode, setSelectionMode] = useState(false);
@@ -1731,9 +1736,19 @@ export default function LibraryPage() {
               <div className="mb-3">
                 <div className="d-flex align-items-start gap-2 mb-2">
                   <FileText size={20} className="text-muted mt-1 flex-shrink-0" />
-                  <h5 className="mb-0" style={{ lineHeight: 1.4, wordBreak: "break-word" }}>
-                    {sel.extracted_title || sel.title}
-                  </h5>
+                  <div className="flex-grow-1" style={{ minWidth: 0 }}>
+                    <h5 className="mb-0" style={{ lineHeight: 1.4, wordBreak: "break-word" }}>
+                      {sel.extracted_title || sel.title}
+                    </h5>
+                  </div>
+                  <button
+                    className="btn btn-sm btn-light border-0 p-1 flex-shrink-0"
+                    onClick={() => setShowDetailModal(true)}
+                    title="Expand details"
+                    style={{ width: 28, height: 28 }}
+                  >
+                    <Maximize2 size={14} />
+                  </button>
                 </div>
                 {sel.extracted_title && sel.extracted_title !== sel.title && (
                   <div className="text-muted small ms-4">
@@ -1839,17 +1854,53 @@ export default function LibraryPage() {
                     >
                       Summary
                     </h6>
-                    <p
-                      className="mb-0"
-                      style={{
-                        fontSize: "0.9375rem",
-                        lineHeight: 1.7,
-                        color: "#212529",
-                        whiteSpace: "pre-wrap",
-                      }}
-                    >
-                      {sel.summary}
-                    </p>
+                    <div style={{ position: "relative" }}>
+                      <p
+                        className="mb-0"
+                        style={{
+                          fontSize: "0.9375rem",
+                          lineHeight: 1.7,
+                          color: "#212529",
+                          whiteSpace: "pre-wrap",
+                          maxHeight: summaryExpanded ? "none" : "120px",
+                          overflow: "hidden",
+                          transition: "max-height 0.3s ease",
+                        }}
+                      >
+                        {sel.summary}
+                      </p>
+                      {sel.summary.length > 200 && (
+                        <div
+                          style={{
+                            background: summaryExpanded
+                              ? "none"
+                              : "linear-gradient(to bottom, transparent, white)",
+                            position: summaryExpanded ? "relative" : "absolute",
+                            bottom: summaryExpanded ? "auto" : 0,
+                            left: 0,
+                            right: 0,
+                            paddingTop: summaryExpanded ? "8px" : "40px",
+                            paddingBottom: "4px",
+                          }}
+                        >
+                          <button
+                            className="btn btn-sm btn-link text-decoration-none p-0 d-flex align-items-center gap-1"
+                            onClick={() => setSummaryExpanded(!summaryExpanded)}
+                            style={{ fontSize: "0.875rem" }}
+                          >
+                            {summaryExpanded ? (
+                              <>
+                                Show less <ChevronUp size={14} />
+                              </>
+                            ) : (
+                              <>
+                                Show more <ChevronDown size={14} />
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
               )}
@@ -2171,6 +2222,214 @@ export default function LibraryPage() {
         onClose={() => setShareTarget(null)}
         onSharesChange={load}
       />
+
+      {/* Document Detail Modal */}
+      {showDetailModal && sel && (
+        <>
+          {/* Backdrop */}
+          <div
+            className="position-fixed top-0 start-0 w-100 h-100 bg-dark"
+            style={{ opacity: 0.5, zIndex: 1055 }}
+            onClick={() => setShowDetailModal(false)}
+          />
+          {/* Modal */}
+          <div
+            className="position-fixed top-50 start-50 translate-middle bg-white rounded shadow-lg"
+            style={{
+              width: "90%",
+              maxWidth: "800px",
+              maxHeight: "90vh",
+              zIndex: 1056,
+              overflow: "hidden",
+              display: "flex",
+              flexDirection: "column",
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header */}
+            <div className="d-flex align-items-start justify-content-between p-4 border-bottom">
+              <div className="flex-grow-1 me-3" style={{ minWidth: 0 }}>
+                <div className="d-flex align-items-start gap-2 mb-2">
+                  <FileText size={24} className="text-muted mt-1 flex-shrink-0" />
+                  <h4 className="mb-0" style={{ lineHeight: 1.4, wordBreak: "break-word" }}>
+                    {sel.extracted_title || sel.title}
+                  </h4>
+                </div>
+                {sel.extracted_title && sel.extracted_title !== sel.title && (
+                  <div className="text-muted small ms-5">
+                    Filename: {sel.title}
+                  </div>
+                )}
+              </div>
+              <button
+                className="btn btn-sm btn-light border-0 p-1 flex-shrink-0"
+                onClick={() => setShowDetailModal(false)}
+                title="Close"
+                style={{ width: 32, height: 32 }}
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            {/* Content - Scrollable */}
+            <div className="p-4" style={{ overflowY: "auto", flex: 1 }}>
+              {/* Processing Status */}
+              {sel.processing_status && sel.processing_status !== "completed" && (
+                <div
+                  className={`alert mb-4 ${
+                    sel.processing_status === "failed" ? "alert-danger" : "alert-info"
+                  }`}
+                  style={{ fontSize: "0.875rem", padding: "0.75rem" }}
+                >
+                  <div className="d-flex align-items-center gap-2 mb-2">
+                    {sel.processing_status === "failed" ? (
+                      <AlertCircle size={16} />
+                    ) : (
+                      <Loader size={16} className="spin" />
+                    )}
+                    <span className="fw-semibold">
+                      {getStatusText(sel.processing_status)}
+                    </span>
+                  </div>
+                  {sel.processing_progress !== undefined &&
+                    sel.processing_status !== "failed" && (
+                      <div className="progress" style={{ height: 6 }}>
+                        <div
+                          className="progress-bar"
+                          role="progressbar"
+                          style={{ width: `${sel.processing_progress}%` }}
+                          aria-valuenow={sel.processing_progress}
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                        />
+                      </div>
+                    )}
+                  {sel.processing_error && (
+                    <div className="small mt-2 text-danger-emphasis">
+                      {sel.processing_error}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Metadata */}
+              {(sel.author || sel.publication_year || sel.page_count) && (
+                <div className="card mb-4 bg-light border-0">
+                  <div className="card-body p-4">
+                    <h6
+                      className="text-uppercase fw-semibold text-muted mb-3"
+                      style={{ fontSize: "0.75rem", letterSpacing: "0.5px" }}
+                    >
+                      Document Info
+                    </h6>
+                    <div className="row g-4">
+                      {sel.author && (
+                        <div className="col-md-6">
+                          <div className="d-flex align-items-start gap-2">
+                            <User size={18} className="text-muted mt-1 flex-shrink-0" />
+                            <div style={{ minWidth: 0 }}>
+                              <div className="text-muted small mb-1">Author</div>
+                              <div style={{ fontSize: "1rem", wordBreak: "break-word" }}>
+                                {sel.author}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                      {sel.publication_year && (
+                        <div className="col-md-6">
+                          <div className="d-flex align-items-start gap-2">
+                            <Calendar size={18} className="text-muted mt-1 flex-shrink-0" />
+                            <div>
+                              <div className="text-muted small mb-1">Publication Year</div>
+                              <div style={{ fontSize: "1rem" }}>{sel.publication_year}</div>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                      {sel.page_count !== undefined && (
+                        <div className="col-md-6">
+                          <div className="d-flex align-items-start gap-2">
+                            <FileText size={18} className="text-muted mt-1 flex-shrink-0" />
+                            <div>
+                              <div className="text-muted small mb-1">Pages</div>
+                              <div style={{ fontSize: "1rem" }}>
+                                {sel.page_count} {sel.page_count === 1 ? "page" : "pages"}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Summary */}
+              {sel.summary && (
+                <div className="card mb-4 border shadow-sm">
+                  <div className="card-body p-4">
+                    <h6
+                      className="text-uppercase fw-semibold text-muted mb-3"
+                      style={{ fontSize: "0.75rem", letterSpacing: "0.5px" }}
+                    >
+                      Summary
+                    </h6>
+                    <p
+                      className="mb-0"
+                      style={{
+                        fontSize: "1rem",
+                        lineHeight: 1.7,
+                        color: "#212529",
+                        whiteSpace: "pre-wrap",
+                      }}
+                    >
+                      {sel.summary}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {/* File Details */}
+              <div className="mb-3">
+                <div className="text-muted small mb-2">
+                  <div className="d-flex align-items-center gap-1 mb-1">
+                    <FileText size={14} className="flex-shrink-0" />
+                    <span>{sel.mime}</span>
+                  </div>
+                  <div className="mb-1">
+                    📦 {humanSize(sel.size_bytes)}
+                    {sel.page_count !== undefined && ` • ${sel.page_count} pages`}
+                  </div>
+                  <div className="mb-1">📅 Added {formatDateTime(sel.created_at)}</div>
+                  {sel.processed_at && (
+                    <div className="mb-1">✓ Processed {formatDateTime(sel.processed_at)}</div>
+                  )}
+                </div>
+                {sel.was_ocr_processed && (
+                  <span className="badge bg-info-subtle text-info">
+                    <FileCheck size={12} className="me-1" />
+                    OCR Processed
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Footer */}
+            <div className="p-4 border-top bg-light">
+              <Link
+                className="btn btn-primary w-100 d-flex align-items-center justify-content-center gap-2"
+                to={`/doc/${sel.id}`}
+                state={{ folderId: currentFolderId ?? null, viewMode }}
+                onClick={() => setShowDetailModal(false)}
+              >
+                Open
+                <ArrowRight size={16} />
+              </Link>
+            </div>
+          </div>
+        </>
+      )}
 
       {(selectionMode || deleting || deleteComplete) && (
         <div
