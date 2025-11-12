@@ -93,7 +93,6 @@ def run_ocr_and_overwrite(document: Document):
             os.remove(tmp_out_path)
 
 
-@retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, min=2, max=10))
 def extract_metadata_with_llm(text: str) -> Dict[str, Any]:
     """Extract title, author, and publication year using GPT-4o-mini."""
     if not settings.OPENAI_API_KEY:
@@ -105,39 +104,44 @@ def extract_metadata_with_llm(text: str) -> Dict[str, Any]:
     # Use first 3000 characters (usually contains title/author/abstract)
     prompt_text = text[:3000]
 
-    try:
-        response = client.chat.completions.create(
-            model="gpt-4o-mini",
-            messages=[
-                {
-                    "role": "system",
-                    "content": (
-                        "Extract the following metadata from this research paper/document:\n"
-                        "- title: The document title\n"
-                        "- author: Author name(s)\n"
-                        "- year: Publication year (integer)\n\n"
-                        "Return ONLY valid JSON with these keys. If a field cannot be determined, omit it or use null."
-                    )
-                },
-                {
-                    "role": "user",
-                    "content": prompt_text
-                }
-            ],
-            response_format={"type": "json_object"},
-            temperature=0.1,
-            max_tokens=300
-        )
+    for attempt in range(3):
+        try:
+            response = client.chat.completions.create(
+                model="gpt-4o-mini",
+                messages=[
+                    {
+                        "role": "system",
+                        "content": (
+                            "Extract the following metadata from this research paper/document:\n"
+                            "- title: The document title\n"
+                            "- author: Author name(s)\n"
+                            "- year: Publication year (integer)\n\n"
+                            "Return ONLY valid JSON with these keys. If a field cannot be determined, omit it or use null."
+                        )
+                    },
+                    {
+                        "role": "user",
+                        "content": prompt_text
+                    }
+                ],
+                response_format={"type": "json_object"},
+                temperature=0.1,
+                max_tokens=300
+            )
 
-        result = json.loads(response.choices[0].message.content)
-        logger.info(f"Metadata extracted: {result}")
-        return result
-    except Exception as e:
-        logger.error(f"Metadata extraction failed: {e}")
-        return {}
+            result = json.loads(response.choices[0].message.content)
+            logger.info(f"Metadata extracted: {result}")
+            return result
+        except Exception as e:
+            logger.error(f"Metadata extraction attempt {attempt + 1} failed: {e}")
+            if attempt == 2:  # Last attempt
+                return {}
+            import time
+            time.sleep(2 ** attempt)  # Exponential backoff
+
+    return {}
 
 
-@retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, min=2, max=10))
 def generate_summary_with_llm(text: str) -> str:
     """Generate a short summary using GPT-4o-mini."""
     if not settings.OPENAI_API_KEY:
@@ -150,33 +154,39 @@ def generate_summary_with_llm(text: str) -> str:
     max_chars = 30000
     truncated = text[:max_chars]
 
-    try:
-        response = client.chat.completions.create(
-            model="gpt-4o-mini",
-            messages=[
-                {
-                    "role": "system",
-                    "content": (
-                        "You are a research assistant. Summarize this document in 1-2 concise paragraphs. "
-                        "Focus on the main findings, methodology, and conclusions. "
-                        "Be clear and informative."
-                    )
-                },
-                {
-                    "role": "user",
-                    "content": truncated
-                }
-            ],
-            temperature=0.3,
-            max_tokens=300
-        )
+    for attempt in range(3):
+        try:
+            response = client.chat.completions.create(
+                model="gpt-4o-mini",
+                messages=[
+                    {
+                        "role": "system",
+                        "content": (
+                            "You are a research assistant. Summarize this document in 1-2 concise paragraphs. "
+                            "Focus on the main findings, methodology, and conclusions. "
+                            "Be clear and informative."
+                        )
+                    },
+                    {
+                        "role": "user",
+                        "content": truncated
+                    }
+                ],
+                temperature=0.3,
+                max_tokens=300
+            )
 
-        summary = response.choices[0].message.content.strip()
-        logger.info(f"Summary generated: {len(summary)} characters")
-        return summary
-    except Exception as e:
-        logger.error(f"Summary generation failed: {e}")
-        return ""
+            summary = response.choices[0].message.content.strip()
+            logger.info(f"Summary generated: {len(summary)} characters")
+            return summary
+        except Exception as e:
+            logger.error(f"Summary generation attempt {attempt + 1} failed: {e}")
+            if attempt == 2:  # Last attempt
+                return ""
+            import time
+            time.sleep(2 ** attempt)  # Exponential backoff
+
+    return ""
 
 
 # ============================================================================
