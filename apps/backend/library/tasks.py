@@ -69,11 +69,9 @@ def run_ocr_and_overwrite(document: Document):
         ocrmypdf.ocr(
             tmp_in_path,
             tmp_out_path,
-            force_ocr=False,  # Only OCR if no text layer
+            force_ocr=True,   # Force OCR even on pages with vector content
             deskew=True,      # Fix skewed scans
             optimize=1,       # Compress output
-            skip_text=False,  # Don't skip existing text
-            redo_ocr=False,   # Don't re-OCR pages with text
         )
 
         # Upload back to R2 (overwrite original)
