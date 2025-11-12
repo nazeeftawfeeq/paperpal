@@ -45,6 +45,12 @@ import {
   FolderInput,
   Share2,
   CheckSquare,
+  User,
+  Calendar,
+  FileCheck,
+  Loader,
+  AlertCircle,
+  ArrowRight,
 } from "lucide-react";
 
 type Row = { kind: "folder"; folder: Folder } | { kind: "doc"; doc: Document };
@@ -87,6 +93,37 @@ const prettyDate = (iso: string) =>
     month: "short",
     day: "2-digit",
   }).format(new Date(iso));
+
+/* -------------------------------------------
+   Helper functions for details panel
+-------------------------------------------- */
+const formatDateTime = (iso: string) =>
+  new Intl.DateTimeFormat(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(new Date(iso));
+
+const getStatusText = (status: string) => {
+  switch (status) {
+    case "pending":
+      return "Queued for processing";
+    case "extracting":
+      return "Extracting text from PDF";
+    case "ocr":
+      return "Running OCR on document";
+    case "summarizing":
+      return "Generating AI summary";
+    case "completed":
+      return "Processing complete";
+    case "failed":
+      return "Processing failed";
+    default:
+      return "Processing";
+  }
+};
 
 export default function LibraryPage() {
   const { folderId } = useParams();
@@ -1669,42 +1706,174 @@ export default function LibraryPage() {
           overflow: "hidden",
         }}
       >
-        <div className="p-3" style={{ width: 360 }}>
+        <div className="p-3" style={{ width: 360, height: "100%", overflowY: "auto" }}>
           {sel ? (
             <>
-              <h5 className="mb-3">{sel.title}</h5>
-              <div className="small text-body-secondary mb-3">
-                {sel.mime} • {humanSize(sel.size_bytes)} <br />
-                Added {new Date(sel.created_at).toLocaleString()}
+              {/* Title Section */}
+              <div className="mb-3">
+                <div className="d-flex align-items-start gap-2 mb-2">
+                  <FileText size={20} className="text-muted mt-1 flex-shrink-0" />
+                  <h5 className="mb-0" style={{ lineHeight: 1.4, wordBreak: "break-word" }}>
+                    {sel.extracted_title || sel.title}
+                  </h5>
+                </div>
+                {sel.extracted_title && sel.extracted_title !== sel.title && (
+                  <div className="text-muted small ms-4">
+                    Filename: {sel.title}
+                  </div>
+                )}
               </div>
 
-              <div className="vstack gap-2 mb-3">
-                <Link
-                  className="btn btn-primary"
-                  to={`/doc/${sel.id}`}
-                  state={{ folderId: currentFolderId ?? null, viewMode }}
+              {/* Processing Status */}
+              {sel.processing_status && sel.processing_status !== "completed" && (
+                <div
+                  className={`alert mb-3 ${
+                    sel.processing_status === "failed" ? "alert-danger" : "alert-info"
+                  }`}
+                  style={{ fontSize: "0.875rem", padding: "0.75rem" }}
                 >
-                  Open
-                </Link>
-                <button className="btn btn-outline-secondary" disabled>
-                  Summarize (soon)
-                </button>
-                <button className="btn btn-outline-secondary" disabled>
-                  Chatbot (soon)
-                </button>
+                  <div className="d-flex align-items-center gap-2 mb-2">
+                    {sel.processing_status === "failed" ? (
+                      <AlertCircle size={16} />
+                    ) : (
+                      <Loader size={16} className="spin" />
+                    )}
+                    <span className="fw-semibold">
+                      {getStatusText(sel.processing_status)}
+                    </span>
+                  </div>
+                  {sel.processing_progress !== undefined &&
+                    sel.processing_status !== "failed" && (
+                      <div className="progress" style={{ height: 6 }}>
+                        <div
+                          className="progress-bar"
+                          role="progressbar"
+                          style={{ width: `${sel.processing_progress}%` }}
+                          aria-valuenow={sel.processing_progress}
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                        />
+                      </div>
+                    )}
+                  {sel.processing_error && (
+                    <div className="small mt-2 text-danger-emphasis">
+                      {sel.processing_error}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Metadata Card */}
+              {(sel.author || sel.publication_year || sel.page_count) && (
+                <div className="card mb-3 bg-light border-0">
+                  <div className="card-body p-3">
+                    <h6
+                      className="text-uppercase fw-semibold text-muted mb-3"
+                      style={{ fontSize: "0.75rem", letterSpacing: "0.5px" }}
+                    >
+                      Document Info
+                    </h6>
+
+                    {sel.author && (
+                      <div className="d-flex align-items-start mb-3">
+                        <User size={16} className="text-muted me-2 mt-1 flex-shrink-0" />
+                        <div style={{ minWidth: 0 }}>
+                          <div className="text-muted small mb-1">Author</div>
+                          <div style={{ fontSize: "0.9375rem", wordBreak: "break-word" }}>
+                            {sel.author}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    {sel.publication_year && (
+                      <div className="d-flex align-items-start mb-3">
+                        <Calendar size={16} className="text-muted me-2 mt-1 flex-shrink-0" />
+                        <div>
+                          <div className="text-muted small mb-1">Publication Year</div>
+                          <div style={{ fontSize: "0.9375rem" }}>{sel.publication_year}</div>
+                        </div>
+                      </div>
+                    )}
+
+                    {sel.page_count !== undefined && (
+                      <div className="d-flex align-items-start">
+                        <FileText size={16} className="text-muted me-2 mt-1 flex-shrink-0" />
+                        <div>
+                          <div className="text-muted small mb-1">Pages</div>
+                          <div style={{ fontSize: "0.9375rem" }}>
+                            {sel.page_count} {sel.page_count === 1 ? "page" : "pages"}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Summary Card */}
+              {sel.summary && (
+                <div className="card mb-3 border shadow-sm">
+                  <div className="card-body p-3">
+                    <h6
+                      className="text-uppercase fw-semibold text-muted mb-3"
+                      style={{ fontSize: "0.75rem", letterSpacing: "0.5px" }}
+                    >
+                      Summary
+                    </h6>
+                    <p
+                      className="mb-0"
+                      style={{
+                        fontSize: "0.9375rem",
+                        lineHeight: 1.7,
+                        color: "#212529",
+                        whiteSpace: "pre-wrap",
+                      }}
+                    >
+                      {sel.summary}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {/* File Details */}
+              <div className="mb-3">
+                <div className="text-muted small mb-2">
+                  <div className="d-flex align-items-center gap-1 mb-1">
+                    <FileText size={14} className="flex-shrink-0" />
+                    <span>{sel.mime}</span>
+                  </div>
+                  <div className="mb-1">
+                    📦 {humanSize(sel.size_bytes)}
+                    {sel.page_count !== undefined && ` • ${sel.page_count} pages`}
+                  </div>
+                  <div className="mb-1">📅 Added {formatDateTime(sel.created_at)}</div>
+                  {sel.processed_at && (
+                    <div className="mb-1">✓ Processed {formatDateTime(sel.processed_at)}</div>
+                  )}
+                </div>
+                {sel.was_ocr_processed && (
+                  <span className="badge bg-info-subtle text-info">
+                    <FileCheck size={12} className="me-1" />
+                    OCR Processed
+                  </span>
+                )}
               </div>
 
-              <div className="ratio ratio-16x9 border rounded overflow-hidden">
-                <iframe
-                  title="preview"
-                  src={sel.file}
-                  className="w-100 h-100"
-                />
-              </div>
+              {/* Action Button */}
+              <Link
+                className="btn btn-primary w-100 d-flex align-items-center justify-content-center gap-2"
+                to={`/doc/${sel.id}`}
+                state={{ folderId: currentFolderId ?? null, viewMode }}
+              >
+                Open in Viewer
+                <ArrowRight size={16} />
+              </Link>
             </>
           ) : (
-            <div className="text-body-secondary">
-              Select a document to see details
+            <div className="text-body-secondary text-center mt-5">
+              <FileText size={48} className="text-muted mb-3 opacity-25" />
+              <div>Select a document to see details</div>
             </div>
           )}
         </div>
