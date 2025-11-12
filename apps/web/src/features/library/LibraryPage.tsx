@@ -744,6 +744,12 @@ export default function LibraryPage() {
     };
   }, [showUploadModal]);
 
+  // Reset summary expansion and detail modal when selection changes
+  useEffect(() => {
+    setSummaryExpanded(false);
+    setShowDetailModal(false);
+  }, [sel]);
+
   const isRowFocused = (row: Row) => {
     if (!focusedRow) return false;
     if (row.kind === "folder" && focusedRow.kind === "folder") {
@@ -1340,25 +1346,27 @@ export default function LibraryPage() {
               </button>
             )}
 
-            <button
-              className="btn btn-sm btn-light border-0"
-              onClick={toggleDetailsPanel}
-              title={detailsPanelOpen ? "Hide details" : "Show details"}
-              style={{
-                width: 32,
-                height: 32,
-                padding: 0,
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-            >
-              {detailsPanelOpen ? (
-                <PanelRightClose size={16} strokeWidth={2} />
-              ) : (
-                <PanelRightOpen size={16} strokeWidth={2} />
-              )}
-            </button>
+            {sel && (
+              <button
+                className="btn btn-sm btn-light border-0"
+                onClick={toggleDetailsPanel}
+                title={detailsPanelOpen ? "Hide details" : "Show details"}
+                style={{
+                  width: 32,
+                  height: 32,
+                  padding: 0,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                {detailsPanelOpen ? (
+                  <PanelRightClose size={16} strokeWidth={2} />
+                ) : (
+                  <PanelRightOpen size={16} strokeWidth={2} />
+                )}
+              </button>
+            )}
           </div>
         </div>
 
