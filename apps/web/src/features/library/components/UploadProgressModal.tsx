@@ -1,23 +1,16 @@
 import { X, Minimize2, Maximize2 } from "lucide-react";
 import { useState } from "react";
+import type { UploadItem } from "../types/upload";
 import { UploadProgressItem } from "./UploadProgressItem";
 
-export interface UploadItem {
-  id: number;
-  filename: string;
-  status: "pending" | "extracting" | "ocr" | "summarizing" | "completed" | "failed";
-  progress: number; // 0-100
-  error?: string;
-  startedAt: Date;
-  fileSize: number;
-  folderId: number | null;
-}
+export type { UploadItem };
 
 interface UploadProgressModalProps {
   uploads: UploadItem[];
   onRemove: (id: number) => void;
   onRetry: (id: number) => void;
   onCancel: (id: number) => void;
+  onClose: () => void;
 }
 
 export function UploadProgressModal({
@@ -25,6 +18,7 @@ export function UploadProgressModal({
   onRemove,
   onRetry,
   onCancel,
+  onClose,
 }: UploadProgressModalProps) {
   const [isMinimized, setIsMinimized] = useState(false);
 
@@ -39,36 +33,51 @@ export function UploadProgressModal({
   const failedUploads = uploads.filter((u) => u.status === "failed");
 
   return (
-    <div className="fixed bottom-4 right-4 w-96 max-h-[500px] bg-white dark:bg-gray-800 rounded-lg shadow-2xl border border-gray-200 dark:border-gray-700 overflow-hidden z-50">
+    <div
+      className="position-absolute bg-white border rounded shadow-lg"
+      style={{
+        top: 110,
+        right: 16,
+        width: 384,
+        maxHeight: 500,
+        zIndex: 1050,
+        overflow: "hidden",
+      }}
+    >
       {/* Header */}
-      <div className="px-4 py-3 bg-gray-50 dark:bg-gray-900 border-b border-gray-200 dark:border-gray-700 flex justify-between items-center">
-        <div className="flex items-center gap-2">
-          <h3 className="font-semibold text-sm text-gray-900 dark:text-gray-100">
+      <div className="px-3 py-2 bg-light border-bottom d-flex justify-content-between align-items-center">
+        <div className="d-flex align-items-center gap-2">
+          <h6 className="mb-0 fw-semibold" style={{ fontSize: "0.875rem" }}>
             Uploads
-          </h3>
-          <span className="text-xs text-gray-500 dark:text-gray-400">
+          </h6>
+          <span style={{ fontSize: "0.75rem", color: "#6c757d" }}>
             ({activeUploads.length} active, {completedUploads.length} completed
             {failedUploads.length > 0 && `, ${failedUploads.length} failed`})
           </span>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="d-flex align-items-center gap-1">
           <button
             onClick={() => setIsMinimized(!isMinimized)}
-            className="p-1 hover:bg-gray-200 dark:hover:bg-gray-700 rounded"
+            className="btn btn-sm btn-light border-0 p-1"
             title={isMinimized ? "Maximize" : "Minimize"}
+            style={{ width: 24, height: 24 }}
           >
-            {isMinimized ? (
-              <Maximize2 className="w-4 h-4 text-gray-600 dark:text-gray-400" />
-            ) : (
-              <Minimize2 className="w-4 h-4 text-gray-600 dark:text-gray-400" />
-            )}
+            {isMinimized ? <Maximize2 size={14} /> : <Minimize2 size={14} />}
+          </button>
+          <button
+            onClick={onClose}
+            className="btn btn-sm btn-light border-0 p-1"
+            title="Close"
+            style={{ width: 24, height: 24 }}
+          >
+            <X size={14} />
           </button>
         </div>
       </div>
 
       {/* Upload list - scrollable */}
       {!isMinimized && (
-        <div className="overflow-y-auto max-h-[400px] p-2 space-y-2">
+        <div className="overflow-auto" style={{ maxHeight: 400 }}>
           {uploads.map((upload) => (
             <UploadProgressItem
               key={upload.id}

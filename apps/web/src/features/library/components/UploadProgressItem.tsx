@@ -1,5 +1,5 @@
-import { X, Upload, FileText, Search, Bot, CheckCircle, XCircle, RotateCw } from "lucide-react";
-import { UploadItem } from "./UploadProgressModal";
+import { X, FileText, RotateCw } from "lucide-react";
+import type { UploadItem } from "../types/upload";
 import { formatDistanceToNow } from "date-fns";
 
 interface UploadProgressItemProps {
@@ -15,50 +15,30 @@ function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function getStatusConfig(status: UploadItem["status"]) {
+function getStatusText(status: UploadItem["status"]) {
   switch (status) {
     case "pending":
-      return {
-        icon: Upload,
-        text: "Uploading...",
-        color: "bg-blue-500",
-        iconColor: "text-blue-600",
-      };
     case "extracting":
-      return {
-        icon: FileText,
-        text: "Extracting text...",
-        color: "bg-blue-500",
-        iconColor: "text-blue-600",
-      };
+      return "Extracting text";
     case "ocr":
-      return {
-        icon: Search,
-        text: "Running OCR... (this may take a while)",
-        color: "bg-orange-500",
-        iconColor: "text-orange-600",
-      };
+      return "Running OCR";
     case "summarizing":
-      return {
-        icon: Bot,
-        text: "Generating summary...",
-        color: "bg-purple-500",
-        iconColor: "text-purple-600",
-      };
+      return "Generating summary";
     case "completed":
-      return {
-        icon: CheckCircle,
-        text: "Processing complete",
-        color: "bg-green-500",
-        iconColor: "text-green-600",
-      };
+      return "Done";
     case "failed":
-      return {
-        icon: XCircle,
-        text: "Processing failed",
-        color: "bg-red-500",
-        iconColor: "text-red-600",
-      };
+      return "Failed";
+  }
+}
+
+function getProgressColor(status: UploadItem["status"]) {
+  switch (status) {
+    case "completed":
+      return "#0d6efd"; // Bootstrap primary blue
+    case "failed":
+      return "#dc3545"; // Bootstrap danger red
+    default:
+      return "#0d6efd"; // Bootstrap primary blue
   }
 }
 
@@ -68,61 +48,99 @@ export function UploadProgressItem({
   onRetry,
   onCancel,
 }: UploadProgressItemProps) {
-  const config = getStatusConfig(upload.status);
-  const Icon = config.icon;
   const isActive = upload.status !== "completed" && upload.status !== "failed";
+  const statusText = getStatusText(upload.status);
+  const progressColor = getProgressColor(upload.status);
 
   return (
-    <div className="bg-gray-50 dark:bg-gray-900 rounded-lg p-3 border border-gray-200 dark:border-gray-700">
-      {/* Header */}
-      <div className="flex items-start justify-between gap-2 mb-2">
-        <div className="flex items-center gap-2 flex-1 min-w-0">
-          <Icon className={`w-4 h-4 flex-shrink-0 ${config.iconColor}`} />
-          <span className="text-sm font-medium text-gray-900 dark:text-gray-100 truncate">
+    <div
+      className="d-flex align-items-start gap-3 py-2 px-2"
+      style={{ borderBottom: "1px solid #e9ecef" }}
+    >
+      {/* File Icon */}
+      <div
+        className="d-flex align-items-center justify-content-center flex-shrink-0"
+        style={{
+          width: 32,
+          height: 32,
+          backgroundColor: "#f8f9fa",
+          borderRadius: 4,
+        }}
+      >
+        <FileText size={18} color="#6c757d" />
+      </div>
+
+      {/* Content */}
+      <div className="flex-grow-1" style={{ minWidth: 0 }}>
+        {/* Filename and Cancel */}
+        <div className="d-flex align-items-center justify-content-between gap-2 mb-1">
+          <span
+            className="text-truncate"
+            style={{ fontSize: "0.875rem", fontWeight: 500, color: "#212529" }}
+          >
             {upload.filename}
           </span>
-        </div>
-        <button
-          onClick={() => isActive ? onCancel(upload.id) : onRemove(upload.id)}
-          className="p-1 hover:bg-gray-200 dark:hover:bg-gray-700 rounded flex-shrink-0"
-          title={isActive ? "Cancel" : "Remove"}
-        >
-          <X className="w-4 h-4 text-gray-500 dark:text-gray-400" />
-        </button>
-      </div>
-
-      {/* Progress bar */}
-      <div className="relative h-2 bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden mb-2">
-        <div
-          className={`absolute h-full ${config.color} transition-all duration-500 ease-out`}
-          style={{ width: `${upload.progress}%` }}
-        />
-      </div>
-
-      {/* Status text */}
-      <div className="flex items-center justify-between text-xs">
-        <span className={`${upload.status === "failed" ? "text-red-600 dark:text-red-400" : "text-gray-600 dark:text-gray-400"}`}>
-          {upload.status === "failed" && upload.error ? upload.error : config.text}
-        </span>
-        <span className="text-gray-500 dark:text-gray-500">
-          {upload.progress}%
-        </span>
-      </div>
-
-      {/* File info */}
-      <div className="mt-2 text-xs text-gray-500 dark:text-gray-500 flex items-center justify-between">
-        <span>
-          {formatFileSize(upload.fileSize)} • Started {formatDistanceToNow(upload.startedAt, { addSuffix: true })}
-        </span>
-        {upload.status === "failed" && (
           <button
-            onClick={() => onRetry(upload.id)}
-            className="flex items-center gap-1 px-2 py-1 text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/20 rounded"
+            onClick={() =>
+              isActive ? onCancel(upload.id) : onRemove(upload.id)
+            }
+            className="btn btn-sm p-0 border-0 bg-transparent flex-shrink-0"
+            title={isActive ? "Cancel" : "Remove"}
+            style={{ width: 20, height: 20 }}
           >
-            <RotateCw className="w-3 h-3" />
-            Retry
+            <X size={16} color="#6c757d" />
           </button>
-        )}
+        </div>
+
+        {/* Status and Progress */}
+        <div className="d-flex align-items-center gap-2 mb-1">
+          <span style={{ fontSize: "0.75rem", color: "#6c757d" }}>
+            {statusText}...{upload.progress}%
+          </span>
+        </div>
+
+        {/* Progress Bar */}
+        <div
+          className="position-relative mb-1"
+          style={{
+            width: "100%",
+            height: 3,
+            backgroundColor: "#e9ecef",
+            borderRadius: 2,
+            overflow: "hidden",
+          }}
+        >
+          <div
+            style={{
+              position: "absolute",
+              left: 0,
+              top: 0,
+              height: "100%",
+              width: `${upload.progress}%`,
+              backgroundColor: progressColor,
+              transition: "width 0.3s ease-out",
+            }}
+          />
+        </div>
+
+        {/* File Size and Time */}
+        <div className="d-flex align-items-center justify-content-between">
+          <span style={{ fontSize: "0.75rem", color: "#6c757d" }}>
+            {formatFileSize(upload.fileSize)} • Started{" "}
+            {formatDistanceToNow(upload.startedAt, { addSuffix: true })}
+          </span>
+
+          {upload.status === "failed" && (
+            <button
+              onClick={() => onRetry(upload.id)}
+              className="btn btn-link p-0 text-decoration-none d-flex align-items-center gap-1"
+              style={{ fontSize: "0.75rem" }}
+            >
+              <RotateCw size={12} />
+              Retry
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

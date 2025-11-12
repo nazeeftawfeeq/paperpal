@@ -1,11 +1,11 @@
 import { useState, useEffect, useCallback, useRef } from "react";
-import { getDocumentProcessingStatus } from "@/lib/api";
-import { UploadItem } from "../components/UploadProgressModal";
+import { getDocumentProcessingStatus } from "../../../lib/api";
+import type { UploadItem } from "../types/upload";
 
 export function useUploadProgress() {
   const [uploads, setUploads] = useState<UploadItem[]>([]);
-  const pollingInterval = useRef<NodeJS.Timeout | null>(null);
-  const completedTimeouts = useRef<Map<number, NodeJS.Timeout>>(new Map());
+  const pollingInterval = useRef<ReturnType<typeof setInterval> | null>(null);
+  const completedTimeouts = useRef<Map<number, ReturnType<typeof setTimeout>>>(new Map());
 
   // Add a new upload to track
   const addUpload = useCallback((upload: UploadItem) => {
