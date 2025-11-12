@@ -124,7 +124,10 @@ class DocumentPermission(permissions.BasePermission):
         if request.method in ("PATCH", "PUT", "DELETE"):
             # Only owner can modify/delete
             return obj.owner_id == request.user.id
-        # POST doesn't come here for docs
+        if request.method == "POST":
+            # POST on detail endpoints are custom actions (retry_processing, cancel_processing, etc.)
+            # Allow authenticated users - each action will do its own permission check
+            return request.user.is_authenticated
         return False
 
 

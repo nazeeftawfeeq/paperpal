@@ -14,6 +14,8 @@ import {
   getFolder,
   moveFolder,
   removeMyShareAccess,
+  retryDocumentProcessing,
+  cancelDocumentProcessing,
 } from "../../lib/api";
 import { Link, useNavigate, useParams, useLocation } from "react-router-dom";
 import { RowMenu } from "./components/RowMenu";
@@ -2106,13 +2108,35 @@ export default function LibraryPage() {
           onRemove={removeUpload}
           onClose={() => setShowUploadModal(false)}
           onRetry={async (id) => {
-            // TODO: Implement retry logic
-            console.log("Retry upload:", id);
+            try {
+              await retryDocumentProcessing(id);
+              // The polling hook will pick up the status change automatically
+              console.log("Retry initiated for document:", id);
+            } catch (error) {
+              console.error("Failed to retry document processing:", error);
+              alert("Failed to retry processing. Please try again.");
+            }
           }}
           onCancel={async (id) => {
-            // TODO: Implement cancel logic with DB and R2 cleanup
-            console.log("Cancel upload:", id);
-            removeUpload(id);
+            try {
+              const upload = uploads.find((u) => u.id === id);
+
+              // For active uploads, use cancel endpoint (revokes Celery task)
+              if (upload && upload.status !== "completed" && upload.status !== "failed") {
+                await cancelDocumentProcessing(id);
+              } else {
+                // For failed/completed, just delete normally
+                await deleteDocument(id);
+              }
+
+              // Remove from upload tracking
+              removeUpload(id);
+              // Refresh the document list
+              await load();
+            } catch (error) {
+              console.error("Failed to cancel/delete document:", error);
+              alert("Failed to cancel upload. Please try again.");
+            }
           }}
         />
       )}
