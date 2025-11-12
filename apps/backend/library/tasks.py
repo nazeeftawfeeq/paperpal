@@ -31,11 +31,17 @@ def update_status(document: Document, status: str, progress: int):
     logger.info(f"Document {document.id}: {status} ({progress}%)")
 
 
-def extract_text_pypdf(document: Document) -> str:
-    """Extract text from PDF using pypdf."""
+def extract_text_with_page_count(document: Document) -> tuple[str, int]:
+    """
+    Extract text from PDF using pypdf and return page count.
+
+    Returns:
+        tuple[str, int]: (extracted_text, page_count)
+    """
     try:
         with document.file.open('rb') as f:
             reader = pypdf.PdfReader(f)
+            page_count = len(reader.pages)
             text_parts = []
 
             for page in reader.pages:
@@ -44,16 +50,63 @@ def extract_text_pypdf(document: Document) -> str:
                     text_parts.append(text)
 
             full_text = '\n\n'.join(text_parts)
-            logger.info(f"Document {document.id}: Extracted {len(full_text)} characters")
-            return full_text
+            chars_per_page = len(full_text) / page_count if page_count > 0 else 0
+            logger.info(
+                f"Document {document.id}: Extracted {len(full_text)} characters "
+                f"from {page_count} pages ({chars_per_page:.1f} chars/page)"
+            )
+            return full_text, page_count
     except Exception as e:
         logger.error(f"Document {document.id}: pypdf extraction failed: {e}")
-        return ""
+        return "", 0
 
 
-def run_ocr_and_overwrite(document: Document):
-    """Run OCRmyPDF on the document and overwrite the original file in R2."""
-    logger.info(f"Document {document.id}: Starting OCR processing")
+def should_run_ocr(extracted_text: str, page_count: int) -> tuple[bool, str]:
+    """
+    Determine if OCR is needed based on text quality metrics.
+
+    Args:
+        extracted_text: Text extracted via pypdf
+        page_count: Number of pages in PDF
+
+    Returns:
+        tuple[bool, str]: (should_run_ocr, reason)
+    """
+    # Strategy: Always OCR
+    if settings.OCR_STRATEGY == 'always':
+        return True, "strategy_always"
+
+    # Strategy: Never OCR
+    if settings.OCR_STRATEGY == 'never':
+        return False, "strategy_never"
+
+    # Strategy: Smart (default)
+    if not extracted_text.strip():
+        return True, "no_text_found"
+
+    if page_count == 0:
+        return True, "no_pages_detected"
+
+    # Calculate characters per page
+    chars_per_page = len(extracted_text) / page_count
+    min_threshold = settings.OCR_MIN_CHARS_PER_PAGE
+
+    if chars_per_page < min_threshold:
+        return True, f"sparse_text_{chars_per_page:.1f}_cpp_below_{min_threshold}"
+
+    return False, f"sufficient_text_{chars_per_page:.1f}_cpp"
+
+
+def run_ocr_and_overwrite(document: Document, force: bool = False):
+    """
+    Run OCRmyPDF on the document and overwrite the original file in R2.
+
+    Args:
+        document: Document to process
+        force: If True, use force_ocr (rasterize). If False, use redo_ocr (preserve quality).
+    """
+    mode = "force_ocr" if force else "redo_ocr"
+    logger.info(f"Document {document.id}: Starting OCR processing (mode={mode})")
 
     # Download from R2 to temp file
     with tempfile.NamedTemporaryFile(suffix='.pdf', delete=False) as tmp_in:
@@ -65,23 +118,51 @@ def run_ocr_and_overwrite(document: Document):
     tmp_out_path = tmp_in_path.replace('.pdf', '_ocr.pdf')
 
     try:
-        # Run OCRmyPDF
-        ocrmypdf.ocr(
-            tmp_in_path,
-            tmp_out_path,
-            force_ocr=True,   # Force OCR even on pages with vector content
-            deskew=True,      # Fix skewed scans
-            optimize=1,       # Compress output
-        )
+        # Run OCRmyPDF with redo_ocr or force_ocr
+        # Note: redo_ocr is incompatible with deskew/clean, so only use those with force_ocr
+        if force:
+            # force_ocr mode: full rasterization with all enhancements
+            ocrmypdf.ocr(
+                tmp_in_path,
+                tmp_out_path,
+                force_ocr=True,
+                skip_text=False,
+                deskew=True,            # Only with force_ocr
+                rotate_pages=True,
+                optimize=1,
+                tesseract_timeout=300,
+            )
+        else:
+            # redo_ocr mode: preserve quality, minimal processing
+            ocrmypdf.ocr(
+                tmp_in_path,
+                tmp_out_path,
+                redo_ocr=True,
+                skip_text=False,
+                rotate_pages=True,
+                optimize=1,
+                tesseract_timeout=300,
+            )
 
         # Upload back to R2 (overwrite original)
         with open(tmp_out_path, 'rb') as f:
             document.file.save(document.file.name, f, save=True)
 
-        logger.info(f"Document {document.id}: OCR completed and file overwritten")
+        logger.info(f"Document {document.id}: OCR completed (mode={mode})")
 
     except Exception as e:
-        logger.error(f"Document {document.id}: OCR failed: {e}")
+        logger.error(f"Document {document.id}: OCR failed (mode={mode}): {e}")
+
+        # If redo_ocr failed and we haven't tried force_ocr yet, retry with force
+        if not force:
+            logger.info(f"Document {document.id}: Retrying with force_ocr")
+            # Clean up temp files first
+            if os.path.exists(tmp_in_path):
+                os.remove(tmp_in_path)
+            if os.path.exists(tmp_out_path):
+                os.remove(tmp_out_path)
+            # Retry with force
+            return run_ocr_and_overwrite(document, force=True)
         raise
     finally:
         # Cleanup temp files
@@ -197,30 +278,42 @@ def process_document_task(self, document_id: int):
     Main processing task for documents.
 
     Steps:
-    1. Extract text with pypdf (20% progress)
-    2. If empty, run OCRmyPDF (40% progress)
-    3. Extract metadata with LLM (60% progress)
-    4. Generate summary with LLM (80% progress)
-    5. Mark as completed (100% progress)
+    1. Extract text + page count with pypdf (20% progress)
+    2. Assess if OCR is needed based on text quality
+    3. If needed, run OCRmyPDF (40% progress)
+    4. Extract metadata with LLM (60% progress)
+    5. Generate summary with LLM (80% progress)
+    6. Mark as completed (100% progress)
     """
     try:
         document = Document.objects.get(id=document_id)
         logger.info(f"Starting processing for document {document.id}: {document.title}")
 
-        # Step 1: Text Extraction
+        # Step 1: Text Extraction + Page Count
         update_status(document, ProcessingStatus.EXTRACTING_TEXT, 20)
-        extracted_text = extract_text_pypdf(document)
+        extracted_text, page_count = extract_text_with_page_count(document)
 
-        # Step 2: OCR if needed
-        if not extracted_text.strip():
-            logger.info(f"Document {document.id}: No text found, running OCR")
+        # Save page count immediately
+        document.page_count = page_count
+        document.save(update_fields=['page_count'])
+
+        # Step 2: Assess if OCR is needed
+        needs_ocr, ocr_reason = should_run_ocr(extracted_text, page_count)
+        logger.info(
+            f"Document {document.id}: OCR assessment - "
+            f"needs_ocr={needs_ocr}, reason={ocr_reason}"
+        )
+
+        if needs_ocr:
+            logger.info(f"Document {document.id}: Running OCR ({ocr_reason})")
             update_status(document, ProcessingStatus.RUNNING_OCR, 40)
 
             if settings.ENABLE_OCR:
-                run_ocr_and_overwrite(document)
-                extracted_text = extract_text_pypdf(document)
+                run_ocr_and_overwrite(document, force=False)  # Try redo_ocr first
+                extracted_text, page_count = extract_text_with_page_count(document)
                 document.was_ocr_processed = True
-                document.save(update_fields=['was_ocr_processed'])
+                document.page_count = page_count  # Update after OCR
+                document.save(update_fields=['was_ocr_processed', 'page_count'])
             else:
                 logger.warning(f"Document {document.id}: OCR disabled in settings")
 
