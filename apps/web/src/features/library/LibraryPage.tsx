@@ -726,6 +726,19 @@ export default function LibraryPage() {
     };
   }, [contextMenu]);
 
+  // Close upload modal when clicking outside
+  useEffect(() => {
+    if (!showUploadModal) return;
+    const close = () => setShowUploadModal(false);
+    const timer = setTimeout(() => {
+      document.addEventListener("click", close);
+    }, 0);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("click", close);
+    };
+  }, [showUploadModal]);
+
   const isRowFocused = (row: Row) => {
     if (!focusedRow) return false;
     if (row.kind === "folder" && focusedRow.kind === "folder") {
@@ -1276,7 +1289,10 @@ export default function LibraryPage() {
               <button
                 ref={uploadButtonRef}
                 className="btn btn-sm btn-light border-0 position-relative"
-                onClick={() => setShowUploadModal(!showUploadModal)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setShowUploadModal(!showUploadModal);
+                }}
                 title="Show uploads"
                 style={{
                   width: 32,
@@ -1868,7 +1884,7 @@ export default function LibraryPage() {
                 to={`/doc/${sel.id}`}
                 state={{ folderId: currentFolderId ?? null, viewMode }}
               >
-                Open in Viewer
+                Open
                 <ArrowRight size={16} />
               </Link>
             </>

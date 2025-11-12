@@ -65,6 +65,7 @@ export function UploadProgressModal({
     <div
       ref={modalRef}
       className="position-fixed bg-white border rounded shadow-lg"
+      onClick={(e) => e.stopPropagation()}
       style={{
         top: position.top,
         right: position.right,
