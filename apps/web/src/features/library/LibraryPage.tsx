@@ -21,6 +21,8 @@ import RenameModal from "./components/RenameModal";
 import ContextMenu from "./components/ContextMenu";
 import MoveModal from "./components/MoveModal";
 import ShareModal from "./components/ShareModal";
+import { UploadProgressModal } from "./components/UploadProgressModal";
+import { useUploadProgressContext } from "../../contexts/UploadProgressContext";
 
 import {
   FolderPlus,
@@ -89,6 +91,10 @@ export default function LibraryPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const currentFolderId = folderId ? Number(folderId) : null;
+
+  // Upload progress tracking (global context)
+  const { uploads, addUpload, removeUpload } = useUploadProgressContext();
+  const [showUploadModal, setShowUploadModal] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [crumbs, setCrumbs] = useState<Folder[]>([]);
@@ -230,6 +236,20 @@ export default function LibraryPage() {
     return () => document.removeEventListener("click", handleGlobalClick, true);
   }, [selectionMode]);
 
+  // Auto-refresh when uploads complete
+  useEffect(() => {
+    const completedUploads = uploads.filter((u) => u.status === "completed");
+    if (completedUploads.length > 0) {
+      // Check if any completed uploads belong to the current folder
+      const hasRelevantCompletion = completedUploads.some(
+        (u) => u.folderId === currentFolderId
+      );
+      if (hasRelevantCompletion) {
+        load();
+      }
+    }
+  }, [uploads, currentFolderId]);
+
   // Load on (folderId, viewMode)
   useEffect(() => {
     load();
@@ -328,13 +348,25 @@ export default function LibraryPage() {
           !file.name.toLowerCase().endsWith(".pdf")
         )
           continue;
-        await uploadDocumentToFolder(
+
+        // Upload the document
+        const uploadedDoc = await uploadDocumentToFolder(
           file.name.replace(/\.[^.]+$/, ""),
           file,
           viewMode === "shared-with-me" ? null : currentFolderId
         );
+
+        // Add to upload progress tracking
+        addUpload({
+          id: uploadedDoc.id,
+          filename: file.name,
+          status: "pending",
+          progress: 0,
+          startedAt: new Date(),
+          fileSize: file.size,
+          folderId: currentFolderId,
+        });
       }
-      await load();
       setUploadComplete(true);
       setTimeout(() => setUploadComplete(false), 1500);
     } finally {
@@ -1200,6 +1232,32 @@ export default function LibraryPage() {
           </div>
 
           <div className="d-flex align-items-center gap-2">
+            {uploads.length > 0 && (
+              <button
+                className="btn btn-sm btn-light border-0 position-relative"
+                onClick={() => setShowUploadModal(!showUploadModal)}
+                title="Show uploads"
+                style={{
+                  width: 32,
+                  height: 32,
+                  padding: 0,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <Upload size={16} strokeWidth={2} />
+                {uploads.filter((u) => u.status !== "completed" && u.status !== "failed").length > 0 && (
+                  <span
+                    className="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-primary"
+                    style={{ fontSize: "0.6rem", padding: "2px 5px" }}
+                  >
+                    {uploads.filter((u) => u.status !== "completed" && u.status !== "failed").length}
+                  </span>
+                )}
+              </button>
+            )}
+
             {!selectionMode && (
               <button
                 className="btn btn-sm btn-light border-0"
@@ -2039,6 +2097,24 @@ export default function LibraryPage() {
             </>
           )}
         </div>
+      )}
+
+      {/* Upload Progress Modal */}
+      {showUploadModal && uploads.length > 0 && (
+        <UploadProgressModal
+          uploads={uploads}
+          onRemove={removeUpload}
+          onClose={() => setShowUploadModal(false)}
+          onRetry={async (id) => {
+            // TODO: Implement retry logic
+            console.log("Retry upload:", id);
+          }}
+          onCancel={async (id) => {
+            // TODO: Implement cancel logic with DB and R2 cleanup
+            console.log("Cancel upload:", id);
+            removeUpload(id);
+          }}
+        />
       )}
     </div>
   );
