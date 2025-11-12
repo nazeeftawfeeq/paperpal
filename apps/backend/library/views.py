@@ -114,7 +114,9 @@ class DocumentViewSet(viewsets.ModelViewSet):
 
         # Trigger async processing task
         from .tasks import process_document_task
-        process_document_task.delay(document.id)
+        task = process_document_task.delay(document.id)
+        document.celery_task_id = task.id
+        document.save(update_fields=['celery_task_id'])
 
     def perform_update(self, serializer):
         """
@@ -233,6 +235,67 @@ class DocumentViewSet(viewsets.ModelViewSet):
             'processed_at': document.processed_at
         })
 
+    @action(detail=True, methods=['post'])
+    def retry_processing(self, request, pk=None):
+        """Retry processing for a failed document."""
+        document = self.get_object()
+
+        # Only allow retry for failed documents
+        if document.processing_status != ProcessingStatus.FAILED:
+            return Response(
+                {'detail': 'Can only retry failed documents'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Reset processing status
+        document.processing_status = ProcessingStatus.PENDING
+        document.processing_progress = 0
+        document.processing_error = None
+        document.save(update_fields=['processing_status', 'processing_progress', 'processing_error'])
+
+        # Queue processing task
+        from .tasks import process_document_task
+        task = process_document_task.delay(document.id)
+        document.celery_task_id = task.id
+        document.save(update_fields=['celery_task_id'])
+
+        return Response({
+            'status': document.processing_status,
+            'progress': document.processing_progress,
+            'message': 'Processing restarted'
+        })
+
+    @action(detail=True, methods=['post'])
+    def cancel_processing(self, request, pk=None):
+        """Cancel active processing and revoke Celery task."""
+        document = self.get_object()
+
+        # Only owner can cancel
+        if document.owner_id != request.user.id:
+            return Response(
+                {'detail': 'Only the owner can cancel processing'},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        # Only allow cancel for pending/active documents
+        if document.processing_status in [ProcessingStatus.COMPLETED, ProcessingStatus.FAILED]:
+            return Response(
+                {'detail': 'Cannot cancel completed or failed documents'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Revoke the Celery task if we have a task ID
+        if document.celery_task_id:
+            from celery import current_app
+            current_app.control.revoke(document.celery_task_id, terminate=True)
+
+        # Delete the document (will also delete file from R2 via signal)
+        document.delete()
+
+        return Response({
+            'message': 'Document processing canceled and deleted'
+        }, status=status.HTTP_200_OK)
+
     @action(detail=False, methods=["post"], parser_classes=[MultiPartParser, FormParser])
     def bulk_upload(self, request):
         files = request.FILES.getlist("files")
@@ -297,7 +360,9 @@ class DocumentViewSet(viewsets.ModelViewSet):
 
                 # Trigger processing
                 from .tasks import process_document_task
-                process_document_task.delay(doc.id)
+                task = process_document_task.delay(doc.id)
+                doc.celery_task_id = task.id
+                doc.save(update_fields=['celery_task_id'])
 
                 created.append({
                     "id": doc.id,

@@ -119,6 +119,7 @@ class Document(models.Model):
     processing_progress = models.IntegerField(default=0)  # 0-100
     processing_error = models.TextField(blank=True)
     processed_at = models.DateTimeField(null=True, blank=True)
+    celery_task_id = models.CharField(max_length=255, blank=True, null=True)  # Track Celery task for cancellation
 
     # Extracted content
     full_text = models.TextField(blank=True)

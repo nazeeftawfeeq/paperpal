@@ -322,6 +322,22 @@ export async function getDocumentProcessingStatus(id: number) {
   return r.data;
 }
 
+export async function retryDocumentProcessing(id: number) {
+  const r = await api.post<{
+    status: string;
+    progress: number;
+    message: string;
+  }>(`/library/documents/${id}/retry_processing/`);
+  return r.data;
+}
+
+export async function cancelDocumentProcessing(id: number) {
+  const r = await api.post<{
+    message: string;
+  }>(`/library/documents/${id}/cancel_processing/`);
+  return r.data;
+}
+
 export async function deleteDocument(id: number) {
   await api.delete(`/library/documents/${id}/`);
 }
