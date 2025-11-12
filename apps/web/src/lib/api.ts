@@ -311,14 +311,14 @@ export async function getDocument(id: number) {
   return r.data;
 }
 
-export async function getDocumentProcessingStatus(id: number) {
+export async function getDocumentProcessingStatus(id: number, signal?: AbortSignal) {
   const r = await api.get<{
     status: string;
     progress: number;
     error: string;
     completed: boolean;
     processed_at: string | null;
-  }>(`/library/documents/${id}/processing_status/`);
+  }>(`/library/documents/${id}/processing_status/`, { signal });
   return r.data;
 }
 
