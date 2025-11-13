@@ -1,7 +1,7 @@
 export interface UploadItem {
   id: number;
   filename: string;
-  status: "pending" | "extracting" | "ocr" | "summarizing" | "completed" | "failed";
+  status: "pending" | "extracting" | "ocr" | "metadata" | "summarizing" | "embeddings" | "completed" | "failed";
   progress: number; // 0-100
   error?: string;
   startedAt: Date;
