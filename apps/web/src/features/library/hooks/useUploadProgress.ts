@@ -2,11 +2,40 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { getDocumentProcessingStatus } from "../../../lib/api";
 import type { UploadItem } from "../types/upload";
 
+const UPLOAD_STORAGE_KEY = "upload_progress_state";
+
+// Load uploads from localStorage
+const loadUploadsFromStorage = (): UploadItem[] => {
+  try {
+    const stored = localStorage.getItem(UPLOAD_STORAGE_KEY);
+    if (stored) {
+      return JSON.parse(stored);
+    }
+  } catch (error) {
+    console.error("Failed to load uploads from storage:", error);
+  }
+  return [];
+};
+
+// Save uploads to localStorage
+const saveUploadsToStorage = (uploads: UploadItem[]) => {
+  try {
+    localStorage.setItem(UPLOAD_STORAGE_KEY, JSON.stringify(uploads));
+  } catch (error) {
+    console.error("Failed to save uploads to storage:", error);
+  }
+};
+
 export function useUploadProgress() {
-  const [uploads, setUploads] = useState<UploadItem[]>([]);
+  const [uploads, setUploads] = useState<UploadItem[]>(loadUploadsFromStorage);
   const pollingInterval = useRef<ReturnType<typeof setInterval> | null>(null);
   const completedTimeouts = useRef<Map<number, ReturnType<typeof setTimeout>>>(new Map());
   const isPolling = useRef(false); // Prevent overlapping polls
+
+  // Save uploads to localStorage whenever they change
+  useEffect(() => {
+    saveUploadsToStorage(uploads);
+  }, [uploads]);
 
   // Add a new upload to track
   const addUpload = useCallback((upload: UploadItem) => {

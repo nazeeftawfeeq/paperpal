@@ -1564,7 +1564,7 @@ export default function ViewerPage() {
             defaultScale={
               window.innerWidth < 768
                 ? SpecialZoomLevel.PageFit // fills width on mobile
-                : SpecialZoomLevel.ActualSize
+                : 1.5 // 150% zoom on desktop
             }
             onDocumentLoad={() => {
               setPdfLoaded(true);
