@@ -15,7 +15,6 @@ import ocrmypdf
 from openai import OpenAI
 
 from .models import Document, DocumentChunk, ProcessingStatus
-from .embedding_utils import chunk_text, generate_embeddings_batch
 
 logger = logging.getLogger(__name__)
 
@@ -32,34 +31,33 @@ def update_status(document: Document, status: str, progress: int):
     logger.info(f"Document {document.id}: {status} ({progress}%)")
 
 
-def extract_text_with_page_count(document: Document) -> tuple[str, int]:
+def extract_text_with_page_count(document: Document) -> tuple[str, int, list[str]]:
     """
-    Extract text from PDF using pypdf and return page count.
+    Extract text from PDF using pypdf and return page count and per-page text.
 
     Returns:
-        tuple[str, int]: (extracted_text, page_count)
+        tuple[str, int, list[str]]: (extracted_text, page_count, page_texts)
     """
     try:
         with document.file.open('rb') as f:
             reader = pypdf.PdfReader(f)
             page_count = len(reader.pages)
-            text_parts = []
+            page_texts = []
 
             for page in reader.pages:
                 text = page.extract_text()
-                if text:
-                    text_parts.append(text)
+                page_texts.append(text if text else "")
 
-            full_text = '\n\n'.join(text_parts)
+            full_text = '\n\n'.join(page_texts)
             chars_per_page = len(full_text) / page_count if page_count > 0 else 0
             logger.info(
                 f"Document {document.id}: Extracted {len(full_text)} characters "
                 f"from {page_count} pages ({chars_per_page:.1f} chars/page)"
             )
-            return full_text, page_count
+            return full_text, page_count, page_texts
     except Exception as e:
         logger.error(f"Document {document.id}: pypdf extraction failed: {e}")
-        return "", 0
+        return "", 0, []
 
 
 def should_run_ocr(extracted_text: str, page_count: int) -> tuple[bool, str]:
@@ -269,13 +267,14 @@ def generate_summary_with_llm(text: str) -> str:
     return ""
 
 
-def generate_embeddings_for_document(document: Document, full_text: str) -> int:
+def generate_embeddings_for_document(document: Document, full_text: str, page_texts: list[str] = None) -> int:
     """
     Generate embeddings for a document by chunking its text and creating DocumentChunk objects.
 
     Args:
         document: The Document instance
         full_text: The full text content to chunk and embed
+        page_texts: Optional list of per-page text for page tracking
 
     Returns:
         int: Number of chunks created
@@ -296,22 +295,39 @@ def generate_embeddings_for_document(document: Document, full_text: str) -> int:
         return 0
 
     try:
-        # Step 1: Chunk the text
+        # Import here to avoid circular imports
+        from .embedding_utils import chunk_text, chunk_text_with_pages, generate_embeddings_batch
+
+        # Step 1: Chunk the text with page tracking if available
         logger.info(f"Document {document.id}: Chunking text for embeddings")
-        chunks = chunk_text(
-            full_text,
-            chunk_size=settings.CHUNK_SIZE,
-            overlap=settings.CHUNK_OVERLAP
-        )
+
+        if page_texts:
+            # Use page-aware chunking
+            chunks = chunk_text_with_pages(
+                page_texts,
+                chunk_size=settings.CHUNK_SIZE,
+                overlap=settings.CHUNK_OVERLAP
+            )
+            has_page_info = True
+        else:
+            # Fallback to traditional chunking
+            chunks_basic = chunk_text(
+                full_text,
+                chunk_size=settings.CHUNK_SIZE,
+                overlap=settings.CHUNK_OVERLAP
+            )
+            # Convert to format with page_number=0
+            chunks = [(text, tokens, 0) for text, tokens in chunks_basic]
+            has_page_info = False
 
         if not chunks:
             logger.warning(f"Document {document.id}: No chunks generated")
             return 0
 
-        logger.info(f"Document {document.id}: Generated {len(chunks)} chunks")
+        logger.info(f"Document {document.id}: Generated {len(chunks)} chunks (page_aware={has_page_info})")
 
         # Step 2: Generate embeddings in batch
-        chunk_texts = [chunk_text for chunk_text, _ in chunks]
+        chunk_texts = [text for text, _, _ in chunks]
         logger.info(f"Document {document.id}: Generating embeddings for {len(chunk_texts)} chunks")
 
         embeddings = generate_embeddings_batch(chunk_texts)
@@ -321,10 +337,11 @@ def generate_embeddings_for_document(document: Document, full_text: str) -> int:
         document.chunks.all().delete()
 
         chunk_objects = []
-        for idx, ((text, token_count), embedding) in enumerate(zip(chunks, embeddings)):
+        for idx, ((text, token_count, page_number), embedding) in enumerate(zip(chunks, embeddings)):
             chunk_objects.append(DocumentChunk(
                 document=document,
                 chunk_index=idx,
+                page_number=page_number,
                 text=text,
                 embedding=embedding,
                 token_count=token_count
@@ -376,7 +393,7 @@ def process_document_task(self, document_id: int):
 
         # Step 1: Text Extraction + Page Count
         update_status(document, ProcessingStatus.EXTRACTING_TEXT, 20)
-        extracted_text, page_count = extract_text_with_page_count(document)
+        extracted_text, page_count, page_texts = extract_text_with_page_count(document)
 
         # Save page count immediately
         document.page_count = page_count
@@ -395,7 +412,7 @@ def process_document_task(self, document_id: int):
 
             if settings.ENABLE_OCR:
                 run_ocr_and_overwrite(document, force=False)  # Try redo_ocr first
-                extracted_text, page_count = extract_text_with_page_count(document)
+                extracted_text, page_count, page_texts = extract_text_with_page_count(document)
                 document.was_ocr_processed = True
                 document.page_count = page_count  # Update after OCR
                 document.save(update_fields=['was_ocr_processed', 'page_count'])
@@ -448,7 +465,7 @@ def process_document_task(self, document_id: int):
         # Step 5: Generate embeddings (90%)
         update_status(document, ProcessingStatus.GENERATING_EMBEDDINGS, 90)
         try:
-            chunk_count = generate_embeddings_for_document(document, extracted_text)
+            chunk_count = generate_embeddings_for_document(document, extracted_text, page_texts)
             logger.info(f"Document {document.id}: Created {chunk_count} embedding chunks")
         except Exception as e:
             # Log but don't fail the entire task if embeddings fail

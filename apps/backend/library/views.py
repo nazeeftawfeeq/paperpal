@@ -473,7 +473,8 @@ class DocumentViewSet(viewsets.ModelViewSet):
                     doc_results[doc_id] = {
                         'document': chunk.document,
                         'max_similarity': similarity,
-                        'matching_chunks': []
+                        'matching_chunks': [],
+                        'best_page': chunk.page_number  # Track first/best page
                     }
                 else:
                     # Keep track of max similarity
@@ -482,11 +483,14 @@ class DocumentViewSet(viewsets.ModelViewSet):
                         similarity
                     )
 
-                # Add chunk text (limit to top 2 chunks per document)
+                # Add chunk text and page number (limit to top 2 chunks per document)
                 if len(doc_results[doc_id]['matching_chunks']) < 2:
                     # Truncate long chunks for display
                     chunk_text = chunk.text[:300] + '...' if len(chunk.text) > 300 else chunk.text
-                    doc_results[doc_id]['matching_chunks'].append(chunk_text)
+                    doc_results[doc_id]['matching_chunks'].append({
+                        'text': chunk_text,
+                        'page_number': chunk.page_number
+                    })
 
             # Step 6: Sort by best similarity and limit results
             sorted_results = sorted(
@@ -499,9 +503,10 @@ class DocumentViewSet(viewsets.ModelViewSet):
             results = []
             for result in sorted_results:
                 doc = result['document']
-                # Add similarity score and matching chunks to document data
+                # Add similarity score, matching chunks, and best page to document data
                 doc.similarity_score = result['max_similarity']
                 doc.matching_chunks = result['matching_chunks']
+                doc.best_page = result['best_page']
                 results.append(doc)
 
             serializer = SearchResultSerializer(

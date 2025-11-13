@@ -1351,12 +1351,18 @@ export default function LibraryPage() {
                 }}
               >
                 <Upload size={16} strokeWidth={2} />
-                {uploads.filter((u) => u.status !== "completed" && u.status !== "failed").length > 0 && (
+                {uploads.filter(
+                  (u) => u.status !== "completed" && u.status !== "failed"
+                ).length > 0 && (
                   <span
                     className="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-primary"
                     style={{ fontSize: "0.6rem", padding: "2px 5px" }}
                   >
-                    {uploads.filter((u) => u.status !== "completed" && u.status !== "failed").length}
+                    {
+                      uploads.filter(
+                        (u) => u.status !== "completed" && u.status !== "failed"
+                      ).length
+                    }
                   </span>
                 )}
               </button>
@@ -1413,11 +1419,20 @@ export default function LibraryPage() {
               <Search
                 size={16}
                 className="position-absolute"
-                style={{ left: 12, top: "50%", transform: "translateY(-50%)", color: "#6c757d" }}
+                style={{
+                  left: 12,
+                  top: "50%",
+                  transform: "translateY(-50%)",
+                  color: "#6c757d",
+                }}
               />
               <input
                 className="form-control"
-                placeholder={searchMode === "quick" ? "Search within this folder..." : "Search document content with AI..."}
+                placeholder={
+                  searchMode === "quick"
+                    ? "Search within this folder..."
+                    : "Search document content with AI..."
+                }
                 value={searchMode === "quick" ? q : searchQuery}
                 onChange={(e) => {
                   if (searchMode === "quick") {
@@ -1427,7 +1442,11 @@ export default function LibraryPage() {
                   }
                 }}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && searchMode === "semantic" && searchQuery.trim()) {
+                  if (
+                    e.key === "Enter" &&
+                    searchMode === "semantic" &&
+                    searchQuery.trim()
+                  ) {
                     handleSemanticSearch();
                   }
                 }}
@@ -1435,7 +1454,11 @@ export default function LibraryPage() {
               />
             </div>
             <button
-              className={`btn ${searchMode === "semantic" ? "btn-primary" : "btn-outline-primary"} d-flex align-items-center gap-2`}
+              className={`btn ${
+                searchMode === "semantic"
+                  ? "btn-primary"
+                  : "btn-outline-primary"
+              } d-flex align-items-center gap-2`}
               onClick={() => {
                 if (searchMode === "quick") {
                   setSearchMode("semantic");
@@ -1444,8 +1467,15 @@ export default function LibraryPage() {
                   handleSemanticSearch();
                 }
               }}
-              disabled={searchLoading || (searchMode === "semantic" && !searchQuery.trim())}
-              title={searchMode === "quick" ? "Switch to AI search" : "Search with AI"}
+              disabled={
+                searchLoading ||
+                (searchMode === "semantic" && !searchQuery.trim())
+              }
+              title={
+                searchMode === "quick"
+                  ? "Switch to AI search"
+                  : "Search with AI"
+              }
               style={{ minWidth: 110 }}
             >
               {searchLoading ? (
@@ -1832,15 +1862,24 @@ export default function LibraryPage() {
           overflow: "hidden",
         }}
       >
-        <div className="p-3" style={{ width: 360, height: "100%", overflowY: "auto" }}>
+        <div
+          className="p-3"
+          style={{ width: 360, height: "100%", overflowY: "auto" }}
+        >
           {sel ? (
             <>
               {/* Title Section */}
               <div className="mb-3">
                 <div className="d-flex align-items-start gap-2 mb-2">
-                  <FileText size={20} className="text-muted mt-1 flex-shrink-0" />
+                  <FileText
+                    size={20}
+                    className="text-muted mt-1 flex-shrink-0"
+                  />
                   <div className="flex-grow-1" style={{ minWidth: 0 }}>
-                    <h5 className="mb-0" style={{ lineHeight: 1.4, wordBreak: "break-word" }}>
+                    <h5
+                      className="mb-0"
+                      style={{ lineHeight: 1.4, wordBreak: "break-word" }}
+                    >
                       {sel.extracted_title || sel.title}
                     </h5>
                   </div>
@@ -1861,43 +1900,46 @@ export default function LibraryPage() {
               </div>
 
               {/* Processing Status */}
-              {sel.processing_status && sel.processing_status !== "completed" && (
-                <div
-                  className={`alert mb-3 ${
-                    sel.processing_status === "failed" ? "alert-danger" : "alert-info"
-                  }`}
-                  style={{ fontSize: "0.875rem", padding: "0.75rem" }}
-                >
-                  <div className="d-flex align-items-center gap-2 mb-2">
-                    {sel.processing_status === "failed" ? (
-                      <AlertCircle size={16} />
-                    ) : (
-                      <Loader size={16} className="spin" />
-                    )}
-                    <span className="fw-semibold">
-                      {getStatusText(sel.processing_status)}
-                    </span>
-                  </div>
-                  {sel.processing_progress !== undefined &&
-                    sel.processing_status !== "failed" && (
-                      <div className="progress" style={{ height: 6 }}>
-                        <div
-                          className="progress-bar"
-                          role="progressbar"
-                          style={{ width: `${sel.processing_progress}%` }}
-                          aria-valuenow={sel.processing_progress}
-                          aria-valuemin={0}
-                          aria-valuemax={100}
-                        />
+              {sel.processing_status &&
+                sel.processing_status !== "completed" && (
+                  <div
+                    className={`alert mb-3 ${
+                      sel.processing_status === "failed"
+                        ? "alert-danger"
+                        : "alert-info"
+                    }`}
+                    style={{ fontSize: "0.875rem", padding: "0.75rem" }}
+                  >
+                    <div className="d-flex align-items-center gap-2 mb-2">
+                      {sel.processing_status === "failed" ? (
+                        <AlertCircle size={16} />
+                      ) : (
+                        <Loader size={16} className="spin" />
+                      )}
+                      <span className="fw-semibold">
+                        {getStatusText(sel.processing_status)}
+                      </span>
+                    </div>
+                    {sel.processing_progress !== undefined &&
+                      sel.processing_status !== "failed" && (
+                        <div className="progress" style={{ height: 6 }}>
+                          <div
+                            className="progress-bar"
+                            role="progressbar"
+                            style={{ width: `${sel.processing_progress}%` }}
+                            aria-valuenow={sel.processing_progress}
+                            aria-valuemin={0}
+                            aria-valuemax={100}
+                          />
+                        </div>
+                      )}
+                    {sel.processing_error && (
+                      <div className="small mt-2 text-danger-emphasis">
+                        {sel.processing_error}
                       </div>
                     )}
-                  {sel.processing_error && (
-                    <div className="small mt-2 text-danger-emphasis">
-                      {sel.processing_error}
-                    </div>
-                  )}
-                </div>
-              )}
+                  </div>
+                )}
 
               {/* Metadata Card */}
               {(sel.author || sel.publication_year || sel.page_count) && (
@@ -1912,10 +1954,18 @@ export default function LibraryPage() {
 
                     {sel.author && (
                       <div className="d-flex align-items-start mb-3">
-                        <User size={16} className="text-muted me-2 mt-1 flex-shrink-0" />
+                        <User
+                          size={16}
+                          className="text-muted me-2 mt-1 flex-shrink-0"
+                        />
                         <div style={{ minWidth: 0 }}>
                           <div className="text-muted small mb-1">Author</div>
-                          <div style={{ fontSize: "0.9375rem", wordBreak: "break-word" }}>
+                          <div
+                            style={{
+                              fontSize: "0.9375rem",
+                              wordBreak: "break-word",
+                            }}
+                          >
                             {sel.author}
                           </div>
                         </div>
@@ -1924,21 +1974,32 @@ export default function LibraryPage() {
 
                     {sel.publication_year && (
                       <div className="d-flex align-items-start mb-3">
-                        <Calendar size={16} className="text-muted me-2 mt-1 flex-shrink-0" />
+                        <Calendar
+                          size={16}
+                          className="text-muted me-2 mt-1 flex-shrink-0"
+                        />
                         <div>
-                          <div className="text-muted small mb-1">Publication Year</div>
-                          <div style={{ fontSize: "0.9375rem" }}>{sel.publication_year}</div>
+                          <div className="text-muted small mb-1">
+                            Publication Year
+                          </div>
+                          <div style={{ fontSize: "0.9375rem" }}>
+                            {sel.publication_year}
+                          </div>
                         </div>
                       </div>
                     )}
 
                     {sel.page_count !== undefined && (
                       <div className="d-flex align-items-start">
-                        <FileText size={16} className="text-muted me-2 mt-1 flex-shrink-0" />
+                        <FileText
+                          size={16}
+                          className="text-muted me-2 mt-1 flex-shrink-0"
+                        />
                         <div>
                           <div className="text-muted small mb-1">Pages</div>
                           <div style={{ fontSize: "0.9375rem" }}>
-                            {sel.page_count} {sel.page_count === 1 ? "page" : "pages"}
+                            {sel.page_count}{" "}
+                            {sel.page_count === 1 ? "page" : "pages"}
                           </div>
                         </div>
                       </div>
@@ -2017,11 +2078,16 @@ export default function LibraryPage() {
                   </div>
                   <div className="mb-1">
                     📦 {humanSize(sel.size_bytes)}
-                    {sel.page_count !== undefined && ` • ${sel.page_count} pages`}
+                    {sel.page_count !== undefined &&
+                      ` • ${sel.page_count} pages`}
                   </div>
-                  <div className="mb-1">📅 Added {formatDateTime(sel.created_at)}</div>
+                  <div className="mb-1">
+                    📅 Added {formatDateTime(sel.created_at)}
+                  </div>
                   {sel.processed_at && (
-                    <div className="mb-1">✓ Processed {formatDateTime(sel.processed_at)}</div>
+                    <div className="mb-1">
+                      ✓ Processed {formatDateTime(sel.processed_at)}
+                    </div>
                   )}
                 </div>
                 {sel.was_ocr_processed && (
@@ -2214,26 +2280,36 @@ export default function LibraryPage() {
             await load();
           } catch (err: any) {
             // Check if this requires unshare confirmation
-            if (err.response?.status === 403 && err.response?.data?.requires_confirmation) {
+            if (
+              err.response?.status === 403 &&
+              err.response?.data?.requires_confirmation
+            ) {
               const data = err.response.data;
               const userList = data.shared_users
                 .map((u: any) => u.username)
-                .join(', ');
+                .join(", ");
 
               const confirmed = confirm(
-                `⚠️ This document is shared with ${data.share_count} ${data.share_count === 1 ? 'person' : 'people'}:\n\n` +
-                `${userList}\n\n` +
-                `Moving it here will unshare the document. Do you want to continue?`
+                `⚠️ This document is shared with ${data.share_count} ${
+                  data.share_count === 1 ? "person" : "people"
+                }:\n\n` +
+                  `${userList}\n\n` +
+                  `Moving it here will unshare the document. Do you want to continue?`
               );
 
               if (confirmed) {
-                await moveDocument(moveDoc.id, destId ?? null, { confirm_unshare: true });
+                await moveDocument(moveDoc.id, destId ?? null, {
+                  confirm_unshare: true,
+                });
                 setMoveDoc(null);
                 await load();
               }
             } else {
-              console.error('Failed to move document:', err);
-              alert('Failed to move document: ' + (err.response?.data?.message || err.message));
+              console.error("Failed to move document:", err);
+              alert(
+                "Failed to move document: " +
+                  (err.response?.data?.message || err.message)
+              );
             }
           }
         }}
@@ -2283,17 +2359,22 @@ export default function LibraryPage() {
             try {
               await moveDocument(id, destId ?? null);
             } catch (err: any) {
-              if (err.response?.status === 403 && err.response?.data?.requires_confirmation) {
+              if (
+                err.response?.status === 403 &&
+                err.response?.data?.requires_confirmation
+              ) {
                 unshareCount++;
                 if (confirmed) {
                   // Ask once for all shared documents
                   confirmed = confirm(
                     `⚠️ Some documents in your selection are shared.\n\n` +
-                    `Moving them will unshare them. Do you want to continue?`
+                      `Moving them will unshare them. Do you want to continue?`
                   );
                 }
                 if (confirmed) {
-                  await moveDocument(id, destId ?? null, { confirm_unshare: true });
+                  await moveDocument(id, destId ?? null, {
+                    confirm_unshare: true,
+                  });
                 } else {
                   break; // Stop moving if user cancelled
                 }
@@ -2361,8 +2442,14 @@ export default function LibraryPage() {
             <div className="d-flex align-items-start justify-content-between p-4 border-bottom">
               <div className="flex-grow-1 me-3" style={{ minWidth: 0 }}>
                 <div className="d-flex align-items-start gap-2 mb-2">
-                  <FileText size={24} className="text-muted mt-1 flex-shrink-0" />
-                  <h4 className="mb-0" style={{ lineHeight: 1.4, wordBreak: "break-word" }}>
+                  <FileText
+                    size={24}
+                    className="text-muted mt-1 flex-shrink-0"
+                  />
+                  <h4
+                    className="mb-0"
+                    style={{ lineHeight: 1.4, wordBreak: "break-word" }}
+                  >
                     {sel.extracted_title || sel.title}
                   </h4>
                 </div>
@@ -2385,43 +2472,46 @@ export default function LibraryPage() {
             {/* Content - Scrollable */}
             <div className="p-4" style={{ overflowY: "auto", flex: 1 }}>
               {/* Processing Status */}
-              {sel.processing_status && sel.processing_status !== "completed" && (
-                <div
-                  className={`alert mb-4 ${
-                    sel.processing_status === "failed" ? "alert-danger" : "alert-info"
-                  }`}
-                  style={{ fontSize: "0.875rem", padding: "0.75rem" }}
-                >
-                  <div className="d-flex align-items-center gap-2 mb-2">
-                    {sel.processing_status === "failed" ? (
-                      <AlertCircle size={16} />
-                    ) : (
-                      <Loader size={16} className="spin" />
-                    )}
-                    <span className="fw-semibold">
-                      {getStatusText(sel.processing_status)}
-                    </span>
-                  </div>
-                  {sel.processing_progress !== undefined &&
-                    sel.processing_status !== "failed" && (
-                      <div className="progress" style={{ height: 6 }}>
-                        <div
-                          className="progress-bar"
-                          role="progressbar"
-                          style={{ width: `${sel.processing_progress}%` }}
-                          aria-valuenow={sel.processing_progress}
-                          aria-valuemin={0}
-                          aria-valuemax={100}
-                        />
+              {sel.processing_status &&
+                sel.processing_status !== "completed" && (
+                  <div
+                    className={`alert mb-4 ${
+                      sel.processing_status === "failed"
+                        ? "alert-danger"
+                        : "alert-info"
+                    }`}
+                    style={{ fontSize: "0.875rem", padding: "0.75rem" }}
+                  >
+                    <div className="d-flex align-items-center gap-2 mb-2">
+                      {sel.processing_status === "failed" ? (
+                        <AlertCircle size={16} />
+                      ) : (
+                        <Loader size={16} className="spin" />
+                      )}
+                      <span className="fw-semibold">
+                        {getStatusText(sel.processing_status)}
+                      </span>
+                    </div>
+                    {sel.processing_progress !== undefined &&
+                      sel.processing_status !== "failed" && (
+                        <div className="progress" style={{ height: 6 }}>
+                          <div
+                            className="progress-bar"
+                            role="progressbar"
+                            style={{ width: `${sel.processing_progress}%` }}
+                            aria-valuenow={sel.processing_progress}
+                            aria-valuemin={0}
+                            aria-valuemax={100}
+                          />
+                        </div>
+                      )}
+                    {sel.processing_error && (
+                      <div className="small mt-2 text-danger-emphasis">
+                        {sel.processing_error}
                       </div>
                     )}
-                  {sel.processing_error && (
-                    <div className="small mt-2 text-danger-emphasis">
-                      {sel.processing_error}
-                    </div>
-                  )}
-                </div>
-              )}
+                  </div>
+                )}
 
               {/* Metadata */}
               {(sel.author || sel.publication_year || sel.page_count) && (
@@ -2437,10 +2527,20 @@ export default function LibraryPage() {
                       {sel.author && (
                         <div className="col-md-6">
                           <div className="d-flex align-items-start gap-2">
-                            <User size={18} className="text-muted mt-1 flex-shrink-0" />
+                            <User
+                              size={18}
+                              className="text-muted mt-1 flex-shrink-0"
+                            />
                             <div style={{ minWidth: 0 }}>
-                              <div className="text-muted small mb-1">Author</div>
-                              <div style={{ fontSize: "1rem", wordBreak: "break-word" }}>
+                              <div className="text-muted small mb-1">
+                                Author
+                              </div>
+                              <div
+                                style={{
+                                  fontSize: "1rem",
+                                  wordBreak: "break-word",
+                                }}
+                              >
                                 {sel.author}
                               </div>
                             </div>
@@ -2450,10 +2550,17 @@ export default function LibraryPage() {
                       {sel.publication_year && (
                         <div className="col-md-6">
                           <div className="d-flex align-items-start gap-2">
-                            <Calendar size={18} className="text-muted mt-1 flex-shrink-0" />
+                            <Calendar
+                              size={18}
+                              className="text-muted mt-1 flex-shrink-0"
+                            />
                             <div>
-                              <div className="text-muted small mb-1">Publication Year</div>
-                              <div style={{ fontSize: "1rem" }}>{sel.publication_year}</div>
+                              <div className="text-muted small mb-1">
+                                Publication Year
+                              </div>
+                              <div style={{ fontSize: "1rem" }}>
+                                {sel.publication_year}
+                              </div>
                             </div>
                           </div>
                         </div>
@@ -2461,11 +2568,15 @@ export default function LibraryPage() {
                       {sel.page_count !== undefined && (
                         <div className="col-md-6">
                           <div className="d-flex align-items-start gap-2">
-                            <FileText size={18} className="text-muted mt-1 flex-shrink-0" />
+                            <FileText
+                              size={18}
+                              className="text-muted mt-1 flex-shrink-0"
+                            />
                             <div>
                               <div className="text-muted small mb-1">Pages</div>
                               <div style={{ fontSize: "1rem" }}>
-                                {sel.page_count} {sel.page_count === 1 ? "page" : "pages"}
+                                {sel.page_count}{" "}
+                                {sel.page_count === 1 ? "page" : "pages"}
                               </div>
                             </div>
                           </div>
@@ -2510,11 +2621,16 @@ export default function LibraryPage() {
                   </div>
                   <div className="mb-1">
                     📦 {humanSize(sel.size_bytes)}
-                    {sel.page_count !== undefined && ` • ${sel.page_count} pages`}
+                    {sel.page_count !== undefined &&
+                      ` • ${sel.page_count} pages`}
                   </div>
-                  <div className="mb-1">📅 Added {formatDateTime(sel.created_at)}</div>
+                  <div className="mb-1">
+                    📅 Added {formatDateTime(sel.created_at)}
+                  </div>
                   {sel.processed_at && (
-                    <div className="mb-1">✓ Processed {formatDateTime(sel.processed_at)}</div>
+                    <div className="mb-1">
+                      ✓ Processed {formatDateTime(sel.processed_at)}
+                    </div>
                   )}
                 </div>
                 {sel.was_ocr_processed && (
@@ -2680,7 +2796,11 @@ export default function LibraryPage() {
               const upload = uploads.find((u) => u.id === id);
 
               // For active uploads, use cancel endpoint (revokes Celery task)
-              if (upload && upload.status !== "completed" && upload.status !== "failed") {
+              if (
+                upload &&
+                upload.status !== "completed" &&
+                upload.status !== "failed"
+              ) {
                 await cancelDocumentProcessing(id);
               } else {
                 // For failed/completed, just delete normally

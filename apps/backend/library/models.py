@@ -242,6 +242,7 @@ class DocumentChunk(models.Model):
         related_name="chunks"
     )
     chunk_index = models.IntegerField(help_text="Order of chunk in document (0-based)")
+    page_number = models.IntegerField(default=0, help_text="Page number where chunk starts (0-based)")
     text = models.TextField(help_text="Actual chunk text")
     embedding = VectorField(dimensions=1536, help_text="OpenAI text-embedding-3-small vector")
     token_count = models.IntegerField(help_text="Number of tokens in this chunk")

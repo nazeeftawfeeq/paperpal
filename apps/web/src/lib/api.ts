@@ -194,7 +194,8 @@ export type Document = {
 
 export type SearchResult = Document & {
   similarity_score: number;
-  matching_chunks: string[];
+  matching_chunks: Array<{ text: string; page_number: number }>;
+  best_page: number;
 };
 export type Annotation = {
   id: string;

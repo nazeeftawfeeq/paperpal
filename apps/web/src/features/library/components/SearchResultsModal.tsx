@@ -118,7 +118,7 @@ export default function SearchResultsModal({
                       {result.matching_chunks.map((chunk, idx) => (
                         <div
                           key={idx}
-                          className="p-2 mb-2 rounded"
+                          className="p-2 mb-2 rounded position-relative"
                           style={{
                             backgroundColor: "#f8f9fa",
                             fontSize: "0.8125rem",
@@ -126,7 +126,12 @@ export default function SearchResultsModal({
                             color: "#495057",
                           }}
                         >
-                          {chunk}
+                          <div className="d-flex justify-content-between align-items-start mb-1">
+                            <span className="badge bg-secondary" style={{ fontSize: "0.7rem" }}>
+                              Page {chunk.page_number + 1}
+                            </span>
+                          </div>
+                          {chunk.text}
                         </div>
                       ))}
                     </div>
@@ -147,7 +152,9 @@ export default function SearchResultsModal({
                     </div>
                     <button
                       className="btn btn-sm btn-primary"
-                      onClick={() => onOpenDocument(result.id)}
+                      onClick={() => {
+                        onOpenDocument(result.id);
+                      }}
                       style={{ fontSize: "0.8125rem" }}
                     >
                       Open
