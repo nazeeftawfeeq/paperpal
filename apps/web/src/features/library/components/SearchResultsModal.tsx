@@ -1,0 +1,164 @@
+import { X, FileText, Folder as FolderIcon } from "lucide-react";
+import type { SearchResult } from "../../../lib/api";
+
+type Props = {
+  open: boolean;
+  query: string;
+  results: SearchResult[];
+  onClose: () => void;
+  onOpenDocument: (docId: number) => void;
+};
+
+export default function SearchResultsModal({
+  open,
+  query,
+  results,
+  onClose,
+  onOpenDocument,
+}: Props) {
+  if (!open) return null;
+
+  const handleBackdropClick = () => {
+    onClose();
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "Escape") {
+      onClose();
+    }
+  };
+
+  const formatSimilarity = (score: number) => {
+    return `${Math.round(score * 100)}%`;
+  };
+
+  return (
+    <div
+      className="position-fixed top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center"
+      style={{ backgroundColor: "rgba(0,0,0,0.5)", zIndex: 1050 }}
+      onClick={handleBackdropClick}
+      onKeyDown={handleKeyDown}
+      tabIndex={-1}
+    >
+      <div
+        className="bg-white rounded-3 shadow"
+        style={{ width: 700, maxWidth: "92vw", maxHeight: "85vh" }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Header */}
+        <div
+          className="d-flex align-items-center justify-content-between p-3 border-bottom"
+          style={{ backgroundColor: "#f8f9fa" }}
+        >
+          <div>
+            <h5 className="mb-1" style={{ fontSize: "1rem", fontWeight: 600 }}>
+              Search Results
+            </h5>
+            <p className="mb-0 text-muted" style={{ fontSize: "0.875rem" }}>
+              {results.length} {results.length === 1 ? "result" : "results"} for "{query}"
+            </p>
+          </div>
+          <button
+            onClick={onClose}
+            className="btn btn-sm p-0 border-0 bg-transparent"
+            style={{ width: 28, height: 28 }}
+            title="Close"
+          >
+            <X size={20} color="#6c757d" />
+          </button>
+        </div>
+
+        {/* Results List */}
+        <div className="p-3" style={{ maxHeight: "calc(85vh - 80px)", overflowY: "auto" }}>
+          {results.length === 0 ? (
+            <div className="text-center py-5">
+              <p className="text-muted mb-0">No results found for "{query}"</p>
+              <p className="text-muted small mt-2">
+                Try different keywords or check if documents have been processed
+              </p>
+            </div>
+          ) : (
+            <div className="d-flex flex-column gap-3">
+              {results.map((result) => (
+                <div
+                  key={result.id}
+                  className="border rounded p-3"
+                  style={{ backgroundColor: "#fff" }}
+                >
+                  {/* Document Title and Similarity */}
+                  <div className="d-flex align-items-start justify-content-between gap-2 mb-2">
+                    <div className="d-flex align-items-start gap-2 flex-grow-1">
+                      <FileText size={18} className="mt-1 flex-shrink-0" color="#0d6efd" />
+                      <div className="flex-grow-1" style={{ minWidth: 0 }}>
+                        <h6
+                          className="mb-1 text-truncate"
+                          style={{ fontSize: "0.9375rem", fontWeight: 600 }}
+                        >
+                          {result.title}
+                        </h6>
+                        {result.folder_path && (
+                          <div className="d-flex align-items-center gap-1 text-muted small mb-1">
+                            <FolderIcon size={12} />
+                            <span>{result.folder_path}</span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    <div
+                      className="badge bg-primary flex-shrink-0"
+                      style={{ fontSize: "0.75rem" }}
+                    >
+                      {formatSimilarity(result.similarity_score)} match
+                    </div>
+                  </div>
+
+                  {/* Matching Chunks */}
+                  {result.matching_chunks && result.matching_chunks.length > 0 && (
+                    <div className="mb-2">
+                      {result.matching_chunks.map((chunk, idx) => (
+                        <div
+                          key={idx}
+                          className="p-2 mb-2 rounded"
+                          style={{
+                            backgroundColor: "#f8f9fa",
+                            fontSize: "0.8125rem",
+                            lineHeight: "1.5",
+                            color: "#495057",
+                          }}
+                        >
+                          {chunk}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Metadata */}
+                  <div className="d-flex align-items-center justify-content-between">
+                    <div className="text-muted small">
+                      {result.author && <span>{result.author}</span>}
+                      {result.author && result.publication_year && <span> • </span>}
+                      {result.publication_year && <span>{result.publication_year}</span>}
+                      {(result.author || result.publication_year) && result.page_count && (
+                        <span> • </span>
+                      )}
+                      {result.page_count > 0 && (
+                        <span>{result.page_count} pages</span>
+                      )}
+                    </div>
+                    <button
+                      className="btn btn-sm btn-primary"
+                      onClick={() => onOpenDocument(result.id)}
+                      style={{ fontSize: "0.8125rem" }}
+                    >
+                      Open
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Document, Folder } from "../../lib/api";
+import type { Document, Folder, SearchResult } from "../../lib/api";
 import {
   listDocumentsByFolder,
   uploadDocumentToFolder,
@@ -16,6 +16,7 @@ import {
   removeMyShareAccess,
   retryDocumentProcessing,
   cancelDocumentProcessing,
+  semanticSearch,
 } from "../../lib/api";
 import { Link, useNavigate, useParams, useLocation } from "react-router-dom";
 import { RowMenu } from "./components/RowMenu";
@@ -24,6 +25,7 @@ import ContextMenu from "./components/ContextMenu";
 import MoveModal from "./components/MoveModal";
 import ShareModal from "./components/ShareModal";
 import { UploadProgressModal } from "./components/UploadProgressModal";
+import SearchResultsModal from "./components/SearchResultsModal";
 import { useUploadProgressContext } from "../../contexts/UploadProgressContext";
 
 import {
@@ -54,6 +56,8 @@ import {
   ChevronDown,
   ChevronUp,
   Maximize2,
+  Sparkles,
+  Search,
 } from "lucide-react";
 
 type Row = { kind: "folder"; folder: Folder } | { kind: "doc"; doc: Document };
@@ -174,6 +178,13 @@ export default function LibraryPage() {
   const [showNewMenu, setShowNewMenu] = useState(false);
   const [summaryExpanded, setSummaryExpanded] = useState(false);
   const [showDetailModal, setShowDetailModal] = useState(false);
+
+  // Semantic search
+  const [searchMode, setSearchMode] = useState<"quick" | "semantic">("quick");
+  const [semanticResults, setSemanticResults] = useState<SearchResult[]>([]);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [showSearchResults, setShowSearchResults] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
 
   // Multi-select
   const [selectionMode, setSelectionMode] = useState(false);
@@ -555,6 +566,27 @@ export default function LibraryPage() {
     }
     await Promise.all(tasks);
   }
+
+  const handleSemanticSearch = async () => {
+    if (!searchQuery.trim()) return;
+
+    setSearchLoading(true);
+    try {
+      const result = await semanticSearch(searchQuery, currentFolderId, 20);
+      setSemanticResults(result.results);
+      setShowSearchResults(true);
+    } catch (error: any) {
+      console.error("Semantic search failed:", error);
+      alert(error.response?.data?.detail || "Search failed. Please try again.");
+    } finally {
+      setSearchLoading(false);
+    }
+  };
+
+  const handleOpenSearchResult = (docId: number) => {
+    setShowSearchResults(false);
+    navigate(`/doc/${docId}`);
+  };
 
   const handleRowClick = (row: Row, e: React.MouseEvent) => {
     if (contextMenu) {
@@ -1376,13 +1408,72 @@ export default function LibraryPage() {
 
         {/* Search */}
         <div className="mb-3">
-          <input
-            className="form-control"
-            placeholder="Search within this folder..."
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            style={{ fontSize: "0.9375rem" }}
-          />
+          <div className="d-flex gap-2">
+            <div className="position-relative flex-grow-1">
+              <Search
+                size={16}
+                className="position-absolute"
+                style={{ left: 12, top: "50%", transform: "translateY(-50%)", color: "#6c757d" }}
+              />
+              <input
+                className="form-control"
+                placeholder={searchMode === "quick" ? "Search within this folder..." : "Search document content with AI..."}
+                value={searchMode === "quick" ? q : searchQuery}
+                onChange={(e) => {
+                  if (searchMode === "quick") {
+                    setQ(e.target.value);
+                  } else {
+                    setSearchQuery(e.target.value);
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && searchMode === "semantic" && searchQuery.trim()) {
+                    handleSemanticSearch();
+                  }
+                }}
+                style={{ fontSize: "0.9375rem", paddingLeft: 36 }}
+              />
+            </div>
+            <button
+              className={`btn ${searchMode === "semantic" ? "btn-primary" : "btn-outline-primary"} d-flex align-items-center gap-2`}
+              onClick={() => {
+                if (searchMode === "quick") {
+                  setSearchMode("semantic");
+                  setQ("");
+                } else {
+                  handleSemanticSearch();
+                }
+              }}
+              disabled={searchLoading || (searchMode === "semantic" && !searchQuery.trim())}
+              title={searchMode === "quick" ? "Switch to AI search" : "Search with AI"}
+              style={{ minWidth: 110 }}
+            >
+              {searchLoading ? (
+                <>
+                  <Loader size={16} className="spin" />
+                  <span>Searching...</span>
+                </>
+              ) : (
+                <>
+                  <Sparkles size={16} />
+                  <span>{searchMode === "quick" ? "AI Search" : "Search"}</span>
+                </>
+              )}
+            </button>
+            {searchMode === "semantic" && (
+              <button
+                className="btn btn-outline-secondary"
+                onClick={() => {
+                  setSearchMode("quick");
+                  setSearchQuery("");
+                  setShowSearchResults(false);
+                }}
+                title="Back to quick search"
+              >
+                <X size={16} />
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Table */}
@@ -2233,6 +2324,14 @@ export default function LibraryPage() {
         targetName={shareTarget?.name ?? ""}
         onClose={() => setShareTarget(null)}
         onSharesChange={load}
+      />
+
+      <SearchResultsModal
+        open={showSearchResults}
+        query={searchQuery}
+        results={semanticResults}
+        onClose={() => setShowSearchResults(false)}
+        onOpenDocument={handleOpenSearchResult}
       />
 
       {/* Document Detail Modal */}
