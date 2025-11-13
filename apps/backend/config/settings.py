@@ -254,5 +254,16 @@ METADATA_CHARS_LIMIT = int(os.getenv('METADATA_CHARS_LIMIT', '3000'))
 # Maximum characters to use for summary generation
 SUMMARY_CHARS_LIMIT = int(os.getenv('SUMMARY_CHARS_LIMIT', '30000'))
 
+# Embedding configuration for semantic search
+ENABLE_EMBEDDINGS = os.getenv('ENABLE_EMBEDDINGS', '1') == '1'
+EMBEDDING_MODEL = os.getenv('EMBEDDING_MODEL', 'text-embedding-3-small')
+
+# Text chunking parameters for embedding generation
+CHUNK_SIZE = int(os.getenv('CHUNK_SIZE', '500'))  # tokens per chunk
+CHUNK_OVERLAP = int(os.getenv('CHUNK_OVERLAP', '50'))  # token overlap between chunks
+
+# Maximum number of search results to return
+MAX_SEARCH_RESULTS = int(os.getenv('MAX_SEARCH_RESULTS', '20'))
+
 # Tesseract path (for Windows, may need to set explicitly)
 # TESSERACT_CMD = r'C:\Program Files\Tesseract-OCR\tesseract.exe'
