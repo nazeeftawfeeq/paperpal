@@ -125,13 +125,14 @@ class SearchResultSerializer(DocumentSerializer):
     """
     similarity_score = serializers.FloatField(read_only=True)
     matching_chunks = serializers.ListField(
-        child=serializers.CharField(),
+        child=serializers.DictField(),
         read_only=True,
         required=False
     )
+    best_page = serializers.IntegerField(read_only=True)
 
     class Meta(DocumentSerializer.Meta):
-        fields = DocumentSerializer.Meta.fields + ['similarity_score', 'matching_chunks']
+        fields = DocumentSerializer.Meta.fields + ['similarity_score', 'matching_chunks', 'best_page']
 
 
 class AnnotationSerializer(serializers.ModelSerializer):

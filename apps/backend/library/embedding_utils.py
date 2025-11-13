@@ -115,6 +115,42 @@ def chunk_text(
     return chunks
 
 
+def chunk_text_with_pages(
+    page_texts: List[str],
+    chunk_size: int = 500,
+    overlap: int = 50
+) -> List[Tuple[str, int, int]]:
+    """
+    Split page-based text into overlapping chunks while tracking page numbers.
+
+    Args:
+        page_texts: List of text strings, one per page
+        chunk_size: Target size of each chunk in tokens
+        overlap: Number of tokens to overlap between chunks
+
+    Returns:
+        List of tuples (chunk_text, token_count, page_number)
+    """
+    if not page_texts:
+        return []
+
+    chunks_with_pages = []
+
+    for page_num, page_text in enumerate(page_texts):
+        if not page_text or not page_text.strip():
+            continue
+
+        # Chunk this page's text
+        page_chunks = chunk_text(page_text, chunk_size, overlap)
+
+        # Add page number to each chunk
+        for text, token_count in page_chunks:
+            chunks_with_pages.append((text, token_count, page_num))
+
+    logger.info(f"Created {len(chunks_with_pages)} chunks across {len(page_texts)} pages")
+    return chunks_with_pages
+
+
 def generate_embedding(text: str) -> List[float]:
     """
     Generate an embedding vector for the given text using OpenAI API.

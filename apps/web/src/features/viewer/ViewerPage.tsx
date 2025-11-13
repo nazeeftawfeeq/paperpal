@@ -1032,7 +1032,10 @@ export default function ViewerPage() {
 
       // Create preview SVG once
       if (pageContainer) {
-        const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        const svg = document.createElementNS(
+          "http://www.w3.org/2000/svg",
+          "svg"
+        );
         svg.id = "drawing-preview";
         svg.style.position = "absolute";
         svg.style.left = "0";
@@ -1042,7 +1045,10 @@ export default function ViewerPage() {
         svg.style.pointerEvents = "none";
         svg.style.zIndex = "40";
 
-        const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+        const path = document.createElementNS(
+          "http://www.w3.org/2000/svg",
+          "path"
+        );
         path.setAttribute("d", pathDataRef.current);
         path.setAttribute("stroke", drawingColor);
         path.setAttribute("stroke-opacity", "1");
