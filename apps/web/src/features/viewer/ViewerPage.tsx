@@ -183,15 +183,13 @@ export default function ViewerPage() {
 
   // Drawing state
   const [isDrawing, setIsDrawing] = useState(false);
-  const [currentDrawingPath, setCurrentDrawingPath] = useState<
-    { x: number; y: number }[]
-  >([]);
+  const currentDrawingPathRef = useRef<{ x: number; y: number }[]>([]);
   const [drawingPageIndex, setDrawingPageIndex] = useState<number | null>(null);
-  const [drawingTextLayer, setDrawingTextLayer] = useState<HTMLElement | null>(
-    null
-  );
+  const drawingTextLayerRef = useRef<HTMLElement | null>(null);
+  const previewSvgRef = useRef<SVGSVGElement | null>(null);
+  const pathDataRef = useRef<string>("");
   const [drawingColor, setDrawingColor] = useState("#000000");
-  const [drawingThickness, setDrawingThickness] = useState(6);
+  const [drawingThickness, setDrawingThickness] = useState(4);
   const [showDrawingPicker, setShowDrawingPicker] = useState(false);
   const drawButtonRef = useRef<HTMLButtonElement | null>(null);
 
@@ -1028,84 +1026,87 @@ export default function ViewerPage() {
 
       setIsDrawing(true);
       setDrawingPageIndex(pageIndex);
-      setDrawingTextLayer(textLayer);
-      setCurrentDrawingPath([{ x, y }]);
+      drawingTextLayerRef.current = textLayer;
+      currentDrawingPathRef.current = [{ x, y }];
+      pathDataRef.current = `M ${x} ${y}`;
+
+      // Create preview SVG once
+      if (pageContainer) {
+        const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        svg.id = "drawing-preview";
+        svg.style.position = "absolute";
+        svg.style.left = "0";
+        svg.style.top = "0";
+        svg.style.width = "100%";
+        svg.style.height = "100%";
+        svg.style.pointerEvents = "none";
+        svg.style.zIndex = "40";
+
+        const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+        path.setAttribute("d", pathDataRef.current);
+        path.setAttribute("stroke", drawingColor);
+        path.setAttribute("stroke-opacity", "1");
+        path.setAttribute("stroke-width", String(drawingThickness));
+        path.setAttribute("fill", "none");
+        path.setAttribute("stroke-linecap", "round");
+        path.setAttribute("stroke-linejoin", "round");
+
+        svg.appendChild(path);
+        pageContainer.appendChild(svg);
+        previewSvgRef.current = svg;
+      }
     };
 
     const handlePointerMove = (e: PointerEvent) => {
-      if (!isDrawing || !drawingTextLayer) return;
+      if (!isDrawing || !drawingTextLayerRef.current) return;
       if (!e.isPrimary) return;
 
       e.preventDefault();
 
-      const rect = drawingTextLayer.getBoundingClientRect();
+      const rect = drawingTextLayerRef.current.getBoundingClientRect();
       const x = e.clientX - rect.left;
       const y = e.clientY - rect.top;
 
-      setCurrentDrawingPath((prev) => [...prev, { x, y }]);
+      // Update path incrementally (no React state update!)
+      currentDrawingPathRef.current.push({ x, y });
+      pathDataRef.current += ` L ${x} ${y}`;
 
-      const pageContainer = drawingTextLayer.parentElement;
-      if (!pageContainer) return;
-
-      // Remove old preview
-      const existingPreview = pageContainer.querySelector("#drawing-preview");
-      if (existingPreview) existingPreview.remove();
-
-      // Create new preview on top of everything
-      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-      svg.id = "drawing-preview";
-      svg.style.position = "absolute";
-      svg.style.left = "0";
-      svg.style.top = "0";
-      svg.style.width = "100%";
-      svg.style.height = "100%";
-      svg.style.pointerEvents = "none";
-      svg.style.zIndex = "40"; // keep preview above permanent drawings
-
-      const path = document.createElementNS(
-        "http://www.w3.org/2000/svg",
-        "path"
-      );
-      const pathData = [...currentDrawingPath, { x, y }]
-        .map((p, i) => `${i === 0 ? "M" : "L"} ${p.x} ${p.y}`)
-        .join(" ");
-      path.setAttribute("d", pathData);
-      path.setAttribute("stroke", drawingColor);
-      path.setAttribute("stroke-opacity", "1");
-      path.setAttribute("stroke-width", String(drawingThickness));
-      path.setAttribute("fill", "none");
-      path.setAttribute("stroke-linecap", "round");
-      path.setAttribute("stroke-linejoin", "round");
-
-      svg.appendChild(path);
-      pageContainer.appendChild(svg);
+      // Update existing preview SVG path (reuse, don't recreate)
+      if (previewSvgRef.current) {
+        const path = previewSvgRef.current.querySelector("path");
+        if (path) {
+          path.setAttribute("d", pathDataRef.current);
+        }
+      }
     };
 
     const finishStroke = () => {
       if (
         !isDrawing ||
-        currentDrawingPath.length < 2 ||
+        currentDrawingPathRef.current.length < 2 ||
         drawingPageIndex === null ||
-        !drawingTextLayer
+        !drawingTextLayerRef.current
       ) {
         setIsDrawing(false);
-        setCurrentDrawingPath([]);
+        currentDrawingPathRef.current = [];
+        pathDataRef.current = "";
         setDrawingPageIndex(null);
-        const pageContainer = drawingTextLayer?.parentElement;
+        const pageContainer = drawingTextLayerRef.current?.parentElement;
         const preview = pageContainer?.querySelector("#drawing-preview");
         if (preview) preview.remove();
-        setDrawingTextLayer(null);
+        drawingTextLayerRef.current = null;
+        previewSvgRef.current = null;
         return;
       }
 
-      const xs = currentDrawingPath.map((p) => p.x);
-      const ys = currentDrawingPath.map((p) => p.y);
+      const xs = currentDrawingPathRef.current.map((p) => p.x);
+      const ys = currentDrawingPathRef.current.map((p) => p.y);
       const minX = Math.min(...xs);
       const minY = Math.min(...ys);
       const maxX = Math.max(...xs);
       const maxY = Math.max(...ys);
 
-      const layerRect = drawingTextLayer.getBoundingClientRect();
+      const layerRect = drawingTextLayerRef.current.getBoundingClientRect();
       const position = {
         x: minX,
         y: minY,
@@ -1115,7 +1116,7 @@ export default function ViewerPage() {
         pageHeight: layerRect.height,
       };
 
-      const pageContainerRef = drawingTextLayer.parentElement;
+      const pageContainerRef = drawingTextLayerRef.current.parentElement;
 
       // Save annotation, then let overlays render, then drop preview
       addAnnotation({
@@ -1126,7 +1127,7 @@ export default function ViewerPage() {
         position,
         color: drawingColor,
         stroke_width: drawingThickness,
-        drawing_path: currentDrawingPath,
+        drawing_path: currentDrawingPathRef.current,
       }).then(() => {
         scheduleRender();
         const preview = pageContainerRef?.querySelector("#drawing-preview");
@@ -1134,9 +1135,11 @@ export default function ViewerPage() {
       });
 
       setIsDrawing(false);
-      setCurrentDrawingPath([]);
+      currentDrawingPathRef.current = [];
+      pathDataRef.current = "";
       setDrawingPageIndex(null);
-      setDrawingTextLayer(null);
+      drawingTextLayerRef.current = null;
+      previewSvgRef.current = null;
     };
 
     const handlePointerUp = (e: PointerEvent) => {
@@ -1158,9 +1161,7 @@ export default function ViewerPage() {
   }, [
     selectedTool,
     isDrawing,
-    currentDrawingPath,
     drawingPageIndex,
-    drawingTextLayer,
     drawingColor,
     drawingThickness,
     id,
