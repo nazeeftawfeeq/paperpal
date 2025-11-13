@@ -37,8 +37,8 @@ def chunk_text(
     overlap: int = 50
 ) -> List[Tuple[str, int]]:
     """
-    Split text into overlapping chunks based on token count.
-    Attempts to split on sentence boundaries when possible.
+    Split text into overlapping chunks based on approximate token count.
+    Uses character-based chunking with token counting for accuracy.
 
     Args:
         text: The text to chunk
@@ -53,53 +53,65 @@ def chunk_text(
 
     # Get token encoding
     try:
+        logger.info("Loading tiktoken encoding...")
         encoding = tiktoken.encoding_for_model("text-embedding-3-small")
+        logger.info("Tiktoken encoding loaded successfully")
     except KeyError:
+        logger.warning("Model encoding not found, using cl100k_base")
         encoding = tiktoken.get_encoding("cl100k_base")
+    except Exception as e:
+        logger.error(f"Failed to load tiktoken encoding: {e}")
+        raise
 
-    # Encode the full text
-    tokens = encoding.encode(text)
-    total_tokens = len(tokens)
+    # Count total tokens
+    logger.info(f"Counting tokens for text of length {len(text)} characters...")
+    total_tokens = count_tokens(text)
+    logger.info(f"Text has {total_tokens} tokens")
 
     if total_tokens <= chunk_size:
         # Text is small enough to be a single chunk
+        logger.info("Text fits in single chunk, returning")
         return [(text, total_tokens)]
 
+    # Use character-based chunking with approximate token count
+    # Rough estimate: 1 token ≈ 4 characters for English text
+    chars_per_token = len(text) / total_tokens if total_tokens > 0 else 4
+    target_chars = int(chunk_size * chars_per_token)
+    overlap_chars = int(overlap * chars_per_token)
+
+    logger.info(f"Splitting text using {target_chars} chars/chunk with {overlap_chars} chars overlap...")
+
     chunks = []
-    start_idx = 0
+    start = 0
 
-    while start_idx < total_tokens:
-        # Get chunk tokens
-        end_idx = min(start_idx + chunk_size, total_tokens)
-        chunk_tokens = tokens[start_idx:end_idx]
-        chunk_text = encoding.decode(chunk_tokens)
+    while start < len(text):
+        # Get chunk end position
+        end = min(start + target_chars, len(text))
 
-        # Try to find a good breaking point (sentence boundary)
-        # Only if we're not at the end and the chunk is near full size
-        if end_idx < total_tokens and len(chunk_tokens) >= chunk_size * 0.9:
-            # Look for sentence endings in the last 20% of the chunk
-            last_portion = chunk_text[int(len(chunk_text) * 0.8):]
+        # Try to break at sentence boundary (only if not at the end)
+        if end < len(text):
+            # Look for sentence ending in the last 20% of chunk
+            search_start = int(start + target_chars * 0.8)
+            search_text = text[search_start:end]
 
-            # Try to find sentence endings (period, question mark, exclamation)
             for separator in ['. ', '.\n', '? ', '?\n', '! ', '!\n']:
-                split_pos = last_portion.rfind(separator)
-                if split_pos != -1:
-                    # Found a good split point
-                    actual_end = int(len(chunk_text) * 0.8) + split_pos + len(separator)
-                    chunk_text = chunk_text[:actual_end]
-                    chunk_tokens = encoding.encode(chunk_text)
+                pos = search_text.rfind(separator)
+                if pos != -1:
+                    end = search_start + pos + len(separator)
                     break
 
-        chunks.append((chunk_text.strip(), len(chunk_tokens)))
+        chunk_text = text[start:end].strip()
 
-        # Move start position forward, accounting for overlap
-        start_idx = start_idx + len(chunk_tokens) - overlap
+        # Count actual tokens for this chunk
+        chunk_token_count = count_tokens(chunk_text)
+        chunks.append((chunk_text, chunk_token_count))
 
-        # Ensure we make progress (avoid infinite loop)
-        if start_idx <= chunks[-1][1] if len(chunks) > 1 else 0:
-            start_idx = end_idx
+        # Move to next chunk with overlap
+        start = end - overlap_chars if end < len(text) else end
 
-    logger.info(f"Split text ({total_tokens} tokens) into {len(chunks)} chunks")
+        logger.info(f"Created chunk {len(chunks)}: {chunk_token_count} tokens, {len(chunk_text)} chars")
+
+    logger.info(f"Split text into {len(chunks)} chunks")
     return chunks
 
 
