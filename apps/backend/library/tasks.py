@@ -14,7 +14,8 @@ import pypdf
 import ocrmypdf
 from openai import OpenAI
 
-from .models import Document, ProcessingStatus
+from .models import Document, DocumentChunk, ProcessingStatus
+from .embedding_utils import chunk_text, generate_embeddings_batch
 
 logger = logging.getLogger(__name__)
 
@@ -268,6 +269,89 @@ def generate_summary_with_llm(text: str) -> str:
     return ""
 
 
+def generate_embeddings_for_document(document: Document, full_text: str) -> int:
+    """
+    Generate embeddings for a document by chunking its text and creating DocumentChunk objects.
+
+    Args:
+        document: The Document instance
+        full_text: The full text content to chunk and embed
+
+    Returns:
+        int: Number of chunks created
+
+    Raises:
+        Exception: If embedding generation fails
+    """
+    if not settings.ENABLE_EMBEDDINGS:
+        logger.info(f"Document {document.id}: Embeddings disabled, skipping")
+        return 0
+
+    if not settings.OPENAI_API_KEY:
+        logger.warning(f"Document {document.id}: OPENAI_API_KEY not set, skipping embeddings")
+        return 0
+
+    if not full_text or not full_text.strip():
+        logger.warning(f"Document {document.id}: No text available for embedding generation")
+        return 0
+
+    try:
+        # Step 1: Chunk the text
+        logger.info(f"Document {document.id}: Chunking text for embeddings")
+        chunks = chunk_text(
+            full_text,
+            chunk_size=settings.CHUNK_SIZE,
+            overlap=settings.CHUNK_OVERLAP
+        )
+
+        if not chunks:
+            logger.warning(f"Document {document.id}: No chunks generated")
+            return 0
+
+        logger.info(f"Document {document.id}: Generated {len(chunks)} chunks")
+
+        # Step 2: Generate embeddings in batch
+        chunk_texts = [chunk_text for chunk_text, _ in chunks]
+        logger.info(f"Document {document.id}: Generating embeddings for {len(chunk_texts)} chunks")
+
+        embeddings = generate_embeddings_batch(chunk_texts)
+
+        # Step 3: Delete existing chunks (if any) and create new ones
+        logger.info(f"Document {document.id}: Deleting old chunks and creating new ones")
+        document.chunks.all().delete()
+
+        chunk_objects = []
+        for idx, ((text, token_count), embedding) in enumerate(zip(chunks, embeddings)):
+            chunk_objects.append(DocumentChunk(
+                document=document,
+                chunk_index=idx,
+                text=text,
+                embedding=embedding,
+                token_count=token_count
+            ))
+
+        # Bulk create for efficiency
+        DocumentChunk.objects.bulk_create(chunk_objects)
+
+        # Step 4: Update document metadata
+        document.has_embeddings = True
+        document.embeddings_generated_at = timezone.now()
+        document.chunk_count = len(chunk_objects)
+        document.save(update_fields=['has_embeddings', 'embeddings_generated_at', 'chunk_count'])
+
+        logger.info(
+            f"Document {document.id}: Successfully created {len(chunk_objects)} chunks with embeddings"
+        )
+        return len(chunk_objects)
+
+    except Exception as e:
+        logger.error(f"Document {document.id}: Embedding generation failed: {e}")
+        # Mark as no embeddings but don't fail the entire processing
+        document.has_embeddings = False
+        document.save(update_fields=['has_embeddings'])
+        raise
+
+
 # ============================================================================
 # MAIN PROCESSING TASK
 # ============================================================================
@@ -282,8 +366,9 @@ def process_document_task(self, document_id: int):
     2. Assess if OCR is needed based on text quality
     3. If needed, run OCRmyPDF (40% progress)
     4. Extract metadata with LLM (60% progress)
-    5. Generate summary with LLM (80% progress)
-    6. Mark as completed (100% progress)
+    5. Generate summary with LLM (75% progress)
+    6. Generate embeddings (90% progress)
+    7. Mark as completed (100% progress)
     """
     try:
         document = Document.objects.get(id=document_id)
@@ -353,14 +438,23 @@ def process_document_task(self, document_id: int):
             document.save(update_fields=['extracted_title', 'author', 'publication_year'])
 
         # Step 4: Summarization
-        update_status(document, ProcessingStatus.SUMMARIZING, 80)
+        update_status(document, ProcessingStatus.SUMMARIZING, 75)
         summary = generate_summary_with_llm(extracted_text)
 
         if summary:
             document.summary = summary
             document.save(update_fields=['summary'])
 
-        # Step 5: Mark as completed
+        # Step 5: Generate embeddings
+        update_status(document, ProcessingStatus.GENERATING_EMBEDDINGS, 90)
+        try:
+            chunk_count = generate_embeddings_for_document(document, extracted_text)
+            logger.info(f"Document {document.id}: Created {chunk_count} embedding chunks")
+        except Exception as e:
+            # Log but don't fail the entire task if embeddings fail
+            logger.error(f"Document {document.id}: Embedding generation failed but continuing: {e}")
+
+        # Step 6: Mark as completed
         update_status(document, ProcessingStatus.COMPLETED, 100)
         document.processed_at = timezone.now()
         document.save(update_fields=['processed_at'])

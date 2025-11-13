@@ -119,6 +119,8 @@ const getStatusText = (status: string) => {
       return "Running OCR on document";
     case "summarizing":
       return "Generating AI summary";
+    case "embeddings":
+      return "Generating embeddings for search";
     case "completed":
       return "Processing complete";
     case "failed":

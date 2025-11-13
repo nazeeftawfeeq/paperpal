@@ -95,6 +95,7 @@ class ProcessingStatus(models.TextChoices):
     EXTRACTING_TEXT = 'extracting', 'Extracting Text'
     RUNNING_OCR = 'ocr', 'Running OCR'
     SUMMARIZING = 'summarizing', 'Generating Summary'
+    GENERATING_EMBEDDINGS = 'embeddings', 'Generating Embeddings'
     COMPLETED = 'completed', 'Completed'
     FAILED = 'failed', 'Failed'
 
