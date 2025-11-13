@@ -181,7 +181,7 @@ export type Document = {
     message?: string;
   };
   // Processing fields:
-  processing_status?: 'pending' | 'extracting' | 'ocr' | 'summarizing' | 'completed' | 'failed';
+  processing_status?: 'pending' | 'extracting' | 'ocr' | 'metadata' | 'summarizing' | 'embeddings' | 'completed' | 'failed';
   processing_progress?: number;
   processing_error?: string;
   processed_at?: string;
@@ -190,6 +190,11 @@ export type Document = {
   author?: string;
   publication_year?: number;
   was_ocr_processed?: boolean;
+};
+
+export type SearchResult = Document & {
+  similarity_score: number;
+  matching_chunks: string[];
 };
 export type Annotation = {
   id: string;
@@ -357,6 +362,22 @@ export async function moveDocument(
     `/library/documents/${id}/`,
     { folder: destFolderId },
     { params }
+  );
+  return r.data;
+}
+
+export async function semanticSearch(
+  query: string,
+  folderId?: number | null,
+  limit?: number
+) {
+  const r = await api.post<{ count: number; results: SearchResult[] }>(
+    '/library/documents/semantic_search/',
+    {
+      query,
+      folder_id: folderId,
+      limit: limit || 20,
+    }
   );
   return r.data;
 }
