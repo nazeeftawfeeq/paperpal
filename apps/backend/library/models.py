@@ -94,6 +94,7 @@ class ProcessingStatus(models.TextChoices):
     PENDING = 'pending', 'Pending'
     EXTRACTING_TEXT = 'extracting', 'Extracting Text'
     RUNNING_OCR = 'ocr', 'Running OCR'
+    EXTRACTING_METADATA = 'metadata', 'Extracting Metadata'
     SUMMARIZING = 'summarizing', 'Generating Summary'
     GENERATING_EMBEDDINGS = 'embeddings', 'Generating Embeddings'
     COMPLETED = 'completed', 'Completed'

@@ -119,6 +119,21 @@ class DocumentSerializer(serializers.ModelSerializer):
         return instance
 
 
+class SearchResultSerializer(DocumentSerializer):
+    """
+    Extended Document serializer for search results with similarity scores and matching chunks.
+    """
+    similarity_score = serializers.FloatField(read_only=True)
+    matching_chunks = serializers.ListField(
+        child=serializers.CharField(),
+        read_only=True,
+        required=False
+    )
+
+    class Meta(DocumentSerializer.Meta):
+        fields = DocumentSerializer.Meta.fields + ['similarity_score', 'matching_chunks']
+
+
 class AnnotationSerializer(serializers.ModelSerializer):
     user = SimpleUserSerializer(read_only=True)
     document_title = serializers.ReadOnlyField(source="document.title")

@@ -22,8 +22,12 @@ function getStatusText(status: UploadItem["status"]) {
       return "Extracting text";
     case "ocr":
       return "Running OCR";
+    case "metadata":
+      return "Extracting metadata";
     case "summarizing":
       return "Generating summary";
+    case "embeddings":
+      return "Generating embeddings";
     case "completed":
       return "Done";
     case "failed":

@@ -2,7 +2,9 @@ from typing import List
 from pathlib import Path
 
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Q, F
+from django.conf import settings
+from pgvector.django import CosineDistance
 from rest_framework import viewsets, permissions, status
 from rest_framework.decorators import action
 from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
@@ -10,9 +12,10 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.exceptions import PermissionDenied
 
-from .models import Document, Annotation, Folder, FolderShare, DocumentShare, ProcessingStatus
+from .models import Document, DocumentChunk, Annotation, Folder, FolderShare, DocumentShare, ProcessingStatus
 from .serializers import (
     DocumentSerializer,
+    SearchResultSerializer,
     AnnotationSerializer,
     FolderSerializer,
     FolderShareSerializer,
@@ -383,6 +386,143 @@ class DocumentViewSet(viewsets.ModelViewSet):
             {"created": created, "skipped": skipped, "count": len(created)},
             status=status.HTTP_201_CREATED,
         )
+
+    @action(detail=False, methods=['post'])
+    def semantic_search(self, request):
+        """
+        Semantic search across documents using vector similarity.
+
+        Request body:
+        {
+            "query": "search query text",
+            "folder_id": null or integer (optional),
+            "limit": 20 (optional)
+        }
+
+        Returns:
+        List of documents with similarity_score and matching_chunks fields.
+        """
+        from .embedding_utils import generate_embedding
+
+        query = request.data.get('query', '').strip()
+        folder_id = request.data.get('folder_id')
+        limit = request.data.get('limit', settings.MAX_SEARCH_RESULTS)
+
+        if not query:
+            return Response(
+                {'detail': 'Query parameter is required'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if not settings.ENABLE_EMBEDDINGS:
+            return Response(
+                {'detail': 'Semantic search is disabled'},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE
+            )
+
+        try:
+            # Step 1: Generate embedding for the query
+            query_embedding = generate_embedding(query)
+
+            # Step 2: Build base queryset for user's accessible documents
+            user = request.user
+            owned = Q(document__owner=user)
+
+            shared_folder_ids = _shared_folder_ids_for(user)
+            shared_doc_ids = _shared_document_ids_for(user)
+
+            in_shared_folder = Q(document__folder_id__in=shared_folder_ids) if shared_folder_ids else Q(pk__in=[])
+            directly_shared = Q(document_id__in=shared_doc_ids) if shared_doc_ids else Q(pk__in=[])
+
+            accessible_chunks = DocumentChunk.objects.filter(owned | in_shared_folder | directly_shared)
+
+            # Step 3: Filter by folder if specified
+            if folder_id and folder_id != 'null':
+                try:
+                    folder_id = int(folder_id)
+                    # Verify user has access to this folder
+                    folder = Folder.objects.get(id=folder_id)
+                    if folder.owner_id != user.id and folder_id not in shared_folder_ids:
+                        return Response(
+                            {'detail': 'You do not have access to this folder'},
+                            status=status.HTTP_403_FORBIDDEN
+                        )
+                    accessible_chunks = accessible_chunks.filter(document__folder_id=folder_id)
+                except (ValueError, Folder.DoesNotExist):
+                    return Response(
+                        {'detail': 'Invalid folder_id'},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+
+            # Step 4: Perform vector similarity search
+            # Use pgvector's CosineDistance to find similar chunks
+            similar_chunks = accessible_chunks.annotate(
+                distance=CosineDistance('embedding', query_embedding)
+            ).filter(
+                document__has_embeddings=True  # Only search documents with embeddings
+            ).order_by('distance').select_related('document')[:limit * 3]  # Get more chunks to group by document
+
+            # Step 5: Group chunks by document and aggregate scores
+            doc_results = {}
+            for chunk in similar_chunks:
+                doc_id = chunk.document_id
+                # Convert distance to similarity score (1 - distance for cosine)
+                similarity = 1 - chunk.distance
+
+                if doc_id not in doc_results:
+                    doc_results[doc_id] = {
+                        'document': chunk.document,
+                        'max_similarity': similarity,
+                        'matching_chunks': []
+                    }
+                else:
+                    # Keep track of max similarity
+                    doc_results[doc_id]['max_similarity'] = max(
+                        doc_results[doc_id]['max_similarity'],
+                        similarity
+                    )
+
+                # Add chunk text (limit to top 2 chunks per document)
+                if len(doc_results[doc_id]['matching_chunks']) < 2:
+                    # Truncate long chunks for display
+                    chunk_text = chunk.text[:300] + '...' if len(chunk.text) > 300 else chunk.text
+                    doc_results[doc_id]['matching_chunks'].append(chunk_text)
+
+            # Step 6: Sort by best similarity and limit results
+            sorted_results = sorted(
+                doc_results.values(),
+                key=lambda x: x['max_similarity'],
+                reverse=True
+            )[:limit]
+
+            # Step 7: Serialize results
+            results = []
+            for result in sorted_results:
+                doc = result['document']
+                # Add similarity score and matching chunks to document data
+                doc.similarity_score = result['max_similarity']
+                doc.matching_chunks = result['matching_chunks']
+                results.append(doc)
+
+            serializer = SearchResultSerializer(
+                results,
+                many=True,
+                context={'request': request}
+            )
+
+            return Response({
+                'count': len(results),
+                'results': serializer.data
+            })
+
+        except Exception as e:
+            import logging
+            logger = logging.getLogger(__name__)
+            logger.error(f"Semantic search failed: {e}")
+            return Response(
+                {'detail': f'Search failed: {str(e)}'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
 
 
 class AnnotationViewSet(viewsets.ModelViewSet):

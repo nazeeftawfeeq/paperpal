@@ -365,9 +365,9 @@ def process_document_task(self, document_id: int):
     1. Extract text + page count with pypdf (20% progress)
     2. Assess if OCR is needed based on text quality
     3. If needed, run OCRmyPDF (40% progress)
-    4. Extract metadata with LLM (60% progress)
-    5. Generate summary with LLM (75% progress)
-    6. Generate embeddings (90% progress)
+    4. Extract metadata with LLM (60% progress - shows "Extracting Metadata")
+    5. Generate summary with LLM (75% progress - shows "Generating Summary")
+    6. Generate embeddings (90% progress - shows "Generating Embeddings")
     7. Mark as completed (100% progress)
     """
     try:
@@ -409,8 +409,8 @@ def process_document_task(self, document_id: int):
         if not extracted_text.strip():
             raise Exception("No text could be extracted from PDF")
 
-        # Step 3: Metadata Extraction
-        update_status(document, ProcessingStatus.SUMMARIZING, 60)
+        # Step 3: Metadata Extraction (60%)
+        update_status(document, ProcessingStatus.EXTRACTING_METADATA, 60)
         metadata = extract_metadata_with_llm(extracted_text)
 
         if metadata:
@@ -437,7 +437,7 @@ def process_document_task(self, document_id: int):
 
             document.save(update_fields=['extracted_title', 'author', 'publication_year'])
 
-        # Step 4: Summarization
+        # Step 4: Summarization (75%)
         update_status(document, ProcessingStatus.SUMMARIZING, 75)
         summary = generate_summary_with_llm(extracted_text)
 
@@ -445,7 +445,7 @@ def process_document_task(self, document_id: int):
             document.summary = summary
             document.save(update_fields=['summary'])
 
-        # Step 5: Generate embeddings
+        # Step 5: Generate embeddings (90%)
         update_status(document, ProcessingStatus.GENERATING_EMBEDDINGS, 90)
         try:
             chunk_count = generate_embeddings_for_document(document, extracted_text)

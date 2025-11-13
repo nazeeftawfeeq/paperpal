@@ -117,6 +117,8 @@ const getStatusText = (status: string) => {
       return "Extracting text from PDF";
     case "ocr":
       return "Running OCR on document";
+    case "metadata":
+      return "Extracting metadata";
     case "summarizing":
       return "Generating AI summary";
     case "embeddings":
