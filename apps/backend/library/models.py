@@ -8,6 +8,7 @@ from django.db.models.signals import post_delete
 from django.dispatch import receiver
 import uuid
 import re
+from pgvector.django import VectorField
 
 User = get_user_model()
 
@@ -133,6 +134,11 @@ class Document(models.Model):
     # OCR tracking
     was_ocr_processed = models.BooleanField(default=False)
 
+    # Embedding tracking
+    has_embeddings = models.BooleanField(default=False)
+    embeddings_generated_at = models.DateTimeField(null=True, blank=True)
+    chunk_count = models.IntegerField(default=0)
+
     class Meta:
         indexes = [
             models.Index(fields=["owner", "folder", "title"]),
@@ -223,6 +229,31 @@ class Document(models.Model):
         super().save(*args, **kwargs)
 
 
+class DocumentChunk(models.Model):
+    """
+    Stores text chunks with embeddings for semantic search.
+    Each document is split into multiple chunks with overlapping text.
+    """
+    document = models.ForeignKey(
+        Document,
+        on_delete=models.CASCADE,
+        related_name="chunks"
+    )
+    chunk_index = models.IntegerField(help_text="Order of chunk in document (0-based)")
+    text = models.TextField(help_text="Actual chunk text")
+    embedding = VectorField(dimensions=1536, help_text="OpenAI text-embedding-3-small vector")
+    token_count = models.IntegerField(help_text="Number of tokens in this chunk")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["document", "chunk_index"]
+        indexes = [
+            models.Index(fields=["document", "chunk_index"]),
+        ]
+        unique_together = ("document", "chunk_index")
+
+    def __str__(self) -> str:
+        return f"Chunk {self.chunk_index} of {self.document.title}"
 
 
 class Annotation(models.Model):
