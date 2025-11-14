@@ -1,6 +1,11 @@
 import type { RefObject, MutableRefObject } from "react";
 import type { Annotation } from "../types/annotations";
 
+// Eraser cursor constant (must match ViewerPage.tsx)
+const ERASER_CURSOR =
+  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none'%3E%3Cpath d='M16 3l5 5-9 9H7l-5-5 9-9h5z' stroke='black' stroke-width='2' fill='white' /%3E%3C/svg%3E";
+const ERASER_CURSOR_STYLE = `url("${ERASER_CURSOR}") 8 8, auto`;
+
 interface HighlightNoteAnnotationProps {
   annotation: Annotation;
   textLayer: HTMLElement;
@@ -69,7 +74,8 @@ export function renderHighlightNoteAnnotation({
     el.style.width = `${width}px`;
     el.style.height = `${height}px`;
     el.style.pointerEvents = selectedTool === "eraser" ? "auto" : "none";
-    el.style.cursor = selectedTool === "eraser" && !canDelete ? "not-allowed" : "inherit";
+    // In eraser mode: show not-allowed if user can't delete, otherwise use explicit eraser cursor
+    el.style.cursor = selectedTool === "eraser" && !canDelete ? "not-allowed" : selectedTool === "eraser" ? ERASER_CURSOR_STYLE : "auto";
     el.setAttribute("data-annotation-id", annotation.id);
 
     if (selectedTool === "eraser") {
