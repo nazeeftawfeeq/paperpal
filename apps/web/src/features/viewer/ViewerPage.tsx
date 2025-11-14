@@ -1228,11 +1228,14 @@ export default function ViewerPage() {
     }
   }, [selectedTool]);
 
-  // Robust eraser hit-testing (draw paths + highlight/note rectangles)
+  // Robust eraser hit-testing with drag-to-erase support
   useEffect(() => {
     if (selectedTool !== "eraser") return;
     const viewer = document.querySelector(".rpv-core__viewer");
     if (!viewer) return;
+
+    let isErasing = false;
+    const recentlyDeleted = new Set<string>(); // Track recently deleted to avoid duplicates
 
     const pointToSegmentDist = (
       px: number,
@@ -1252,10 +1255,14 @@ export default function ViewerPage() {
       return Math.hypot(px - cx, py - cy);
     };
 
-    const handler = (evt: Event) => {
-      const e = evt as PointerEvent;
-      if (e.button !== 0) return;
+    // Helper to check if user can delete annotation
+    const canDeleteAnnotation = (ann: any) => {
+      const isOwner = doc?.my_role === "owner";
+      const isAnnotationOwner = currentUser && ann.user.id === currentUser.id;
+      return !!(isOwner || isAnnotationOwner);
+    };
 
+    const tryEraseAtPoint = (e: PointerEvent) => {
       const el = document.elementFromPoint(
         e.clientX,
         e.clientY
@@ -1288,6 +1295,8 @@ export default function ViewerPage() {
         (a) => a.type === "draw" && a.page_index === pageIndex && a.drawing_path
       );
       for (const ann of pageDraws) {
+        if (recentlyDeleted.has(ann.id)) continue; // Skip if already deleted in this drag
+
         const scaleX = layerRect.width / ann.position.pageWidth;
         const scaleY = layerRect.height / ann.position.pageHeight;
         const pts = ann.drawing_path!.map((p) => ({
@@ -1310,8 +1319,14 @@ export default function ViewerPage() {
 
         const THRESHOLD = 12; // px
         if (minDist <= THRESHOLD) {
+          // Check permission before attempting deletion
+          if (!canDeleteAnnotation(ann)) {
+            return; // Don't attempt to delete - cursor handled by DrawingAnnotation component
+          }
+
           e.stopPropagation();
           e.preventDefault();
+          recentlyDeleted.add(ann.id);
           removeOverlaysInstant(ann.id);
           hoveringOverlayRef.current = false;
           deleteAnnotation(ann.id).finally(() => scheduleRender());
@@ -1326,6 +1341,8 @@ export default function ViewerPage() {
           a.page_index === pageIndex
       );
       for (const ann of pageRects) {
+        if (recentlyDeleted.has(ann.id)) continue; // Skip if already deleted in this drag
+
         const scaleX = layerRect.width / ann.position.pageWidth;
         const scaleY = layerRect.height / ann.position.pageHeight;
         const left = ann.position.x * scaleX;
@@ -1341,19 +1358,50 @@ export default function ViewerPage() {
           py <= top + height + MARGIN;
 
         if (inside) {
+          // Check permission before attempting deletion
+          if (!canDeleteAnnotation(ann)) {
+            return; // Don't attempt to delete - cursor handled by HighlightNoteAnnotation component
+          }
+
           e.stopPropagation();
           e.preventDefault();
+          recentlyDeleted.add(ann.id);
           deleteAnnotation(ann.id).then(() => scheduleRender());
           return;
         }
       }
     };
 
-    viewer.addEventListener("pointerdown", handler, { capture: true });
-    return () =>
-      viewer.removeEventListener("pointerdown", handler, {
-        capture: true,
-      } as any);
+    const handlePointerDown = (evt: Event) => {
+      const e = evt as PointerEvent;
+      if (e.button !== 0) return;
+      isErasing = true;
+      recentlyDeleted.clear(); // Clear tracking at start of new drag
+      tryEraseAtPoint(e);
+    };
+
+    const handlePointerMove = (evt: Event) => {
+      if (!isErasing) return;
+      const e = evt as PointerEvent;
+      tryEraseAtPoint(e);
+    };
+
+    const handlePointerUp = () => {
+      isErasing = false;
+      recentlyDeleted.clear(); // Clear tracking when drag ends
+    };
+
+    viewer.addEventListener("pointerdown", handlePointerDown, { capture: true });
+    viewer.addEventListener("pointermove", handlePointerMove, { capture: true });
+    viewer.addEventListener("pointerup", handlePointerUp, { capture: true });
+    viewer.addEventListener("pointercancel", handlePointerUp, { capture: true });
+
+    return () => {
+      viewer.removeEventListener("pointerdown", handlePointerDown, { capture: true });
+      viewer.removeEventListener("pointermove", handlePointerMove, { capture: true });
+      viewer.removeEventListener("pointerup", handlePointerUp, { capture: true });
+      viewer.removeEventListener("pointercancel", handlePointerUp, { capture: true });
+    };
   }, [selectedTool, deleteAnnotation]);
 
   const handleSaveNote = (note: string) => {

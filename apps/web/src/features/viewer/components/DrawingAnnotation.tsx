@@ -117,10 +117,18 @@ export function renderDrawingAnnotation({
   hit.addEventListener("mouseenter", onEnter);
   hit.addEventListener("mouseleave", onLeave);
 
-  // Delete on click (eraser only)
+  // Delete on click (eraser only, with permission check)
   hit.addEventListener("pointerdown", (e) => {
     if (selectedToolRef.current !== "eraser") return;
     if (e.button !== 0) return;
+
+    // Check permission before attempting deletion
+    if (!canDelete) {
+      e.stopPropagation();
+      e.preventDefault();
+      return; // Don't attempt to delete if user lacks permission
+    }
+
     e.stopPropagation();
     e.preventDefault();
     removeOverlaysInstant(annotation.id);
