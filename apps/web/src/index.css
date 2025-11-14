@@ -177,6 +177,12 @@ button:focus-visible {
   pointer-events: none !important;
 }
 
+/* Eraser cursor for all elements when in eraser mode */
+.sk-erasing,
+.sk-erasing * {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none'%3E%3Cpath d='M16 3l5 5-9 9H7l-5-5 9-9h5z' stroke='black' stroke-width='2' fill='white' /%3E%3C/svg%3E") 8 8, auto !important;
+}
+
 /* ===== Unified tiny tooltip (used by badges + note button) ===== */
 .sk-tip::before {
   content: attr(data-tooltip);

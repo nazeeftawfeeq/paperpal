@@ -2,6 +2,11 @@ import type { RefObject, MutableRefObject } from "react";
 import type { Annotation } from "../types/annotations";
 import { createDynamicTooltip } from "./AnnotationTooltip";
 
+// Eraser cursor constant (must match ViewerPage.tsx)
+const ERASER_CURSOR =
+  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none'%3E%3Cpath d='M16 3l5 5-9 9H7l-5-5 9-9h5z' stroke='black' stroke-width='2' fill='white' /%3E%3C/svg%3E";
+const ERASER_CURSOR_STYLE = `url("${ERASER_CURSOR}") 8 8, auto`;
+
 interface DrawingAnnotationProps {
   annotation: Annotation;
   textLayer: HTMLElement;
@@ -92,6 +97,10 @@ export function renderDrawingAnnotation({
     // Show not-allowed cursor for annotations user cannot delete
     hit.setAttribute("pointer-events", "stroke");
     hit.style.cursor = "not-allowed";
+  } else if (selectedToolRef.current === "eraser") {
+    // In eraser mode - explicitly set eraser cursor
+    hit.setAttribute("pointer-events", "stroke");
+    hit.style.cursor = ERASER_CURSOR_STYLE;
   } else {
     hit.setAttribute("pointer-events", "stroke");
     hit.style.cursor = "pointer";

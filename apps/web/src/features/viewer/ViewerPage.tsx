@@ -37,9 +37,10 @@ const USER_COLORS = [
 
 const YOUR_COLOR = "#FFD700"; // Gold for current user
 
-// Inline cursor for eraser (data URL SVG)
+// Inline cursor for eraser (data URL SVG) - properly encoded
 const ERASER_CURSOR =
-  "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none'><path d='M16 3l5 5-9 9H7l-5-5 9-9h5z' stroke='black' stroke-width='2' fill='white' /></svg>";
+  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24' fill='none'%3E%3Cpath d='M16 3l5 5-9 9H7l-5-5 9-9h5z' stroke='black' stroke-width='2' fill='white' /%3E%3C/svg%3E";
+const ERASER_CURSOR_STYLE = `url("${ERASER_CURSOR}") 8 8, auto`;
 
 // Simple hash function to generate consistent color for each user
 const hashUserId = (userId: number): number => {
@@ -615,21 +616,17 @@ export default function ViewerPage() {
       const textLayers = document.querySelectorAll(".rpv-core__text-layer");
       textLayers.forEach((layer) => {
         if (selectedTool === "eraser") {
-          (
-            layer as HTMLElement
-          ).style.cursor = `url(${ERASER_CURSOR}) 8 8, auto`;
+          (layer as HTMLElement).style.cursor = ERASER_CURSOR_STYLE;
           (layer as HTMLElement).style.setProperty(
             "cursor",
-            `url(${ERASER_CURSOR}) 8 8, auto`,
+            ERASER_CURSOR_STYLE,
             "important"
           );
           layer.querySelectorAll("*").forEach((child) => {
-            (
-              child as HTMLElement
-            ).style.cursor = `url(${ERASER_CURSOR}) 8 8, auto`;
+            (child as HTMLElement).style.cursor = ERASER_CURSOR_STYLE;
             (child as HTMLElement).style.setProperty(
               "cursor",
-              `url(${ERASER_CURSOR}) 8 8, auto`,
+              ERASER_CURSOR_STYLE,
               "important"
             );
           });
@@ -667,6 +664,9 @@ export default function ViewerPage() {
         if (selectedTool === "draw") {
           hit.setAttribute("pointer-events", "none");
           hit.style.cursor = "crosshair";
+        } else if (selectedTool === "eraser") {
+          hit.setAttribute("pointer-events", "stroke");
+          hit.style.cursor = ERASER_CURSOR_STYLE;
         } else {
           hit.setAttribute("pointer-events", "stroke");
           hit.style.cursor = "pointer";
@@ -681,6 +681,13 @@ export default function ViewerPage() {
       viewerContainer.classList.remove("sk-no-select");
     }
 
+    // toggle sk-erasing class for eraser mode
+    if (selectedTool === "eraser") {
+      viewerContainer.classList.add("sk-erasing");
+    } else {
+      viewerContainer.classList.remove("sk-erasing");
+    }
+
     // Update hit areas whenever tool changes
     updateDrawingHitAreas();
 
@@ -689,7 +696,7 @@ export default function ViewerPage() {
       (viewerContainer as HTMLElement).style.webkitUserSelect = "none";
       (viewerContainer as HTMLElement).style.cursor =
         selectedTool === "eraser"
-          ? `url(${ERASER_CURSOR}) 8 8, auto`
+          ? ERASER_CURSOR_STYLE
           : "crosshair";
 
       // Apply cursor initially
