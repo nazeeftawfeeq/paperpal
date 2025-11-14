@@ -1321,7 +1321,7 @@ export default function ViewerPage() {
         if (minDist <= THRESHOLD) {
           // Check permission before attempting deletion
           if (!canDeleteAnnotation(ann)) {
-            return; // Don't attempt to delete - cursor handled by DrawingAnnotation component
+            continue; // Skip this annotation, check others in case they overlap
           }
 
           e.stopPropagation();
@@ -1360,7 +1360,7 @@ export default function ViewerPage() {
         if (inside) {
           // Check permission before attempting deletion
           if (!canDeleteAnnotation(ann)) {
-            return; // Don't attempt to delete - cursor handled by HighlightNoteAnnotation component
+            continue; // Skip this annotation, check others in case they overlap
           }
 
           e.stopPropagation();
