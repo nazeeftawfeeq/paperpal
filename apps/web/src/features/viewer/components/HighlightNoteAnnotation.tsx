@@ -207,12 +207,12 @@ export function renderHighlightNoteAnnotation({
       noteBtn.setAttribute("data-tooltip", `${userInfo.name} • ${timeAgo}`);
     }
     noteBtn.style.position = "absolute";
-    noteBtn.style.left = `${leftHL + widthHL - 16}px`;
-    noteBtn.style.top = `${topHL - 18}px`;
+    noteBtn.style.left = `${leftHL + widthHL - 12}px`;
+    noteBtn.style.top = `${topHL - 14}px`;
     noteBtn.style.pointerEvents = selectedTool ? "none" : "auto"; // Disable when any tool is active
     noteBtn.style.zIndex = "40";
-    noteBtn.style.width = "36px";
-    noteBtn.style.height = "36px";
+    noteBtn.style.width = "28px";
+    noteBtn.style.height = "28px";
     noteBtn.style.display = "flex";
     noteBtn.style.alignItems = "center";
     noteBtn.style.justifyContent = "center";
@@ -227,7 +227,7 @@ export function renderHighlightNoteAnnotation({
     noteBtn.style.outline = "none";
     noteBtn.setAttribute("data-annotation-id", annotation.id);
     noteBtn.innerHTML =
-      '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>';
+      '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>';
 
     // Add user badge on top-right corner (matching highlight badge styling)
     const badgeSize = 18; // Same as highlight badges
