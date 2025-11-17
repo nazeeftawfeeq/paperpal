@@ -31,7 +31,7 @@ ocrmypdf==16.1.0
 pillow==11.0.0
 
 # LLM Integration
-openai==1.12.0
+openai==2.8.0
 
 # Utilities
 tenacity==8.2.3
