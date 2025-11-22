@@ -22,6 +22,7 @@ import { CollaboratorAvatars } from "./components/CollaboratorAvatars";
 import ShareModal from "../library/components/ShareModal";
 import { ArrowLeft, FileText } from "lucide-react";
 import { MobileAnnotationFab } from "./components/MobileAnnotationFab";
+import { ChatPanel } from "./components/ChatPanel";
 
 // User color palette for collaborative annotations
 const USER_COLORS = [
@@ -194,6 +195,9 @@ export default function ViewerPage() {
   const [showDrawingPicker, setShowDrawingPicker] = useState(false);
   const drawButtonRef = useRef<HTMLButtonElement | null>(null);
 
+  // Chat state
+  const [isChatOpen, setIsChatOpen] = useState(false);
+
   const nav = useNavigate();
   const location = useLocation() as {
     state?: {
@@ -247,6 +251,8 @@ export default function ViewerPage() {
             setShowDrawingPicker={setShowDrawingPicker}
             drawButtonRef={drawButtonRef}
             canAnnotate={canAnnotate}
+            isChatOpen={isChatOpen}
+            onChatToggle={() => setIsChatOpen(!isChatOpen)}
           />
         )}
       </Toolbar>
@@ -1753,6 +1759,20 @@ export default function ViewerPage() {
               }
             })();
           }}
+        />
+      )}
+
+      {/* Chat Panel */}
+      {doc && (
+        <ChatPanel
+          documentId={Number(id)}
+          isOpen={isChatOpen}
+          onClose={() => setIsChatOpen(false)}
+          onPageClick={(pageNumber) => {
+            // TODO: Navigate to page (will need to implement page navigation)
+            console.log('Navigate to page:', pageNumber);
+          }}
+          collaborators={collaborators.map(c => c.user)}
         />
       )}
     </div>
