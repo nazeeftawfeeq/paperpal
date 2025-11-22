@@ -1,9 +1,10 @@
-import { useState, useEffect, useRef } from 'react';
-import { X, Loader, AlertCircle, Users } from 'lucide-react';
+import { useState, useEffect, useRef, useCallback } from 'react';
+import { X, AlertCircle, Users, Trash2 } from 'lucide-react';
 import { Button, Spinner, Alert } from 'react-bootstrap';
 import { api } from '../../../lib/api';
 import { ChatMessage, type ChatMessageData } from './ChatMessage';
 import { ChatInput } from './ChatInput';
+import { useUser } from '../../../contexts/UserContext';
 
 interface ChatPanelProps {
   documentId: number;
@@ -16,6 +17,7 @@ interface ChatPanelProps {
     first_name: string;
     last_name: string;
   }>;
+  isOwner?: boolean;
 }
 
 export function ChatPanel({
@@ -24,10 +26,12 @@ export function ChatPanel({
   onClose,
   onPageClick,
   collaborators = [],
+  isOwner = false,
 }: ChatPanelProps) {
   const [messages, setMessages] = useState<ChatMessageData[]>([]);
   const [loading, setLoading] = useState(false);
   const [sending, setSending] = useState(false);
+  const { currentUser } = useUser();
   const [error, setError] = useState<string | null>(null);
   const [lastFetchTime, setLastFetchTime] = useState<string | null>(null);
 
@@ -44,11 +48,11 @@ export function ChatPanel({
   }, [messages]);
 
   // Fetch messages
-  const fetchMessages = async (isPolling = false) => {
+  const fetchMessages = useCallback(async (isPolling = false) => {
     try {
       if (!isPolling) setLoading(true);
 
-      const params: Record<string, any> = { document: documentId };
+      const params: Record<string, string | number> = { document: documentId };
       if (isPolling && lastFetchTime) {
         params.since = lastFetchTime;
       }
@@ -68,22 +72,23 @@ export function ChatPanel({
       }
 
       setError(null);
-    } catch (err: any) {
+    } catch (err) {
       console.error('Failed to fetch messages:', err);
       if (!isPolling) {
-        setError(err.response?.data?.detail || 'Failed to load chat messages');
+        const error = err as { response?: { data?: { detail?: string } } };
+        setError(error.response?.data?.detail || 'Failed to load chat messages');
       }
     } finally {
       if (!isPolling) setLoading(false);
     }
-  };
+  }, [documentId, lastFetchTime]);
 
   // Initial load
   useEffect(() => {
     if (isOpen && documentId) {
       fetchMessages(false);
     }
-  }, [isOpen, documentId]);
+  }, [isOpen, documentId, fetchMessages]);
 
   // Polling for new messages
   useEffect(() => {
@@ -100,7 +105,7 @@ export function ChatPanel({
         pollIntervalRef.current = null;
       }
     };
-  }, [isOpen, documentId, lastFetchTime]);
+  }, [isOpen, documentId, lastFetchTime, fetchMessages]);
 
   // Send regular message
   const handleSendMessage = async (message: string) => {
@@ -116,11 +121,61 @@ export function ChatPanel({
       setMessages((prev) => [...prev, response.data]);
       setLastFetchTime(new Date().toISOString());
       setError(null);
-    } catch (err: any) {
+    } catch (err) {
       console.error('Failed to send message:', err);
-      setError(err.response?.data?.detail || 'Failed to send message');
+      const error = err as { response?: { data?: { detail?: string } } };
+      setError(error.response?.data?.detail || 'Failed to send message');
     } finally {
       setSending(false);
+    }
+  };
+
+  // Clear all collaborative chat messages (owner only)
+  const handleClearConversation = async () => {
+    if (!confirm('Clear all chat messages for everyone? This cannot be undone.')) {
+      return;
+    }
+
+    try {
+      setLoading(true);
+
+      // Get all messages for this document
+      const response = await api.get('/library/chat-messages/', {
+        params: { document: documentId }
+      });
+
+      const allMessages: ChatMessageData[] = response.data;
+
+      // Filter out AI-related messages, only delete collaborative chat
+      const chatMessageIds: number[] = [];
+
+      for (let i = 0; i < allMessages.length; i++) {
+        const msg = allMessages[i];
+
+        // Skip AI responses
+        if (msg.is_ai_response) continue;
+
+        // Skip user messages that are AI questions (next message is AI response)
+        if (i < allMessages.length - 1 && allMessages[i + 1].is_ai_response) {
+          continue;
+        }
+
+        // This is a collaborative chat message
+        chatMessageIds.push(msg.id);
+      }
+
+      // Delete all collaborative chat messages
+      await Promise.all(
+        chatMessageIds.map(id => api.delete(`/library/chat-messages/${id}/`))
+      );
+
+      setMessages([]);
+      setError(null);
+    } catch (err) {
+      console.error('Failed to clear conversation:', err);
+      setError('Failed to clear conversation');
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -147,9 +202,21 @@ export function ChatPanel({
             </small>
           )}
         </div>
-        <Button variant="light" size="sm" onClick={onClose}>
-          <X size={18} />
-        </Button>
+        <div className="d-flex gap-2">
+          {isOwner && messages.length > 0 && (
+            <Button
+              variant="outline-danger"
+              size="sm"
+              onClick={handleClearConversation}
+              title="Clear all chat messages"
+            >
+              <Trash2 size={16} />
+            </Button>
+          )}
+          <Button variant="light" size="sm" onClick={onClose}>
+            <X size={18} />
+          </Button>
+        </div>
       </div>
 
       {/* Messages */}
@@ -190,6 +257,7 @@ export function ChatPanel({
             key={message.id}
             message={message}
             onPageClick={onPageClick}
+            currentUserId={currentUser?.id}
           />
         ))}
 
