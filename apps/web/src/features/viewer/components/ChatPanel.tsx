@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { X, AlertCircle, Users, Trash2, MessageCircle, Send } from 'lucide-react';
+import { X, AlertCircle, Users, Trash2, MessageCircle } from 'lucide-react';
 import { Button, Spinner, Alert } from 'react-bootstrap';
 import { api } from '../../../lib/api';
 import { ChatMessage, type ChatMessageData } from './ChatMessage';
@@ -14,8 +14,9 @@ interface ChatPanelProps {
   collaborators?: Array<{
     id: number;
     username: string;
-    first_name: string;
-    last_name: string;
+    email?: string;
+    first_name?: string;
+    last_name?: string;
   }>;
   isOwner?: boolean;
 }

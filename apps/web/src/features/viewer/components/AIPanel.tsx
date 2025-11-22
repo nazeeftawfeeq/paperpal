@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { X, AlertCircle, Sparkles, Trash2, Send, BotMessageSquare } from 'lucide-react';
+import { X, AlertCircle, Trash2, Send, BotMessageSquare } from 'lucide-react';
 import { Button, Spinner, Alert, Form } from 'react-bootstrap';
 import { api } from '../../../lib/api';
 import { ChatMessage, type ChatMessageData } from './ChatMessage';
