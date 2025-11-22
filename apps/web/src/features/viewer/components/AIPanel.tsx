@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { X, AlertCircle, Sparkles, Trash2 } from 'lucide-react';
+import { X, AlertCircle, Sparkles, Trash2, Send, BotMessageSquare } from 'lucide-react';
 import { Button, Spinner, Alert, Form } from 'react-bootstrap';
 import { api } from '../../../lib/api';
 import { ChatMessage, type ChatMessageData } from './ChatMessage';
@@ -232,62 +232,115 @@ export function AIPanel({
 
   return (
     <div
-      className="position-fixed top-0 end-0 h-100 bg-white shadow-lg d-flex flex-column"
+      className="position-fixed top-0 end-0 h-100 d-flex flex-column"
       style={{
-        width: '400px',
+        width: '420px',
         zIndex: 1050,
         transform: isOpen ? 'translateX(0)' : 'translateX(100%)',
-        transition: 'transform 0.3s ease-in-out',
+        transition: 'transform 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
+        background: 'linear-gradient(to bottom, #ffffff 0%, #f8f9fa 100%)',
+        boxShadow: '-4px 0 24px rgba(0, 0, 0, 0.12)',
       }}
     >
       {/* Header */}
-      <div className="border-bottom p-3 d-flex align-items-center justify-content-between">
+      <div
+        className="p-3 d-flex align-items-center justify-content-between border-bottom"
+        style={{
+          backgroundColor: '#f8f9fa',
+        }}
+      >
         <div>
-          <h5 className="mb-0 d-flex align-items-center gap-2">
-            <Sparkles size={20} className="text-primary" />
-            AI Assistant
-          </h5>
-          <small className="text-muted">
-            Private Q&A about this document
+          <h6 className="mb-0 d-flex align-items-center gap-2 fw-semibold" style={{ color: '#495057' }}>
+            <BotMessageSquare size={20} strokeWidth={2} />
+            PaperPal
+          </h6>
+          <small className="text-muted" style={{ fontSize: '0.75rem' }}>
+            AI research assistant
           </small>
         </div>
         <div className="d-flex gap-2">
           {conversations.length > 0 && (
             <Button
-              variant="outline-danger"
+              variant="light"
               size="sm"
               onClick={handleClearConversation}
               title="Clear conversation"
+              style={{
+                borderRadius: '6px',
+                border: '1px solid #dee2e6',
+              }}
+              className="d-flex align-items-center justify-content-center"
             >
-              <Trash2 size={16} />
+              <Trash2 size={14} />
             </Button>
           )}
-          <Button variant="light" size="sm" onClick={onClose}>
-            <X size={18} />
+          <Button
+            variant="light"
+            size="sm"
+            onClick={onClose}
+            style={{
+              borderRadius: '6px',
+              border: '1px solid #dee2e6',
+            }}
+            className="d-flex align-items-center justify-content-center"
+          >
+            <X size={16} />
           </Button>
         </div>
       </div>
 
       {/* Messages */}
-      <div className="flex-grow-1 overflow-auto p-3">
+      <div
+        className="flex-grow-1 overflow-auto p-4"
+        style={{
+          backgroundColor: '#f8f9fa',
+        }}
+      >
         {loading && (
           <div className="d-flex justify-content-center align-items-center h-100">
-            <Spinner animation="border" variant="primary" />
+            <div className="text-center">
+              <Spinner
+                animation="border"
+                style={{ color: '#667eea', width: '3rem', height: '3rem' }}
+              />
+              <p className="mt-3 text-muted">Loading conversations...</p>
+            </div>
           </div>
         )}
 
         {error && (
-          <Alert variant="danger" className="mb-3">
+          <Alert
+            variant="danger"
+            className="mb-3"
+            style={{
+              borderRadius: '12px',
+              border: 'none',
+              backgroundColor: '#fee',
+            }}
+          >
             <AlertCircle size={16} className="me-2" />
             {error}
           </Alert>
         )}
 
         {!loading && conversations.length === 0 && (
-          <div className="text-center text-muted py-5">
-            <Sparkles size={48} className="mb-3 text-secondary" />
-            <p className="mb-2">Ask AI anything about this document</p>
-            <small>AI will search the document and provide answers based on its content</small>
+          <div className="text-center py-5 px-3">
+            <div
+              className="d-inline-flex align-items-center justify-content-center rounded-circle mb-3"
+              style={{
+                width: '64px',
+                height: '64px',
+                backgroundColor: '#e9ecef',
+              }}
+            >
+              <BotMessageSquare size={32} color="#6c757d" strokeWidth={2} />
+            </div>
+            <h6 className="mb-2 text-muted">
+              Ask PaperPal anything
+            </h6>
+            <small className="text-muted">
+              Get instant answers from your document
+            </small>
           </div>
         )}
 
@@ -295,13 +348,19 @@ export function AIPanel({
           <div key={idx} className="mb-4">
             {/* User question */}
             {pair.userQuery && (
-              <div className="d-flex justify-content-end mb-2">
+              <div className="d-flex justify-content-end mb-3">
                 <div
-                  className="p-3 rounded-3 bg-primary text-white"
                   style={{
-                    maxWidth: '75%',
+                    maxWidth: '80%',
+                    padding: '8px 14px',
+                    borderRadius: '12px 12px 4px 12px',
+                    backgroundColor: '#0d6efd',
+                    color: 'white',
                     wordWrap: 'break-word',
                     whiteSpace: 'pre-wrap',
+                    boxShadow: '0 1px 2px rgba(0, 0, 0, 0.1)',
+                    fontSize: '0.9375rem',
+                    lineHeight: '1.4',
                   }}
                 >
                   {pair.userQuery}
@@ -321,8 +380,14 @@ export function AIPanel({
       </div>
 
       {/* Input */}
-      <div className="border-top bg-white p-3">
-        <div className="d-flex gap-2 align-items-end">
+      <div
+        className="bg-white p-4"
+        style={{
+          borderTop: '1px solid #e9ecef',
+          boxShadow: '0 -2px 10px rgba(0, 0, 0, 0.05)',
+        }}
+      >
+        <div className="d-flex gap-3 align-items-end">
           <div className="flex-grow-1">
             <Form.Control
               ref={textareaRef}
@@ -330,13 +395,26 @@ export function AIPanel({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={handleKeyDown}
-              placeholder="Ask AI about this document..."
+              placeholder="Ask PaperPal anything..."
               disabled={asking}
               rows={1}
               style={{
                 resize: 'none',
                 maxHeight: '150px',
                 overflow: 'auto',
+                borderRadius: '12px',
+                border: '2px solid #e9ecef',
+                padding: '12px 16px',
+                fontSize: '0.95rem',
+                transition: 'all 0.2s',
+              }}
+              onFocus={(e) => {
+                e.target.style.borderColor = '#0d6efd';
+                e.target.style.boxShadow = '0 0 0 0.25rem rgba(13, 110, 253, 0.25)';
+              }}
+              onBlur={(e) => {
+                e.target.style.borderColor = '#ced4da';
+                e.target.style.boxShadow = 'none';
               }}
             />
           </div>
@@ -345,13 +423,23 @@ export function AIPanel({
             variant="primary"
             onClick={handleAskAI}
             disabled={asking || !query.trim()}
-            className="d-flex align-items-center"
+            className="d-flex align-items-center justify-content-center"
+            style={{
+              width: '40px',
+              height: '40px',
+              borderRadius: '8px',
+              padding: 0,
+            }}
           >
-            <Sparkles size={18} />
+            {asking ? (
+              <Spinner animation="border" size="sm" />
+            ) : (
+              <Send size={18} />
+            )}
           </Button>
         </div>
-        <small className="text-muted d-block mt-2">
-          Press Enter to send, Shift+Enter for new line
+        <small className="text-muted d-block mt-2" style={{ fontSize: '0.75rem' }}>
+          Press <kbd style={{ fontSize: '0.7rem', padding: '2px 6px' }}>Enter</kbd> to send · <kbd style={{ fontSize: '0.7rem', padding: '2px 6px' }}>Shift+Enter</kbd> for new line
         </small>
       </div>
     </div>
