@@ -1,22 +1,19 @@
 import { useState, KeyboardEvent, useRef, useEffect } from 'react';
-import { Send, Sparkles } from 'lucide-react';
+import { Send } from 'lucide-react';
 import { Button, Form } from 'react-bootstrap';
 
 interface ChatInputProps {
   onSendMessage: (message: string) => void;
-  onAskAI: (query: string) => void;
   disabled?: boolean;
   placeholder?: string;
 }
 
 export function ChatInput({
   onSendMessage,
-  onAskAI,
   disabled = false,
   placeholder = 'Type a message...',
 }: ChatInputProps) {
   const [message, setMessage] = useState('');
-  const [isAIMode, setIsAIMode] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   // Auto-resize textarea
@@ -31,14 +28,8 @@ export function ChatInput({
     const trimmed = message.trim();
     if (!trimmed) return;
 
-    if (isAIMode) {
-      onAskAI(trimmed);
-    } else {
-      onSendMessage(trimmed);
-    }
-
+    onSendMessage(trimmed);
     setMessage('');
-    setIsAIMode(false);
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -56,27 +47,6 @@ export function ChatInput({
 
   return (
     <div className="border-top bg-white p-3">
-      {/* Mode toggle */}
-      <div className="d-flex gap-2 mb-2">
-        <Button
-          variant={!isAIMode ? 'primary' : 'outline-secondary'}
-          size="sm"
-          onClick={() => setIsAIMode(false)}
-          disabled={disabled}
-        >
-          💬 Chat
-        </Button>
-        <Button
-          variant={isAIMode ? 'primary' : 'outline-secondary'}
-          size="sm"
-          onClick={() => setIsAIMode(true)}
-          disabled={disabled}
-        >
-          <Sparkles size={14} className="me-1" />
-          Ask AI
-        </Button>
-      </div>
-
       {/* Input area */}
       <div className="d-flex gap-2 align-items-end">
         <div className="flex-grow-1">
@@ -86,11 +56,7 @@ export function ChatInput({
             value={message}
             onChange={(e) => setMessage(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder={
-              isAIMode
-                ? 'Ask AI about this document...'
-                : placeholder
-            }
+            placeholder={placeholder}
             disabled={disabled}
             rows={1}
             style={{
@@ -107,25 +73,14 @@ export function ChatInput({
         </div>
 
         <Button
-          variant={isAIMode ? 'primary' : 'primary'}
+          variant="primary"
           onClick={handleSend}
           disabled={disabled || !message.trim() || isOverLimit}
           className="d-flex align-items-center"
         >
-          {isAIMode ? (
-            <Sparkles size={18} />
-          ) : (
-            <Send size={18} />
-          )}
+          <Send size={18} />
         </Button>
       </div>
-
-      {/* Helper text */}
-      {isAIMode && (
-        <small className="text-muted d-block mt-2">
-          AI will search the document and provide an answer based on its content.
-        </small>
-      )}
     </div>
   );
 }

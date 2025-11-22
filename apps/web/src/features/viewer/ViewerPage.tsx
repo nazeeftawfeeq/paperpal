@@ -23,6 +23,7 @@ import ShareModal from "../library/components/ShareModal";
 import { ArrowLeft, FileText } from "lucide-react";
 import { MobileAnnotationFab } from "./components/MobileAnnotationFab";
 import { ChatPanel } from "./components/ChatPanel";
+import { AIPanel } from "./components/AIPanel";
 
 // User color palette for collaborative annotations
 const USER_COLORS = [
@@ -195,8 +196,9 @@ export default function ViewerPage() {
   const [showDrawingPicker, setShowDrawingPicker] = useState(false);
   const drawButtonRef = useRef<HTMLButtonElement | null>(null);
 
-  // Chat state
+  // Chat and AI state
   const [isChatOpen, setIsChatOpen] = useState(false);
+  const [isAIOpen, setIsAIOpen] = useState(false);
 
   const nav = useNavigate();
   const location = useLocation() as {
@@ -252,7 +254,15 @@ export default function ViewerPage() {
             drawButtonRef={drawButtonRef}
             canAnnotate={canAnnotate}
             isChatOpen={isChatOpen}
-            onChatToggle={() => setIsChatOpen(!isChatOpen)}
+            onChatToggle={() => {
+              setIsChatOpen(!isChatOpen);
+              if (!isChatOpen) setIsAIOpen(false); // Close AI when opening chat
+            }}
+            isAIOpen={isAIOpen}
+            onAIToggle={() => {
+              setIsAIOpen(!isAIOpen);
+              if (!isAIOpen) setIsChatOpen(false); // Close chat when opening AI
+            }}
           />
         )}
       </Toolbar>
@@ -1773,6 +1783,19 @@ export default function ViewerPage() {
             console.log('Navigate to page:', pageNumber);
           }}
           collaborators={collaborators.map(c => c.user)}
+        />
+      )}
+
+      {/* AI Panel */}
+      {doc && (
+        <AIPanel
+          documentId={Number(id)}
+          isOpen={isAIOpen}
+          onClose={() => setIsAIOpen(false)}
+          onPageClick={(pageNumber) => {
+            // TODO: Navigate to page (will need to implement page navigation)
+            console.log('Navigate to page:', pageNumber);
+          }}
         />
       )}
     </div>
