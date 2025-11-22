@@ -1,6 +1,6 @@
 import { useState, KeyboardEvent, useRef, useEffect } from 'react';
 import { Send } from 'lucide-react';
-import { Button, Form } from 'react-bootstrap';
+import { Button, Form, Spinner } from 'react-bootstrap';
 
 interface ChatInputProps {
   onSendMessage: (message: string) => void;
@@ -46,9 +46,15 @@ export function ChatInput({
   const isOverLimit = charCount > maxChars;
 
   return (
-    <div className="border-top bg-white p-3">
+    <div
+      className="bg-white p-4"
+      style={{
+        borderTop: '1px solid #e9ecef',
+        boxShadow: '0 -2px 10px rgba(0, 0, 0, 0.05)',
+      }}
+    >
       {/* Input area */}
-      <div className="d-flex gap-2 align-items-end">
+      <div className="d-flex gap-3 align-items-end">
         <div className="flex-grow-1">
           <Form.Control
             ref={textareaRef}
@@ -63,10 +69,23 @@ export function ChatInput({
               resize: 'none',
               maxHeight: '150px',
               overflow: 'auto',
+              borderRadius: '12px',
+              border: '2px solid #e9ecef',
+              padding: '12px 16px',
+              fontSize: '0.95rem',
+              transition: 'all 0.2s',
+            }}
+            onFocus={(e) => {
+              e.target.style.borderColor = '#0d6efd';
+              e.target.style.boxShadow = '0 0 0 0.25rem rgba(13, 110, 253, 0.25)';
+            }}
+            onBlur={(e) => {
+              e.target.style.borderColor = '#ced4da';
+              e.target.style.boxShadow = 'none';
             }}
           />
           {(isNearLimit || isOverLimit) && (
-            <small className={isOverLimit ? 'text-danger' : 'text-warning'}>
+            <small className={isOverLimit ? 'text-danger' : 'text-warning'} style={{ fontSize: '0.75rem' }}>
               {charCount} / {maxChars}
             </small>
           )}
@@ -76,11 +95,24 @@ export function ChatInput({
           variant="primary"
           onClick={handleSend}
           disabled={disabled || !message.trim() || isOverLimit}
-          className="d-flex align-items-center"
+          className="d-flex align-items-center justify-content-center"
+          style={{
+            width: '40px',
+            height: '40px',
+            borderRadius: '8px',
+            padding: 0,
+          }}
         >
-          <Send size={18} />
+          {disabled ? (
+            <Spinner animation="border" size="sm" />
+          ) : (
+            <Send size={18} />
+          )}
         </Button>
       </div>
+      <small className="text-muted d-block mt-2" style={{ fontSize: '0.75rem' }}>
+        Press <kbd style={{ fontSize: '0.7rem', padding: '2px 6px' }}>Enter</kbd> to send · <kbd style={{ fontSize: '0.7rem', padding: '2px 6px' }}>Shift+Enter</kbd> for new line
+      </small>
     </div>
   );
 }

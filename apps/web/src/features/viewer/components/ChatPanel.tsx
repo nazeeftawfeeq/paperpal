@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { X, AlertCircle, Users, Trash2 } from 'lucide-react';
+import { X, AlertCircle, Users, Trash2, MessageCircle, Send } from 'lucide-react';
 import { Button, Spinner, Alert } from 'react-bootstrap';
 import { api } from '../../../lib/api';
 import { ChatMessage, type ChatMessageData } from './ChatMessage';
@@ -185,21 +185,31 @@ export function ChatPanel({
 
   return (
     <div
-      className="position-fixed top-0 end-0 h-100 bg-white shadow-lg d-flex flex-column"
+      className="position-fixed top-0 end-0 h-100 d-flex flex-column"
       style={{
-        width: '400px',
+        width: '420px',
         zIndex: 1050,
         transform: isOpen ? 'translateX(0)' : 'translateX(100%)',
-        transition: 'transform 0.3s ease-in-out',
+        transition: 'transform 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
+        background: 'linear-gradient(to bottom, #ffffff 0%, #f8f9fa 100%)',
+        boxShadow: '-4px 0 24px rgba(0, 0, 0, 0.12)',
       }}
     >
       {/* Header */}
-      <div className="border-bottom p-3 d-flex align-items-center justify-content-between">
+      <div
+        className="p-3 d-flex align-items-center justify-content-between border-bottom"
+        style={{
+          backgroundColor: '#f8f9fa',
+        }}
+      >
         <div>
-          <h5 className="mb-0">Chat</h5>
+          <h6 className="mb-0 d-flex align-items-center gap-2 fw-semibold" style={{ color: '#495057' }}>
+            <MessageCircle size={20} strokeWidth={2} />
+            Chat
+          </h6>
           {collaborators.length > 0 && (
-            <small className="text-muted d-flex align-items-center gap-1">
-              <Users size={14} />
+            <small className="d-flex align-items-center gap-1 text-muted" style={{ fontSize: '0.75rem' }}>
+              <Users size={12} />
               {collaborators.length} collaborator{collaborators.length > 1 ? 's' : ''}
             </small>
           )}
@@ -207,39 +217,86 @@ export function ChatPanel({
         <div className="d-flex gap-2">
           {isOwner && messages.length > 0 && (
             <Button
-              variant="outline-danger"
+              variant="light"
               size="sm"
               onClick={handleClearConversation}
               title="Clear all chat messages"
+              style={{
+                borderRadius: '6px',
+                border: '1px solid #dee2e6',
+              }}
+              className="d-flex align-items-center justify-content-center"
             >
-              <Trash2 size={16} />
+              <Trash2 size={14} />
             </Button>
           )}
-          <Button variant="light" size="sm" onClick={onClose}>
-            <X size={18} />
+          <Button
+            variant="light"
+            size="sm"
+            onClick={onClose}
+            style={{
+              borderRadius: '6px',
+              border: '1px solid #dee2e6',
+            }}
+            className="d-flex align-items-center justify-content-center"
+          >
+            <X size={16} />
           </Button>
         </div>
       </div>
 
       {/* Messages */}
-      <div className="flex-grow-1 overflow-auto p-3">
+      <div
+        className="flex-grow-1 overflow-auto p-4"
+        style={{
+          backgroundColor: '#f8f9fa',
+        }}
+      >
         {loading && (
           <div className="d-flex justify-content-center align-items-center h-100">
-            <Spinner animation="border" variant="primary" />
+            <div className="text-center">
+              <Spinner
+                animation="border"
+                style={{ color: '#4facfe', width: '3rem', height: '3rem' }}
+              />
+              <p className="mt-3 text-muted">Loading messages...</p>
+            </div>
           </div>
         )}
 
         {error && (
-          <Alert variant="danger" className="mb-3">
+          <Alert
+            variant="danger"
+            className="mb-3"
+            style={{
+              borderRadius: '12px',
+              border: 'none',
+              backgroundColor: '#fee',
+            }}
+          >
             <AlertCircle size={16} className="me-2" />
             {error}
           </Alert>
         )}
 
         {!loading && messages.length === 0 && (
-          <div className="text-center text-muted py-5">
-            <p className="mb-2">No messages yet</p>
-            <small>Start a conversation with your collaborators</small>
+          <div className="text-center py-5 px-3">
+            <div
+              className="d-inline-flex align-items-center justify-content-center rounded-circle mb-3"
+              style={{
+                width: '64px',
+                height: '64px',
+                backgroundColor: '#e9ecef',
+              }}
+            >
+              <MessageCircle size={32} color="#6c757d" strokeWidth={2} />
+            </div>
+            <h6 className="mb-2 text-muted">
+              No messages yet
+            </h6>
+            <small className="text-muted">
+              Start a conversation with your collaborators
+            </small>
           </div>
         )}
 

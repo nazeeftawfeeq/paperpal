@@ -1,4 +1,4 @@
-import { Bot } from 'lucide-react';
+import { BotMessageSquare } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
 
 export interface ChatMessageData {
@@ -26,7 +26,7 @@ export function ChatMessage({ message, onPageClick, currentUserId }: ChatMessage
   const isAI = message.is_ai_response;
   const isCurrentUser = !isAI && message.user && message.user.id === currentUserId;
   const sender = isAI
-    ? 'AI Assistant'
+    ? 'PaperPal'
     : message.user
     ? `${message.user.first_name || message.user.username}`
     : 'Unknown';
@@ -49,34 +49,48 @@ export function ChatMessage({ message, onPageClick, currentUserId }: ChatMessage
 
   return (
     <div
-      className={`d-flex ${isCurrentUser ? 'justify-content-end' : 'justify-content-start'} mb-3`}
+      className={`d-flex ${isCurrentUser ? 'justify-content-end' : 'justify-content-start'} mb-4`}
     >
-      <div style={{ maxWidth: '75%' }}>
+      <div style={{ maxWidth: '80%' }}>
         {/* Sender info */}
         <div
-          className={`d-flex align-items-center gap-2 mb-1 ${
+          className={`d-flex align-items-center gap-2 mb-2 ${
             isCurrentUser ? 'justify-content-end' : ''
           }`}
         >
           {!isCurrentUser && (
             <div
-              className={`rounded-circle ${isAI ? 'bg-light' : 'bg-secondary'} text-white d-flex align-items-center justify-content-center`}
-              style={{ width: '24px', height: '24px', fontSize: '10px' }}
+              className="rounded-circle d-flex align-items-center justify-content-center"
+              style={{
+                width: '28px',
+                height: '28px',
+                fontSize: '11px',
+                fontWeight: '600',
+                backgroundColor: isAI ? '#6c757d' : '#6c757d',
+                color: 'white',
+              }}
             >
               {isAI ? (
-                <Bot size={14} className="text-primary" />
+                <BotMessageSquare size={16} strokeWidth={2.5} />
               ) : (
                 message.user?.first_name?.[0] || message.user?.username[0] || '?'
               )}
             </div>
           )}
-          <small className="text-muted">
+          <small className="text-muted" style={{ fontSize: '0.8rem' }}>
             {sender} · {timeAgo}
           </small>
           {isCurrentUser && message.user && (
             <div
-              className="rounded-circle bg-primary text-white d-flex align-items-center justify-content-center"
-              style={{ width: '24px', height: '24px', fontSize: '10px' }}
+              className="rounded-circle d-flex align-items-center justify-content-center"
+              style={{
+                width: '28px',
+                height: '28px',
+                fontSize: '11px',
+                fontWeight: '600',
+                backgroundColor: '#0d6efd',
+                color: 'white',
+              }}
             >
               {message.user.first_name?.[0] || message.user.username[0]}
             </div>
@@ -85,16 +99,25 @@ export function ChatMessage({ message, onPageClick, currentUserId }: ChatMessage
 
         {/* Message bubble */}
         <div
-          className={`p-3 rounded-3 ${
-            isCurrentUser
-              ? 'bg-primary text-white'
-              : isAI
-              ? 'bg-light border'
-              : 'bg-secondary text-white'
-          }`}
           style={{
+            padding: '10px 14px',
+            borderRadius: isCurrentUser
+              ? '12px 12px 4px 12px'
+              : isAI
+              ? '12px 12px 12px 4px'
+              : '12px 12px 12px 4px',
+            backgroundColor: isCurrentUser
+              ? '#0d6efd'
+              : isAI
+              ? '#ffffff'
+              : '#6c757d',
+            color: isAI ? '#333' : 'white',
             wordWrap: 'break-word',
             whiteSpace: 'pre-wrap',
+            boxShadow: '0 1px 2px rgba(0, 0, 0, 0.1)',
+            border: isAI ? '1px solid #e9ecef' : 'none',
+            fontSize: '0.9375rem',
+            lineHeight: '1.4',
           }}
         >
           {/* Cited text if present */}
