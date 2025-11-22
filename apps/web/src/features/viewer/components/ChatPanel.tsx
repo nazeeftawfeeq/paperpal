@@ -33,10 +33,10 @@ export function ChatPanel({
   const [sending, setSending] = useState(false);
   const { currentUser } = useUser();
   const [error, setError] = useState<string | null>(null);
-  const [lastFetchTime, setLastFetchTime] = useState<string | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const pollIntervalRef = useRef<number | null>(null);
+  const lastFetchTimeRef = useRef<string | null>(null);
 
   // Scroll to bottom when new messages arrive
   const scrollToBottom = () => {
@@ -53,22 +53,22 @@ export function ChatPanel({
       if (!isPolling) setLoading(true);
 
       const params: Record<string, string | number> = { document: documentId };
-      if (isPolling && lastFetchTime) {
-        params.since = lastFetchTime;
+      if (isPolling && lastFetchTimeRef.current) {
+        params.since = lastFetchTimeRef.current;
       }
 
       const response = await api.get('/library/chat-messages/', { params });
 
-      if (isPolling && lastFetchTime) {
+      if (isPolling && lastFetchTimeRef.current) {
         // Append new messages
         if (response.data.length > 0) {
           setMessages((prev) => [...prev, ...response.data]);
-          setLastFetchTime(new Date().toISOString());
+          lastFetchTimeRef.current = new Date().toISOString();
         }
       } else {
         // Initial load
         setMessages(response.data);
-        setLastFetchTime(new Date().toISOString());
+        lastFetchTimeRef.current = new Date().toISOString();
       }
 
       setError(null);
@@ -81,14 +81,15 @@ export function ChatPanel({
     } finally {
       if (!isPolling) setLoading(false);
     }
-  }, [documentId, lastFetchTime]);
+  }, [documentId]);
 
   // Initial load
   useEffect(() => {
     if (isOpen && documentId) {
       fetchMessages(false);
     }
-  }, [isOpen, documentId, fetchMessages]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, documentId]);
 
   // Polling for new messages
   useEffect(() => {
@@ -105,7 +106,8 @@ export function ChatPanel({
         pollIntervalRef.current = null;
       }
     };
-  }, [isOpen, documentId, lastFetchTime, fetchMessages]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, documentId]);
 
   // Send regular message
   const handleSendMessage = async (message: string) => {
@@ -119,7 +121,7 @@ export function ChatPanel({
 
       // Add message optimistically
       setMessages((prev) => [...prev, response.data]);
-      setLastFetchTime(new Date().toISOString());
+      lastFetchTimeRef.current = new Date().toISOString();
       setError(null);
     } catch (err) {
       console.error('Failed to send message:', err);

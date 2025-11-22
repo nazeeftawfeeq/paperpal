@@ -3,6 +3,7 @@ import { X, AlertCircle, Sparkles, Trash2 } from 'lucide-react';
 import { Button, Spinner, Alert, Form } from 'react-bootstrap';
 import { api } from '../../../lib/api';
 import { ChatMessage, type ChatMessageData } from './ChatMessage';
+import { useUser } from '../../../contexts/UserContext';
 
 interface AIPanelProps {
   documentId: number;
@@ -28,6 +29,7 @@ export function AIPanel({
   const [loading, setLoading] = useState(false);
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const { currentUser } = useUser();
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -51,6 +53,8 @@ export function AIPanel({
 
   // Load AI conversation history
   const loadAIHistory = useCallback(async () => {
+    if (!currentUser) return;
+
     try {
       setLoading(true);
 
@@ -59,7 +63,7 @@ export function AIPanel({
         params: { document: documentId }
       });
 
-      // Reconstruct Q&A pairs from the message history
+      // Reconstruct Q&A pairs from the message history (only current user's)
       const messages: ChatMessageData[] = response.data;
       const pairs: ConversationPair[] = [];
 
@@ -70,18 +74,25 @@ export function AIPanel({
         if (msg.is_ai_response) {
           // Find the most recent non-AI message before this one
           let userQuery = '';
+          let userMessageBelongsToCurrentUser = false;
+
           for (let j = i - 1; j >= 0; j--) {
             if (!messages[j].is_ai_response) {
               userQuery = messages[j].message;
+              // Check if this user message belongs to the current user
+              userMessageBelongsToCurrentUser = messages[j].user?.id === currentUser.id;
               break;
             }
           }
 
-          pairs.push({
-            userQuery,
-            aiResponse: msg,
-            timestamp: msg.created_at,
-          });
+          // Only include AI responses to the current user's questions
+          if (userMessageBelongsToCurrentUser) {
+            pairs.push({
+              userQuery,
+              aiResponse: msg,
+              timestamp: msg.created_at,
+            });
+          }
         }
       }
 
@@ -94,7 +105,7 @@ export function AIPanel({
     } finally {
       setLoading(false);
     }
-  }, [documentId]);
+  }, [documentId, currentUser]);
 
   // Initial load
   useEffect(() => {
@@ -165,8 +176,10 @@ export function AIPanel({
     }
   };
 
-  // Clear AI conversation (deletes user's AI questions and responses)
+  // Clear AI conversation (deletes current user's AI questions and responses only)
   const handleClearConversation = async () => {
+    if (!currentUser) return;
+
     if (!confirm('Clear all AI conversation history? This cannot be undone.')) {
       return;
     }
@@ -182,22 +195,25 @@ export function AIPanel({
       const messages: ChatMessageData[] = response.data;
       const aiRelatedIds: number[] = [];
 
-      // Find all AI responses and their preceding user questions
+      // Find all AI responses to current user's questions and delete both
       for (let i = 0; i < messages.length; i++) {
         const msg = messages[i];
         if (msg.is_ai_response) {
-          aiRelatedIds.push(msg.id);
           // Find the preceding user question
           for (let j = i - 1; j >= 0; j--) {
             if (!messages[j].is_ai_response) {
-              aiRelatedIds.push(messages[j].id);
+              // Only delete if the question belongs to the current user
+              if (messages[j].user?.id === currentUser.id) {
+                aiRelatedIds.push(msg.id); // AI response
+                aiRelatedIds.push(messages[j].id); // User question
+              }
               break;
             }
           }
         }
       }
 
-      // Delete all AI-related messages
+      // Delete only current user's AI-related messages
       await Promise.all(
         aiRelatedIds.map(id => api.delete(`/library/chat-messages/${id}/`))
       );
