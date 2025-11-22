@@ -8,6 +8,7 @@ import {
   ChevronDown,
   Minus,
   Plus,
+  MessageCircle,
 } from "lucide-react";
 
 interface PdfToolbarProps {
@@ -30,6 +31,8 @@ interface PdfToolbarProps {
   setShowDrawingPicker: (show: boolean) => void;
   drawButtonRef: RefObject<HTMLButtonElement | null>;
   canAnnotate?: boolean;
+  isChatOpen?: boolean;
+  onChatToggle?: () => void;
 }
 
 export function PdfToolbar({
@@ -40,6 +43,8 @@ export function PdfToolbar({
   setShowDrawingPicker,
   drawButtonRef,
   canAnnotate = true,
+  isChatOpen = false,
+  onChatToggle,
 }: PdfToolbarProps) {
   const {
     CurrentPageInput,
@@ -288,11 +293,29 @@ export function PdfToolbar({
       </div>
 
       {/* Desktop-only utility buttons on the far right */}
+      {onChatToggle && (
+        <button
+          onClick={onChatToggle}
+          className={`btn btn-sm d-none d-md-flex align-items-center ${
+            isChatOpen ? "btn-primary" : "btn-light border-0"
+          }`}
+          title="Chat"
+          style={{
+            padding: "0 10px",
+            borderRadius: "6px",
+            height: "32px",
+            marginLeft: "auto",
+            marginRight: "8px",
+          }}
+        >
+          <MessageCircle size={17} strokeWidth={isChatOpen ? 2.5 : 2} />
+        </button>
+      )}
       <div
         className="d-none d-md-block"
         style={{
           padding: "0px 2px",
-          marginLeft: "auto",
+          marginLeft: onChatToggle ? "0" : "auto",
           marginRight: "8px",
         }}
       >
