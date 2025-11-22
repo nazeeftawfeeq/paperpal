@@ -24,6 +24,7 @@ import { ArrowLeft, FileText } from "lucide-react";
 import { MobileAnnotationFab } from "./components/MobileAnnotationFab";
 import { ChatPanel } from "./components/ChatPanel";
 import { AIPanel } from "./components/AIPanel";
+import { TextSelectionMenu } from "./components/TextSelectionMenu";
 
 // User color palette for collaborative annotations
 const USER_COLORS = [
@@ -199,6 +200,11 @@ export default function ViewerPage() {
   // Chat and AI state
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [isAIOpen, setIsAIOpen] = useState(false);
+  const [aiInitialQuery, setAiInitialQuery] = useState<string | undefined>(undefined);
+
+  // Text selection menu state
+  const [selectionMenuPosition, setSelectionMenuPosition] = useState<{ x: number; y: number } | null>(null);
+  const [selectedText, setSelectedText] = useState<string>('');
 
   const nav = useNavigate();
   const location = useLocation() as {
@@ -940,6 +946,60 @@ export default function ViewerPage() {
     };
   }, [selectedTool, id, addAnnotation, setSelectedTool]);
 
+  // Handle text selection when NO tool is active - show context menu
+  useEffect(() => {
+    if (selectedTool !== null) return; // Only when no tool is selected
+
+    const handlePointerUp = (e: PointerEvent) => {
+      if (!e.isPrimary) return;
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+
+      setTimeout(() => {
+        const selection = window.getSelection();
+        if (!selection || selection.isCollapsed) {
+          // Close menu if selection is cleared
+          setSelectionMenuPosition(null);
+          return;
+        }
+
+        const text = selection.toString().trim();
+        if (!text) {
+          setSelectionMenuPosition(null);
+          return;
+        }
+
+        // Check if selection is within PDF viewer (text layer)
+        const range = selection.getRangeAt(0);
+        let element = range.commonAncestorContainer as HTMLElement;
+
+        while (element && element !== document.body) {
+          if (element.classList && element.classList.contains("rpv-core__text-layer")) {
+            break;
+          }
+          element = element.parentElement as HTMLElement;
+        }
+
+        if (!element || !element.classList.contains("rpv-core__text-layer")) {
+          setSelectionMenuPosition(null);
+          return;
+        }
+
+        // Get position for menu
+        const rangeRect = range.getBoundingClientRect();
+        setSelectedText(text);
+        setSelectionMenuPosition({
+          x: rangeRect.left + rangeRect.width / 2,
+          y: rangeRect.top,
+        });
+      }, 10);
+    };
+
+    document.addEventListener("pointerup", handlePointerUp);
+    return () => {
+      document.removeEventListener("pointerup", handlePointerUp);
+    };
+  }, [selectedTool]);
+
   // Apply current selection for highlight/note (used by mobile ✅)
   const handleConfirmSelection = () => {
     if (!selectionData || !selectedTool) return;
@@ -1420,6 +1480,148 @@ export default function ViewerPage() {
     };
   }, [selectedTool, deleteAnnotation]);
 
+  // Context menu handlers
+  const handleContextMenuHighlight = () => {
+    setSelectionMenuPosition(null);
+
+    // Get current selection
+    const selection = window.getSelection();
+    if (!selection || selection.isCollapsed) return;
+
+    const range = selection.getRangeAt(0);
+    let element = range.commonAncestorContainer as HTMLElement;
+
+    // Find the text layer
+    while (element && element !== document.body) {
+      if (element.classList && element.classList.contains("rpv-core__text-layer")) {
+        break;
+      }
+      element = element.parentElement as HTMLElement;
+    }
+    if (!element || !element.classList.contains("rpv-core__text-layer")) return;
+
+    // Find page index
+    let pageContainer = element.parentElement;
+    while (pageContainer && !pageContainer.hasAttribute("data-testid")) {
+      pageContainer = pageContainer.parentElement;
+    }
+
+    let pageIndex = 0;
+    if (pageContainer) {
+      const testId = pageContainer.getAttribute("data-testid") || "";
+      const match = testId.match(/core__page-layer-(\d+)/);
+      if (match) pageIndex = parseInt(match[1], 10);
+    }
+
+    const pageRect = element.getBoundingClientRect();
+    const rangeRect = range.getBoundingClientRect();
+    const clientRects = Array.from(range.getClientRects());
+
+    const rawRects = clientRects.map((rect) => ({
+      x: rect.left - pageRect.left,
+      y: rect.top - pageRect.top,
+      width: rect.width,
+      height: rect.height,
+    }));
+
+    const rects = mergeRectsOnSameLine(rawRects);
+
+    // Check if already highlighted
+    const isSubset = isSubsetOfExistingHighlight(pageIndex, rects);
+    if (!isSubset) {
+      addAnnotation({
+        document: Number(id),
+        page_index: pageIndex,
+        type: "highlight",
+        text: selectedText,
+        position: {
+          x: rangeRect.left - pageRect.left,
+          y: rangeRect.top - pageRect.top,
+          width: rangeRect.width,
+          height: rangeRect.height,
+          pageWidth: pageRect.width,
+          pageHeight: pageRect.height,
+          rects,
+        },
+        color: "#FFD700",
+      }).then(() => scheduleRender());
+    }
+
+    selection.removeAllRanges();
+  };
+
+  const handleContextMenuNote = () => {
+    setSelectionMenuPosition(null);
+
+    // Get current selection
+    const selection = window.getSelection();
+    if (!selection || selection.isCollapsed) return;
+
+    const text = selection.toString().trim();
+    const range = selection.getRangeAt(0);
+    let element = range.commonAncestorContainer as HTMLElement;
+
+    // Find the text layer
+    while (element && element !== document.body) {
+      if (element.classList && element.classList.contains("rpv-core__text-layer")) {
+        break;
+      }
+      element = element.parentElement as HTMLElement;
+    }
+    if (!element || !element.classList.contains("rpv-core__text-layer")) return;
+
+    // Find page index
+    let pageContainer = element.parentElement;
+    while (pageContainer && !pageContainer.hasAttribute("data-testid")) {
+      pageContainer = pageContainer.parentElement;
+    }
+
+    let pageIndex = 0;
+    if (pageContainer) {
+      const testId = pageContainer.getAttribute("data-testid") || "";
+      const match = testId.match(/core__page-layer-(\d+)/);
+      if (match) pageIndex = parseInt(match[1], 10);
+    }
+
+    const pageRect = element.getBoundingClientRect();
+    const rangeRect = range.getBoundingClientRect();
+    const clientRects = Array.from(range.getClientRects());
+
+    const rawRects = clientRects.map((rect) => ({
+      x: rect.left - pageRect.left,
+      y: rect.top - pageRect.top,
+      width: rect.width,
+      height: rect.height,
+    }));
+
+    const rects = mergeRectsOnSameLine(rawRects);
+
+    const position = {
+      x: rangeRect.left - pageRect.left,
+      y: rangeRect.top - pageRect.top,
+      width: rangeRect.width,
+      height: rangeRect.height,
+      pageWidth: pageRect.width,
+      pageHeight: pageRect.height,
+      rects,
+    };
+
+    // Store for note dialog
+    noteTargetRef.current = {
+      selection: { text, pageIndex, rects: clientRects, boundingRect: rangeRect },
+      position,
+    };
+
+    setShowNoteDialog(true);
+  };
+
+  const handleContextMenuAskPaperPal = () => {
+    setAiInitialQuery(`${selectedText}?`);
+    setIsAIOpen(true);
+    setSelectionMenuPosition(null);
+    window.getSelection()?.removeAllRanges();
+  };
+
   const handleSaveNote = (note: string) => {
     const target = noteTargetRef.current;
     if (!target) return;
@@ -1689,11 +1891,27 @@ export default function ViewerPage() {
                 onPageClick={(pageNumber) => {
                   console.log('Navigate to page:', pageNumber);
                 }}
+                initialQuery={aiInitialQuery}
+                onQuerySet={() => setAiInitialQuery(undefined)}
               />
             )}
           </div>
         )}
       </div>
+
+      {/* Text Selection Context Menu */}
+      {selectionMenuPosition && (
+        <TextSelectionMenu
+          position={selectionMenuPosition}
+          onHighlight={handleContextMenuHighlight}
+          onNote={handleContextMenuNote}
+          onAskPaperPal={handleContextMenuAskPaperPal}
+          onClose={() => {
+            setSelectionMenuPosition(null);
+            // Don't clear selection - let user keep it
+          }}
+        />
+      )}
 
       <MobileAnnotationFab
         selectedTool={selectedTool}
