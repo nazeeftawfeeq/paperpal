@@ -94,12 +94,13 @@ const ShareModalAvatar: React.FC<{ name: string; size?: number }> = ({
   </div>
 );
 
-const prettyDate = (iso: string) =>
-  new Intl.DateTimeFormat(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "2-digit",
-  }).format(new Date(iso));
+// Unused for now, but kept for potential future use
+// const prettyDate = (iso: string) =>
+//   new Intl.DateTimeFormat(undefined, {
+//     year: "numeric",
+//     month: "short",
+//     day: "2-digit",
+//   }).format(new Date(iso));
 
 /* -------------------------------------------
    Helper functions for details panel
@@ -219,6 +220,22 @@ export default function LibraryPage() {
   >([{ folderId: null, viewMode: "home" }]);
   const [historyIndex, setHistoryIndex] = useState(0);
   const isNavigatingRef = useRef(false);
+
+  // Column sorting and resizing state
+  type SortField = "title" | "author" | "year";
+  type SortDirection = "asc" | "desc";
+  const [sortField, setSortField] = useState<SortField>("title");
+  const [sortDirection, setSortDirection] = useState<SortDirection>("asc");
+
+  // Column widths (resizable)
+  const [columnWidths, setColumnWidths] = useState({
+    title: 400,
+    author: 200,
+    year: 120,
+  });
+  const [resizingColumn, setResizingColumn] = useState<SortField | null>(null);
+  const [resizeStartX, setResizeStartX] = useState(0);
+  const [resizeStartWidth, setResizeStartWidth] = useState(0);
 
   // Restore viewMode from location state
   useEffect(() => {
@@ -363,8 +380,31 @@ export default function LibraryPage() {
     const docRows: Row[] = docs
       .filter((d) => !qx || d.title.toLowerCase().includes(qx))
       .map((doc) => ({ kind: "doc", doc }));
-    return [...folderRows, ...docRows];
-  }, [folders, docs, q]);
+
+    // Sort documents by selected field
+    const sortedDocRows = [...docRows].sort((a, b) => {
+      if (a.kind !== "doc" || b.kind !== "doc") return 0;
+
+      let comparison = 0;
+      if (sortField === "title") {
+        const titleA = a.doc.extracted_title || a.doc.title || "";
+        const titleB = b.doc.extracted_title || b.doc.title || "";
+        comparison = titleA.localeCompare(titleB);
+      } else if (sortField === "author") {
+        const authorA = a.doc.author || "";
+        const authorB = b.doc.author || "";
+        comparison = authorA.localeCompare(authorB);
+      } else if (sortField === "year") {
+        const yearA = a.doc.publication_year || 0;
+        const yearB = b.doc.publication_year || 0;
+        comparison = yearA - yearB;
+      }
+
+      return sortDirection === "asc" ? comparison : -comparison;
+    });
+
+    return [...folderRows, ...sortedDocRows];
+  }, [folders, docs, q, sortField, sortDirection]);
 
   const isSelected = (kind: "doc" | "folder", id: number) =>
     selectedItems.some((x) => x.kind === kind && x.id === id);
@@ -975,12 +1015,94 @@ export default function LibraryPage() {
     }
   }
 
+  // Column sorting handlers
+  const handleSort = (field: SortField) => {
+    if (sortField === field) {
+      // Toggle direction if same field
+      setSortDirection(sortDirection === "asc" ? "desc" : "asc");
+    } else {
+      // New field, default to ascending
+      setSortField(field);
+      setSortDirection("asc");
+    }
+  };
+
+  // Column resize handlers
+  const handleResizeStart = (
+    e: React.MouseEvent,
+    column: SortField
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setResizingColumn(column);
+    setResizeStartX(e.clientX);
+    setResizeStartWidth(columnWidths[column]);
+  };
+
+  useEffect(() => {
+    if (!resizingColumn) return;
+
+    const handleMouseMove = (e: MouseEvent) => {
+      const delta = e.clientX - resizeStartX;
+      const newWidth = Math.max(80, resizeStartWidth + delta); // Min width 80px
+      setColumnWidths((prev) => ({
+        ...prev,
+        [resizingColumn]: newWidth,
+      }));
+    };
+
+    const handleMouseUp = () => {
+      setResizingColumn(null);
+    };
+
+    document.addEventListener("mousemove", handleMouseMove);
+    document.addEventListener("mouseup", handleMouseUp);
+
+    return () => {
+      document.removeEventListener("mousemove", handleMouseMove);
+      document.removeEventListener("mouseup", handleMouseUp);
+    };
+  }, [resizingColumn, resizeStartX, resizeStartWidth]);
+
   return (
     <div className="h-100 d-flex">
       <style>
         {`
           .row-elevate:hover td { background: #f8f9fa !important; }
           .table tbody tr.row-elevate:hover { box-shadow: 0 1px 0 rgba(0,0,0,0.02) inset; }
+
+          /* Resizable column styles */
+          .resizable-th {
+            position: relative;
+            user-select: none;
+          }
+
+          .resize-handle {
+            position: absolute;
+            right: 0;
+            top: 0;
+            bottom: 0;
+            width: 8px;
+            cursor: col-resize;
+            z-index: 1;
+            border-right: 1px solid transparent;
+            transition: border-color 0.2s;
+          }
+
+          .resize-handle:hover,
+          .resize-handle.resizing {
+            border-right-color: #0d6efd;
+          }
+
+          .sortable-header {
+            cursor: pointer;
+            user-select: none;
+            transition: background-color 0.15s;
+          }
+
+          .sortable-header:hover {
+            background-color: #f8f9fa;
+          }
         `}
       </style>
 
@@ -1566,12 +1688,67 @@ export default function LibraryPage() {
                       />
                     ) : null}
                   </th>
-                  <th>Name</th>
-                  <th style={{ width: 200 }}>
-                    {viewMode === "home" ? "Owner" : "Shared by"}
+
+                  {/* Title Column */}
+                  <th
+                    className="resizable-th sortable-header"
+                    style={{ width: columnWidths.title }}
+                    onClick={() => handleSort("title")}
+                  >
+                    <div className="d-flex align-items-center justify-content-between">
+                      <span>Title</span>
+                      <span style={{ marginLeft: 8, minWidth: 14 }}>
+                        {sortField === "title" && (
+                          sortDirection === "asc" ? "↑" : "↓"
+                        )}
+                      </span>
+                    </div>
+                    <div
+                      className={`resize-handle ${resizingColumn === "title" ? "resizing" : ""}`}
+                      onMouseDown={(e) => handleResizeStart(e, "title")}
+                    />
                   </th>
-                  <th style={{ width: 110 }}>Size</th>
-                  <th style={{ width: 160 }}>Modified</th>
+
+                  {/* Author Column */}
+                  <th
+                    className="resizable-th sortable-header"
+                    style={{ width: columnWidths.author }}
+                    onClick={() => handleSort("author")}
+                  >
+                    <div className="d-flex align-items-center justify-content-between">
+                      <span>Author</span>
+                      <span style={{ marginLeft: 8, minWidth: 14 }}>
+                        {sortField === "author" && (
+                          sortDirection === "asc" ? "↑" : "↓"
+                        )}
+                      </span>
+                    </div>
+                    <div
+                      className={`resize-handle ${resizingColumn === "author" ? "resizing" : ""}`}
+                      onMouseDown={(e) => handleResizeStart(e, "author")}
+                    />
+                  </th>
+
+                  {/* Year Column */}
+                  <th
+                    className="resizable-th sortable-header"
+                    style={{ width: columnWidths.year }}
+                    onClick={() => handleSort("year")}
+                  >
+                    <div className="d-flex align-items-center justify-content-between">
+                      <span>Year</span>
+                      <span style={{ marginLeft: 8, minWidth: 14 }}>
+                        {sortField === "year" && (
+                          sortDirection === "asc" ? "↑" : "↓"
+                        )}
+                      </span>
+                    </div>
+                    <div
+                      className={`resize-handle ${resizingColumn === "year" ? "resizing" : ""}`}
+                      onMouseDown={(e) => handleResizeStart(e, "year")}
+                    />
+                  </th>
+
                   <th style={{ width: 56 }}></th>
                 </tr>
               </thead>
@@ -1612,43 +1789,37 @@ export default function LibraryPage() {
                         )}
                       </td>
 
-                      {/* Name */}
-                      <td className="text-truncate" style={{ maxWidth: 520 }}>
+                      {/* Title */}
+                      <td
+                        className="text-truncate"
+                        style={{ maxWidth: columnWidths.title }}
+                        title={r.folder.name}
+                      >
                         <div className="d-flex align-items-center gap-2">
-                          <div className="d-flex align-items-center gap-2 text-truncate">
-                            <span
-                              className="fw-medium text-truncate"
-                              title={r.folder.name}
-                            >
-                              {r.folder.name}
-                            </span>
-                            {isShared(r.folder) && (
-                              <span
-                                className="badge rounded-pill bg-secondary-subtle text-secondary"
-                                title="Shared"
-                                style={{ fontSize: "0.72rem" }}
-                              >
-                                Shared
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      </td>
-
-                      {/* Owned by / Shared by (avatar + text) */}
-                      <td className="text-body-secondary small">
-                        <div className="d-flex align-items-center gap-2 text-truncate">
-                          <ShareModalAvatar
-                            name={getOwnerAvatarName(r.folder)}
-                          />
-                          <span className="text-truncate">
-                            {getOwnerDisplay(r.folder)}
+                          <span className="fw-medium text-truncate">
+                            {r.folder.name}
                           </span>
+                          {isShared(r.folder) && (
+                            <span
+                              className="badge rounded-pill bg-secondary-subtle text-secondary flex-shrink-0"
+                              title="Shared"
+                              style={{ fontSize: "0.72rem" }}
+                            >
+                              Shared
+                            </span>
+                          )}
                         </div>
                       </td>
 
-                      <td className="text-body-secondary small">—</td>
-                      <td className="text-body-secondary small">—</td>
+                      {/* Author - empty for folders */}
+                      <td className="text-body-secondary small text-truncate">
+                        —
+                      </td>
+
+                      {/* Year - empty for folders */}
+                      <td className="text-body-secondary small text-truncate">
+                        —
+                      </td>
 
                       <td className="text-end">
                         {!selectionMode && selectedItems.length === 0 && (
@@ -1729,44 +1900,43 @@ export default function LibraryPage() {
                         )}
                       </td>
 
-                      {/* Name */}
-                      <td className="text-truncate" style={{ maxWidth: 520 }}>
+                      {/* Title */}
+                      <td
+                        className="text-truncate"
+                        style={{ maxWidth: columnWidths.title }}
+                        title={r.doc.extracted_title || r.doc.title}
+                      >
                         <div className="d-flex align-items-center gap-2">
-                          <div className="d-flex align-items-center gap-2 text-truncate">
-                            <span
-                              className="fw-medium text-truncate"
-                              title={r.doc.title}
-                            >
-                              {r.doc.title}
-                            </span>
-                            {isShared(r.doc) && (
-                              <span
-                                className="badge rounded-pill bg-secondary-subtle text-secondary"
-                                title="Shared"
-                                style={{ fontSize: "0.72rem" }}
-                              >
-                                Shared
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      </td>
-
-                      {/* Owned by / Shared by (avatar + text) */}
-                      <td className="text-body-secondary small">
-                        <div className="d-flex align-items-center gap-2 text-truncate">
-                          <ShareModalAvatar name={getOwnerAvatarName(r.doc)} />
-                          <span className="text-truncate">
-                            {getOwnerDisplay(r.doc)}
+                          <span className="fw-medium text-truncate">
+                            {r.doc.extracted_title || r.doc.title}
                           </span>
+                          {isShared(r.doc) && (
+                            <span
+                              className="badge rounded-pill bg-secondary-subtle text-secondary flex-shrink-0"
+                              title="Shared"
+                              style={{ fontSize: "0.72rem" }}
+                            >
+                              Shared
+                            </span>
+                          )}
                         </div>
                       </td>
 
-                      <td className="text-body-secondary small">
-                        {humanSize(r.doc.size_bytes)}
+                      {/* Author */}
+                      <td
+                        className="text-body-secondary small text-truncate"
+                        style={{ maxWidth: columnWidths.author }}
+                        title={r.doc.author || ""}
+                      >
+                        {r.doc.author || "—"}
                       </td>
-                      <td className="text-body-secondary small">
-                        {prettyDate(r.doc.created_at)}
+
+                      {/* Year */}
+                      <td
+                        className="text-body-secondary small text-truncate"
+                        style={{ maxWidth: columnWidths.year }}
+                      >
+                        {r.doc.publication_year || "—"}
                       </td>
 
                       <td className="text-end">
@@ -1897,6 +2067,14 @@ export default function LibraryPage() {
                     Filename: {sel.title}
                   </div>
                 )}
+
+                {/* Owner Info */}
+                <div className="d-flex align-items-center gap-2 text-muted small ms-4 mt-1">
+                  <ShareModalAvatar name={getOwnerAvatarName(sel)} size={20} />
+                  <span>
+                    {viewMode === "home" ? "Owner:" : "Shared by:"} {getOwnerDisplay(sel)}
+                  </span>
+                </div>
               </div>
 
               {/* Processing Status */}
@@ -2458,6 +2636,14 @@ export default function LibraryPage() {
                     Filename: {sel.title}
                   </div>
                 )}
+
+                {/* Owner Info */}
+                <div className="d-flex align-items-center gap-2 text-muted small ms-5 mt-2">
+                  <ShareModalAvatar name={getOwnerAvatarName(sel)} size={20} />
+                  <span>
+                    {viewMode === "home" ? "Owner:" : "Shared by:"} {getOwnerDisplay(sel)}
+                  </span>
+                </div>
               </div>
               <button
                 className="btn btn-sm btn-light border-0 p-1 flex-shrink-0"
