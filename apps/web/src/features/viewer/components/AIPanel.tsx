@@ -10,6 +10,8 @@ interface AIPanelProps {
   isOpen: boolean;
   onClose: () => void;
   onPageClick?: (pageNumber: number) => void;
+  initialQuery?: string;
+  onQuerySet?: () => void;
 }
 
 interface ConversationPair {
@@ -23,6 +25,8 @@ export function AIPanel({
   isOpen,
   onClose,
   onPageClick,
+  initialQuery,
+  onQuerySet,
 }: AIPanelProps) {
   const [conversations, setConversations] = useState<ConversationPair[]>([]);
   const [query, setQuery] = useState('');
@@ -50,6 +54,19 @@ export function AIPanel({
   useEffect(() => {
     scrollToBottom();
   }, [conversations]);
+
+  // Set initial query when provided
+  useEffect(() => {
+    if (initialQuery && isOpen) {
+      setQuery(initialQuery);
+      // Focus the textarea
+      setTimeout(() => {
+        textareaRef.current?.focus();
+      }, 100);
+      // Notify parent that query was set
+      onQuerySet?.();
+    }
+  }, [initialQuery, isOpen, onQuerySet]);
 
   // Load AI conversation history
   const loadAIHistory = useCallback(async () => {
