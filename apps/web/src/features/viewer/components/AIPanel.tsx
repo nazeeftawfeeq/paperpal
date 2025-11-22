@@ -1,5 +1,5 @@
-import { useState, useEffect, useRef } from 'react';
-import { X, Loader, AlertCircle, Sparkles } from 'lucide-react';
+import { useState, useEffect, useRef, useCallback } from 'react';
+import { X, AlertCircle, Sparkles, Trash2 } from 'lucide-react';
 import { Button, Spinner, Alert, Form } from 'react-bootstrap';
 import { api } from '../../../lib/api';
 import { ChatMessage, type ChatMessageData } from './ChatMessage';
@@ -50,7 +50,7 @@ export function AIPanel({
   }, [conversations]);
 
   // Load AI conversation history
-  const loadAIHistory = async () => {
+  const loadAIHistory = useCallback(async () => {
     try {
       setLoading(true);
 
@@ -87,20 +87,21 @@ export function AIPanel({
 
       setConversations(pairs);
       setError(null);
-    } catch (err: any) {
+    } catch (err) {
       console.error('Failed to load AI history:', err);
-      setError(err.response?.data?.detail || 'Failed to load AI conversation history');
+      const error = err as { response?: { data?: { detail?: string } } };
+      setError(error.response?.data?.detail || 'Failed to load AI conversation history');
     } finally {
       setLoading(false);
     }
-  };
+  }, [documentId]);
 
   // Initial load
   useEffect(() => {
     if (isOpen && documentId) {
       loadAIHistory();
     }
-  }, [isOpen, documentId]);
+  }, [isOpen, documentId, loadAIHistory]);
 
   // Ask AI
   const handleAskAI = async () => {
@@ -146,11 +147,12 @@ export function AIPanel({
           timestamp: ai_response.created_at,
         },
       ]);
-    } catch (err: any) {
+    } catch (err) {
       console.error('Failed to ask AI:', err);
       // Remove thinking message
       setConversations((prev) => prev.filter((p) => p.aiResponse.id !== -1));
-      setError(err.response?.data?.error || 'Failed to get AI response');
+      const error = err as { response?: { data?: { error?: string } } };
+      setError(error.response?.data?.error || 'Failed to get AI response');
     } finally {
       setAsking(false);
     }
@@ -160,6 +162,53 @@ export function AIPanel({
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       handleAskAI();
+    }
+  };
+
+  // Clear AI conversation (deletes user's AI questions and responses)
+  const handleClearConversation = async () => {
+    if (!confirm('Clear all AI conversation history? This cannot be undone.')) {
+      return;
+    }
+
+    try {
+      setLoading(true);
+
+      // Get all AI-related messages (both questions and responses)
+      const response = await api.get('/library/chat-messages/', {
+        params: { document: documentId }
+      });
+
+      const messages: ChatMessageData[] = response.data;
+      const aiRelatedIds: number[] = [];
+
+      // Find all AI responses and their preceding user questions
+      for (let i = 0; i < messages.length; i++) {
+        const msg = messages[i];
+        if (msg.is_ai_response) {
+          aiRelatedIds.push(msg.id);
+          // Find the preceding user question
+          for (let j = i - 1; j >= 0; j--) {
+            if (!messages[j].is_ai_response) {
+              aiRelatedIds.push(messages[j].id);
+              break;
+            }
+          }
+        }
+      }
+
+      // Delete all AI-related messages
+      await Promise.all(
+        aiRelatedIds.map(id => api.delete(`/library/chat-messages/${id}/`))
+      );
+
+      setConversations([]);
+      setError(null);
+    } catch (err) {
+      console.error('Failed to clear conversation:', err);
+      setError('Failed to clear conversation');
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -186,9 +235,21 @@ export function AIPanel({
             Private Q&A about this document
           </small>
         </div>
-        <Button variant="light" size="sm" onClick={onClose}>
-          <X size={18} />
-        </Button>
+        <div className="d-flex gap-2">
+          {conversations.length > 0 && (
+            <Button
+              variant="outline-danger"
+              size="sm"
+              onClick={handleClearConversation}
+              title="Clear conversation"
+            >
+              <Trash2 size={16} />
+            </Button>
+          )}
+          <Button variant="light" size="sm" onClick={onClose}>
+            <X size={18} />
+          </Button>
+        </div>
       </div>
 
       {/* Messages */}

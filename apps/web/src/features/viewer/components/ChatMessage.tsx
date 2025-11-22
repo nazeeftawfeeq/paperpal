@@ -1,4 +1,4 @@
-import { Bot, User } from 'lucide-react';
+import { Bot } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
 
 export interface ChatMessageData {
@@ -19,10 +19,12 @@ export interface ChatMessageData {
 interface ChatMessageProps {
   message: ChatMessageData;
   onPageClick?: (pageNumber: number) => void;
+  currentUserId?: number | null;
 }
 
-export function ChatMessage({ message, onPageClick }: ChatMessageProps) {
+export function ChatMessage({ message, onPageClick, currentUserId }: ChatMessageProps) {
   const isAI = message.is_ai_response;
+  const isCurrentUser = !isAI && message.user && message.user.id === currentUserId;
   const sender = isAI
     ? 'AI Assistant'
     : message.user
@@ -47,27 +49,31 @@ export function ChatMessage({ message, onPageClick }: ChatMessageProps) {
 
   return (
     <div
-      className={`d-flex ${isAI ? 'justify-content-start' : 'justify-content-end'} mb-3`}
+      className={`d-flex ${isCurrentUser ? 'justify-content-end' : 'justify-content-start'} mb-3`}
     >
       <div style={{ maxWidth: '75%' }}>
         {/* Sender info */}
         <div
           className={`d-flex align-items-center gap-2 mb-1 ${
-            isAI ? '' : 'justify-content-end'
+            isCurrentUser ? 'justify-content-end' : ''
           }`}
         >
-          {isAI && (
+          {!isCurrentUser && (
             <div
-              className="rounded-circle bg-light d-flex align-items-center justify-content-center"
-              style={{ width: '24px', height: '24px' }}
+              className={`rounded-circle ${isAI ? 'bg-light' : 'bg-secondary'} text-white d-flex align-items-center justify-content-center`}
+              style={{ width: '24px', height: '24px', fontSize: '10px' }}
             >
-              <Bot size={14} className="text-primary" />
+              {isAI ? (
+                <Bot size={14} className="text-primary" />
+              ) : (
+                message.user?.first_name?.[0] || message.user?.username[0] || '?'
+              )}
             </div>
           )}
           <small className="text-muted">
             {sender} · {timeAgo}
           </small>
-          {!isAI && message.user && (
+          {isCurrentUser && message.user && (
             <div
               className="rounded-circle bg-primary text-white d-flex align-items-center justify-content-center"
               style={{ width: '24px', height: '24px', fontSize: '10px' }}
@@ -80,9 +86,11 @@ export function ChatMessage({ message, onPageClick }: ChatMessageProps) {
         {/* Message bubble */}
         <div
           className={`p-3 rounded-3 ${
-            isAI
+            isCurrentUser
+              ? 'bg-primary text-white'
+              : isAI
               ? 'bg-light border'
-              : 'bg-primary text-white'
+              : 'bg-secondary text-white'
           }`}
           style={{
             wordWrap: 'break-word',
@@ -93,10 +101,10 @@ export function ChatMessage({ message, onPageClick }: ChatMessageProps) {
           {message.cited_text && (
             <div
               className={`mb-2 pb-2 border-bottom ${
-                isAI ? 'border-secondary' : 'border-white border-opacity-25'
+                (isCurrentUser || !isAI) ? 'border-white border-opacity-25' : 'border-secondary'
               }`}
             >
-              <small className={isAI ? 'text-muted' : 'text-white text-opacity-75'}>
+              <small className={(isCurrentUser || !isAI) ? 'text-white text-opacity-75' : 'text-muted'}>
                 <em>"{message.cited_text}"</em>
               </small>
             </div>
@@ -117,8 +125,8 @@ export function ChatMessage({ message, onPageClick }: ChatMessageProps) {
                     style={{
                       fontSize: '0.75rem',
                       padding: '0.125rem 0.5rem',
-                      backgroundColor: isAI ? '#e9ecef' : 'rgba(255,255,255,0.2)',
-                      color: isAI ? '#495057' : 'white',
+                      backgroundColor: (isCurrentUser || !isAI) ? 'rgba(255,255,255,0.2)' : '#e9ecef',
+                      color: (isCurrentUser || !isAI) ? 'white' : '#495057',
                     }}
                   >
                     Page {page} →

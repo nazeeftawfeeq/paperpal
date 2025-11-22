@@ -1783,6 +1783,7 @@ export default function ViewerPage() {
             console.log('Navigate to page:', pageNumber);
           }}
           collaborators={collaborators.map(c => c.user)}
+          isOwner={doc.my_role === 'owner'}
         />
       )}
 
