@@ -133,7 +133,7 @@ export function ChatPanel({
     }
   };
 
-  // Clear all collaborative chat messages (owner only)
+  // Clear all chat messages (owner only)
   const handleClearConversation = async () => {
     if (!confirm('Clear all chat messages for everyone? This cannot be undone.')) {
       return;
@@ -142,34 +142,9 @@ export function ChatPanel({
     try {
       setLoading(true);
 
-      // Get all messages for this document
-      const response = await api.get('/library/chat-messages/', {
-        params: { document: documentId }
-      });
-
-      const allMessages: ChatMessageData[] = response.data;
-
-      // Filter out AI-related messages, only delete collaborative chat
-      const chatMessageIds: number[] = [];
-
-      for (let i = 0; i < allMessages.length; i++) {
-        const msg = allMessages[i];
-
-        // Skip AI responses
-        if (msg.is_ai_response) continue;
-
-        // Skip user messages that are AI questions (next message is AI response)
-        if (i < allMessages.length - 1 && allMessages[i + 1].is_ai_response) {
-          continue;
-        }
-
-        // This is a collaborative chat message
-        chatMessageIds.push(msg.id);
-      }
-
-      // Delete all collaborative chat messages
+      // Delete all chat messages for this document
       await Promise.all(
-        chatMessageIds.map(id => api.delete(`/library/chat-messages/${id}/`))
+        messages.map(msg => api.delete(`/library/chat-messages/${msg.id}/`))
       );
 
       setMessages([]);
@@ -298,18 +273,7 @@ export function ChatPanel({
           </div>
         )}
 
-        {!loading && messages.filter((m, idx) => {
-          // Filter out AI responses
-          if (m.is_ai_response) return false;
-
-          // Filter out user messages that were AI questions
-          // (check if next message is an AI response)
-          if (idx < messages.length - 1 && messages[idx + 1].is_ai_response) {
-            return false;
-          }
-
-          return true;
-        }).map((message) => (
+        {!loading && messages.map((message) => (
           <ChatMessage
             key={message.id}
             message={message}

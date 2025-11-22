@@ -1,6 +1,6 @@
-import { BotMessageSquare } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
 
+// Human-to-human chat message (no longer includes AI responses)
 export interface ChatMessageData {
   id: number;
   user: {
@@ -8,11 +8,29 @@ export interface ChatMessageData {
     username: string;
     first_name: string;
     last_name: string;
-  } | null;
+  };
   message: string;
   page_reference: number | null;
   cited_text: string;
-  is_ai_response: boolean;
+  created_at: string;
+}
+
+// AI conversation (Q&A pair)
+export interface AIConversationData {
+  id: number;
+  user: {
+    id: number;
+    username: string;
+    first_name: string;
+    last_name: string;
+  };
+  document: number;
+  user_question: string;
+  ai_response: string;
+  page_reference: number | null;
+  cited_text: string;
+  ai_model: string;
+  token_count: number | null;
   created_at: string;
 }
 
@@ -23,13 +41,8 @@ interface ChatMessageProps {
 }
 
 export function ChatMessage({ message, onPageClick, currentUserId }: ChatMessageProps) {
-  const isAI = message.is_ai_response;
-  const isCurrentUser = !isAI && message.user && message.user.id === currentUserId;
-  const sender = isAI
-    ? 'PaperPal'
-    : message.user
-    ? `${message.user.first_name || message.user.username}`
-    : 'Unknown';
+  const isCurrentUser = message.user.id === currentUserId;
+  const sender = `${message.user.first_name || message.user.username}`;
 
   // Parse page references from message text (e.g., "page 5", "Page 7")
   const pageRegex = /\b[Pp]age (\d+)\b/g;
@@ -66,15 +79,11 @@ export function ChatMessage({ message, onPageClick, currentUserId }: ChatMessage
                 height: '28px',
                 fontSize: '11px',
                 fontWeight: '600',
-                backgroundColor: isAI ? '#6c757d' : '#6c757d',
+                backgroundColor: '#6c757d',
                 color: 'white',
               }}
             >
-              {isAI ? (
-                <BotMessageSquare size={16} strokeWidth={2.5} />
-              ) : (
-                message.user?.first_name?.[0] || message.user?.username[0] || '?'
-              )}
+              {message.user.first_name?.[0] || message.user.username[0] || '?'}
             </div>
           )}
           <small className="text-muted" style={{ fontSize: '0.8rem' }}>
@@ -101,33 +110,20 @@ export function ChatMessage({ message, onPageClick, currentUserId }: ChatMessage
         <div
           style={{
             padding: '10px 14px',
-            borderRadius: isCurrentUser
-              ? '12px 12px 4px 12px'
-              : isAI
-              ? '12px 12px 12px 4px'
-              : '12px 12px 12px 4px',
-            backgroundColor: isCurrentUser
-              ? '#0d6efd'
-              : isAI
-              ? '#ffffff'
-              : '#6c757d',
-            color: isAI ? '#333' : 'white',
+            borderRadius: isCurrentUser ? '12px 12px 4px 12px' : '12px 12px 12px 4px',
+            backgroundColor: isCurrentUser ? '#0d6efd' : '#6c757d',
+            color: 'white',
             wordWrap: 'break-word',
             whiteSpace: 'pre-wrap',
             boxShadow: '0 1px 2px rgba(0, 0, 0, 0.1)',
-            border: isAI ? '1px solid #e9ecef' : 'none',
             fontSize: '0.9375rem',
             lineHeight: '1.4',
           }}
         >
           {/* Cited text if present */}
           {message.cited_text && (
-            <div
-              className={`mb-2 pb-2 border-bottom ${
-                (isCurrentUser || !isAI) ? 'border-white border-opacity-25' : 'border-secondary'
-              }`}
-            >
-              <small className={(isCurrentUser || !isAI) ? 'text-white text-opacity-75' : 'text-muted'}>
+            <div className="mb-2 pb-2 border-bottom border-white border-opacity-25">
+              <small className="text-white text-opacity-75">
                 <em>"{message.cited_text}"</em>
               </small>
             </div>
@@ -148,8 +144,8 @@ export function ChatMessage({ message, onPageClick, currentUserId }: ChatMessage
                     style={{
                       fontSize: '0.75rem',
                       padding: '0.125rem 0.5rem',
-                      backgroundColor: (isCurrentUser || !isAI) ? 'rgba(255,255,255,0.2)' : '#e9ecef',
-                      color: (isCurrentUser || !isAI) ? 'white' : '#495057',
+                      backgroundColor: 'rgba(255,255,255,0.2)',
+                      color: 'white',
                     }}
                   >
                     Page {page} →

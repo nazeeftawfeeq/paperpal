@@ -1,6 +1,6 @@
 from rest_framework import serializers
 from django.contrib.auth import get_user_model
-from .models import Document, Annotation, Folder, FolderShare, DocumentShare, ShareRole, ChatMessage
+from .models import Document, Annotation, Folder, FolderShare, DocumentShare, ShareRole, ChatMessage, AIConversation
 from .permissions import effective_role_for_folder, effective_role_for_document, ShareRole as SR, ROLE_ORDER
 
 User = get_user_model()
@@ -291,20 +291,41 @@ class DocumentShareSerializer(serializers.ModelSerializer):
 
 
 class ChatMessageSerializer(serializers.ModelSerializer):
+    """Serializer for human-to-human chat messages only"""
     user = SimpleUserSerializer(read_only=True)
 
     class Meta:
         model = ChatMessage
         fields = [
             "id", "document", "user", "message", "page_reference",
-            "cited_text", "is_ai_response", "ai_model", "token_count",
-            "created_at", "edited_at"
+            "cited_text", "created_at", "edited_at"
         ]
-        read_only_fields = ["user", "is_ai_response", "ai_model", "token_count", "created_at", "edited_at"]
+        read_only_fields = ["user", "created_at", "edited_at"]
 
     def validate_message(self, value):
         if not value or not value.strip():
             raise serializers.ValidationError("Message cannot be empty")
         if len(value) > 5000:
             raise serializers.ValidationError("Message cannot exceed 5000 characters")
+        return value
+
+
+class AIConversationSerializer(serializers.ModelSerializer):
+    """Serializer for user-private AI Q&A conversations"""
+    user = SimpleUserSerializer(read_only=True)
+
+    class Meta:
+        model = AIConversation
+        fields = [
+            "id", "document", "user", "user_question", "ai_response",
+            "page_reference", "cited_text", "ai_model", "token_count",
+            "created_at"
+        ]
+        read_only_fields = ["user", "ai_response", "ai_model", "token_count", "created_at"]
+
+    def validate_user_question(self, value):
+        if not value or not value.strip():
+            raise serializers.ValidationError("Question cannot be empty")
+        if len(value) > 5000:
+            raise serializers.ValidationError("Question cannot exceed 5000 characters")
         return value
