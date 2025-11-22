@@ -2,8 +2,8 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { X, AlertCircle, Trash2, Send, BotMessageSquare } from 'lucide-react';
 import { Button, Spinner, Alert, Form } from 'react-bootstrap';
 import { api } from '../../../lib/api';
-import { ChatMessage, type ChatMessageData } from './ChatMessage';
-import { useUser } from '../../../contexts/UserContext';
+import { type AIConversationData } from './ChatMessage';
+import { formatDistanceToNow } from 'date-fns';
 
 interface AIPanelProps {
   documentId: number;
@@ -14,12 +14,6 @@ interface AIPanelProps {
   onQuerySet?: () => void;
 }
 
-interface ConversationPair {
-  userQuery: string;
-  aiResponse: ChatMessageData;
-  timestamp: string;
-}
-
 export function AIPanel({
   documentId,
   isOpen,
@@ -28,12 +22,11 @@ export function AIPanel({
   initialQuery,
   onQuerySet,
 }: AIPanelProps) {
-  const [conversations, setConversations] = useState<ConversationPair[]>([]);
+  const [conversations, setConversations] = useState<AIConversationData[]>([]);
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(false);
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const { currentUser } = useUser();
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -70,50 +63,15 @@ export function AIPanel({
 
   // Load AI conversation history
   const loadAIHistory = useCallback(async () => {
-    if (!currentUser) return;
-
     try {
       setLoading(true);
 
-      // Get all messages for this document
-      const response = await api.get('/library/chat-messages/', {
+      // Get AI conversations for this document (automatically filtered by user on backend)
+      const response = await api.get('/library/ai-conversations/', {
         params: { document: documentId }
       });
 
-      // Reconstruct Q&A pairs from the message history (only current user's)
-      const messages: ChatMessageData[] = response.data;
-      const pairs: ConversationPair[] = [];
-
-      for (let i = 0; i < messages.length; i++) {
-        const msg = messages[i];
-
-        // If this is an AI response, look for the preceding user message
-        if (msg.is_ai_response) {
-          // Find the most recent non-AI message before this one
-          let userQuery = '';
-          let userMessageBelongsToCurrentUser = false;
-
-          for (let j = i - 1; j >= 0; j--) {
-            if (!messages[j].is_ai_response) {
-              userQuery = messages[j].message;
-              // Check if this user message belongs to the current user
-              userMessageBelongsToCurrentUser = messages[j].user?.id === currentUser.id;
-              break;
-            }
-          }
-
-          // Only include AI responses to the current user's questions
-          if (userMessageBelongsToCurrentUser) {
-            pairs.push({
-              userQuery,
-              aiResponse: msg,
-              timestamp: msg.created_at,
-            });
-          }
-        }
-      }
-
-      setConversations(pairs);
+      setConversations(response.data);
       setError(null);
     } catch (err) {
       console.error('Failed to load AI history:', err);
@@ -122,7 +80,7 @@ export function AIPanel({
     } finally {
       setLoading(false);
     }
-  }, [documentId, currentUser]);
+  }, [documentId]);
 
   // Initial load
   useEffect(() => {
@@ -140,45 +98,37 @@ export function AIPanel({
       setAsking(true);
       setError(null);
 
-      // Optimistically add the question
-      const tempPair: ConversationPair = {
-        userQuery: trimmedQuery,
-        aiResponse: {
-          id: -1,
-          user: null,
-          message: 'Thinking...',
-          page_reference: null,
-          cited_text: '',
-          is_ai_response: true,
-          created_at: new Date().toISOString(),
-        },
-        timestamp: new Date().toISOString(),
+      // Optimistically add the question with thinking message
+      const tempConversation: AIConversationData = {
+        id: -1,
+        user: { id: 0, username: '', first_name: '', last_name: '' },
+        document: documentId,
+        user_question: trimmedQuery,
+        ai_response: 'Thinking...',
+        page_reference: null,
+        cited_text: '',
+        ai_model: 'gpt-4o-mini',
+        token_count: null,
+        created_at: new Date().toISOString(),
       };
-      setConversations((prev) => [...prev, tempPair]);
+      setConversations((prev) => [...prev, tempConversation]);
       setQuery('');
 
-      const response = await api.post('/library/chat-messages/ask_ai/', {
+      const response = await api.post('/library/ai-conversations/ask_ai/', {
         document_id: documentId,
         query: trimmedQuery,
         include_history: true,
       });
 
-      // Backend now returns both user_message and ai_response
-      const { user_message, ai_response } = response.data;
-
       // Replace thinking message with real response
       setConversations((prev) => [
-        ...prev.filter((p) => p.aiResponse.id !== -1),
-        {
-          userQuery: user_message.message,
-          aiResponse: ai_response,
-          timestamp: ai_response.created_at,
-        },
+        ...prev.filter((c) => c.id !== -1),
+        response.data,
       ]);
     } catch (err) {
       console.error('Failed to ask AI:', err);
       // Remove thinking message
-      setConversations((prev) => prev.filter((p) => p.aiResponse.id !== -1));
+      setConversations((prev) => prev.filter((c) => c.id !== -1));
       const error = err as { response?: { data?: { error?: string } } };
       setError(error.response?.data?.error || 'Failed to get AI response');
     } finally {
@@ -193,10 +143,8 @@ export function AIPanel({
     }
   };
 
-  // Clear AI conversation (deletes current user's AI questions and responses only)
+  // Clear AI conversation (deletes current user's AI conversations only)
   const handleClearConversation = async () => {
-    if (!currentUser) return;
-
     if (!confirm('Clear all AI conversation history? This cannot be undone.')) {
       return;
     }
@@ -204,35 +152,9 @@ export function AIPanel({
     try {
       setLoading(true);
 
-      // Get all AI-related messages (both questions and responses)
-      const response = await api.get('/library/chat-messages/', {
-        params: { document: documentId }
-      });
-
-      const messages: ChatMessageData[] = response.data;
-      const aiRelatedIds: number[] = [];
-
-      // Find all AI responses to current user's questions and delete both
-      for (let i = 0; i < messages.length; i++) {
-        const msg = messages[i];
-        if (msg.is_ai_response) {
-          // Find the preceding user question
-          for (let j = i - 1; j >= 0; j--) {
-            if (!messages[j].is_ai_response) {
-              // Only delete if the question belongs to the current user
-              if (messages[j].user?.id === currentUser.id) {
-                aiRelatedIds.push(msg.id); // AI response
-                aiRelatedIds.push(messages[j].id); // User question
-              }
-              break;
-            }
-          }
-        }
-      }
-
-      // Delete only current user's AI-related messages
+      // Delete all AI conversations for this user and document
       await Promise.all(
-        aiRelatedIds.map(id => api.delete(`/library/chat-messages/${id}/`))
+        conversations.map(conv => api.delete(`/library/ai-conversations/${conv.id}/`))
       );
 
       setConversations([]);
@@ -269,7 +191,7 @@ export function AIPanel({
             PaperPal
           </h6>
           <small className="text-muted" style={{ fontSize: '0.75rem' }}>
-            AI research assistant
+            AI research assistant (private)
           </small>
         </div>
         <div className="d-flex gap-2">
@@ -353,40 +275,112 @@ export function AIPanel({
               Ask PaperPal anything
             </h6>
             <small className="text-muted">
-              Get instant answers from your document
+              Get instant answers from your document<br/>
+              <em style={{ fontSize: '0.7rem' }}>Your conversations are private</em>
             </small>
           </div>
         )}
 
-        {!loading && conversations.map((pair, idx) => (
-          <div key={idx} className="mb-4">
+        {!loading && conversations.map((conv) => (
+          <div key={conv.id} className="mb-4">
             {/* User question */}
-            {pair.userQuery && (
-              <div className="d-flex justify-content-end mb-3">
+            <div className="d-flex justify-content-end mb-3">
+              <div
+                style={{
+                  maxWidth: '80%',
+                  padding: '10px 14px',
+                  borderRadius: '12px 12px 4px 12px',
+                  backgroundColor: '#0d6efd',
+                  color: 'white',
+                  wordWrap: 'break-word',
+                  whiteSpace: 'pre-wrap',
+                  boxShadow: '0 1px 2px rgba(0, 0, 0, 0.1)',
+                  fontSize: '0.9375rem',
+                  lineHeight: '1.4',
+                }}
+              >
+                {conv.user_question}
+              </div>
+            </div>
+
+            {/* AI response */}
+            <div className="d-flex justify-content-start">
+              <div style={{ maxWidth: '80%' }}>
+                {/* AI Avatar and Name */}
+                <div className="d-flex align-items-center gap-2 mb-2">
+                  <div
+                    className="rounded-circle d-flex align-items-center justify-content-center"
+                    style={{
+                      width: '28px',
+                      height: '28px',
+                      backgroundColor: '#6c757d',
+                      color: 'white',
+                    }}
+                  >
+                    <BotMessageSquare size={16} strokeWidth={2.5} />
+                  </div>
+                  <small className="text-muted" style={{ fontSize: '0.8rem' }}>
+                    PaperPal · {formatDistanceToNow(new Date(conv.created_at), { addSuffix: true })}
+                  </small>
+                </div>
+
+                {/* Message bubble */}
                 <div
                   style={{
-                    maxWidth: '80%',
-                    padding: '8px 14px',
-                    borderRadius: '12px 12px 4px 12px',
-                    backgroundColor: '#0d6efd',
-                    color: 'white',
+                    padding: '10px 14px',
+                    borderRadius: '12px 12px 12px 4px',
+                    backgroundColor: '#ffffff',
+                    color: '#333',
                     wordWrap: 'break-word',
                     whiteSpace: 'pre-wrap',
                     boxShadow: '0 1px 2px rgba(0, 0, 0, 0.1)',
+                    border: '1px solid #e9ecef',
                     fontSize: '0.9375rem',
                     lineHeight: '1.4',
                   }}
                 >
-                  {pair.userQuery}
+                  {conv.ai_response}
+
+                  {/* Page references from response text */}
+                  {(() => {
+                    const pageRegex = /\b[Pp]age (\d+)\b/g;
+                    const pageMatches = [...conv.ai_response.matchAll(pageRegex)];
+                    const referencedPages = Array.from(
+                      new Set(pageMatches.map((m) => parseInt(m[1])))
+                    );
+
+                    if (conv.page_reference && !referencedPages.includes(conv.page_reference)) {
+                      referencedPages.push(conv.page_reference);
+                    }
+
+                    if (referencedPages.length > 0 && onPageClick) {
+                      return (
+                        <div className="mt-2 pt-2 border-top border-secondary">
+                          <div className="d-flex flex-wrap gap-1">
+                            {referencedPages.map((page) => (
+                              <button
+                                key={page}
+                                onClick={() => onPageClick(page)}
+                                className="btn btn-sm btn-outline-secondary border-0"
+                                style={{
+                                  fontSize: '0.75rem',
+                                  padding: '0.125rem 0.5rem',
+                                  backgroundColor: '#e9ecef',
+                                  color: '#495057',
+                                }}
+                              >
+                                Page {page} →
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    }
+                    return null;
+                  })()}
                 </div>
               </div>
-            )}
-
-            {/* AI response */}
-            <ChatMessage
-              message={pair.aiResponse}
-              onPageClick={onPageClick}
-            />
+            </div>
           </div>
         ))}
 

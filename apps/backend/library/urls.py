@@ -8,6 +8,7 @@ from .views import (
     FolderShareViewSet,
     DocumentShareViewSet,
     ChatMessageViewSet,
+    AIConversationViewSet,
     SharedWithMeView,
     SharedByMeView,
 )
@@ -19,6 +20,7 @@ router.register(r"folders", FolderViewSet, basename="folder")
 router.register(r"folder-shares", FolderShareViewSet, basename="folder-share")
 router.register(r"document-shares", DocumentShareViewSet, basename="document-share")
 router.register(r"chat-messages", ChatMessageViewSet, basename="chat-message")
+router.register(r"ai-conversations", AIConversationViewSet, basename="ai-conversation")
 
 urlpatterns = [
     path("", include(router.urls)),
