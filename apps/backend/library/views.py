@@ -1240,8 +1240,16 @@ Please provide a helpful answer based on the excerpts above."""
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
-        # Step 7: Save AI response as ChatMessage
-        chat_message = ChatMessage.objects.create(
+        # Step 7: Save user's question as a chat message (for AI conversation history)
+        user_message = ChatMessage.objects.create(
+            document=document,
+            user=request.user,
+            message=query,
+            is_ai_response=False
+        )
+
+        # Step 8: Save AI response as ChatMessage
+        ai_chat_message = ChatMessage.objects.create(
             document=document,
             user=None,  # AI messages have no user
             message=ai_message,
@@ -1250,6 +1258,10 @@ Please provide a helpful answer based on the excerpts above."""
             token_count=token_usage
         )
 
-        # Step 8: Return serialized response
-        serializer = self.get_serializer(chat_message)
-        return Response(serializer.data, status=status.HTTP_201_CREATED)
+        # Step 9: Return both messages (question + answer)
+        serializer = self.get_serializer(ai_chat_message)
+        user_serializer = self.get_serializer(user_message)
+        return Response({
+            'user_message': user_serializer.data,
+            'ai_response': serializer.data
+        }, status=status.HTTP_201_CREATED)

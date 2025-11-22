@@ -9,6 +9,7 @@ import {
   Minus,
   Plus,
   MessageCircle,
+  Sparkles,
 } from "lucide-react";
 
 interface PdfToolbarProps {
@@ -33,6 +34,8 @@ interface PdfToolbarProps {
   canAnnotate?: boolean;
   isChatOpen?: boolean;
   onChatToggle?: () => void;
+  isAIOpen?: boolean;
+  onAIToggle?: () => void;
 }
 
 export function PdfToolbar({
@@ -45,6 +48,8 @@ export function PdfToolbar({
   canAnnotate = true,
   isChatOpen = false,
   onChatToggle,
+  isAIOpen = false,
+  onAIToggle,
 }: PdfToolbarProps) {
   const {
     CurrentPageInput,
@@ -293,6 +298,24 @@ export function PdfToolbar({
       </div>
 
       {/* Desktop-only utility buttons on the far right */}
+      {onAIToggle && (
+        <button
+          onClick={onAIToggle}
+          className={`btn btn-sm d-none d-md-flex align-items-center ${
+            isAIOpen ? "btn-primary" : "btn-light border-0"
+          }`}
+          title="AI Assistant"
+          style={{
+            padding: "0 10px",
+            borderRadius: "6px",
+            height: "32px",
+            marginLeft: "auto",
+            marginRight: "8px",
+          }}
+        >
+          <Sparkles size={17} strokeWidth={isAIOpen ? 2.5 : 2} />
+        </button>
+      )}
       {onChatToggle && (
         <button
           onClick={onChatToggle}
@@ -304,7 +327,7 @@ export function PdfToolbar({
             padding: "0 10px",
             borderRadius: "6px",
             height: "32px",
-            marginLeft: "auto",
+            marginLeft: onAIToggle ? "0" : "auto",
             marginRight: "8px",
           }}
         >
@@ -315,7 +338,7 @@ export function PdfToolbar({
         className="d-none d-md-block"
         style={{
           padding: "0px 2px",
-          marginLeft: onChatToggle ? "0" : "auto",
+          marginLeft: (onChatToggle || onAIToggle) ? "0" : "auto",
           marginRight: "8px",
         }}
       >

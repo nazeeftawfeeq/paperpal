@@ -124,46 +124,6 @@ export function ChatPanel({
     }
   };
 
-  // Ask AI
-  const handleAskAI = async (query: string) => {
-    try {
-      setSending(true);
-      setError(null);
-
-      // Add "AI is thinking..." placeholder
-      const thinkingMessage: ChatMessageData = {
-        id: -1,
-        user: null,
-        message: 'Thinking...',
-        page_reference: null,
-        cited_text: '',
-        is_ai_response: true,
-        created_at: new Date().toISOString(),
-      };
-      setMessages((prev) => [...prev, thinkingMessage]);
-
-      const response = await api.post('/library/chat-messages/ask_ai/', {
-        document_id: documentId,
-        query,
-        include_history: true,
-      });
-
-      // Remove thinking message and add real response
-      setMessages((prev) => [
-        ...prev.filter((m) => m.id !== -1),
-        response.data,
-      ]);
-      setLastFetchTime(new Date().toISOString());
-    } catch (err: any) {
-      console.error('Failed to ask AI:', err);
-      // Remove thinking message
-      setMessages((prev) => prev.filter((m) => m.id !== -1));
-      setError(err.response?.data?.error || 'Failed to get AI response');
-    } finally {
-      setSending(false);
-    }
-  };
-
   if (!isOpen) return null;
 
   return (
@@ -210,11 +170,22 @@ export function ChatPanel({
         {!loading && messages.length === 0 && (
           <div className="text-center text-muted py-5">
             <p className="mb-2">No messages yet</p>
-            <small>Start a conversation or ask AI about this document</small>
+            <small>Start a conversation with your collaborators</small>
           </div>
         )}
 
-        {!loading && messages.map((message) => (
+        {!loading && messages.filter((m, idx) => {
+          // Filter out AI responses
+          if (m.is_ai_response) return false;
+
+          // Filter out user messages that were AI questions
+          // (check if next message is an AI response)
+          if (idx < messages.length - 1 && messages[idx + 1].is_ai_response) {
+            return false;
+          }
+
+          return true;
+        }).map((message) => (
           <ChatMessage
             key={message.id}
             message={message}
@@ -228,7 +199,6 @@ export function ChatPanel({
       {/* Input */}
       <ChatInput
         onSendMessage={handleSendMessage}
-        onAskAI={handleAskAI}
         disabled={sending}
       />
     </div>
