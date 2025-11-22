@@ -1,5 +1,6 @@
 import { useState, useCallback, useEffect } from 'react';
 import type { Annotation, ToolType } from '../types/annotations';
+import type { User } from '../../../contexts/UserContext';
 import {
   getAnnotations,
   createAnnotation,
@@ -7,7 +8,7 @@ import {
   deleteAnnotation,
 } from '../../../lib/api';
 
-export function useAnnotations(documentId: number) {
+export function useAnnotations(documentId: number, currentUser: User | null) {
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   const [selectedTool, setSelectedTool] = useState<ToolType>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -65,14 +66,20 @@ export function useAnnotations(documentId: number) {
   ): Promise<Annotation | null> => {
     const tempId = `temp_${Date.now()}`;
 
-    // optimistic add
+    // optimistic add - use current user info for smooth badge display
     setAnnotations(prev => [
       ...prev,
       {
         ...annotation,
         id: tempId,
         document_title: '',
-        user: {
+        user: currentUser ? {
+          id: currentUser.id,
+          username: currentUser.username,
+          email: currentUser.email,
+          first_name: currentUser.first_name,
+          last_name: currentUser.last_name,
+        } : {
           id: 0,
           username: '',
           email: '',
@@ -110,7 +117,7 @@ export function useAnnotations(documentId: number) {
       setAnnotations(prev => prev.filter(a => a.id !== tempId));
       return null;
     }
-  }, [documentId]);
+  }, [documentId, currentUser]);
 
   // ------- update (optimistic) -------
   const updateAnnotationFn = useCallback(async (id: string, updates: Partial<Annotation>) => {
