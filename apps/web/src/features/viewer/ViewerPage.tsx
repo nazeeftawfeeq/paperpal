@@ -230,7 +230,7 @@ export default function ViewerPage() {
     addAnnotation,
     updateAnnotation,
     deleteAnnotation,
-  } = useAnnotations(Number(id));
+  } = useAnnotations(Number(id), currentUser);
 
   // Keep latest annotations for renderer (avoid stale closure)
   const annRef = useRef<Annotation[]>([]);
