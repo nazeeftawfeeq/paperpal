@@ -1,6 +1,6 @@
 from rest_framework import serializers
 from django.contrib.auth import get_user_model
-from .models import Document, Annotation, Folder, FolderShare, DocumentShare, ShareRole
+from .models import Document, Annotation, Folder, FolderShare, DocumentShare, ShareRole, ChatMessage
 from .permissions import effective_role_for_folder, effective_role_for_document, ShareRole as SR, ROLE_ORDER
 
 User = get_user_model()
@@ -288,3 +288,23 @@ class DocumentShareSerializer(serializers.ModelSerializer):
     def create(self, validated):
         validated["created_by"] = self.context["request"].user
         return super().create(validated)
+
+
+class ChatMessageSerializer(serializers.ModelSerializer):
+    user = SimpleUserSerializer(read_only=True)
+
+    class Meta:
+        model = ChatMessage
+        fields = [
+            "id", "document", "user", "message", "page_reference",
+            "cited_text", "is_ai_response", "ai_model", "token_count",
+            "created_at", "edited_at"
+        ]
+        read_only_fields = ["user", "is_ai_response", "ai_model", "token_count", "created_at", "edited_at"]
+
+    def validate_message(self, value):
+        if not value or not value.strip():
+            raise serializers.ValidationError("Message cannot be empty")
+        if len(value) > 5000:
+            raise serializers.ValidationError("Message cannot exceed 5000 characters")
+        return value

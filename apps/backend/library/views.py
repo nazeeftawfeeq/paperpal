@@ -12,7 +12,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.exceptions import PermissionDenied
 
-from .models import Document, DocumentChunk, Annotation, Folder, FolderShare, DocumentShare, ProcessingStatus
+from .models import Document, DocumentChunk, Annotation, Folder, FolderShare, DocumentShare, ProcessingStatus, ChatMessage
 from .serializers import (
     DocumentSerializer,
     SearchResultSerializer,
@@ -20,6 +20,7 @@ from .serializers import (
     FolderSerializer,
     FolderShareSerializer,
     DocumentShareSerializer,
+    ChatMessageSerializer,
 )
 from .permissions import (
     DocumentPermission,
@@ -1030,3 +1031,225 @@ class SharedByMeView(APIView):
         fser = FolderShareSerializer(fshares, many=True, context={"request": request})
         dser = DocumentShareSerializer(dshares, many=True, context={"request": request})
         return Response({"folder_shares": fser.data, "document_shares": dser.data})
+
+
+class ChatMessageViewSet(viewsets.ModelViewSet):
+    """
+    ViewSet for managing chat messages on documents.
+    Supports CRUD operations and AI-powered question answering.
+    """
+    serializer_class = ChatMessageSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        """
+        Return chat messages for documents the user has access to.
+        Ordered by creation time (oldest first for natural chat flow).
+        """
+        user = self.request.user
+        document_id = self.request.query_params.get('document')
+
+        # Get documents user has access to
+        owned = Q(document__owner=user)
+        shared_doc_ids = _shared_document_ids_for(user)
+        shared = Q(document__id__in=shared_doc_ids)
+
+        qs = ChatMessage.objects.select_related('user', 'document').filter(owned | shared)
+
+        # Filter by document if specified
+        if document_id:
+            qs = qs.filter(document_id=document_id)
+
+        # Support filtering messages created after a timestamp (for polling)
+        since = self.request.query_params.get('since')
+        if since:
+            qs = qs.filter(created_at__gt=since)
+
+        return qs.order_by('created_at')
+
+    def perform_create(self, serializer):
+        """
+        Save a new chat message with the current user as the sender.
+        """
+        serializer.save(user=self.request.user)
+
+    def perform_destroy(self, instance):
+        """
+        Only allow users to delete their own messages.
+        Document owners can delete any message on their documents.
+        """
+        user = self.request.user
+        document = instance.document
+
+        # Allow if message author or document owner
+        if instance.user_id == user.id or document.owner_id == user.id:
+            instance.delete()
+        else:
+            raise PermissionDenied("You can only delete your own messages or messages on your documents")
+
+    @action(detail=False, methods=['post'], url_path='ask_ai')
+    def ask_ai(self, request):
+        """
+        Ask AI a question about a document using RAG (Retrieval Augmented Generation).
+
+        Expects:
+            - document_id: ID of the document to query
+            - query: The question to ask
+            - include_history: Whether to include recent chat history for context (default: True)
+
+        Returns:
+            ChatMessage object with AI response
+        """
+        from openai import OpenAI
+        from .embedding_utils import generate_embedding
+
+        document_id = request.data.get('document_id')
+        query = request.data.get('query', '').strip()
+        include_history = request.data.get('include_history', True)
+
+        if not document_id:
+            return Response(
+                {'error': 'document_id is required'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if not query:
+            return Response(
+                {'error': 'query is required'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Check user has access to document
+        try:
+            document = Document.objects.get(id=document_id)
+            role = effective_role_for_document(request.user, document)
+            if not role and document.owner_id != request.user.id:
+                raise PermissionDenied("You don't have access to this document")
+        except Document.DoesNotExist:
+            return Response(
+                {'error': 'Document not found'},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        # Step 1: Generate query embedding
+        try:
+            query_embedding = generate_embedding(query)
+        except Exception as e:
+            return Response(
+                {'error': f'Failed to generate query embedding: {str(e)}'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+        # Step 2: Search for relevant chunks using existing embeddings
+        try:
+            relevant_chunks = (
+                DocumentChunk.objects
+                .filter(document_id=document_id)
+                .annotate(
+                    similarity=1 - CosineDistance('embedding', query_embedding)
+                )
+                .order_by('-similarity')
+                [:5]  # Top 5 most relevant chunks
+            )
+
+            if not relevant_chunks:
+                return Response(
+                    {'error': 'Document has no embeddings. Please wait for processing to complete.'},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+        except Exception as e:
+            return Response(
+                {'error': f'Failed to search document chunks: {str(e)}'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+        # Step 3: Build context from chunks
+        context_parts = []
+        page_references = set()
+        for chunk in relevant_chunks:
+            page_num = chunk.page_number + 1  # Convert to 1-based
+            context_parts.append(f"[Page {page_num}]: {chunk.text}")
+            page_references.add(page_num)
+
+        context = "\n\n".join(context_parts)
+
+        # Step 4: Get recent chat history if requested
+        chat_history = ""
+        if include_history:
+            recent_messages = (
+                ChatMessage.objects
+                .filter(document_id=document_id)
+                .select_related('user')
+                .order_by('-created_at')
+                [:10]  # Last 10 messages
+            )
+
+            if recent_messages:
+                history_parts = []
+                for msg in reversed(list(recent_messages)):  # Reverse to get chronological order
+                    sender = "AI" if msg.is_ai_response else msg.user.username
+                    history_parts.append(f"{sender}: {msg.message}")
+                chat_history = "\n".join(history_parts)
+
+        # Step 5: Build prompt for GPT
+        system_prompt = f"""You are an AI assistant helping users understand a research document.
+
+Document: "{document.title}"
+{f"Author: {document.author}" if document.author else ""}
+{f"Year: {document.publication_year}" if document.publication_year else ""}
+
+Your role is to answer questions based on the provided excerpts from this document.
+
+Guidelines:
+- Answer based ONLY on the information in the provided excerpts
+- Cite page numbers when referencing specific information (e.g., "According to page 5...")
+- If the answer cannot be found in the excerpts, say so clearly
+- Be concise but thorough
+- Use a helpful, academic tone"""
+
+        user_prompt = f"""Relevant excerpts from the document:
+
+{context}
+
+{f"Recent conversation:\n{chat_history}\n" if chat_history else ""}
+Current question: {query}
+
+Please provide a helpful answer based on the excerpts above."""
+
+        # Step 6: Call OpenAI API
+        try:
+            client = OpenAI(api_key=settings.OPENAI_API_KEY)
+
+            response = client.chat.completions.create(
+                model="gpt-4o-mini",  # Cost-effective model
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt}
+                ],
+                temperature=0.7,
+                max_tokens=500
+            )
+
+            ai_message = response.choices[0].message.content
+            token_usage = response.usage.total_tokens
+
+        except Exception as e:
+            return Response(
+                {'error': f'Failed to get AI response: {str(e)}'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+        # Step 7: Save AI response as ChatMessage
+        chat_message = ChatMessage.objects.create(
+            document=document,
+            user=None,  # AI messages have no user
+            message=ai_message,
+            is_ai_response=True,
+            ai_model="gpt-4o-mini",
+            token_count=token_usage
+        )
+
+        # Step 8: Return serialized response
+        serializer = self.get_serializer(chat_message)
+        return Response(serializer.data, status=status.HTTP_201_CREATED)
