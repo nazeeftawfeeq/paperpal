@@ -1455,8 +1455,11 @@ export default function ViewerPage() {
 
   if (!doc) return <div className="p-3">Loading…</div>;
 
+  const panelWidth = 420;
+  const isPanelOpen = isChatOpen || isAIOpen;
+
   return (
-    <div className="d-flex flex-column h-100">
+    <div className="d-flex flex-column h-100" style={{ overflow: 'hidden' }}>
       <style>{`
         /* Unified tooltip styles */
         ${getTooltipStyles()}
@@ -1621,13 +1624,17 @@ export default function ViewerPage() {
         </div>
       </div>
 
-      <div
-        className="flex-fill position-relative"
-        style={{
-          minHeight: 0,
-          cursor: "default",
-        }}
-      >
+      <div className="d-flex flex-fill position-relative" style={{ minHeight: 0, overflow: 'hidden' }}>
+        {/* Main PDF Viewer Container */}
+        <div
+          className="flex-fill position-relative"
+          style={{
+            minHeight: 0,
+            cursor: "default",
+            marginRight: isPanelOpen ? `${panelWidth}px` : '0',
+            transition: 'margin-right 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
+          }}
+        >
         <Worker workerUrl="https://unpkg.com/pdfjs-dist@3.11.174/build/pdf.worker.min.js">
           <Viewer
             fileUrl={doc.file}
@@ -1645,6 +1652,47 @@ export default function ViewerPage() {
             onPageChange={() => scheduleAfterLayout(2, 80)}
           />
         </Worker>
+        </div>
+
+        {/* Side Panel Container */}
+        {isPanelOpen && (
+          <div
+            style={{
+              position: 'fixed',
+              right: 0,
+              top: 0,
+              bottom: 0,
+              width: `${panelWidth}px`,
+              zIndex: 1050,
+            }}
+          >
+            {/* Chat Panel */}
+            {doc && (
+              <ChatPanel
+                documentId={Number(id)}
+                isOpen={isChatOpen}
+                onClose={() => setIsChatOpen(false)}
+                onPageClick={(pageNumber) => {
+                  console.log('Navigate to page:', pageNumber);
+                }}
+                collaborators={collaborators.map(c => c.user)}
+                isOwner={doc.my_role === 'owner'}
+              />
+            )}
+
+            {/* AI Panel */}
+            {doc && (
+              <AIPanel
+                documentId={Number(id)}
+                isOpen={isAIOpen}
+                onClose={() => setIsAIOpen(false)}
+                onPageClick={(pageNumber) => {
+                  console.log('Navigate to page:', pageNumber);
+                }}
+              />
+            )}
+          </div>
+        )}
       </div>
 
       <MobileAnnotationFab
@@ -1768,34 +1816,6 @@ export default function ViewerPage() {
                 console.error("Failed to reload collaborators:", error);
               }
             })();
-          }}
-        />
-      )}
-
-      {/* Chat Panel */}
-      {doc && (
-        <ChatPanel
-          documentId={Number(id)}
-          isOpen={isChatOpen}
-          onClose={() => setIsChatOpen(false)}
-          onPageClick={(pageNumber) => {
-            // TODO: Navigate to page (will need to implement page navigation)
-            console.log('Navigate to page:', pageNumber);
-          }}
-          collaborators={collaborators.map(c => c.user)}
-          isOwner={doc.my_role === 'owner'}
-        />
-      )}
-
-      {/* AI Panel */}
-      {doc && (
-        <AIPanel
-          documentId={Number(id)}
-          isOpen={isAIOpen}
-          onClose={() => setIsAIOpen(false)}
-          onPageClick={(pageNumber) => {
-            // TODO: Navigate to page (will need to implement page navigation)
-            console.log('Navigate to page:', pageNumber);
           }}
         />
       )}
