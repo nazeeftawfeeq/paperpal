@@ -232,12 +232,9 @@ export function AIPanel({
 
   return (
     <div
-      className="position-fixed top-0 end-0 h-100 d-flex flex-column"
+      className="h-100 d-flex flex-column"
       style={{
-        width: '420px',
-        zIndex: 1050,
-        transform: isOpen ? 'translateX(0)' : 'translateX(100%)',
-        transition: 'transform 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
+        width: '100%',
         background: 'linear-gradient(to bottom, #ffffff 0%, #f8f9fa 100%)',
         boxShadow: '-4px 0 24px rgba(0, 0, 0, 0.12)',
       }}
