@@ -369,62 +369,38 @@ export function PdfToolbar({
         <div className="d-none d-md-flex align-items-center position-relative">
           <button
             onClick={onExport}
-            className="btn btn-sm d-flex align-items-center justify-content-center border-0"
+            className="btn btn-sm btn-light border-0 d-flex align-items-center justify-content-center"
             title="Export PDF with annotations"
             style={{
               width: "36px",
               height: "36px",
-              borderRadius: "10px",
+              borderRadius: "6px",
               marginLeft: (onChatToggle || onAIToggle) ? "8px" : "auto",
               marginRight: hasActiveExport ? "6px" : "8px",
-              background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
-              color: 'white',
-              transition: 'all 0.2s',
-              boxShadow: '0 2px 8px rgba(102, 126, 234, 0.3)',
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.transform = 'translateY(-2px)';
-              e.currentTarget.style.boxShadow = '0 4px 12px rgba(102, 126, 234, 0.4)';
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.transform = 'translateY(0)';
-              e.currentTarget.style.boxShadow = '0 2px 8px rgba(102, 126, 234, 0.3)';
+              color: '#495057',
             }}
           >
-            <FileDown size={18} strokeWidth={2.5} />
+            <FileDown size={18} strokeWidth={2} />
           </button>
           {hasActiveExport && onToggleExportProgress && (
             <div style={{ position: 'relative', marginRight: '8px' }}>
               <button
                 ref={exportButtonRef}
                 onClick={onToggleExportProgress}
-                className="btn btn-sm border-0 d-flex align-items-center justify-content-center"
+                className={`btn btn-sm d-flex align-items-center justify-content-center ${
+                  showExportProgress ? 'btn-light' : 'btn-light border-0'
+                }`}
                 title={showExportProgress ? "Hide export progress" : "Show export progress"}
                 style={{
                   width: "36px",
                   height: "36px",
-                  borderRadius: "10px",
-                  background: showExportProgress
-                    ? 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)'
-                    : 'rgba(102, 126, 234, 0.1)',
-                  color: showExportProgress ? 'white' : '#667eea',
-                  transition: 'all 0.2s',
-                  boxShadow: showExportProgress ? '0 2px 8px rgba(102, 126, 234, 0.3)' : 'none',
-                }}
-                onMouseEnter={(e) => {
-                  if (!showExportProgress) {
-                    e.currentTarget.style.background = 'rgba(102, 126, 234, 0.15)';
-                  }
-                }}
-                onMouseLeave={(e) => {
-                  if (!showExportProgress) {
-                    e.currentTarget.style.background = 'rgba(102, 126, 234, 0.1)';
-                  }
+                  borderRadius: "6px",
+                  color: '#495057',
                 }}
               >
                 <ChevronDown
                   size={16}
-                  strokeWidth={2.5}
+                  strokeWidth={2}
                   style={{
                     transform: showExportProgress ? 'rotate(180deg)' : 'rotate(0deg)',
                     transition: 'transform 0.2s',
@@ -439,7 +415,7 @@ export function PdfToolbar({
                   minWidth: '18px',
                   height: '18px',
                   borderRadius: '9px',
-                  background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
+                  background: '#007bff',
                   color: 'white',
                   fontSize: '0.625rem',
                   fontWeight: 600,
@@ -448,7 +424,7 @@ export function PdfToolbar({
                   justifyContent: 'center',
                   padding: '0 5px',
                   border: '2px solid white',
-                  boxShadow: '0 2px 6px rgba(102, 126, 234, 0.4)',
+                  boxShadow: '0 2px 4px rgba(0,0,0,0.1)',
                   pointerEvents: 'none',
                 }}
               >
@@ -458,22 +434,6 @@ export function PdfToolbar({
           )}
         </div>
       )}
-      <div
-        className="d-none d-md-block"
-        style={{
-          padding: "0px 2px",
-          marginLeft: onExport ? "0" : (onChatToggle || onAIToggle) ? "0" : "auto",
-          marginRight: "8px",
-        }}
-      >
-        <EnterFullScreen />
-      </div>
-      <div className="d-none d-md-block" style={{ padding: "0px 2px" }}>
-        <Download />
-      </div>
-      <div className="d-none d-md-block" style={{ padding: "0px 2px" }}>
-        <Print />
-      </div>
     </div>
   );
 }
