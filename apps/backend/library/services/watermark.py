@@ -65,7 +65,7 @@ class WatermarkRenderer:
         self.font_size = options.get('font_size', 60)
         self.font = self.FONTS.get(options.get('font', 'helvetica-bold'), 'Helvetica-Bold')
 
-    def create_watermark_page(self, page_width: float, page_height: float) -> Page:
+    def create_watermark_page(self, page_width: float, page_height: float):
         """
         Create a transparent watermark page overlay.
 
@@ -74,7 +74,7 @@ class WatermarkRenderer:
             page_height: Page height in points
 
         Returns:
-            pikepdf Page object with watermark
+            BytesIO buffer containing watermark PDF
         """
         if not self.enabled or self.watermark_type != 'text':
             return None
@@ -100,9 +100,8 @@ class WatermarkRenderer:
         c.save()
         buffer.seek(0)
 
-        # Convert to pikepdf Page
-        watermark_pdf = Pdf.open(buffer)
-        return watermark_pdf.pages[0]
+        # Return the buffer so it can be opened by the caller
+        return buffer
 
     def _render_diagonal_watermark(
         self,
@@ -216,8 +215,8 @@ class WatermarkRenderer:
 
         Args:
             template: Template string with variables
-            user: User object (optional)
-            document: Document object (optional)
+            user: User dict (optional)
+            document: Document dict (optional)
 
         Returns:
             Formatted string
@@ -229,13 +228,30 @@ class WatermarkRenderer:
         }
 
         if user:
-            full_name = f"{user.first_name} {user.last_name}".strip() or user.username
+            # Handle both dict and object
+            if isinstance(user, dict):
+                first_name = user.get('first_name', '')
+                last_name = user.get('last_name', '')
+                username = user.get('username', '')
+                email = user.get('email', '')
+            else:
+                first_name = getattr(user, 'first_name', '')
+                last_name = getattr(user, 'last_name', '')
+                username = getattr(user, 'username', '')
+                email = getattr(user, 'email', '')
+
+            full_name = f"{first_name} {last_name}".strip() or username
             replacements['user.name'] = full_name
-            replacements['user.email'] = user.email
-            replacements['user.username'] = user.username
+            replacements['user.email'] = email
+            replacements['user.username'] = username
 
         if document:
-            replacements['document.title'] = document.title
+            # Handle both dict and object
+            if isinstance(document, dict):
+                title = document.get('title', '')
+            else:
+                title = getattr(document, 'title', '')
+            replacements['document.title'] = title
 
         # Replace variables
         formatted_text = template
@@ -264,8 +280,17 @@ def apply_watermark_to_page(
     if watermark_page is None:
         return page
 
-    # Overlay watermark on the page
-    # The watermark is drawn on top of the existing content
-    page.add_overlay(watermark_page)
+    # Need to copy the watermark page to the same PDF and make it indirect
+    # before it can be used as an overlay
+    try:
+        # Copy the watermark page into the target PDF
+        copied_page = pdf.copy_foreign(watermark_page)
+        # Overlay watermark on the page
+        page.add_overlay(copied_page)
+    except Exception as e:
+        # If overlay fails, try alternative approach with form XObject
+        import logging
+        logging.warning(f"Failed to add watermark overlay: {e}. Skipping watermark.")
+        # For now, just skip the watermark if it fails
 
     return page

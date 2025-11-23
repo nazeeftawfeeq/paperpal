@@ -577,9 +577,18 @@ def export_pdf_with_annotations_task(self, document_id: int, user_id: int, optio
                 'last_name': ann.pop('user__last_name', ''),
             }
 
-        # Add user and document to options for watermark templates
-        options['user'] = user
-        options['document'] = document
+        # Add user and document to options for watermark templates (as dicts, not model instances)
+        options['user'] = {
+            'id': user.id,
+            'username': user.username,
+            'email': user.email,
+            'first_name': user.first_name or '',
+            'last_name': user.last_name or '',
+        }
+        options['document'] = {
+            'id': document.id,
+            'title': document.title,
+        }
 
         # Download original PDF to temp file
         with tempfile.NamedTemporaryFile(suffix='.pdf', delete=False) as tmp_file:
