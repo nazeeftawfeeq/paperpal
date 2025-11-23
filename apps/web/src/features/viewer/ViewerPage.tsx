@@ -377,18 +377,81 @@ export default function ViewerPage() {
     }
   }, [doc, loadAnnotations]);
 
-  // Handle Esc key to deactivate any active tool
+  // Handle Esc key to deactivate tools and close panels/modals
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && selectedTool) {
-        setSelectedTool(null);
-        window.getSelection()?.removeAllRanges();
+      if (e.key === "Escape") {
+        // Remove focus from any focused element (fixes lingering button focus effect)
+        if (document.activeElement instanceof HTMLElement) {
+          document.activeElement.blur();
+        }
+
+        // Priority order: close modals/panels first, then deselect tools
+
+        // Close export modal
+        if (showExportModal) {
+          setShowExportModal(false);
+          return;
+        }
+
+        // Close chat panel
+        if (isChatOpen) {
+          setIsChatOpen(false);
+          return;
+        }
+
+        // Close AI panel
+        if (isAIOpen) {
+          setIsAIOpen(false);
+          return;
+        }
+
+        // Close note dialog
+        if (showNoteDialog) {
+          setShowNoteDialog(false);
+          return;
+        }
+
+        // Close active note modal
+        if (activeNote) {
+          setActiveNote(null);
+          return;
+        }
+
+        // Close drawing picker
+        if (showDrawingPicker) {
+          setShowDrawingPicker(false);
+          return;
+        }
+
+        // Close text selection menu
+        if (selectionMenuPosition) {
+          setSelectionMenuPosition(null);
+          return;
+        }
+
+        // Deselect tool and clear selection
+        if (selectedTool) {
+          setSelectedTool(null);
+          setSelectionData(null);
+          window.getSelection()?.removeAllRanges();
+        }
       }
     };
 
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [selectedTool, setSelectedTool]);
+  }, [
+    selectedTool,
+    setSelectedTool,
+    showExportModal,
+    isChatOpen,
+    isAIOpen,
+    showNoteDialog,
+    activeNote,
+    showDrawingPicker,
+    selectionMenuPosition,
+  ]);
 
   // ---------- Duplicate detection helper ----------
   const findDuplicateAnnotation = (
