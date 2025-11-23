@@ -312,8 +312,8 @@ export function PdfToolbar({
       {onAIToggle && (
         <button
           onClick={onAIToggle}
-          className={`btn btn-sm d-none d-md-flex align-items-center gap-2 ${
-            isAIOpen ? "" : "border-0"
+          className={`btn btn-sm d-none d-md-flex align-items-center gap-2 sk-paperpal-btn ${
+            isAIOpen ? "sk-paperpal-active" : "border-0"
           }`}
           title="PaperPal AI Assistant"
           style={{
@@ -323,14 +323,14 @@ export function PdfToolbar({
             marginLeft: "auto",
             marginRight: "8px",
             background: isAIOpen
-              ? 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)'
+              ? '#7c3aed'
               : '#f8f9fa',
             color: isAIOpen ? 'white' : '#495057',
             border: 'none',
-            boxShadow: isAIOpen ? '0 2px 8px rgba(102, 126, 234, 0.3)' : 'none',
+            boxShadow: isAIOpen ? '0 1px 3px rgba(124, 58, 237, 0.2)' : 'none',
             fontWeight: '500',
             fontSize: '0.875rem',
-            transition: 'all 0.2s',
+            transition: 'all 0.2s ease',
           }}
         >
           <BotMessageSquare size={18} strokeWidth={2.5} />
@@ -340,8 +340,8 @@ export function PdfToolbar({
       {onChatToggle && (
         <button
           onClick={onChatToggle}
-          className={`btn btn-sm d-none d-md-flex align-items-center gap-2 ${
-            isChatOpen ? "" : "border-0"
+          className={`btn btn-sm d-none d-md-flex align-items-center gap-2 sk-chat-btn ${
+            isChatOpen ? "sk-chat-active" : "border-0"
           }`}
           title="Chat with collaborators"
           style={{
@@ -351,14 +351,14 @@ export function PdfToolbar({
             marginLeft: onAIToggle ? "0" : "auto",
             marginRight: "8px",
             background: isChatOpen
-              ? 'linear-gradient(135deg, #4facfe 0%, #00f2fe 100%)'
+              ? '#0ea5e9'
               : '#f8f9fa',
             color: isChatOpen ? 'white' : '#495057',
             border: 'none',
-            boxShadow: isChatOpen ? '0 2px 8px rgba(79, 172, 254, 0.3)' : 'none',
+            boxShadow: isChatOpen ? '0 1px 3px rgba(14, 165, 233, 0.2)' : 'none',
             fontWeight: '500',
             fontSize: '0.875rem',
-            transition: 'all 0.2s',
+            transition: 'all 0.2s ease',
           }}
         >
           <MessageCircle size={18} strokeWidth={2.5} />

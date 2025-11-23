@@ -2025,6 +2025,7 @@ export default function ViewerPage() {
             setSelectionMenuPosition(null);
             // Don't clear selection - let user keep it
           }}
+          canAnnotate={canAnnotate}
         />
       )}
 

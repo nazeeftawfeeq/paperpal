@@ -189,6 +189,26 @@ button:focus-visible {
   cursor: crosshair !important;
 }
 
+/* PaperPal and Chat button hover effects */
+.sk-paperpal-btn:not(.sk-paperpal-active):hover,
+.sk-chat-btn:not(.sk-chat-active):hover {
+  background-color: #e9ecef !important;
+  transform: translateY(-1px);
+}
+
+.sk-paperpal-btn:hover,
+.sk-chat-btn:hover {
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1) !important;
+}
+
+.sk-paperpal-btn.sk-paperpal-active:hover {
+  background: #6d28d9 !important;
+}
+
+.sk-chat-btn.sk-chat-active:hover {
+  background: #0284c7 !important;
+}
+
 /* ===== Unified tiny tooltip (used by badges + note button) ===== */
 .sk-tip::before {
   content: attr(data-tooltip);
