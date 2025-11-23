@@ -103,48 +103,12 @@ export function ExportProgressPanel({
 
   const getStatusIcon = () => {
     if (status?.status === 'completed') {
-      return (
-        <div style={{
-          width: 20,
-          height: 20,
-          borderRadius: '50%',
-          background: 'rgba(255,255,255,0.25)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-        }}>
-          <CheckCircle size={14} style={{ color: 'white' }} strokeWidth={2.5} />
-        </div>
-      );
+      return <CheckCircle size={16} style={{ color: '#28a745' }} strokeWidth={2} />;
     }
     if (status?.status === 'failed' || error) {
-      return (
-        <div style={{
-          width: 20,
-          height: 20,
-          borderRadius: '50%',
-          background: 'rgba(255,255,255,0.25)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-        }}>
-          <XCircle size={14} style={{ color: 'white' }} strokeWidth={2.5} />
-        </div>
-      );
+      return <XCircle size={16} style={{ color: '#dc3545' }} strokeWidth={2} />;
     }
-    return (
-      <div style={{
-        width: 20,
-        height: 20,
-        borderRadius: '50%',
-        background: 'rgba(255,255,255,0.25)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-      }}>
-        <Loader2 size={14} style={{ animation: 'spin 1s linear infinite', color: 'white' }} strokeWidth={2.5} />
-      </div>
-    );
+    return <Loader2 size={16} style={{ animation: 'spin 1s linear infinite', color: '#6c757d' }} strokeWidth={2} />;
   };
 
   const getStatusText = () => {
@@ -186,16 +150,16 @@ export function ExportProgressPanel({
     >
       {/* Header */}
       <div
-        className="px-3 py-2 d-flex justify-content-between align-items-center"
+        className="px-3 py-2 d-flex justify-content-between align-items-center border-bottom"
         style={{
           cursor: 'pointer',
-          background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
+          background: '#f8f9fa',
         }}
         onClick={() => setIsMinimized(!isMinimized)}
       >
         <div className="d-flex align-items-center gap-2">
           {getStatusIcon()}
-          <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'white' }}>
+          <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: '#212529' }}>
             {getStatusText()}
           </span>
         </div>
@@ -210,13 +174,19 @@ export function ExportProgressPanel({
             style={{
               width: 24,
               height: 24,
-              background: 'rgba(255,255,255,0.2)',
-              color: 'white',
+              background: 'transparent',
+              color: '#6c757d',
               borderRadius: '6px',
-              transition: 'background 0.2s',
+              transition: 'all 0.2s',
             }}
-            onMouseEnter={(e) => e.currentTarget.style.background = 'rgba(255,255,255,0.3)'}
-            onMouseLeave={(e) => e.currentTarget.style.background = 'rgba(255,255,255,0.2)'}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.background = '#e9ecef';
+              e.currentTarget.style.color = '#212529';
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.background = 'transparent';
+              e.currentTarget.style.color = '#6c757d';
+            }}
           >
             {isMinimized ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
           </button>
@@ -230,13 +200,19 @@ export function ExportProgressPanel({
             style={{
               width: 24,
               height: 24,
-              background: 'rgba(255,255,255,0.2)',
-              color: 'white',
+              background: 'transparent',
+              color: '#6c757d',
               borderRadius: '6px',
-              transition: 'background 0.2s',
+              transition: 'all 0.2s',
             }}
-            onMouseEnter={(e) => e.currentTarget.style.background = 'rgba(255,255,255,0.3)'}
-            onMouseLeave={(e) => e.currentTarget.style.background = 'rgba(255,255,255,0.2)'}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.background = '#e9ecef';
+              e.currentTarget.style.color = '#212529';
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.background = 'transparent';
+              e.currentTarget.style.color = '#6c757d';
+            }}
           >
             <X size={14} />
           </button>
@@ -247,19 +223,8 @@ export function ExportProgressPanel({
       {!isMinimized && (
         <div className="p-3">
           {/* Document name */}
-          <div className="mb-3 d-flex align-items-center gap-2 p-2 rounded" style={{ background: '#f8f9fa' }}>
-            <div style={{
-              width: 32,
-              height: 32,
-              borderRadius: '8px',
-              background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              flexShrink: 0,
-            }}>
-              <FileDown size={16} style={{ color: 'white' }} strokeWidth={2.5} />
-            </div>
+          <div className="mb-3 d-flex align-items-center gap-2">
+            <FileDown size={16} style={{ color: '#6c757d', flexShrink: 0 }} strokeWidth={2} />
             <span style={{
               fontSize: '0.8125rem',
               color: '#212529',
@@ -275,14 +240,14 @@ export function ExportProgressPanel({
           {/* Progress bar */}
           {status?.status !== 'completed' && status?.status !== 'failed' && !error && (
             <div className="mb-3">
-              <div className="progress" style={{ height: '8px', borderRadius: '8px', background: '#e9ecef' }}>
+              <div className="progress" style={{ height: '6px', borderRadius: '4px', background: '#e9ecef' }}>
                 <div
                   className="progress-bar progress-bar-striped progress-bar-animated"
                   role="progressbar"
                   style={{
                     width: `${getProgressPercentage()}%`,
-                    background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
-                    borderRadius: '8px',
+                    background: '#007bff',
+                    borderRadius: '4px',
                   }}
                   aria-valuenow={getProgressPercentage()}
                   aria-valuemin={0}
@@ -290,7 +255,7 @@ export function ExportProgressPanel({
                 />
               </div>
               <div className="d-flex justify-content-between align-items-center mt-2">
-                <span style={{ fontSize: '0.75rem', color: '#6c757d', fontWeight: 500 }}>
+                <span style={{ fontSize: '0.75rem', color: '#6c757d' }}>
                   {getProgressPercentage()}%
                 </span>
               </div>
@@ -300,54 +265,22 @@ export function ExportProgressPanel({
           {/* Completed state */}
           {status?.status === 'completed' && (
             <div>
-              <div className="mb-3 d-flex gap-3" style={{ fontSize: '0.8125rem' }}>
-                <div className="d-flex align-items-center gap-1">
-                  <div style={{
-                    width: 6,
-                    height: 6,
-                    borderRadius: '50%',
-                    background: '#667eea'
-                  }} />
-                  <span style={{ color: '#6c757d' }}>
-                    {((status.file_size || 0) / 1024 / 1024).toFixed(2)} MB
-                  </span>
-                </div>
+              <div className="mb-3 d-flex gap-3" style={{ fontSize: '0.8125rem', color: '#6c757d' }}>
+                <span>{((status.file_size || 0) / 1024 / 1024).toFixed(2)} MB</span>
                 {status.annotation_count !== undefined && (
-                  <div className="d-flex align-items-center gap-1">
-                    <div style={{
-                      width: 6,
-                      height: 6,
-                      borderRadius: '50%',
-                      background: '#764ba2'
-                    }} />
-                    <span style={{ color: '#6c757d' }}>
-                      {status.annotation_count} annotations
-                    </span>
-                  </div>
+                  <span>• {status.annotation_count} annotations</span>
                 )}
               </div>
               <button
-                className="btn btn-sm w-100 d-flex align-items-center justify-content-center gap-2 border-0"
+                className="btn btn-primary btn-sm w-100 d-flex align-items-center justify-content-center gap-2"
                 onClick={handleDownload}
                 style={{
-                  background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
-                  color: 'white',
-                  fontWeight: 600,
+                  fontWeight: 500,
                   fontSize: '0.8125rem',
-                  padding: '10px',
-                  borderRadius: '8px',
-                  transition: 'transform 0.2s, box-shadow 0.2s',
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.transform = 'translateY(-1px)';
-                  e.currentTarget.style.boxShadow = '0 4px 12px rgba(102, 126, 234, 0.4)';
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.transform = 'translateY(0)';
-                  e.currentTarget.style.boxShadow = 'none';
+                  padding: '8px',
                 }}
               >
-                <Download size={16} strokeWidth={2.5} />
+                <Download size={16} strokeWidth={2} />
                 Download PDF
               </button>
             </div>
