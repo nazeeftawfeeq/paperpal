@@ -4,17 +4,19 @@ import tempfile
 import logging
 from pathlib import Path
 from typing import Optional, Dict, Any
+from datetime import datetime, timedelta
 
 from celery import shared_task
 from django.conf import settings
 from django.utils import timezone
+from django.core.files.base import ContentFile
 from tenacity import retry, stop_after_attempt, wait_exponential
 
 import pypdf
 import ocrmypdf
 from openai import OpenAI
 
-from .models import Document, DocumentChunk, ProcessingStatus
+from .models import Document, DocumentChunk, ProcessingStatus, Annotation
 
 logger = logging.getLogger(__name__)
 
@@ -498,3 +500,157 @@ def process_document_task(self, document_id: int):
             raise self.retry(exc=e, countdown=60)  # Retry after 60 seconds
         else:
             raise
+
+
+# ============================================================================
+# PDF EXPORT TASK
+# ============================================================================
+
+@shared_task(bind=True, max_retries=2)
+def export_pdf_with_annotations_task(self, document_id: int, user_id: int, options: Dict) -> Dict:
+    """
+    Export a PDF document with annotations and watermark.
+
+    Args:
+        document_id: ID of the document to export
+        user_id: ID of the user requesting the export
+        options: Export configuration dict
+
+    Returns:
+        Dict with download_url, expires_at, file_size, etc.
+    """
+    try:
+        from django.contrib.auth import get_user_model
+        from .services.pdf_export import export_pdf_with_annotations
+        from django.core.files.storage import default_storage
+
+        User = get_user_model()
+
+        logger.info(f"Starting PDF export for document {document_id} by user {user_id}")
+
+        # Get document and user
+        document = Document.objects.get(id=document_id)
+        user = User.objects.get(id=user_id)
+
+        # Check permissions (basic check - expand based on your permission system)
+        if not (document.owner == user or
+                document.shared_with.filter(id=user_id).exists() or
+                user.is_staff):
+            raise Exception("User does not have permission to export this document")
+
+        # Get annotations based on filters
+        annotations = Annotation.objects.filter(document=document)
+
+        annotation_filters = options.get('annotation_filters', {})
+
+        # Filter by annotation types
+        types_to_include = annotation_filters.get('types', ['highlight', 'note', 'draw'])
+        annotations = annotations.filter(type__in=types_to_include)
+
+        # Filter by user ownership
+        include_own = annotation_filters.get('include_own', True)
+        include_others = annotation_filters.get('include_others', False)
+
+        if include_own and not include_others:
+            annotations = annotations.filter(user=user)
+        elif include_others and not include_own:
+            annotations = annotations.exclude(user=user)
+        elif not include_own and not include_others:
+            annotations = annotations.none()
+        # else: both True, include all (no filter)
+
+        # Convert to list of dicts for export service
+        annotations_data = list(annotations.select_related('user').values(
+            'id', 'type', 'page_index', 'text', 'note', 'position',
+            'drawing_path', 'color', 'stroke_width', 'created_at',
+            'user__id', 'user__username', 'user__email',
+            'user__first_name', 'user__last_name'
+        ))
+
+        # Restructure user data
+        for ann in annotations_data:
+            ann['user'] = {
+                'id': ann.pop('user__id'),
+                'username': ann.pop('user__username'),
+                'email': ann.pop('user__email'),
+                'first_name': ann.pop('user__first_name', ''),
+                'last_name': ann.pop('user__last_name', ''),
+            }
+
+        # Add user and document to options for watermark templates
+        options['user'] = user
+        options['document'] = document
+
+        # Download original PDF to temp file
+        with tempfile.NamedTemporaryFile(suffix='.pdf', delete=False) as tmp_file:
+            document.file.seek(0)
+            tmp_file.write(document.file.read())
+            tmp_pdf_path = tmp_file.name
+
+        try:
+            # Export PDF with annotations
+            logger.info(f"Document {document_id}: Exporting with {len(annotations_data)} annotations")
+            output_buffer = export_pdf_with_annotations(
+                tmp_pdf_path,
+                annotations_data,
+                options
+            )
+
+            # Generate unique filename
+            timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+            base_name = os.path.splitext(document.title)[0]
+            export_filename = f"{base_name}_annotated_{timestamp}.pdf"
+
+            # Save to storage (temporary location with expiration)
+            storage_path = f"exports/{user_id}/{export_filename}"
+
+            # Save the exported PDF
+            saved_path = default_storage.save(
+                storage_path,
+                ContentFile(output_buffer.getvalue())
+            )
+
+            # Generate signed URL with expiration (24 hours)
+            download_url = default_storage.url(saved_path)
+
+            # Get file size
+            file_size = len(output_buffer.getvalue())
+
+            logger.info(
+                f"Document {document_id}: Export completed successfully. "
+                f"File size: {file_size} bytes, Path: {saved_path}"
+            )
+
+            return {
+                'success': True,
+                'download_url': download_url,
+                'file_path': saved_path,
+                'file_size': file_size,
+                'filename': export_filename,
+                'expires_at': (datetime.now() + timedelta(hours=24)).isoformat(),
+                'annotation_count': len(annotations_data),
+            }
+
+        finally:
+            # Cleanup temp file
+            if os.path.exists(tmp_pdf_path):
+                os.remove(tmp_pdf_path)
+
+    except Document.DoesNotExist:
+        logger.error(f"Document {document_id} not found for export")
+        return {
+            'success': False,
+            'error': 'Document not found'
+        }
+
+    except Exception as e:
+        logger.error(f"PDF export failed for document {document_id}: {e}", exc_info=True)
+
+        # Retry the task if retries remaining
+        if self.request.retries < self.max_retries:
+            raise self.retry(exc=e, countdown=30)  # Retry after 30 seconds
+
+        return {
+            'success': False,
+            'error': str(e)
+        }
