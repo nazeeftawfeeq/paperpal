@@ -1972,46 +1972,46 @@ export default function ViewerPage() {
         </div>
 
         {/* Side Panel Container */}
-        {isPanelOpen && (
-          <div
-            style={{
-              position: 'fixed',
-              right: 0,
-              top: 0,
-              bottom: 0,
-              width: `${panelWidth}px`,
-              zIndex: 1050,
-            }}
-          >
-            {/* Chat Panel */}
-            {doc && (
-              <ChatPanel
-                documentId={Number(id)}
-                isOpen={isChatOpen}
-                onClose={() => setIsChatOpen(false)}
-                onPageClick={(pageNumber) => {
-                  console.log('Navigate to page:', pageNumber);
-                }}
-                collaborators={collaborators.map(c => c.user)}
-                isOwner={doc.my_role === 'owner'}
-              />
-            )}
+        <div
+          style={{
+            position: 'fixed',
+            right: isPanelOpen ? 0 : `-${panelWidth}px`,
+            top: 0,
+            bottom: 0,
+            width: `${panelWidth}px`,
+            zIndex: 1050,
+            transition: 'right 0.3s ease-in-out',
+            pointerEvents: isPanelOpen ? 'auto' : 'none',
+          }}
+        >
+          {/* Chat Panel */}
+          {doc && (
+            <ChatPanel
+              documentId={Number(id)}
+              isOpen={isChatOpen}
+              onClose={() => setIsChatOpen(false)}
+              onPageClick={(pageNumber) => {
+                console.log('Navigate to page:', pageNumber);
+              }}
+              collaborators={collaborators.map(c => c.user)}
+              isOwner={doc.my_role === 'owner'}
+            />
+          )}
 
-            {/* AI Panel */}
-            {doc && (
-              <AIPanel
-                documentId={Number(id)}
-                isOpen={isAIOpen}
-                onClose={() => setIsAIOpen(false)}
-                onPageClick={(pageNumber) => {
-                  console.log('Navigate to page:', pageNumber);
-                }}
-                initialQuery={aiInitialQuery}
-                onQuerySet={() => setAiInitialQuery(undefined)}
-              />
-            )}
-          </div>
-        )}
+          {/* AI Panel */}
+          {doc && (
+            <AIPanel
+              documentId={Number(id)}
+              isOpen={isAIOpen}
+              onClose={() => setIsAIOpen(false)}
+              onPageClick={(pageNumber) => {
+                console.log('Navigate to page:', pageNumber);
+              }}
+              initialQuery={aiInitialQuery}
+              onQuerySet={() => setAiInitialQuery(undefined)}
+            />
+          )}
+        </div>
       </div>
 
       {/* Text Selection Context Menu */}
