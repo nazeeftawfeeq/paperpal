@@ -38,6 +38,10 @@ interface PdfToolbarProps {
   isAIOpen?: boolean;
   onAIToggle?: () => void;
   onExport?: () => void;
+  exportButtonRef?: RefObject<HTMLButtonElement | null>;
+  hasActiveExport?: boolean;
+  showExportProgress?: boolean;
+  onToggleExportProgress?: (e: React.MouseEvent) => void;
 }
 
 export function PdfToolbar({
@@ -53,6 +57,10 @@ export function PdfToolbar({
   isAIOpen = false,
   onAIToggle,
   onExport,
+  exportButtonRef,
+  hasActiveExport = false,
+  showExportProgress = false,
+  onToggleExportProgress,
 }: PdfToolbarProps) {
   const {
     CurrentPageInput,
@@ -358,26 +366,97 @@ export function PdfToolbar({
         </button>
       )}
       {onExport && (
-        <button
-          onClick={onExport}
-          className="btn btn-sm d-none d-md-flex align-items-center gap-2 border-0"
-          title="Export PDF with annotations"
-          style={{
-            padding: "0 12px",
-            borderRadius: "8px",
-            height: "34px",
-            marginLeft: (onChatToggle || onAIToggle) ? "8px" : "auto",
-            marginRight: "8px",
-            background: '#f8f9fa',
-            color: '#495057',
-            fontWeight: '500',
-            fontSize: '0.875rem',
-            transition: 'all 0.2s',
-          }}
-        >
-          <FileDown size={18} strokeWidth={2.5} />
-          <span>Export</span>
-        </button>
+        <div className="d-none d-md-flex align-items-center position-relative">
+          <button
+            onClick={onExport}
+            className="btn btn-sm d-flex align-items-center justify-content-center border-0"
+            title="Export PDF with annotations"
+            style={{
+              width: "36px",
+              height: "36px",
+              borderRadius: "10px",
+              marginLeft: (onChatToggle || onAIToggle) ? "8px" : "auto",
+              marginRight: hasActiveExport ? "6px" : "8px",
+              background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
+              color: 'white',
+              transition: 'all 0.2s',
+              boxShadow: '0 2px 8px rgba(102, 126, 234, 0.3)',
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.transform = 'translateY(-2px)';
+              e.currentTarget.style.boxShadow = '0 4px 12px rgba(102, 126, 234, 0.4)';
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.transform = 'translateY(0)';
+              e.currentTarget.style.boxShadow = '0 2px 8px rgba(102, 126, 234, 0.3)';
+            }}
+          >
+            <FileDown size={18} strokeWidth={2.5} />
+          </button>
+          {hasActiveExport && onToggleExportProgress && (
+            <div style={{ position: 'relative', marginRight: '8px' }}>
+              <button
+                ref={exportButtonRef}
+                onClick={onToggleExportProgress}
+                className="btn btn-sm border-0 d-flex align-items-center justify-content-center"
+                title={showExportProgress ? "Hide export progress" : "Show export progress"}
+                style={{
+                  width: "36px",
+                  height: "36px",
+                  borderRadius: "10px",
+                  background: showExportProgress
+                    ? 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)'
+                    : 'rgba(102, 126, 234, 0.1)',
+                  color: showExportProgress ? 'white' : '#667eea',
+                  transition: 'all 0.2s',
+                  boxShadow: showExportProgress ? '0 2px 8px rgba(102, 126, 234, 0.3)' : 'none',
+                }}
+                onMouseEnter={(e) => {
+                  if (!showExportProgress) {
+                    e.currentTarget.style.background = 'rgba(102, 126, 234, 0.15)';
+                  }
+                }}
+                onMouseLeave={(e) => {
+                  if (!showExportProgress) {
+                    e.currentTarget.style.background = 'rgba(102, 126, 234, 0.1)';
+                  }
+                }}
+              >
+                <ChevronDown
+                  size={16}
+                  strokeWidth={2.5}
+                  style={{
+                    transform: showExportProgress ? 'rotate(180deg)' : 'rotate(0deg)',
+                    transition: 'transform 0.2s',
+                  }}
+                />
+              </button>
+              <div
+                style={{
+                  position: 'absolute',
+                  top: '-4px',
+                  right: '-4px',
+                  minWidth: '18px',
+                  height: '18px',
+                  borderRadius: '9px',
+                  background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
+                  color: 'white',
+                  fontSize: '0.625rem',
+                  fontWeight: 600,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  padding: '0 5px',
+                  border: '2px solid white',
+                  boxShadow: '0 2px 6px rgba(102, 126, 234, 0.4)',
+                  pointerEvents: 'none',
+                }}
+              >
+                1
+              </div>
+            </div>
+          )}
+        </div>
       )}
       <div
         className="d-none d-md-block"

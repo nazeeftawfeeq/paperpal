@@ -26,7 +26,7 @@ import { ChatPanel } from "./components/ChatPanel";
 import { AIPanel } from "./components/AIPanel";
 import { TextSelectionMenu } from "./components/TextSelectionMenu";
 import { ExportOptionsModal } from "./components/ExportOptionsModal";
-import { ExportProgressToast } from "./components/ExportProgressToast";
+import { ExportProgressPanel } from "./components/ExportProgressPanel";
 import { useExportDocument } from "./hooks/useExportDocument";
 import type { ExportOptions } from "./hooks/useExportDocument";
 
@@ -213,6 +213,8 @@ export default function ViewerPage() {
   // Export state
   const [showExportModal, setShowExportModal] = useState(false);
   const [exportTaskId, setExportTaskId] = useState<string | null>(null);
+  const [showExportProgress, setShowExportProgress] = useState(false);
+  const exportButtonRef = useRef<HTMLButtonElement>(null);
   const { exportDocument, checkExportStatus, downloadExport } = useExportDocument();
 
   const nav = useNavigate();
@@ -279,6 +281,10 @@ export default function ViewerPage() {
               if (!isAIOpen) setIsChatOpen(false); // Close chat when opening AI
             }}
             onExport={handleExportClick}
+            exportButtonRef={exportButtonRef}
+            hasActiveExport={!!exportTaskId}
+            showExportProgress={showExportProgress}
+            onToggleExportProgress={handleToggleExportProgress}
           />
         )}
       </Toolbar>
@@ -291,6 +297,19 @@ export default function ViewerPage() {
       setDoc(document);
     })();
   }, [id]);
+
+  // Close export progress panel when clicking outside
+  useEffect(() => {
+    if (!showExportProgress) return;
+    const close = () => setShowExportProgress(false);
+    const timer = setTimeout(() => {
+      document.addEventListener('click', close);
+    }, 0);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('click', close);
+    };
+  }, [showExportProgress]);
 
   // Load collaborators (owner + shares)
   useEffect(() => {
@@ -1677,14 +1696,21 @@ export default function ViewerPage() {
       const taskId = await exportDocument(doc.id, options);
       setExportTaskId(taskId);
       setShowExportModal(false);
+      setShowExportProgress(true);
     } catch (error) {
       console.error('Failed to start export:', error);
       // Error is already handled by the hook
     }
   };
 
-  const handleCloseExportToast = () => {
+  const handleCloseExportProgress = () => {
     setExportTaskId(null);
+    setShowExportProgress(false);
+  };
+
+  const handleToggleExportProgress = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    setShowExportProgress(!showExportProgress);
   };
 
   if (!doc) return <div className="p-3">Loading…</div>;
@@ -2079,13 +2105,14 @@ export default function ViewerPage() {
         />
       )}
 
-      {exportTaskId && (
-        <ExportProgressToast
+      {exportTaskId && showExportProgress && (
+        <ExportProgressPanel
           taskId={exportTaskId}
           documentTitle={doc.title}
           onCheckStatus={checkExportStatus}
           onDownload={downloadExport}
-          onClose={handleCloseExportToast}
+          onClose={handleCloseExportProgress}
+          anchorRef={exportButtonRef}
         />
       )}
     </div>
