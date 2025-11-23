@@ -25,6 +25,10 @@ import { MobileAnnotationFab } from "./components/MobileAnnotationFab";
 import { ChatPanel } from "./components/ChatPanel";
 import { AIPanel } from "./components/AIPanel";
 import { TextSelectionMenu } from "./components/TextSelectionMenu";
+import { ExportOptionsModal } from "./components/ExportOptionsModal";
+import { ExportProgressToast } from "./components/ExportProgressToast";
+import { useExportDocument } from "./hooks/useExportDocument";
+import type { ExportOptions } from "./hooks/useExportDocument";
 
 // User color palette for collaborative annotations
 const USER_COLORS = [
@@ -206,6 +210,11 @@ export default function ViewerPage() {
   const [selectionMenuPosition, setSelectionMenuPosition] = useState<{ x: number; y: number } | null>(null);
   const [selectedText, setSelectedText] = useState<string>('');
 
+  // Export state
+  const [showExportModal, setShowExportModal] = useState(false);
+  const [exportTaskId, setExportTaskId] = useState<string | null>(null);
+  const { exportDocument, checkExportStatus, downloadExport } = useExportDocument();
+
   const nav = useNavigate();
   const location = useLocation() as {
     state?: {
@@ -269,6 +278,7 @@ export default function ViewerPage() {
               setIsAIOpen(!isAIOpen);
               if (!isAIOpen) setIsChatOpen(false); // Close chat when opening AI
             }}
+            onExport={handleExportClick}
           />
         )}
       </Toolbar>
@@ -1655,6 +1665,28 @@ export default function ViewerPage() {
     window.getSelection()?.removeAllRanges();
   };
 
+  // Export handlers
+  const handleExportClick = () => {
+    setShowExportModal(true);
+  };
+
+  const handleExport = async (options: ExportOptions) => {
+    if (!doc) return;
+
+    try {
+      const taskId = await exportDocument(doc.id, options);
+      setExportTaskId(taskId);
+      setShowExportModal(false);
+    } catch (error) {
+      console.error('Failed to start export:', error);
+      // Error is already handled by the hook
+    }
+  };
+
+  const handleCloseExportToast = () => {
+    setExportTaskId(null);
+  };
+
   if (!doc) return <div className="p-3">Loading…</div>;
 
   const panelWidth = 420;
@@ -2035,6 +2067,25 @@ export default function ViewerPage() {
               }
             })();
           }}
+        />
+      )}
+
+      {showExportModal && (
+        <ExportOptionsModal
+          documentTitle={doc.title}
+          annotationCount={annotations.length}
+          onClose={() => setShowExportModal(false)}
+          onExport={handleExport}
+        />
+      )}
+
+      {exportTaskId && (
+        <ExportProgressToast
+          taskId={exportTaskId}
+          documentTitle={doc.title}
+          onCheckStatus={checkExportStatus}
+          onDownload={downloadExport}
+          onClose={handleCloseExportToast}
         />
       )}
     </div>

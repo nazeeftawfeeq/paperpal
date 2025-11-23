@@ -21,7 +21,7 @@ from .coordinate_utils import (
     hex_to_rgb,
     get_annotation_icon_position,
 )
-from .watermark import WatermarkRenderer, apply_watermark_to_page
+from .watermark import WatermarkRenderer
 
 
 class PDFExportService:
@@ -96,32 +96,25 @@ class PDFExportService:
         page_width = float(mediabox[2] - mediabox[0])
         page_height = float(mediabox[3] - mediabox[1])
 
-        # Create overlay for highlights and drawings
-        overlay_page = self._create_annotation_overlay(
-            page_annotations, page_width, page_height
-        )
-
-        if overlay_page:
-            page.add_overlay(overlay_page)
+        # Create and apply overlay for highlights and drawings
+        self._apply_annotation_overlay(page, page_annotations, page_width, page_height)
 
         # Add popup annotations for notes
         note_render_mode = self.options.get('note_render_mode', 'popup')
         if note_render_mode == 'popup':
             self._add_note_popup_annotations(page, page_annotations, page_width, page_height)
 
-    def _create_annotation_overlay(
-        self, annotations: List[Dict], page_width: float, page_height: float
-    ) -> Optional[Pdf.pages]:
+    def _apply_annotation_overlay(
+        self, page, annotations: List[Dict], page_width: float, page_height: float
+    ):
         """
-        Create a transparent overlay with highlights and drawings.
+        Create and apply a transparent overlay with highlights and drawings.
 
         Args:
+            page: pikepdf Page object to add overlay to
             annotations: List of annotations for this page
             page_width: Page width in points
             page_height: Page height in points
-
-        Returns:
-            pikepdf Page object with rendered annotations, or None
         """
         # Filter annotations to render
         annotation_filters = self.options.get('annotation_filters', {})
@@ -140,7 +133,7 @@ class PDFExportService:
             )
 
         if not has_visual_annotations:
-            return None
+            return
 
         # Create overlay PDF
         buffer = BytesIO()
@@ -163,9 +156,18 @@ class PDFExportService:
         c.save()
         buffer.seek(0)
 
-        # Convert to pikepdf page
-        overlay_pdf = Pdf.open(buffer)
-        return overlay_pdf.pages[0]
+        # Open overlay PDF and merge it with the main PDF
+        try:
+            with Pdf.open(buffer) as overlay_pdf:
+                # Import the overlay page into the main PDF
+                foreign_page = self.pdf.pages.append(overlay_pdf.pages[0])
+                # Now use the imported page as overlay
+                page.add_overlay(self.pdf.pages[-1])
+                # Remove the appended page (we just needed it for the overlay)
+                del self.pdf.pages[-1]
+        except Exception as e:
+            import logging
+            logging.warning(f"Failed to add annotation overlay: {e}. Skipping annotations.")
 
     def _render_highlight(
         self, c: canvas.Canvas, annotation: Dict, page_width: float, page_height: float
@@ -302,7 +304,7 @@ class PDFExportService:
 
         # Build popup content
         content_parts = []
-        if include_selected && selected_text:
+        if include_selected and selected_text:
             content_parts.append(f"Selected text: {selected_text}")
         if note_text:
             content_parts.append(note_text)
@@ -351,8 +353,19 @@ class PDFExportService:
         page_height = float(mediabox[3] - mediabox[1])
 
         # Create and apply watermark
-        watermark_page = renderer.create_watermark_page(page_width, page_height)
-        apply_watermark_to_page(page, watermark_page, self.pdf)
+        watermark_buffer = renderer.create_watermark_page(page_width, page_height)
+        if watermark_buffer:
+            try:
+                with Pdf.open(watermark_buffer) as watermark_pdf:
+                    # Import the watermark page into the main PDF
+                    self.pdf.pages.append(watermark_pdf.pages[0])
+                    # Use the imported page as overlay
+                    page.add_overlay(self.pdf.pages[-1])
+                    # Remove the appended page
+                    del self.pdf.pages[-1]
+            except Exception as e:
+                import logging
+                logging.warning(f"Failed to add watermark overlay: {e}. Skipping watermark.")
 
 
 def export_pdf_with_annotations(
