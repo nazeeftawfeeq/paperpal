@@ -7,6 +7,7 @@ interface TextSelectionMenuProps {
   onNote: () => void;
   onAskPaperPal: () => void;
   onClose: () => void;
+  canAnnotate?: boolean; // Whether user can create annotations (hide highlight/note for viewers)
 }
 
 export function TextSelectionMenu({
@@ -15,6 +16,7 @@ export function TextSelectionMenu({
   onNote,
   onAskPaperPal,
   onClose,
+  canAnnotate = true,
 }: TextSelectionMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null);
   const [isHovering, setIsHovering] = useState(false);
@@ -95,51 +97,55 @@ export function TextSelectionMenu({
         }
       `}</style>
 
-      <button
-        onClick={(e) => {
-          e.stopPropagation();
-          onHighlight();
-        }}
-        className="context-menu-btn d-flex align-items-center gap-2 px-3 py-2 border-0 bg-transparent"
-        style={{
-          borderRadius: '6px',
-          fontSize: '0.875rem',
-          fontWeight: '500',
-          color: '#495057',
-          cursor: 'pointer',
-          whiteSpace: 'nowrap',
-        }}
-      >
-        <Highlighter size={16} />
-        <span>Highlight</span>
-      </button>
+      {canAnnotate && (
+        <>
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              onHighlight();
+            }}
+            className="context-menu-btn d-flex align-items-center gap-2 px-3 py-2 border-0 bg-transparent"
+            style={{
+              borderRadius: '6px',
+              fontSize: '0.875rem',
+              fontWeight: '500',
+              color: '#495057',
+              cursor: 'pointer',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            <Highlighter size={16} />
+            <span>Highlight</span>
+          </button>
 
-      <button
-        onClick={(e) => {
-          e.stopPropagation();
-          onNote();
-        }}
-        className="context-menu-btn d-flex align-items-center gap-2 px-3 py-2 border-0 bg-transparent"
-        style={{
-          borderRadius: '6px',
-          fontSize: '0.875rem',
-          fontWeight: '500',
-          color: '#495057',
-          cursor: 'pointer',
-          whiteSpace: 'nowrap',
-        }}
-      >
-        <StickyNote size={16} />
-        <span>Note</span>
-      </button>
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              onNote();
+            }}
+            className="context-menu-btn d-flex align-items-center gap-2 px-3 py-2 border-0 bg-transparent"
+            style={{
+              borderRadius: '6px',
+              fontSize: '0.875rem',
+              fontWeight: '500',
+              color: '#495057',
+              cursor: 'pointer',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            <StickyNote size={16} />
+            <span>Note</span>
+          </button>
 
-      <div
-        style={{
-          width: '1px',
-          background: '#e9ecef',
-          margin: '4px 2px',
-        }}
-      />
+          <div
+            style={{
+              width: '1px',
+              background: '#e9ecef',
+              margin: '4px 2px',
+            }}
+          />
+        </>
+      )}
 
       <button
         onClick={(e) => {
