@@ -11,6 +11,7 @@ from .views import (
     AIConversationViewSet,
     SharedWithMeView,
     SharedByMeView,
+    ExportStatusView,
 )
 
 router = DefaultRouter()
@@ -26,4 +27,5 @@ urlpatterns = [
     path("", include(router.urls)),
     path("shared/with-me/", SharedWithMeView.as_view(), name="shared-with-me"),
     path("shared/by-me/", SharedByMeView.as_view(), name="shared-by-me"),
+    path("exports/<str:task_id>/", ExportStatusView.as_view(), name="export-status"),
 ]

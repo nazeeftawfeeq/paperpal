@@ -301,6 +301,76 @@ class DocumentViewSet(viewsets.ModelViewSet):
             'message': 'Document processing canceled and deleted'
         }, status=status.HTTP_200_OK)
 
+    @action(detail=True, methods=['post'])
+    def export(self, request, pk=None):
+        """
+        Export PDF with annotations and watermark.
+
+        Request body:
+        {
+            "include_annotations": true,
+            "annotation_filters": {
+                "types": ["highlight", "note", "draw"],
+                "include_own": true,
+                "include_others": false
+            },
+            "note_render_mode": "popup",  // "popup" | "textbox" | "none"
+            "include_selected_text_in_popup": true,
+            "show_author_names": true,
+            "watermark": {
+                "enabled": true,
+                "type": "text",
+                "text": "DRAFT - {user.name} - {date}",
+                "position": "diagonal",  // "diagonal" | "header" | "footer" | "corner"
+                "opacity": 30,
+                "color": "#888888",
+                "font_size": 60
+            }
+        }
+        """
+        document = self.get_object()
+
+        # Check permissions
+        role = effective_role_for_document(request.user, document)
+        if not role:
+            return Response(
+                {"detail": "Not permitted to export this document"},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        # Get export options from request
+        options = request.data
+
+        # Set defaults if not provided
+        if 'include_annotations' not in options:
+            options['include_annotations'] = True
+        if 'annotation_filters' not in options:
+            options['annotation_filters'] = {
+                'types': ['highlight', 'note', 'draw'],
+                'include_own': True,
+                'include_others': False
+            }
+        if 'note_render_mode' not in options:
+            options['note_render_mode'] = 'popup'
+        if 'include_selected_text_in_popup' not in options:
+            options['include_selected_text_in_popup'] = True
+        if 'show_author_names' not in options:
+            options['show_author_names'] = True
+
+        # Trigger async export task
+        from .tasks import export_pdf_with_annotations_task
+        task = export_pdf_with_annotations_task.delay(
+            document.id,
+            request.user.id,
+            options
+        )
+
+        return Response({
+            'task_id': task.id,
+            'status': 'processing',
+            'message': 'Export started. Poll /api/v1/library/exports/{task_id}/ for status.'
+        }, status=status.HTTP_202_ACCEPTED)
+
     @action(detail=False, methods=["post"], parser_classes=[MultiPartParser, FormParser])
     def bulk_upload(self, request):
         files = request.FILES.getlist("files")
@@ -1489,3 +1559,68 @@ Please provide a helpful answer based on the excerpts above."""
         # Step 8: Return the conversation
         serializer = self.get_serializer(ai_conversation)
         return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+
+# ---------------------------------------------------------------------------
+# Export Status View
+# ---------------------------------------------------------------------------
+
+class ExportStatusView(APIView):
+    """Check the status of a PDF export task."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, task_id):
+        """Get the status of an export task."""
+        from celery.result import AsyncResult
+
+        task = AsyncResult(task_id)
+
+        if task.state == 'PENDING':
+            response = {
+                'task_id': task_id,
+                'status': 'pending',
+                'progress': 0,
+                'current_step': 'Waiting to start...'
+            }
+        elif task.state == 'PROCESSING' or task.state == 'STARTED':
+            response = {
+                'task_id': task_id,
+                'status': 'processing',
+                'progress': 50,
+                'current_step': 'Exporting PDF with annotations...'
+            }
+        elif task.state == 'SUCCESS':
+            result = task.result
+            if result and result.get('success'):
+                response = {
+                    'task_id': task_id,
+                    'status': 'completed',
+                    'progress': 100,
+                    'download_url': result.get('download_url'),
+                    'file_path': result.get('file_path'),
+                    'file_size': result.get('file_size'),
+                    'filename': result.get('filename'),
+                    'expires_at': result.get('expires_at'),
+                    'annotation_count': result.get('annotation_count')
+                }
+            else:
+                response = {
+                    'task_id': task_id,
+                    'status': 'failed',
+                    'error': result.get('error', 'Unknown error')
+                }
+        elif task.state == 'FAILURE':
+            response = {
+                'task_id': task_id,
+                'status': 'failed',
+                'error': str(task.info) if task.info else 'Export failed'
+            }
+        else:
+            response = {
+                'task_id': task_id,
+                'status': task.state.lower(),
+                'progress': 0
+            }
+
+        return Response(response)
