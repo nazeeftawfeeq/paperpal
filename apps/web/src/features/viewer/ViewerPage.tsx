@@ -255,6 +255,9 @@ export default function ViewerPage() {
     selectedToolRef.current = selectedTool;
   }, [selectedTool]);
 
+  // MutationObserver ref to pause/resume during drawing
+  const mutationObserverRef = useRef<MutationObserver | null>(null);
+
   // Determine if user can annotate (owners and commenters can, viewers cannot)
   const canAnnotate = doc?.my_role !== "viewer";
 
@@ -638,6 +641,9 @@ export default function ViewerPage() {
       subtree: true,
     });
 
+    // Store observer ref so we can pause it during drawing
+    mutationObserverRef.current = observer;
+
     const handleScroll = () => debounceTo(() => scheduleAfterLayout(1, 0), 80);
     const handleResize = () => scheduleAfterLayout(2, 80);
 
@@ -648,6 +654,7 @@ export default function ViewerPage() {
 
     return () => {
       observer.disconnect();
+      mutationObserverRef.current = null;
       viewer.removeEventListener("scroll", handleScroll);
       window.removeEventListener("resize", handleResize);
       if (timerRef.current) {
@@ -662,50 +669,6 @@ export default function ViewerPage() {
   useEffect(() => {
     const viewerContainer = document.querySelector(".rpv-core__viewer");
     if (!viewerContainer) return;
-
-    const applyCursorToTextLayers = () => {
-      const textLayers = document.querySelectorAll(".rpv-core__text-layer");
-      textLayers.forEach((layer) => {
-        if (selectedTool === "eraser") {
-          (layer as HTMLElement).style.cursor = ERASER_CURSOR_STYLE;
-          (layer as HTMLElement).style.setProperty(
-            "cursor",
-            ERASER_CURSOR_STYLE,
-            "important"
-          );
-          layer.querySelectorAll("*").forEach((child) => {
-            (child as HTMLElement).style.cursor = ERASER_CURSOR_STYLE;
-            (child as HTMLElement).style.setProperty(
-              "cursor",
-              ERASER_CURSOR_STYLE,
-              "important"
-            );
-          });
-        } else if (selectedTool === "draw") {
-          (layer as HTMLElement).style.cursor = "crosshair";
-          (layer as HTMLElement).style.setProperty(
-            "cursor",
-            "crosshair",
-            "important"
-          );
-          layer.querySelectorAll("*").forEach((child) => {
-            (child as HTMLElement).style.cursor = "crosshair";
-            (child as HTMLElement).style.setProperty(
-              "cursor",
-              "crosshair",
-              "important"
-            );
-          });
-        } else {
-          (layer as HTMLElement).style.cursor = "";
-          (layer as HTMLElement).style.removeProperty("cursor");
-          layer.querySelectorAll("*").forEach((child) => {
-            (child as HTMLElement).style.cursor = "";
-            (child as HTMLElement).style.removeProperty("cursor");
-          });
-        }
-      });
-    };
 
     // Update drawing hit areas based on selected tool
     const updateDrawingHitAreas = () => {
@@ -735,8 +698,13 @@ export default function ViewerPage() {
     // toggle sk-erasing class for eraser mode
     if (selectedTool === "eraser") {
       viewerContainer.classList.add("sk-erasing");
+      viewerContainer.classList.remove("sk-drawing");
+    } else if (selectedTool === "draw") {
+      viewerContainer.classList.add("sk-drawing");
+      viewerContainer.classList.remove("sk-erasing");
     } else {
       viewerContainer.classList.remove("sk-erasing");
+      viewerContainer.classList.remove("sk-drawing");
     }
 
     // Update hit areas whenever tool changes
@@ -749,28 +717,10 @@ export default function ViewerPage() {
         selectedTool === "eraser"
           ? ERASER_CURSOR_STYLE
           : "crosshair";
-
-      // Apply cursor initially
-      applyCursorToTextLayers();
-
-      // Watch for new text layers being added
-      const observer = new MutationObserver(() => {
-        applyCursorToTextLayers();
-      });
-
-      observer.observe(viewerContainer, {
-        childList: true,
-        subtree: true,
-      });
-
-      return () => {
-        observer.disconnect();
-      };
     } else {
       (viewerContainer as HTMLElement).style.userSelect = "auto";
       (viewerContainer as HTMLElement).style.webkitUserSelect = "auto";
       (viewerContainer as HTMLElement).style.cursor = "";
-      applyCursorToTextLayers();
     }
   }, [selectedTool]);
 
@@ -1108,6 +1058,14 @@ export default function ViewerPage() {
   useEffect(() => {
     if (selectedTool !== "draw") return;
 
+    // Cache for getBoundingClientRect to avoid layout reflows
+    let cachedRect: DOMRect | null = null;
+    let cachedTextLayer: HTMLElement | null = null;
+
+    // RAF throttling for pointer move
+    let rafId: number | null = null;
+    let pendingPointerEvent: PointerEvent | null = null;
+
     const handlePointerDown = (e: PointerEvent) => {
       // Only primary pointer + left button
       if (!e.isPrimary || e.button !== 0) return;
@@ -1118,6 +1076,11 @@ export default function ViewerPage() {
 
       // Prevent scrolling/selection/start-of-gesture
       e.preventDefault();
+
+      // Pause MutationObserver during drawing to prevent re-renders
+      if (mutationObserverRef.current) {
+        mutationObserverRef.current.disconnect();
+      }
 
       // Find page index
       let pageContainer = textLayer.parentElement;
@@ -1132,7 +1095,11 @@ export default function ViewerPage() {
         if (match) pageIndex = parseInt(match[1], 10);
       }
 
+      // Cache rect for this stroke to avoid repeated getBoundingClientRect calls
       const rect = textLayer.getBoundingClientRect();
+      cachedRect = rect;
+      cachedTextLayer = textLayer;
+
       const x = e.clientX - rect.left;
       const y = e.clientY - rect.top;
 
@@ -1175,13 +1142,11 @@ export default function ViewerPage() {
       }
     };
 
-    const handlePointerMove = (e: PointerEvent) => {
+    const processPointerMove = (e: PointerEvent) => {
       if (!isDrawing || !drawingTextLayerRef.current) return;
-      if (!e.isPrimary) return;
 
-      e.preventDefault();
-
-      const rect = drawingTextLayerRef.current.getBoundingClientRect();
+      // Use cached rect to avoid expensive getBoundingClientRect calls
+      const rect = cachedRect || drawingTextLayerRef.current.getBoundingClientRect();
       const x = e.clientX - rect.left;
       const y = e.clientY - rect.top;
 
@@ -1196,9 +1161,36 @@ export default function ViewerPage() {
           path.setAttribute("d", pathDataRef.current);
         }
       }
+
+      rafId = null;
+      pendingPointerEvent = null;
+    };
+
+    const handlePointerMove = (e: PointerEvent) => {
+      if (!isDrawing || !drawingTextLayerRef.current) return;
+      if (!e.isPrimary) return;
+
+      e.preventDefault();
+
+      // Store pending event and schedule RAF if not already scheduled
+      pendingPointerEvent = e;
+      if (rafId === null) {
+        rafId = requestAnimationFrame(() => {
+          if (pendingPointerEvent) {
+            processPointerMove(pendingPointerEvent);
+          }
+        });
+      }
     };
 
     const finishStroke = () => {
+      // Cancel any pending RAF
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      pendingPointerEvent = null;
+
       if (
         !isDrawing ||
         currentDrawingPathRef.current.length < 2 ||
@@ -1214,6 +1206,8 @@ export default function ViewerPage() {
         if (preview) preview.remove();
         drawingTextLayerRef.current = null;
         previewSvgRef.current = null;
+        cachedRect = null;
+        cachedTextLayer = null;
         return;
       }
 
@@ -1224,7 +1218,8 @@ export default function ViewerPage() {
       const maxX = Math.max(...xs);
       const maxY = Math.max(...ys);
 
-      const layerRect = drawingTextLayerRef.current.getBoundingClientRect();
+      // Use cached rect here too
+      const layerRect = cachedRect || drawingTextLayerRef.current.getBoundingClientRect();
       const position = {
         x: minX,
         y: minY,
@@ -1258,6 +1253,21 @@ export default function ViewerPage() {
       setDrawingPageIndex(null);
       drawingTextLayerRef.current = null;
       previewSvgRef.current = null;
+      cachedRect = null;
+      cachedTextLayer = null;
+
+      // Resume MutationObserver after drawing completes
+      if (mutationObserverRef.current) {
+        const viewer =
+          (document.querySelector(".rpv-core__inner-pages") as HTMLElement) ||
+          (document.querySelector(".rpv-core__viewer") as HTMLElement);
+        if (viewer) {
+          mutationObserverRef.current.observe(viewer, {
+            childList: true,
+            subtree: true,
+          });
+        }
+      }
     };
 
     const handlePointerUp = (e: PointerEvent) => {
@@ -1265,16 +1275,28 @@ export default function ViewerPage() {
       finishStroke();
     };
 
+    // Invalidate cache on window resize
+    const handleResize = () => {
+      cachedRect = null;
+      cachedTextLayer = null;
+    };
+
     document.addEventListener("pointerdown", handlePointerDown);
     document.addEventListener("pointermove", handlePointerMove);
     document.addEventListener("pointerup", handlePointerUp);
     document.addEventListener("pointercancel", handlePointerUp);
+    window.addEventListener("resize", handleResize);
 
     return () => {
+      // Clean up RAF on unmount
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+      }
       document.removeEventListener("pointerdown", handlePointerDown);
       document.removeEventListener("pointermove", handlePointerMove);
       document.removeEventListener("pointerup", handlePointerUp);
       document.removeEventListener("pointercancel", handlePointerUp);
+      window.removeEventListener("resize", handleResize);
     };
   }, [
     selectedTool,
@@ -1342,6 +1364,9 @@ export default function ViewerPage() {
     let isErasing = false;
     const recentlyDeleted = new Set<string>(); // Track recently deleted to avoid duplicates
 
+    // Cache for eraser to avoid repeated getBoundingClientRect calls
+    const rectCache = new Map<HTMLElement, DOMRect>();
+
     const pointToSegmentDist = (
       px: number,
       py: number,
@@ -1389,13 +1414,20 @@ export default function ViewerPage() {
       if (!match) return;
       const pageIndex = parseInt(match[1]);
 
-      const layerRect = textLayer.getBoundingClientRect();
+      // Use cached rect to avoid expensive getBoundingClientRect calls
+      let layerRect = rectCache.get(textLayer);
+      if (!layerRect) {
+        layerRect = textLayer.getBoundingClientRect();
+        rectCache.set(textLayer, layerRect);
+      }
+
       const px = e.clientX - layerRect.left;
       const py = e.clientY - layerRect.top;
 
       const anns = annRef.current;
+      const THRESHOLD = 12; // px
 
-      // 1) drawings
+      // 1) drawings - with bounding box culling
       const pageDraws = anns.filter(
         (a) => a.type === "draw" && a.page_index === pageIndex && a.drawing_path
       );
@@ -1404,6 +1436,23 @@ export default function ViewerPage() {
 
         const scaleX = layerRect.width / ann.position.pageWidth;
         const scaleY = layerRect.height / ann.position.pageHeight;
+
+        // Bounding box culling - skip annotations far from cursor
+        const bboxLeft = ann.position.x * scaleX;
+        const bboxTop = ann.position.y * scaleY;
+        const bboxRight = bboxLeft + ann.position.width * scaleX;
+        const bboxBottom = bboxTop + ann.position.height * scaleY;
+
+        // Early exit if cursor is far from annotation bounding box
+        if (
+          px < bboxLeft - THRESHOLD ||
+          px > bboxRight + THRESHOLD ||
+          py < bboxTop - THRESHOLD ||
+          py > bboxBottom + THRESHOLD
+        ) {
+          continue; // Skip expensive path calculations
+        }
+
         const pts = ann.drawing_path!.map((p) => ({
           x: p.x * scaleX,
           y: p.y * scaleY,
@@ -1422,7 +1471,6 @@ export default function ViewerPage() {
           if (d < minDist) minDist = d;
         }
 
-        const THRESHOLD = 12; // px
         if (minDist <= THRESHOLD) {
           // Check permission before attempting deletion
           if (!canDeleteAnnotation(ann)) {
@@ -1482,6 +1530,7 @@ export default function ViewerPage() {
       if (e.button !== 0) return;
       isErasing = true;
       recentlyDeleted.clear(); // Clear tracking at start of new drag
+      rectCache.clear(); // Clear cache at start of erase gesture
       tryEraseAtPoint(e);
     };
 
@@ -1494,18 +1543,26 @@ export default function ViewerPage() {
     const handlePointerUp = () => {
       isErasing = false;
       recentlyDeleted.clear(); // Clear tracking when drag ends
+      rectCache.clear(); // Clear cache when drag ends
+    };
+
+    // Invalidate cache on window resize
+    const handleResize = () => {
+      rectCache.clear();
     };
 
     viewer.addEventListener("pointerdown", handlePointerDown, { capture: true });
     viewer.addEventListener("pointermove", handlePointerMove, { capture: true });
     viewer.addEventListener("pointerup", handlePointerUp, { capture: true });
     viewer.addEventListener("pointercancel", handlePointerUp, { capture: true });
+    window.addEventListener("resize", handleResize);
 
     return () => {
       viewer.removeEventListener("pointerdown", handlePointerDown, { capture: true });
       viewer.removeEventListener("pointermove", handlePointerMove, { capture: true });
       viewer.removeEventListener("pointerup", handlePointerUp, { capture: true });
       viewer.removeEventListener("pointercancel", handlePointerUp, { capture: true });
+      window.removeEventListener("resize", handleResize);
     };
   }, [selectedTool, deleteAnnotation]);
 
