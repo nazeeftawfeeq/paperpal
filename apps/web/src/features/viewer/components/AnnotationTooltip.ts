@@ -111,22 +111,46 @@ export function createDynamicTooltip(
   config.hitElement.addEventListener("mouseenter", onEnter);
   config.hitElement.addEventListener("mouseleave", onLeave);
 
-  // Set up observers for responsive positioning
+  // Set up observers for responsive positioning - with virtualization
   if (config.viewerEl) {
-    const io = new IntersectionObserver(() => positionTip(), {
+    let io: IntersectionObserver | null = null;
+    let ro: ResizeObserver | null = null;
+    let mo: MutationObserver | null = null;
+
+    // Use IntersectionObserver to detect when annotation is visible
+    io = new IntersectionObserver((entries) => {
+      const isVisible = entries.some(e => e.isIntersecting);
+
+      if (isVisible) {
+        positionTip();
+        // Create resize observer only when visible
+        if (!ro) {
+          ro = new ResizeObserver(() => positionTip());
+          ro.observe(config.viewerEl!);
+        }
+      } else {
+        // Disconnect resize observer when not visible
+        if (ro) {
+          ro.disconnect();
+          ro = null;
+        }
+      }
+    }, {
       root: config.viewerEl,
-      threshold: [0, 1],
+      threshold: [0, 0.1], // Trigger when at least 10% visible
+      rootMargin: "100px" // Start observing slightly before entering viewport
     });
     io.observe(config.svg);
 
-    const ro = new ResizeObserver(() => positionTip());
-    ro.observe(config.viewerEl);
-
-    const mo = new MutationObserver(() => {
+    // Mutation observer to clean up when removed
+    mo = new MutationObserver(() => {
       if (!config.svg.isConnected) {
-        io.disconnect();
-        ro.disconnect();
-        mo.disconnect();
+        if (io) io.disconnect();
+        if (ro) ro.disconnect();
+        if (mo) mo.disconnect();
+        io = null;
+        ro = null;
+        mo = null;
       }
     });
     mo.observe(pageContainer, { childList: true });
