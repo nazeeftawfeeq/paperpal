@@ -10,6 +10,7 @@ import {
   Plus,
   MessageCircle,
   BotMessageSquare,
+  FileDown,
 } from "lucide-react";
 
 interface PdfToolbarProps {
@@ -36,6 +37,7 @@ interface PdfToolbarProps {
   onChatToggle?: () => void;
   isAIOpen?: boolean;
   onAIToggle?: () => void;
+  onExport?: () => void;
 }
 
 export function PdfToolbar({
@@ -50,6 +52,7 @@ export function PdfToolbar({
   onChatToggle,
   isAIOpen = false,
   onAIToggle,
+  onExport,
 }: PdfToolbarProps) {
   const {
     CurrentPageInput,
@@ -354,11 +357,33 @@ export function PdfToolbar({
           <span>Chat</span>
         </button>
       )}
+      {onExport && (
+        <button
+          onClick={onExport}
+          className="btn btn-sm d-none d-md-flex align-items-center gap-2 border-0"
+          title="Export PDF with annotations"
+          style={{
+            padding: "0 12px",
+            borderRadius: "8px",
+            height: "34px",
+            marginLeft: (onChatToggle || onAIToggle) ? "8px" : "auto",
+            marginRight: "8px",
+            background: '#f8f9fa',
+            color: '#495057',
+            fontWeight: '500',
+            fontSize: '0.875rem',
+            transition: 'all 0.2s',
+          }}
+        >
+          <FileDown size={18} strokeWidth={2.5} />
+          <span>Export</span>
+        </button>
+      )}
       <div
         className="d-none d-md-block"
         style={{
           padding: "0px 2px",
-          marginLeft: (onChatToggle || onAIToggle) ? "0" : "auto",
+          marginLeft: onExport ? "0" : (onChatToggle || onAIToggle) ? "0" : "auto",
           marginRight: "8px",
         }}
       >
