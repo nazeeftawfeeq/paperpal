@@ -362,30 +362,26 @@ export function PdfToolbar({
             className="btn btn-sm btn-light border-0 d-flex align-items-center justify-content-center"
             title="Export PDF with annotations"
             style={{
-              width: "36px",
-              height: "36px",
+              padding: "0 10px",
+              height: "32px",
               borderRadius: "6px",
               marginLeft: (onChatToggle || onAIToggle) ? "8px" : "auto",
               marginRight: hasActiveExport ? "6px" : "8px",
-              color: '#495057',
             }}
           >
-            <FileDown size={18} strokeWidth={2} />
+            <FileDown size={17} strokeWidth={2} />
           </button>
           {hasActiveExport && onToggleExportProgress && (
             <div style={{ position: 'relative', marginRight: '8px' }}>
               <button
                 ref={exportButtonRef}
                 onClick={onToggleExportProgress}
-                className={`btn btn-sm d-flex align-items-center justify-content-center ${
-                  showExportProgress ? 'btn-light' : 'btn-light border-0'
-                }`}
+                className="btn btn-sm btn-light border-0 d-flex align-items-center justify-content-center"
                 title={showExportProgress ? "Hide export progress" : "Show export progress"}
                 style={{
-                  width: "36px",
-                  height: "36px",
+                  padding: "0 10px",
+                  height: "32px",
                   borderRadius: "6px",
-                  color: '#495057',
                 }}
               >
                 <ChevronDown
