@@ -663,3 +663,83 @@ def export_pdf_with_annotations_task(self, document_id: int, user_id: int, optio
             'success': False,
             'error': str(e)
         }
+
+
+@shared_task
+def cleanup_expired_exports():
+    """
+    Delete export files older than 1 hour.
+
+    This is a safety net for orphaned exports. Most files should be deleted
+    when users close the export modal, but this catches edge cases like:
+    - Browser crashes
+    - Page refreshes during export
+    - Users leaving tabs open
+    - Network errors preventing DELETE request
+    """
+    from django.core.files.storage import default_storage
+
+    cutoff_time = timezone.now() - timedelta(hours=1)
+    deleted_count = 0
+    deleted_size = 0
+    errors = []
+
+    try:
+        # List all user directories in exports/
+        directories, _ = default_storage.listdir('exports')
+
+        for user_dir in directories:
+            user_exports_path = f'exports/{user_dir}'
+
+            try:
+                # List files in this user's export directory
+                _, files = default_storage.listdir(user_exports_path)
+
+                for filename in files:
+                    file_path = f'{user_exports_path}/{filename}'
+
+                    try:
+                        # Get file modification time
+                        modified_time = default_storage.get_modified_time(file_path)
+
+                        if modified_time < cutoff_time:
+                            # Get size before deleting for logging
+                            try:
+                                file_size = default_storage.size(file_path)
+                                deleted_size += file_size
+                            except Exception:
+                                pass  # Size not critical for deletion
+
+                            # Delete the file
+                            default_storage.delete(file_path)
+                            deleted_count += 1
+                            logger.info(f"Cleanup: deleted orphaned export {file_path}")
+
+                    except Exception as e:
+                        error_msg = f"Failed to process {file_path}: {str(e)}"
+                        logger.error(error_msg)
+                        errors.append(error_msg)
+
+            except Exception as e:
+                error_msg = f"Failed to list files in {user_exports_path}: {str(e)}"
+                logger.error(error_msg)
+                errors.append(error_msg)
+
+    except Exception as e:
+        error_msg = f"Failed to list export directories: {str(e)}"
+        logger.error(error_msg)
+        errors.append(error_msg)
+
+    # Log summary
+    deleted_size_mb = deleted_size / (1024 * 1024)
+    logger.info(
+        f"Export cleanup complete: deleted {deleted_count} files "
+        f"({deleted_size_mb:.2f} MB), {len(errors)} errors"
+    )
+
+    return {
+        'deleted_count': deleted_count,
+        'deleted_size_bytes': deleted_size,
+        'deleted_size_mb': round(deleted_size_mb, 2),
+        'errors': errors
+    }
