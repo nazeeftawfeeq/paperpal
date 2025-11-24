@@ -1,6 +1,6 @@
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useState, useRef, useCallback } from "react";
 import type { Document as DocType } from "../../lib/api";
-import { getDocument, listDocumentShares } from "../../lib/api";
+import { getDocument, listDocumentShares, deleteExport, cancelExport } from "../../lib/api";
 
 import { Worker, Viewer, SpecialZoomLevel } from "@react-pdf-viewer/core";
 import { defaultLayoutPlugin } from "@react-pdf-viewer/default-layout";
@@ -29,6 +29,7 @@ import { ExportOptionsModal } from "./components/ExportOptionsModal";
 import { ExportProgressPanel } from "./components/ExportProgressPanel";
 import { useExportDocument } from "./hooks/useExportDocument";
 import type { ExportOptions } from "./hooks/useExportDocument";
+import type { ExportItem } from "./types/export";
 
 // User color palette for collaborative annotations
 const USER_COLORS = [
@@ -212,10 +213,35 @@ export default function ViewerPage() {
 
   // Export state
   const [showExportModal, setShowExportModal] = useState(false);
-  const [exportTaskId, setExportTaskId] = useState<string | null>(null);
+  const [exports, setExports] = useState<ExportItem[]>(() => {
+    // Load exports from localStorage on mount
+    try {
+      const stored = localStorage.getItem('viewer-exports');
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        // Convert startedAt strings back to Date objects
+        return parsed.map((e: any) => ({
+          ...e,
+          startedAt: new Date(e.startedAt),
+        }));
+      }
+    } catch (error) {
+      console.error('Failed to load exports from localStorage:', error);
+    }
+    return [];
+  });
   const [showExportProgress, setShowExportProgress] = useState(false);
   const exportButtonRef = useRef<HTMLButtonElement>(null);
   const { exportDocument, checkExportStatus, downloadExport } = useExportDocument();
+
+  // Save exports to localStorage whenever they change
+  useEffect(() => {
+    try {
+      localStorage.setItem('viewer-exports', JSON.stringify(exports));
+    } catch (error) {
+      console.error('Failed to save exports to localStorage:', error);
+    }
+  }, [exports]);
 
   const nav = useNavigate();
   const location = useLocation() as {
@@ -285,7 +311,7 @@ export default function ViewerPage() {
             }}
             onExport={handleExportClick}
             exportButtonRef={exportButtonRef}
-            hasActiveExport={!!exportTaskId}
+            hasActiveExport={exports.length > 0}
             showExportProgress={showExportProgress}
             onToggleExportProgress={handleToggleExportProgress}
           />
@@ -1814,7 +1840,17 @@ export default function ViewerPage() {
 
     try {
       const taskId = await exportDocument(doc.id, options);
-      setExportTaskId(taskId);
+
+      // Add new export to the list
+      const newExport: ExportItem = {
+        id: taskId,
+        documentTitle: doc.title,
+        status: 'pending',
+        progress: 0,
+        startedAt: new Date(),
+      };
+
+      setExports(prev => [...prev, newExport]);
       setShowExportModal(false);
       setShowExportProgress(true);
     } catch (error) {
@@ -1823,8 +1859,34 @@ export default function ViewerPage() {
     }
   };
 
+  const handleRemoveExport = useCallback(async (id: string) => {
+    // Remove from UI
+    setExports(prev => prev.filter(e => e.id !== id));
+
+    // Delete file from storage
+    try {
+      await deleteExport(id);
+    } catch (error) {
+      console.error('Failed to delete export:', error);
+    }
+  }, []);
+
+  const handleCancelExport = useCallback(async (id: string) => {
+    try {
+      await cancelExport(id);
+
+      // Update status to cancelled/failed
+      setExports(prev => prev.map(e =>
+        e.id === id
+          ? { ...e, status: 'failed' as const, error: 'Cancelled by user' }
+          : e
+      ));
+    } catch (error) {
+      console.error('Failed to cancel export:', error);
+    }
+  }, []);
+
   const handleCloseExportProgress = () => {
-    setExportTaskId(null);
     setShowExportProgress(false);
   };
 
@@ -1832,6 +1894,45 @@ export default function ViewerPage() {
     e.stopPropagation();
     setShowExportProgress(!showExportProgress);
   };
+
+  // Poll export statuses
+  useEffect(() => {
+    const activeExports = exports.filter(e =>
+      e.status !== 'completed' && e.status !== 'failed'
+    );
+
+    if (activeExports.length === 0) return;
+
+    const pollInterval = setInterval(async () => {
+      for (const exportItem of activeExports) {
+        try {
+          const status = await checkExportStatus(exportItem.id);
+
+          setExports(prev => prev.map(e =>
+            e.id === exportItem.id
+              ? {
+                  ...e,
+                  status: status.status,
+                  progress: status.progress,
+                  current_step: status.current_step,
+                  download_url: status.download_url,
+                  file_path: status.file_path,
+                  file_size: status.file_size,
+                  filename: status.filename,
+                  expires_at: status.expires_at,
+                  annotation_count: status.annotation_count,
+                  error: status.error,
+                }
+              : e
+          ));
+        } catch (error) {
+          console.error(`Failed to check export status for ${exportItem.id}:`, error);
+        }
+      }
+    }, 2000); // Poll every 2 seconds
+
+    return () => clearInterval(pollInterval);
+  }, [exports, checkExportStatus]);
 
   if (!doc) return <div className="p-3">Loading…</div>;
 
@@ -2226,11 +2327,11 @@ export default function ViewerPage() {
         />
       )}
 
-      {exportTaskId && showExportProgress && (
+      {exports.length > 0 && showExportProgress && (
         <ExportProgressPanel
-          taskId={exportTaskId}
-          documentTitle={doc.title}
-          onCheckStatus={checkExportStatus}
+          exports={exports}
+          onRemove={handleRemoveExport}
+          onCancel={handleCancelExport}
           onDownload={downloadExport}
           onClose={handleCloseExportProgress}
           anchorRef={exportButtonRef}

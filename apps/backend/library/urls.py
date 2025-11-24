@@ -12,6 +12,8 @@ from .views import (
     SharedWithMeView,
     SharedByMeView,
     ExportStatusView,
+    DeleteExportView,
+    CancelExportView,
 )
 
 router = DefaultRouter()
@@ -28,4 +30,6 @@ urlpatterns = [
     path("shared/with-me/", SharedWithMeView.as_view(), name="shared-with-me"),
     path("shared/by-me/", SharedByMeView.as_view(), name="shared-by-me"),
     path("exports/<str:task_id>/", ExportStatusView.as_view(), name="export-status"),
+    path("exports/<str:task_id>/delete/", DeleteExportView.as_view(), name="delete-export"),
+    path("exports/<str:task_id>/cancel/", CancelExportView.as_view(), name="cancel-export"),
 ]

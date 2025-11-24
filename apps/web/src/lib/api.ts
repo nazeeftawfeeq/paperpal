@@ -553,3 +553,13 @@ export async function searchUsers(q: string) {
   const r = await api.get("/accounts/users/search/", { params: { q } });
   return r.data as Array<{ id: number; username: string; email?: string; first_name?: string; last_name?: string }>;
 }
+
+/* ---------------- Export ---------------- */
+
+export async function deleteExport(taskId: string) {
+  await api.delete(`/library/exports/${taskId}/delete/`);
+}
+
+export async function cancelExport(taskId: string) {
+  await api.post(`/library/exports/${taskId}/cancel/`);
+}
