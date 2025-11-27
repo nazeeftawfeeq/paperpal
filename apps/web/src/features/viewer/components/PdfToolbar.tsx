@@ -183,10 +183,21 @@ export function PdfToolbar({
                   <Icon size={17} strokeWidth={selectedTool === id ? 2.5 : 2} />
                 </button>
                 <button
-                  onClick={(e) => {
+                  onMouseDown={(e) => {
                     if (canAnnotate) {
+                      e.preventDefault();
                       e.stopPropagation();
-                      setShowDrawingPicker(!showDrawingPicker);
+                      // If dropdown is already open, just close it (don't reopen)
+                      if (showDrawingPicker) {
+                        setShowDrawingPicker(false);
+                      } else {
+                        // Auto-select drawing tool if not already selected
+                        if (selectedTool !== id) {
+                          setSelectedTool(id);
+                        }
+                        // Open the dropdown
+                        setShowDrawingPicker(true);
+                      }
                     }
                   }}
                   className={`btn btn-sm ${
@@ -378,39 +389,53 @@ export function PdfToolbar({
         </button>
       )}
       {onExport && (
-        <div className="d-none d-md-flex align-items-center position-relative">
-          <button
-            onClick={onExport}
-            className="btn btn-sm btn-light border-0 d-flex align-items-center gap-2"
-            title="Export PDF with annotations"
-            style={{
-              padding: "0 12px",
-              borderRadius: "8px",
-              height: "34px",
-              marginLeft: "0",
-              marginRight: hasActiveExport ? "6px" : "8px",
-              fontWeight: '500',
-              fontSize: '0.875rem',
-            }}
-          >
-            <FileDown size={17} strokeWidth={2} />
-            <span>Export</span>
-          </button>
-          {hasActiveExport && onToggleExportProgress && (
-            <div style={{ position: 'relative', marginRight: '8px' }}>
+        <div
+          className="d-none d-md-flex align-items-center position-relative"
+          style={{
+            marginRight: "8px",
+          }}
+        >
+          {hasActiveExport && onToggleExportProgress ? (
+            // Unified button group when there are active exports
+            <div
+              style={{
+                display: "flex",
+                alignItems: "stretch",
+                gap: "0",
+                height: "34px",
+                position: "relative",
+              }}
+            >
+              <button
+                onClick={onExport}
+                className="btn btn-sm btn-light border-0 d-flex align-items-center gap-2"
+                title="Export PDF with annotations"
+                style={{
+                  padding: "0 12px",
+                  borderRadius: "8px 0 0 8px",
+                  height: "100%",
+                  fontWeight: '500',
+                  fontSize: '0.875rem',
+                }}
+              >
+                <FileDown size={17} strokeWidth={2} />
+                <span>Export</span>
+              </button>
               <button
                 ref={exportButtonRef}
                 onClick={onToggleExportProgress}
                 className="btn btn-sm btn-light border-0 d-flex align-items-center justify-content-center"
                 title={showExportProgress ? "Hide export progress" : "Show export progress"}
                 style={{
-                  padding: "0 10px",
-                  height: "32px",
-                  borderRadius: "6px",
+                  padding: "0 8px",
+                  borderRadius: "0 8px 8px 0",
+                  borderLeft: "1px solid rgba(0,0,0,0.08)",
+                  height: "100%",
+                  minWidth: "32px",
                 }}
               >
                 <ChevronDown
-                  size={16}
+                  size={14}
                   strokeWidth={2}
                   style={{
                     transform: showExportProgress ? 'rotate(180deg)' : 'rotate(0deg)',
@@ -442,6 +467,23 @@ export function PdfToolbar({
                 1
               </div>
             </div>
+          ) : (
+            // Single button when no active exports
+            <button
+              onClick={onExport}
+              className="btn btn-sm btn-light border-0 d-flex align-items-center gap-2"
+              title="Export PDF with annotations"
+              style={{
+                padding: "0 12px",
+                borderRadius: "8px",
+                height: "34px",
+                fontWeight: '500',
+                fontSize: '0.875rem',
+              }}
+            >
+              <FileDown size={17} strokeWidth={2} />
+              <span>Export</span>
+            </button>
           )}
         </div>
       )}
