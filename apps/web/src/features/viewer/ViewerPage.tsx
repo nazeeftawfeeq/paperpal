@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef, useCallback } from "react";
+import { useEffect, useState, useRef, useCallback, useMemo } from "react";
 import type { Document as DocType } from "../../lib/api";
 import { getDocument, listDocumentShares, deleteExport, cancelExport } from "../../lib/api";
 
@@ -236,13 +236,17 @@ export default function ViewerPage() {
   const exportButtonRef = useRef<HTMLButtonElement>(null);
   const { exportDocument, checkExportStatus, downloadExport } = useExportDocument();
 
-  // Save exports to localStorage whenever they change
+  // Save exports to localStorage whenever they change (debounced to avoid blocking main thread)
   useEffect(() => {
-    try {
-      localStorage.setItem('viewer-exports', JSON.stringify(exports));
-    } catch (error) {
-      console.error('Failed to save exports to localStorage:', error);
-    }
+    const timer = setTimeout(() => {
+      try {
+        localStorage.setItem('viewer-exports', JSON.stringify(exports));
+      } catch (error) {
+        console.error('Failed to save exports to localStorage:', error);
+      }
+    }, 500); // Debounce by 500ms
+
+    return () => clearTimeout(timer);
   }, [exports]);
 
   const nav = useNavigate();
@@ -276,6 +280,12 @@ export default function ViewerPage() {
   useEffect(() => {
     annRef.current = annotations;
   }, [annotations]);
+
+  // Cache DOM queries to avoid expensive querySelectorAll
+  const textLayerCache = useRef<Map<number, HTMLElement>>(new Map());
+  const clearTextLayerCache = useCallback(() => {
+    textLayerCache.current.clear();
+  }, []);
 
   // Keep latest selectedTool for event handlers
   const selectedToolRef = useRef<string | null>(null);
@@ -592,8 +602,10 @@ export default function ViewerPage() {
     return false; // Not a subset
   };
 
-  // ---------- Rendering helpers (no blanket clear) ----------
-  const renderAllAnnotations = () => {
+  // ---------- Rendering helpers (optimized with caching) ----------
+  const renderAllAnnotations = useCallback(() => {
+    performance.mark('render-annotations-start');
+
     // Respect the suppression window
     if (
       Date.now() < suppressRenderUntil.current ||
@@ -638,9 +650,18 @@ export default function ViewerPage() {
     let renderedCount = 0;
     anns.forEach((annotation) => {
       if (existingById.has(annotation.id)) return; // already present; don't re-create
-      const textLayer = document.querySelector(
-        `[data-testid="core__page-layer-${annotation.page_index}"] .rpv-core__text-layer`
-      ) as HTMLElement | null;
+
+      // Use cached text layer if available
+      let textLayer = textLayerCache.current.get(annotation.page_index);
+      if (!textLayer) {
+        textLayer = document.querySelector(
+          `[data-testid="core__page-layer-${annotation.page_index}"] .rpv-core__text-layer`
+        ) as HTMLElement | null;
+        if (textLayer) {
+          textLayerCache.current.set(annotation.page_index, textLayer);
+        }
+      }
+
       if (textLayer) {
         renderAnnotation(textLayer, annotation);
         renderedCount++;
@@ -657,19 +678,26 @@ export default function ViewerPage() {
     });
 
     if (renderedCount > 0) {
+      performance.mark('render-annotations-end');
+      performance.measure('render-annotations', 'render-annotations-start', 'render-annotations-end');
+      const measure = performance.getEntriesByName('render-annotations')[0];
       console.log(
-        `✅ Rendered ${renderedCount}/${anns.length} annotations (delta)`
+        `✅ Rendered ${renderedCount}/${anns.length} annotations in ${measure.duration.toFixed(2)}ms`
       );
+      performance.clearMarks('render-annotations-start');
+      performance.clearMarks('render-annotations-end');
+      performance.clearMeasures('render-annotations');
     }
-  };
+  }, []); // Empty deps - uses refs for latest values
 
-  const scheduleRender = () =>
-    requestAnimationFrame(() => renderAllAnnotations());
+  const scheduleRender = useCallback(() =>
+    requestAnimationFrame(() => renderAllAnnotations()), [renderAllAnnotations]);
 
-  // Wait a bit after zoom/page changes so pdf.js finishes layout
-  const scheduleAfterLayout = (passes = 3, delay = 100) => {
+  // Wait a bit after zoom/page changes so pdf.js finishes layout (memoized)
+  const scheduleAfterLayout = useCallback((passes = 3, delay = 100) => {
+    clearTextLayerCache(); // Clear cache on layout changes
     for (let i = 1; i <= passes; i++) setTimeout(scheduleRender, i * delay);
-  };
+  }, [scheduleRender, clearTextLayerCache]);
 
   // Rebuild overlays when tool changes (so handlers attach)
   useEffect(() => {
@@ -721,10 +749,10 @@ export default function ViewerPage() {
       timerRef.current = window.setTimeout(fn, delay) as unknown as number;
     };
 
-    // ✨ Only react to childList (structure) changes, not attribute/style churn
+    // ✨ Only react to childList (structure) changes, not attribute/style churn (increased debounce)
     const observer = new MutationObserver((mutations) => {
       if (mutations.some((m) => m.type === "childList")) {
-        debounceTo(() => scheduleAfterLayout(1, 0), 80);
+        debounceTo(() => scheduleAfterLayout(1, 0), 150); // Increased from 80ms to 150ms
       }
     });
 
@@ -736,8 +764,11 @@ export default function ViewerPage() {
     // Store observer ref so we can pause it during drawing
     mutationObserverRef.current = observer;
 
-    const handleScroll = () => debounceTo(() => scheduleAfterLayout(1, 0), 80);
-    const handleResize = () => scheduleAfterLayout(2, 80);
+    const handleScroll = () => debounceTo(() => scheduleAfterLayout(1, 0), 150); // Increased debounce
+    const handleResize = () => {
+      clearTextLayerCache(); // Clear cache on resize
+      scheduleAfterLayout(2, 100);
+    };
 
     viewer.addEventListener("scroll", handleScroll, { passive: true });
     window.addEventListener("resize", handleResize);
@@ -1658,8 +1689,8 @@ export default function ViewerPage() {
     };
   }, [selectedTool, deleteAnnotation]);
 
-  // Context menu handlers
-  const handleContextMenuHighlight = () => {
+  // Context menu handlers (memoized to prevent recreation)
+  const handleContextMenuHighlight = useCallback(() => {
     setSelectionMenuPosition(null);
 
     // Get current selection
@@ -1726,9 +1757,9 @@ export default function ViewerPage() {
     }
 
     selection.removeAllRanges();
-  };
+  }, [selectedText, id, addAnnotation, scheduleRender]);
 
-  const handleContextMenuNote = () => {
+  const handleContextMenuNote = useCallback(() => {
     setSelectionMenuPosition(null);
 
     // Get current selection
@@ -1791,16 +1822,16 @@ export default function ViewerPage() {
     };
 
     setShowNoteDialog(true);
-  };
+  }, []);
 
-  const handleContextMenuAskPaperPal = () => {
+  const handleContextMenuAskPaperPal = useCallback(() => {
     setAiInitialQuery(`${selectedText}?`);
     setIsAIOpen(true);
     setSelectionMenuPosition(null);
     window.getSelection()?.removeAllRanges();
-  };
+  }, [selectedText]);
 
-  const handleSaveNote = (note: string) => {
+  const handleSaveNote = useCallback((note: string) => {
     const target = noteTargetRef.current;
     if (!target) return;
 
@@ -1831,14 +1862,14 @@ export default function ViewerPage() {
     noteTargetRef.current = null;
     setSelectedTool(null);
     window.getSelection()?.removeAllRanges();
-  };
+  }, [id, updateAnnotation, addAnnotation, scheduleRender]);
 
-  // Export handlers
-  const handleExportClick = () => {
+  // Export handlers (memoized)
+  const handleExportClick = useCallback(() => {
     setShowExportModal(true);
-  };
+  }, []);
 
-  const handleExport = async (options: ExportOptions) => {
+  const handleExport = useCallback(async (options: ExportOptions) => {
     if (!doc) return;
 
     try {
@@ -1860,7 +1891,7 @@ export default function ViewerPage() {
       console.error('Failed to start export:', error);
       // Error is already handled by the hook
     }
-  };
+  }, [doc, exportDocument]);
 
   const handleRemoveExport = useCallback(async (id: string) => {
     // Remove from UI
@@ -1889,16 +1920,16 @@ export default function ViewerPage() {
     }
   }, []);
 
-  const handleCloseExportProgress = () => {
+  const handleCloseExportProgress = useCallback(() => {
     setShowExportProgress(false);
-  };
+  }, []);
 
-  const handleToggleExportProgress = (e: React.MouseEvent) => {
+  const handleToggleExportProgress = useCallback((e: React.MouseEvent) => {
     e.stopPropagation();
-    setShowExportProgress(!showExportProgress);
-  };
+    setShowExportProgress(prev => !prev);
+  }, []);
 
-  // Poll export statuses
+  // Poll export statuses (optimized with longer interval and batching)
   useEffect(() => {
     const activeExports = exports.filter(e =>
       e.status !== 'completed' && e.status !== 'failed'
@@ -1907,32 +1938,45 @@ export default function ViewerPage() {
     if (activeExports.length === 0) return;
 
     const pollInterval = setInterval(async () => {
-      for (const exportItem of activeExports) {
-        try {
-          const status = await checkExportStatus(exportItem.id);
+      // Batch all status checks to avoid multiple state updates
+      const statusPromises = activeExports.map(exportItem =>
+        checkExportStatus(exportItem.id)
+          .then(status => ({ exportId: exportItem.id, status }))
+          .catch(error => {
+            console.error(`Failed to check export status for ${exportItem.id}:`, error);
+            return null;
+          })
+      );
 
-          setExports(prev => prev.map(e =>
-            e.id === exportItem.id
-              ? {
-                  ...e,
-                  status: status.status,
-                  progress: status.progress,
-                  current_step: status.current_step,
-                  download_url: status.download_url,
-                  file_path: status.file_path,
-                  file_size: status.file_size,
-                  filename: status.filename,
-                  expires_at: status.expires_at,
-                  annotation_count: status.annotation_count,
-                  error: status.error,
-                }
-              : e
-          ));
-        } catch (error) {
-          console.error(`Failed to check export status for ${exportItem.id}:`, error);
-        }
-      }
-    }, 2000); // Poll every 2 seconds
+      const results = await Promise.all(statusPromises);
+
+      // Single state update for all exports
+      setExports(prev => {
+        let updated = prev;
+        results.forEach(result => {
+          if (result) {
+            updated = updated.map(e =>
+              e.id === result.exportId
+                ? {
+                    ...e,
+                    status: result.status.status,
+                    progress: result.status.progress,
+                    current_step: result.status.current_step,
+                    download_url: result.status.download_url,
+                    file_path: result.status.file_path,
+                    file_size: result.status.file_size,
+                    filename: result.status.filename,
+                    expires_at: result.status.expires_at,
+                    annotation_count: result.status.annotation_count,
+                    error: result.status.error,
+                  }
+                : e
+            );
+          }
+        });
+        return updated;
+      });
+    }, 3000); // Increased from 2s to 3s to reduce load
 
     return () => clearInterval(pollInterval);
   }, [exports, checkExportStatus]);
