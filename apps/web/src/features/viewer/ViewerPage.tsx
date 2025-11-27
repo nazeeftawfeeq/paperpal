@@ -811,6 +811,29 @@ export default function ViewerPage() {
       });
     };
 
+    // Force cursor on all text layer elements
+    const updateTextLayerCursors = () => {
+      const textLayers = document.querySelectorAll<HTMLElement>(".rpv-core__text-layer");
+      const cursor = selectedTool === "eraser" ? ERASER_CURSOR_STYLE : selectedTool === "draw" ? "crosshair" : "";
+
+      textLayers.forEach((layer) => {
+        if (selectedTool === "draw" || selectedTool === "eraser") {
+          layer.style.cursor = cursor;
+          // Also set cursor on all text spans
+          const spans = layer.querySelectorAll<HTMLElement>("span");
+          spans.forEach((span) => {
+            span.style.cursor = cursor;
+          });
+        } else {
+          layer.style.cursor = "";
+          const spans = layer.querySelectorAll<HTMLElement>("span");
+          spans.forEach((span) => {
+            span.style.cursor = "";
+          });
+        }
+      });
+    };
+
     // toggle sk-no-select for draw/eraser
     if (selectedTool === "draw" || selectedTool === "eraser") {
       viewerContainer.classList.add("sk-no-select");
@@ -832,6 +855,19 @@ export default function ViewerPage() {
 
     // Update hit areas whenever tool changes
     updateDrawingHitAreas();
+    updateTextLayerCursors();
+
+    // Watch for new text layers being added (on scroll/zoom) and update their cursors
+    let cursorObserver: MutationObserver | null = null;
+    if (selectedTool === "draw" || selectedTool === "eraser") {
+      cursorObserver = new MutationObserver(() => {
+        updateTextLayerCursors();
+      });
+      cursorObserver.observe(viewerContainer, {
+        childList: true,
+        subtree: true,
+      });
+    }
 
     if (selectedTool === "draw" || selectedTool === "eraser") {
       (viewerContainer as HTMLElement).style.userSelect = "none";
@@ -845,6 +881,12 @@ export default function ViewerPage() {
       (viewerContainer as HTMLElement).style.webkitUserSelect = "auto";
       (viewerContainer as HTMLElement).style.cursor = "";
     }
+
+    return () => {
+      if (cursorObserver) {
+        cursorObserver.disconnect();
+      }
+    };
   }, [selectedTool]);
 
   // ---------- Render single annotation ----------
