@@ -133,6 +133,15 @@ class Document(models.Model):
     author = models.CharField(max_length=500, blank=True)
     publication_year = models.IntegerField(null=True, blank=True)
 
+    # Citation metadata
+    doi = models.CharField(max_length=100, blank=True)
+    journal = models.CharField(max_length=300, blank=True)
+    volume = models.CharField(max_length=50, blank=True)
+    issue = models.CharField(max_length=50, blank=True)
+    pages = models.CharField(max_length=50, blank=True)
+    url = models.URLField(blank=True)
+    publisher = models.CharField(max_length=300, blank=True)
+
     # OCR tracking
     was_ocr_processed = models.BooleanField(default=False)
 

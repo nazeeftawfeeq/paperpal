@@ -190,6 +190,14 @@ export type Document = {
   author?: string;
   publication_year?: number;
   was_ocr_processed?: boolean;
+  // Citation fields:
+  doi?: string;
+  journal?: string;
+  volume?: string;
+  issue?: string;
+  pages?: string;
+  url?: string;
+  publisher?: string;
 };
 
 export type SearchResult = Document & {
@@ -562,4 +570,20 @@ export async function deleteExport(taskId: string) {
 
 export async function cancelExport(taskId: string) {
   await api.post(`/library/exports/${taskId}/cancel/`);
+}
+
+/* ---------------- Citations ---------------- */
+
+export type CitationStyle = 'apa' | 'mla' | 'chicago' | 'ieee' | 'harvard' | 'bibtex';
+
+export type CitationResponse = {
+  citation: string;
+  style: string;
+};
+
+export async function getCitation(docId: number, style: CitationStyle = 'apa'): Promise<CitationResponse> {
+  const r = await api.get<CitationResponse>(`/library/documents/${docId}/citation/`, {
+    params: { style }
+  });
+  return r.data;
 }

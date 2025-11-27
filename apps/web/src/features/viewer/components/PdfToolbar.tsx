@@ -11,6 +11,7 @@ import {
   MessageCircle,
   BotMessageSquare,
   FileDown,
+  Quote,
 } from "lucide-react";
 
 interface PdfToolbarProps {
@@ -42,6 +43,7 @@ interface PdfToolbarProps {
   hasActiveExport?: boolean;
   showExportProgress?: boolean;
   onToggleExportProgress?: (e: React.MouseEvent) => void;
+  onOpenCitations?: () => void;
 }
 
 export function PdfToolbar({
@@ -61,6 +63,7 @@ export function PdfToolbar({
   hasActiveExport = false,
   showExportProgress = false,
   onToggleExportProgress,
+  onOpenCitations,
 }: PdfToolbarProps) {
   const {
     CurrentPageInput,
@@ -355,21 +358,43 @@ export function PdfToolbar({
           <span>Chat</span>
         </button>
       )}
+      {onOpenCitations && (
+        <button
+          onClick={onOpenCitations}
+          className="btn btn-sm btn-light border-0 d-none d-md-flex align-items-center gap-2"
+          title="Generate citation"
+          style={{
+            padding: "0 12px",
+            borderRadius: "8px",
+            height: "34px",
+            marginLeft: (onChatToggle || onAIToggle) ? "0" : "auto",
+            marginRight: "8px",
+            fontWeight: '500',
+            fontSize: '0.875rem',
+          }}
+        >
+          <Quote size={17} strokeWidth={2} />
+          <span>Cite</span>
+        </button>
+      )}
       {onExport && (
         <div className="d-none d-md-flex align-items-center position-relative">
           <button
             onClick={onExport}
-            className="btn btn-sm btn-light border-0 d-flex align-items-center justify-content-center"
+            className="btn btn-sm btn-light border-0 d-flex align-items-center gap-2"
             title="Export PDF with annotations"
             style={{
-              padding: "0 10px",
-              height: "32px",
-              borderRadius: "6px",
-              marginLeft: (onChatToggle || onAIToggle) ? "8px" : "auto",
+              padding: "0 12px",
+              borderRadius: "8px",
+              height: "34px",
+              marginLeft: "0",
               marginRight: hasActiveExport ? "6px" : "8px",
+              fontWeight: '500',
+              fontSize: '0.875rem',
             }}
           >
             <FileDown size={17} strokeWidth={2} />
+            <span>Export</span>
           </button>
           {hasActiveExport && onToggleExportProgress && (
             <div style={{ position: 'relative', marginRight: '8px' }}>

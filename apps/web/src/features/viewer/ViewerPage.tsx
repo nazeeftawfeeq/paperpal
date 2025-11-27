@@ -30,6 +30,7 @@ import { ExportProgressPanel } from "./components/ExportProgressPanel";
 import { useExportDocument } from "./hooks/useExportDocument";
 import type { ExportOptions } from "./hooks/useExportDocument";
 import type { ExportItem } from "./types/export";
+import { CitationsModal } from "./components/CitationsModal";
 
 // User color palette for collaborative annotations
 const USER_COLORS = [
@@ -213,6 +214,7 @@ export default function ViewerPage() {
 
   // Export state
   const [showExportModal, setShowExportModal] = useState(false);
+  const [showCitationsModal, setShowCitationsModal] = useState(false);
   const [exports, setExports] = useState<ExportItem[]>(() => {
     // Load exports from localStorage on mount
     try {
@@ -314,6 +316,7 @@ export default function ViewerPage() {
             hasActiveExport={exports.length > 0}
             showExportProgress={showExportProgress}
             onToggleExportProgress={handleToggleExportProgress}
+            onOpenCitations={() => setShowCitationsModal(true)}
           />
         )}
       </Toolbar>
@@ -2324,6 +2327,14 @@ export default function ViewerPage() {
           annotationCount={annotations.length}
           onClose={() => setShowExportModal(false)}
           onExport={handleExport}
+        />
+      )}
+
+      {showCitationsModal && (
+        <CitationsModal
+          isOpen={showCitationsModal}
+          onClose={() => setShowCitationsModal(false)}
+          document={doc}
         />
       )}
 
