@@ -27,6 +27,7 @@ import ShareModal from "./components/ShareModal";
 import { UploadProgressModal } from "./components/UploadProgressModal";
 import SearchResultsModal from "./components/SearchResultsModal";
 import { useUploadProgressContext } from "../../contexts/UploadProgressContext";
+import { CitationsModal } from "../viewer/components/CitationsModal";
 
 import {
   FolderPlus,
@@ -58,6 +59,7 @@ import {
   Maximize2,
   Sparkles,
   Search,
+  Quote,
 } from "lucide-react";
 
 type Row = { kind: "folder"; folder: Folder } | { kind: "doc"; doc: Document };
@@ -169,6 +171,7 @@ export default function LibraryPage() {
     id: number;
     name: string;
   } | null>(null);
+  const [citationDocument, setCitationDocument] = useState<Document | null>(null);
 
   // Sidebar state
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -2055,6 +2058,14 @@ export default function LibraryPage() {
                   </div>
                   <button
                     className="btn btn-sm btn-light border-0 p-1 flex-shrink-0"
+                    onClick={() => setCitationDocument(sel)}
+                    title="Cite document"
+                    style={{ width: 28, height: 28 }}
+                  >
+                    <Quote size={14} />
+                  </button>
+                  <button
+                    className="btn btn-sm btn-light border-0 p-1 flex-shrink-0"
                     onClick={() => setShowDetailModal(true)}
                     title="Expand details"
                     style={{ width: 28, height: 28 }}
@@ -2395,6 +2406,16 @@ export default function LibraryPage() {
               ? isOwner(row.folder)
               : isOwner(row.doc);
           })()}
+          onCite={(() => {
+            const row = contextMenu.row;
+            if (row.kind === "doc") {
+              return () => {
+                setCitationDocument(row.doc);
+                setContextMenu(null);
+              };
+            }
+            return undefined;
+          })()}
           currentFolderId={currentFolderId}
         />
       )}
@@ -2584,6 +2605,14 @@ export default function LibraryPage() {
         onClose={() => setShareTarget(null)}
         onSharesChange={load}
       />
+
+      {citationDocument && (
+        <CitationsModal
+          isOpen={!!citationDocument}
+          onClose={() => setCitationDocument(null)}
+          document={citationDocument}
+        />
+      )}
 
       <SearchResultsModal
         open={showSearchResults}
