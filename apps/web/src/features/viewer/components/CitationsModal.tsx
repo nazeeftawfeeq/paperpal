@@ -1,0 +1,273 @@
+import { useState, useEffect } from 'react';
+import { X, Copy, Download, CheckCircle } from 'lucide-react';
+import { getCitation } from '../../../lib/api';
+import type { CitationStyle, Document } from '../../../lib/api';
+
+interface CitationsModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  document: Document;
+}
+
+interface CitationStyleOption {
+  value: CitationStyle;
+  label: string;
+}
+
+const CITATION_STYLES: CitationStyleOption[] = [
+  { value: 'apa', label: 'APA (7th edition)' },
+  { value: 'mla', label: 'MLA (9th edition)' },
+  { value: 'chicago', label: 'Chicago (17th edition)' },
+  { value: 'ieee', label: 'IEEE' },
+  { value: 'harvard', label: 'Harvard' },
+  { value: 'bibtex', label: 'BibTeX' },
+];
+
+export function CitationsModal({ isOpen, onClose, document }: CitationsModalProps) {
+  const [selectedStyle, setSelectedStyle] = useState<CitationStyle>('apa');
+  const [citation, setCitation] = useState<string>('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  // Fetch citation when modal opens or style changes
+  useEffect(() => {
+    if (isOpen) {
+      fetchCitation(selectedStyle);
+    }
+  }, [isOpen, selectedStyle, document.id]);
+
+  // Reset copied state after 2 seconds
+  useEffect(() => {
+    if (copied) {
+      const timer = setTimeout(() => setCopied(false), 2000);
+      return () => clearTimeout(timer);
+    }
+  }, [copied]);
+
+  const fetchCitation = async (style: CitationStyle) => {
+    setLoading(true);
+    setError(null);
+    try {
+      const response = await getCitation(document.id, style);
+      setCitation(response.citation);
+    } catch (err) {
+      console.error('Failed to fetch citation:', err);
+      setError('Unable to generate citation. Some metadata may be missing.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleCopyToClipboard = async () => {
+    try {
+      await navigator.clipboard.writeText(citation);
+      setCopied(true);
+    } catch (err) {
+      console.error('Failed to copy to clipboard:', err);
+    }
+  };
+
+  const handleDownloadBib = () => {
+    if (selectedStyle !== 'bibtex') return;
+
+    const blob = new Blob([citation], { type: 'text/plain' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${document.title.replace(/[^a-z0-9]/gi, '_').toLowerCase()}.bib`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleBackdropClick = (e: React.MouseEvent) => {
+    if (e.target === e.currentTarget) {
+      onClose();
+    }
+  };
+
+  const handleEscape = (e: React.KeyboardEvent) => {
+    if (e.key === 'Escape') {
+      onClose();
+    }
+  };
+
+  if (!isOpen) return null;
+
+  const title = document.extracted_title || document.title;
+  const author = document.author;
+  const year = document.publication_year;
+  const doi = document.doi;
+  const journal = document.journal;
+  const publisher = document.publisher;
+
+  return (
+    <div
+      className="position-fixed top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center"
+      style={{
+        backgroundColor: 'rgba(0, 0, 0, 0.5)',
+        zIndex: 1060,
+      }}
+      onClick={handleBackdropClick}
+      onKeyDown={handleEscape}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="citations-modal-title"
+    >
+      <div
+        className="bg-white rounded-3 shadow"
+        style={{
+          width: '90%',
+          maxWidth: '600px',
+          maxHeight: '80vh',
+          display: 'flex',
+          flexDirection: 'column',
+        }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Header */}
+        <div className="d-flex justify-content-between align-items-center p-3 border-bottom">
+          <h5 className="mb-0 fw-bold" id="citations-modal-title">
+            Citations
+          </h5>
+          <button
+            onClick={onClose}
+            className="btn btn-sm btn-light border-0"
+            aria-label="Close"
+          >
+            <X size={20} />
+          </button>
+        </div>
+
+        {/* Body */}
+        <div className="p-3" style={{ overflowY: 'auto', flex: 1 }}>
+          {/* Document Information Card */}
+          <div className="mb-4">
+            <h6 className="fw-semibold mb-2">Document Information</h6>
+            <div className="bg-light rounded-3 p-3">
+              <div className="mb-2">
+                <strong>Title:</strong>{' '}
+                <span className="text-muted">{title}</span>
+              </div>
+              {author && (
+                <div className="mb-2">
+                  <strong>Author(s):</strong>{' '}
+                  <span className="text-muted">{author}</span>
+                </div>
+              )}
+              {year && (
+                <div className="mb-2">
+                  <strong>Year:</strong>{' '}
+                  <span className="text-muted">{year}</span>
+                </div>
+              )}
+              {doi && (
+                <div className="mb-2">
+                  <strong>DOI:</strong>{' '}
+                  <span className="text-muted">{doi}</span>
+                </div>
+              )}
+              {journal && (
+                <div className="mb-2">
+                  <strong>Journal:</strong>{' '}
+                  <span className="text-muted">{journal}</span>
+                </div>
+              )}
+              {publisher && (
+                <div className="mb-2">
+                  <strong>Publisher:</strong>{' '}
+                  <span className="text-muted">{publisher}</span>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Citation Style Selector */}
+          <div className="mb-3">
+            <label htmlFor="citation-style" className="form-label fw-semibold">
+              Citation Style
+            </label>
+            <select
+              id="citation-style"
+              className="form-select"
+              value={selectedStyle}
+              onChange={(e) => setSelectedStyle(e.target.value as CitationStyle)}
+            >
+              {CITATION_STYLES.map((style) => (
+                <option key={style.value} value={style.value}>
+                  {style.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Citation Preview */}
+          <div className="mb-3">
+            <label className="form-label fw-semibold">Preview</label>
+            <div
+              className={`border rounded-3 p-3 ${error ? 'border-danger' : ''}`}
+              style={{
+                minHeight: '100px',
+                fontFamily: 'monospace',
+                fontSize: '0.9rem',
+                backgroundColor: error ? '#fff5f5' : '#fff',
+              }}
+            >
+              {loading && (
+                <div className="text-center text-muted">
+                  <div className="spinner-border spinner-border-sm me-2" role="status">
+                    <span className="visually-hidden">Loading...</span>
+                  </div>
+                  Generating citation...
+                </div>
+              )}
+              {error && (
+                <div className="text-danger">
+                  <p className="mb-0">{error}</p>
+                </div>
+              )}
+              {!loading && !error && citation && (
+                <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+                  {citation}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Footer */}
+        <div className="d-flex justify-content-end gap-2 p-3 border-top">
+          {selectedStyle === 'bibtex' && (
+            <button
+              onClick={handleDownloadBib}
+              className="btn btn-outline-secondary"
+              disabled={loading || !!error || !citation}
+            >
+              <Download size={18} className="me-2" />
+              Download .bib
+            </button>
+          )}
+          <button
+            onClick={handleCopyToClipboard}
+            className="btn btn-primary"
+            disabled={loading || !!error || !citation}
+          >
+            {copied ? (
+              <>
+                <CheckCircle size={18} className="me-2" />
+                Copied!
+              </>
+            ) : (
+              <>
+                <Copy size={18} className="me-2" />
+                Copy to Clipboard
+              </>
+            )}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -371,6 +371,38 @@ class DocumentViewSet(viewsets.ModelViewSet):
             'message': 'Export started. Poll /api/v1/library/exports/{task_id}/ for status.'
         }, status=status.HTTP_202_ACCEPTED)
 
+    @action(detail=True, methods=['get'])
+    def citation(self, request, pk=None):
+        """
+        Generate citation for document in specified style.
+
+        Query params:
+            style: Citation style ('apa', 'mla', 'chicago', 'ieee', 'harvard', 'bibtex')
+                   Default: 'apa'
+        """
+        document = self.get_object()
+
+        # Check permissions
+        role = effective_role_for_document(request.user, document)
+        if not role:
+            return Response(
+                {"detail": "Not permitted to view this document"},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        # Get citation style from query params
+        style = request.query_params.get('style', 'apa').lower()
+
+        # Generate citation
+        from .services.citation_generator import CitationGenerator
+        generator = CitationGenerator(document)
+        citation_text = generator.generate(style)
+
+        return Response({
+            'citation': citation_text,
+            'style': style
+        }, status=status.HTTP_200_OK)
+
     @action(detail=False, methods=["post"], parser_classes=[MultiPartParser, FormParser])
     def bulk_upload(self, request):
         files = request.FILES.getlist("files")

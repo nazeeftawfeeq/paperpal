@@ -174,7 +174,7 @@ def run_ocr_and_overwrite(document: Document, force: bool = False):
 
 
 def extract_metadata_with_llm(text: str) -> Dict[str, Any]:
-    """Extract title, author, and publication year using GPT-4o-mini."""
+    """Extract title, author, publication year, and citation metadata using GPT-4o-mini."""
     if not settings.OPENAI_API_KEY:
         logger.warning("OPENAI_API_KEY not set, skipping metadata extraction")
         return {}
@@ -194,8 +194,15 @@ def extract_metadata_with_llm(text: str) -> Dict[str, Any]:
                         "content": (
                             "Extract the following metadata from this research paper/document:\n"
                             "- title: The document title\n"
-                            "- author: Author name(s)\n"
-                            "- year: Publication year (integer)\n\n"
+                            "- author: Author name(s) (comma-separated if multiple)\n"
+                            "- year: Publication year (integer)\n"
+                            "- doi: DOI identifier (if present)\n"
+                            "- journal: Journal or conference name (if present)\n"
+                            "- volume: Volume number (if present)\n"
+                            "- issue: Issue number (if present)\n"
+                            "- pages: Page range (e.g., '123-145' or '123' if present)\n"
+                            "- url: URL or web address (if present)\n"
+                            "- publisher: Publisher name (if present)\n\n"
                             "Return ONLY valid JSON with these keys. If a field cannot be determined, omit it or use null."
                         )
                     },
@@ -206,7 +213,7 @@ def extract_metadata_with_llm(text: str) -> Dict[str, Any]:
                 ],
                 response_format={"type": "json_object"},
                 temperature=0.1,
-                max_tokens=300
+                max_tokens=500
             )
 
             result = json.loads(response.choices[0].message.content)
@@ -454,7 +461,39 @@ def process_document_task(self, document_id: int):
                 except (ValueError, TypeError):
                     pass
 
-            document.save(update_fields=['extracted_title', 'author', 'publication_year'])
+            # Handle citation fields
+            doi = metadata.get('doi')
+            if doi:
+                document.doi = str(doi)[:100]
+
+            journal = metadata.get('journal')
+            if journal:
+                document.journal = str(journal)[:300]
+
+            volume = metadata.get('volume')
+            if volume:
+                document.volume = str(volume)[:50]
+
+            issue = metadata.get('issue')
+            if issue:
+                document.issue = str(issue)[:50]
+
+            pages = metadata.get('pages')
+            if pages:
+                document.pages = str(pages)[:50]
+
+            url = metadata.get('url')
+            if url:
+                document.url = str(url)[:200]
+
+            publisher = metadata.get('publisher')
+            if publisher:
+                document.publisher = str(publisher)[:300]
+
+            document.save(update_fields=[
+                'extracted_title', 'author', 'publication_year',
+                'doi', 'journal', 'volume', 'issue', 'pages', 'url', 'publisher'
+            ])
 
         # Step 4: Summarization (75%)
         update_status(document, ProcessingStatus.SUMMARIZING, 75)
