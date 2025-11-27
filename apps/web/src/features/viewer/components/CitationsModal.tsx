@@ -23,7 +23,7 @@ const CITATION_STYLES: CitationStyleOption[] = [
   { value: 'bibtex', label: 'BibTeX' },
 ];
 
-export function CitationsModal({ isOpen, onClose, document }: CitationsModalProps) {
+export function CitationsModal({ isOpen, onClose, document: doc }: CitationsModalProps) {
   const [selectedStyle, setSelectedStyle] = useState<CitationStyle>('apa');
   const [citation, setCitation] = useState<string>('');
   const [loading, setLoading] = useState(false);
@@ -35,7 +35,7 @@ export function CitationsModal({ isOpen, onClose, document }: CitationsModalProp
     if (isOpen) {
       fetchCitation(selectedStyle);
     }
-  }, [isOpen, selectedStyle, document.id]);
+  }, [isOpen, selectedStyle, doc.id]);
 
   // Reset copied state after 2 seconds
   useEffect(() => {
@@ -49,7 +49,7 @@ export function CitationsModal({ isOpen, onClose, document }: CitationsModalProp
     setLoading(true);
     setError(null);
     try {
-      const response = await getCitation(document.id, style);
+      const response = await getCitation(doc.id, style);
       setCitation(response.citation);
     } catch (err) {
       console.error('Failed to fetch citation:', err);
@@ -73,12 +73,12 @@ export function CitationsModal({ isOpen, onClose, document }: CitationsModalProp
 
     const blob = new Blob([citation], { type: 'text/plain' });
     const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
+    const a = window.document.createElement('a');
     a.href = url;
-    a.download = `${document.title.replace(/[^a-z0-9]/gi, '_').toLowerCase()}.bib`;
-    document.body.appendChild(a);
+    a.download = `${doc.title.replace(/[^a-z0-9]/gi, '_').toLowerCase()}.bib`;
+    window.document.body.appendChild(a);
     a.click();
-    document.body.removeChild(a);
+    window.document.body.removeChild(a);
     URL.revokeObjectURL(url);
   };
 
@@ -96,12 +96,12 @@ export function CitationsModal({ isOpen, onClose, document }: CitationsModalProp
 
   if (!isOpen) return null;
 
-  const title = document.extracted_title || document.title;
-  const author = document.author;
-  const year = document.publication_year;
-  const doi = document.doi;
-  const journal = document.journal;
-  const publisher = document.publisher;
+  const title = doc.extracted_title || doc.title;
+  const author = doc.author;
+  const year = doc.publication_year;
+  const doi = doc.doi;
+  const journal = doc.journal;
+  const publisher = doc.publisher;
 
   return (
     <div
