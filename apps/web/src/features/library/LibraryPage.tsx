@@ -62,6 +62,7 @@ import {
   Quote,
   Filter,
   ArrowUpDown,
+  Loader2,
 } from "lucide-react";
 
 type Row = { kind: "folder"; folder: Folder } | { kind: "doc"; doc: Document };
@@ -1739,86 +1740,117 @@ export default function LibraryPage() {
                   paddingLeft: searchMode === "semantic"
                     ? 14
                     : (searchFieldType === "filename" ? 110 : searchFieldType === "year" ? 75 : searchFieldType === "author" ? 85 : 75),
+                  paddingRight: searchMode === "semantic" ? 42 : 14,
                   height: 42,
                   borderRadius: 8,
                   border: "1px solid #e5e7eb",
                   fontSize: "0.9375rem"
                 }}
               />
+
+              {/* Search icon button (only in semantic mode) */}
+              {searchMode === "semantic" && (
+                <button
+                  onClick={handleSemanticSearch}
+                  disabled={searchLoading || !searchQuery.trim()}
+                  className="btn p-0 border-0"
+                  style={{
+                    position: "absolute",
+                    right: 8,
+                    top: "50%",
+                    transform: "translateY(-50%)",
+                    width: 32,
+                    height: 32,
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    background: "transparent",
+                    color: searchLoading || !searchQuery.trim() ? "#9ca3af" : "#3b82f6",
+                    cursor: searchLoading || !searchQuery.trim() ? "not-allowed" : "pointer",
+                    transition: "color 0.2s ease",
+                  }}
+                  title="Search"
+                >
+                  {searchLoading ? (
+                    <Loader2 size={18} className="spin" />
+                  ) : (
+                    <Search size={18} />
+                  )}
+                </button>
+              )}
             </div>
 
-            {/* AI Search Button */}
+            {/* PaperPal AI Search Button */}
             <button
-              className={`btn d-flex align-items-center justify-content-center ${
-                searchMode === "semantic"
-                  ? "btn-primary"
-                  : "btn-outline-secondary"
-              }`}
+              className="btn d-flex align-items-center justify-content-center"
               onClick={() => {
                 if (searchMode === "quick") {
                   setSearchMode("semantic");
                   setQ("");
+                } else if (searchMode === "semantic" && !searchQuery.trim()) {
+                  // Toggle off AI mode if no query
+                  setSearchMode("quick");
                 } else {
                   handleSemanticSearch();
                 }
               }}
-              disabled={
-                searchLoading ||
-                (searchMode === "semantic" && !searchQuery.trim())
-              }
+              disabled={searchLoading}
               title={
                 searchMode === "quick"
-                  ? "Switch to AI search"
-                  : "Search with AI"
+                  ? "PaperPal AI Search"
+                  : "Search with PaperPal AI (click again to exit)"
               }
               style={{
-                height: 42,
                 width: 42,
+                height: 42,
                 borderRadius: 8,
                 padding: 0,
-                border: searchMode === "semantic" ? "none" : "1px solid #e5e7eb"
+                border: "none",
+                background: searchMode === "semantic" ? "#3b82f6" : "#f3f4f6",
+                color: searchMode === "semantic" ? "#ffffff" : "#374151",
+                transition: "all 0.2s ease",
+              }}
+              onMouseEnter={(e) => {
+                if (searchMode === "semantic") {
+                  e.currentTarget.style.background = "#2563eb";
+                } else {
+                  e.currentTarget.style.background = "#e5e7eb";
+                }
+              }}
+              onMouseLeave={(e) => {
+                if (searchMode === "semantic") {
+                  e.currentTarget.style.background = "#3b82f6";
+                } else {
+                  e.currentTarget.style.background = "#f3f4f6";
+                }
               }}
             >
-              {searchLoading ? (
-                <Loader size={18} className="spin" />
-              ) : (
-                <Sparkles size={18} />
-              )}
+              <Sparkles size={18} />
             </button>
-
-            {searchMode === "semantic" && (
-              <button
-                className="btn btn-outline-secondary d-flex align-items-center justify-content-center"
-                onClick={() => {
-                  setSearchMode("quick");
-                  setSearchQuery("");
-                  setShowSearchResults(false);
-                }}
-                title="Back to quick search"
-                style={{
-                  height: 42,
-                  width: 42,
-                  borderRadius: 8,
-                  padding: 0,
-                  border: "1px solid #e5e7eb"
-                }}
-              >
-                <X size={18} />
-              </button>
-            )}
 
             {/* Filter Button */}
             <div className="position-relative" ref={filterMenuRef}>
               <button
-                className="btn btn-outline-secondary d-flex align-items-center justify-content-center"
+                className="btn d-flex align-items-center justify-content-center"
                 onClick={() => setShowFilterMenu(!showFilterMenu)}
                 title="Filter"
                 style={{
-                  height: 42,
                   width: 42,
+                  height: 42,
                   borderRadius: 8,
                   padding: 0,
-                  border: "1px solid #e5e7eb"
+                  border: "none",
+                  background: showFilterMenu ? "#f3f4f6" : "#f9fafb",
+                  color: "#374151",
+                  transition: "all 0.2s ease",
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.background = "#f3f4f6";
+                }}
+                onMouseLeave={(e) => {
+                  if (!showFilterMenu) {
+                    e.currentTarget.style.background = "#f9fafb";
+                  }
                 }}
               >
                 <Filter size={18} />
@@ -1889,15 +1921,26 @@ export default function LibraryPage() {
             {/* Sort Button */}
             <div className="position-relative" ref={sortMenuRef}>
               <button
-                className="btn btn-outline-secondary d-flex align-items-center justify-content-center"
+                className="btn d-flex align-items-center justify-content-center"
                 onClick={() => setShowSortMenu(!showSortMenu)}
                 title="Sort"
                 style={{
-                  height: 42,
                   width: 42,
+                  height: 42,
                   borderRadius: 8,
                   padding: 0,
-                  border: "1px solid #e5e7eb"
+                  border: "none",
+                  background: showSortMenu ? "#f3f4f6" : "#f9fafb",
+                  color: "#374151",
+                  transition: "all 0.2s ease",
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.background = "#f3f4f6";
+                }}
+                onMouseLeave={(e) => {
+                  if (!showSortMenu) {
+                    e.currentTarget.style.background = "#f9fafb";
+                  }
                 }}
               >
                 <ArrowUpDown size={18} />

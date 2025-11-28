@@ -87,26 +87,35 @@ export default function SearchResultsModal({
                 >
                   {/* Document Title and Similarity */}
                   <div className="d-flex align-items-start justify-content-between gap-2 mb-2">
-                    <div className="d-flex align-items-start gap-2 flex-grow-1">
+                    <div className="d-flex align-items-start gap-2 flex-grow-1" style={{ minWidth: 0 }}>
                       <FileText size={18} className="mt-1 flex-shrink-0" color="#0d6efd" />
                       <div className="flex-grow-1" style={{ minWidth: 0 }}>
                         <h6
-                          className="mb-1 text-truncate"
-                          style={{ fontSize: "0.9375rem", fontWeight: 600 }}
+                          className="mb-1"
+                          style={{
+                            fontSize: "0.9375rem",
+                            fontWeight: 600,
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                            display: "-webkit-box",
+                            WebkitLineClamp: 2,
+                            WebkitBoxOrient: "vertical",
+                            wordBreak: "break-word"
+                          }}
                         >
                           {result.extracted_title || result.title}
                         </h6>
                         {result.folder_path && (
                           <div className="d-flex align-items-center gap-1 text-muted small mb-1">
-                            <FolderIcon size={12} />
-                            <span>{result.folder_path}</span>
+                            <FolderIcon size={12} className="flex-shrink-0" />
+                            <span className="text-truncate">{result.folder_path}</span>
                           </div>
                         )}
                       </div>
                     </div>
                     <div
                       className="badge bg-primary flex-shrink-0"
-                      style={{ fontSize: "0.75rem" }}
+                      style={{ fontSize: "0.75rem", alignSelf: "flex-start" }}
                     >
                       {formatSimilarity(result.similarity_score)} match
                     </div>
