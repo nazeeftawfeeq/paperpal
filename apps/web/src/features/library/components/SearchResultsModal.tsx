@@ -94,7 +94,7 @@ export default function SearchResultsModal({
                           className="mb-1 text-truncate"
                           style={{ fontSize: "0.9375rem", fontWeight: 600 }}
                         >
-                          {result.title}
+                          {result.extracted_title || result.title}
                         </h6>
                         {result.folder_path && (
                           <div className="d-flex align-items-center gap-1 text-muted small mb-1">

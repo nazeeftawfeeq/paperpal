@@ -60,6 +60,8 @@ import {
   Sparkles,
   Search,
   Quote,
+  Filter,
+  ArrowUpDown,
 } from "lucide-react";
 
 type Row = { kind: "folder"; folder: Folder } | { kind: "doc"; doc: Document };
@@ -190,6 +192,13 @@ export default function LibraryPage() {
   const [showSearchResults, setShowSearchResults] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
 
+  // Filter and Sort dropdowns
+  const [showFilterMenu, setShowFilterMenu] = useState(false);
+  const [showSortMenu, setShowSortMenu] = useState(false);
+  const [filterType, setFilterType] = useState<"all" | "shared">("all");
+  const filterMenuRef = useRef<HTMLDivElement>(null);
+  const sortMenuRef = useRef<HTMLDivElement>(null);
+
   // Multi-select
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedItems, setSelectedItems] = useState<
@@ -282,6 +291,36 @@ export default function LibraryPage() {
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, [showNewMenu]);
 
+  // Close filter menu when clicking outside
+  useEffect(() => {
+    if (!showFilterMenu) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (
+        filterMenuRef.current &&
+        !filterMenuRef.current.contains(e.target as Node)
+      ) {
+        setShowFilterMenu(false);
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, [showFilterMenu]);
+
+  // Close sort menu when clicking outside
+  useEffect(() => {
+    if (!showSortMenu) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (
+        sortMenuRef.current &&
+        !sortMenuRef.current.contains(e.target as Node)
+      ) {
+        setShowSortMenu(false);
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, [showSortMenu]);
+
   useEffect(() => {
     if (!selectionMode) return;
     const handleGlobalClick = (e: MouseEvent) => {
@@ -367,12 +406,20 @@ export default function LibraryPage() {
 
   const rows: Row[] = useMemo(() => {
     const qx = q.trim().toLowerCase();
-    const folderRows: Row[] = folders
-      .filter((f) => !qx || f.name.toLowerCase().includes(qx))
-      .map((folder) => ({ kind: "folder", folder }));
-    const docRows: Row[] = docs
-      .filter((d) => !qx || d.title.toLowerCase().includes(qx))
-      .map((doc) => ({ kind: "doc", doc }));
+
+    // Filter folders
+    let filteredFolders = folders.filter((f) => !qx || f.name.toLowerCase().includes(qx));
+    if (filterType === "shared") {
+      filteredFolders = filteredFolders.filter((f) => f.is_shared);
+    }
+    const folderRows: Row[] = filteredFolders.map((folder) => ({ kind: "folder", folder }));
+
+    // Filter documents
+    let filteredDocs = docs.filter((d) => !qx || d.title.toLowerCase().includes(qx));
+    if (filterType === "shared") {
+      filteredDocs = filteredDocs.filter((d) => d.is_shared);
+    }
+    const docRows: Row[] = filteredDocs.map((doc) => ({ kind: "doc", doc }));
 
     // Sort documents by selected field
     const sortedDocRows = [...docRows].sort((a, b) => {
@@ -397,7 +444,7 @@ export default function LibraryPage() {
     });
 
     return [...folderRows, ...sortedDocRows];
-  }, [folders, docs, q, sortField, sortDirection]);
+  }, [folders, docs, q, sortField, sortDirection, filterType]);
 
   const isSelected = (kind: "doc" | "folder", id: number) =>
     selectedItems.some((x) => x.kind === kind && x.id === id);
@@ -1033,15 +1080,13 @@ export default function LibraryPage() {
           flexShrink: 0,
         }}
       >
-        <div
-          className="p-3 border-bottom bg-white d-flex align-items-center justify-content-between"
-          style={{ height: 60 }}
-        >
-          {!sidebarCollapsed && <h6 className="mb-0 fw-semibold">Library</h6>}
+        <div className="p-3 border-bottom bg-white d-flex align-items-center justify-content-between">
+          {!sidebarCollapsed && <span className="fw-semibold text-secondary" style={{ fontSize: "0.75rem", textTransform: "uppercase", letterSpacing: "0.5px" }}>Library</span>}
           <button
             className="btn btn-sm btn-link text-secondary p-0"
             onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
             title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+            style={{ marginLeft: sidebarCollapsed ? 0 : "auto" }}
           >
             {sidebarCollapsed ? (
               <ChevronRight size={20} />
@@ -1051,10 +1096,43 @@ export default function LibraryPage() {
           </button>
         </div>
 
-        {/* New */}
-        <div className="p-2 position-relative" ref={newMenuRef}>
+        <nav className="p-3">
           <button
-            className="btn btn-white border w-100 d-flex align-items-center gap-2 shadow-sm"
+            className={`sidebar-nav-item ${
+              viewMode === "home" ? "active" : ""
+            }`}
+            onClick={() => handleViewModeChange("home")}
+            disabled={loading}
+            style={{
+              opacity: loading ? 0.6 : 1,
+              justifyContent: sidebarCollapsed ? "center" : "flex-start",
+            }}
+            title="Home"
+          >
+            <Home size={20} />
+            {!sidebarCollapsed && <span>Home</span>}
+          </button>
+
+          <button
+            className={`sidebar-nav-item ${
+              viewMode === "shared-with-me" ? "active" : ""
+            }`}
+            onClick={() => handleViewModeChange("shared-with-me")}
+            disabled={loading}
+            style={{
+              opacity: loading ? 0.6 : 1,
+              justifyContent: sidebarCollapsed ? "center" : "flex-start",
+            }}
+            title="Shared with me"
+          >
+            <Users size={20} />
+            {!sidebarCollapsed && <span>Shared with me</span>}
+          </button>
+
+          {/* Add New Button */}
+          <div className="position-relative mt-2" ref={newMenuRef}>
+          <button
+            className={`btn btn-light border w-100 d-flex align-items-center ${!sidebarCollapsed ? "gap-2" : ""}`}
             onClick={() => {
               if (viewMode === "shared-with-me") {
                 setViewMode("home");
@@ -1062,42 +1140,109 @@ export default function LibraryPage() {
               }
               setShowNewMenu(!showNewMenu);
             }}
-            style={{
-              padding: sidebarCollapsed ? "12px" : "12px 20px",
-              justifyContent: sidebarCollapsed ? "center" : "flex-start",
-              borderRadius: 24,
-            }}
             title={
-              uploading ? "Uploading" : uploadComplete ? "Uploaded" : "New"
+              uploading ? "Uploading" : uploadComplete ? "Uploaded" : "Add New"
             }
             disabled={uploading}
+            style={{
+              borderRadius: 6,
+              justifyContent: "center",
+              padding: sidebarCollapsed ? "10px" : "8px 12px",
+              minWidth: sidebarCollapsed ? 44 : "auto",
+              minHeight: 44
+            }}
           >
             {uploading ? (
               <div
                 className="spinner-border spinner-border-sm"
                 role="status"
-                style={{ width: 20, height: 20, animationDuration: "1.5s" }}
+                style={{ width: 20, height: 20 }}
               >
                 <span className="visually-hidden">Loading...</span>
               </div>
             ) : uploadComplete ? (
-              <Check size={20} strokeWidth={2} className="text-success" />
+              <Check size={20} className="text-success" />
             ) : (
-              <Plus size={20} strokeWidth={2} />
+              <Plus size={20} />
             )}
             {!sidebarCollapsed && (
               <span className="fw-medium">
-                {uploading ? "Uploading" : uploadComplete ? "Uploaded" : "New"}
+                {uploading ? "Uploading..." : uploadComplete ? "Uploaded" : "Add New"}
               </span>
             )}
           </button>
 
-          {showNewMenu && (
+          {!sidebarCollapsed && showNewMenu && (
             <div
               className="position-absolute bg-white border rounded shadow-lg"
               style={{
-                top: sidebarCollapsed ? 60 : 68,
-                left: sidebarCollapsed ? 60 : 12,
+                top: 48,
+                left: 0,
+                right: 0,
+                zIndex: 1050,
+              }}
+            >
+              <button
+                className="btn btn-link text-decoration-none text-dark w-100 text-start d-flex align-items-center gap-2 px-3 py-2"
+                onClick={onCreateFolder}
+                style={{ borderRadius: 0 }}
+              >
+                <FolderPlus size={18} />
+                <span>New Folder</span>
+              </button>
+
+              <hr className="my-0" />
+
+              <label
+                className="btn btn-link text-decoration-none text-dark w-100 text-start d-flex align-items-center gap-2 px-3 py-2 mb-0"
+                style={{
+                  borderRadius: 0,
+                  cursor: uploading ? "not-allowed" : "pointer",
+                }}
+              >
+                <FolderUp size={18} />
+                <span>{uploading ? "Uploading..." : "Upload Folder"}</span>
+                <input
+                  ref={folderInputRef}
+                  type="file"
+                  className="d-none"
+                  multiple
+                  accept="application/pdf,.pdf"
+                  // @ts-ignore
+                  webkitdirectory=""
+                  onChange={onUploadFolder}
+                  disabled={uploading}
+                />
+              </label>
+
+              <label
+                className="btn btn-link text-decoration-none text-dark w-100 text-start d-flex align-items-center gap-2 px-3 py-2 mb-0"
+                style={{
+                  borderRadius: 0,
+                  cursor: uploading ? "not-allowed" : "pointer",
+                }}
+              >
+                <Upload size={18} />
+                <span>{uploading ? "Uploading..." : "Upload Files"}</span>
+                <input
+                  ref={filesInputRef}
+                  type="file"
+                  accept="application/pdf,.pdf"
+                  className="d-none"
+                  multiple
+                  onChange={onUploadFiles}
+                  disabled={uploading}
+                />
+              </label>
+            </div>
+          )}
+
+          {sidebarCollapsed && showNewMenu && (
+            <div
+              className="position-absolute bg-white border rounded shadow-lg"
+              style={{
+                top: 0,
+                left: 60,
                 minWidth: 200,
                 zIndex: 1050,
               }}
@@ -1156,47 +1301,10 @@ export default function LibraryPage() {
               </label>
             </div>
           )}
-        </div>
-
-        <nav className="flex-grow-1 p-2">
-          <button
-            className={`btn w-100 text-start d-flex align-items-center gap-2 mb-1 ${
-              viewMode === "home"
-                ? "btn-primary"
-                : "btn-link text-secondary text-decoration-none"
-            }`}
-            onClick={() => handleViewModeChange("home")}
-            disabled={loading}
-            style={{
-              padding: sidebarCollapsed ? "10px" : "10px 12px",
-              justifyContent: sidebarCollapsed ? "center" : "flex-start",
-              opacity: loading ? 0.6 : 1,
-            }}
-            title="Home"
-          >
-            <Home size={20} strokeWidth={2} />
-            {!sidebarCollapsed && <span>Home</span>}
-          </button>
-
-          <button
-            className={`btn w-100 text-start d-flex align-items-center gap-2 mb-1 ${
-              viewMode === "shared-with-me"
-                ? "btn-primary"
-                : "btn-link text-secondary text-decoration-none"
-            }`}
-            onClick={() => handleViewModeChange("shared-with-me")}
-            disabled={loading}
-            style={{
-              padding: sidebarCollapsed ? "10px" : "10px 12px",
-              justifyContent: sidebarCollapsed ? "center" : "flex-start",
-              opacity: loading ? 0.6 : 1,
-            }}
-            title="Shared with me"
-          >
-            <Users size={20} strokeWidth={2} />
-            {!sidebarCollapsed && <span>Shared with me</span>}
-          </button>
+          </div>
         </nav>
+
+        <div className="flex-grow-1"></div>
 
         {!sidebarCollapsed && (
           <div className="p-3 border-top bg-white">
@@ -1452,27 +1560,23 @@ export default function LibraryPage() {
           </div>
         </div>
 
-        {/* Search */}
+        {/* Search and Filter/Sort */}
         <div className="mb-3">
-          <div className="d-flex gap-2">
+          <div className="d-flex gap-2 align-items-center">
             <div className="position-relative flex-grow-1">
               <Search
-                size={16}
+                size={18}
                 className="position-absolute"
                 style={{
-                  left: 12,
+                  left: 14,
                   top: "50%",
                   transform: "translateY(-50%)",
-                  color: "#6c757d",
+                  color: "#9ca3af",
                 }}
               />
               <input
-                className="form-control"
-                placeholder={
-                  searchMode === "quick"
-                    ? "Search within this folder..."
-                    : "Search document content with AI..."
-                }
+                className="form-control modern-search-input"
+                placeholder="Search"
                 value={searchMode === "quick" ? q : searchQuery}
                 onChange={(e) => {
                   if (searchMode === "quick") {
@@ -1490,15 +1594,23 @@ export default function LibraryPage() {
                     handleSemanticSearch();
                   }
                 }}
-                style={{ fontSize: "0.9375rem", paddingLeft: 36 }}
+                style={{
+                  paddingLeft: 42,
+                  height: 42,
+                  borderRadius: 8,
+                  border: "1px solid #e5e7eb",
+                  fontSize: "0.9375rem"
+                }}
               />
             </div>
+
+            {/* AI Search Button */}
             <button
-              className={`btn ${
+              className={`btn d-flex align-items-center justify-content-center ${
                 searchMode === "semantic"
                   ? "btn-primary"
-                  : "btn-outline-primary"
-              } d-flex align-items-center gap-2`}
+                  : "btn-outline-secondary"
+              }`}
               onClick={() => {
                 if (searchMode === "quick") {
                   setSearchMode("semantic");
@@ -1516,33 +1628,157 @@ export default function LibraryPage() {
                   ? "Switch to AI search"
                   : "Search with AI"
               }
-              style={{ minWidth: 110 }}
+              style={{
+                height: 42,
+                width: 42,
+                borderRadius: 8,
+                padding: 0,
+                border: searchMode === "semantic" ? "none" : "1px solid #e5e7eb"
+              }}
             >
               {searchLoading ? (
-                <>
-                  <Loader size={16} className="spin" />
-                  <span>Searching...</span>
-                </>
+                <Loader size={18} className="spin" />
               ) : (
-                <>
-                  <Sparkles size={16} />
-                  <span>{searchMode === "quick" ? "AI Search" : "Search"}</span>
-                </>
+                <Sparkles size={18} />
               )}
             </button>
+
             {searchMode === "semantic" && (
               <button
-                className="btn btn-outline-secondary"
+                className="btn btn-outline-secondary d-flex align-items-center justify-content-center"
                 onClick={() => {
                   setSearchMode("quick");
                   setSearchQuery("");
                   setShowSearchResults(false);
                 }}
                 title="Back to quick search"
+                style={{
+                  height: 42,
+                  width: 42,
+                  borderRadius: 8,
+                  padding: 0,
+                  border: "1px solid #e5e7eb"
+                }}
               >
-                <X size={16} />
+                <X size={18} />
               </button>
             )}
+
+            {/* Filter Button */}
+            <div className="position-relative" ref={filterMenuRef}>
+              <button
+                className="btn btn-outline-secondary d-flex align-items-center justify-content-center"
+                onClick={() => setShowFilterMenu(!showFilterMenu)}
+                title="Filter"
+                style={{
+                  height: 42,
+                  width: 42,
+                  borderRadius: 8,
+                  padding: 0,
+                  border: "1px solid #e5e7eb"
+                }}
+              >
+                <Filter size={18} />
+              </button>
+
+              {showFilterMenu && (
+                <div
+                  className="position-absolute bg-white border rounded shadow-lg"
+                  style={{
+                    top: 48,
+                    right: 0,
+                    minWidth: 180,
+                    zIndex: 1050,
+                  }}
+                >
+                  <button
+                    className={`btn btn-link text-decoration-none w-100 text-start px-3 py-2 ${
+                      filterType === "all" ? "text-primary fw-semibold" : "text-dark"
+                    }`}
+                    onClick={() => {
+                      setFilterType("all");
+                      setShowFilterMenu(false);
+                    }}
+                    style={{ borderRadius: 0 }}
+                  >
+                    All Documents
+                  </button>
+                  <button
+                    className={`btn btn-link text-decoration-none w-100 text-start px-3 py-2 ${
+                      filterType === "shared" ? "text-primary fw-semibold" : "text-dark"
+                    }`}
+                    onClick={() => {
+                      setFilterType("shared");
+                      setShowFilterMenu(false);
+                    }}
+                    style={{ borderRadius: 0 }}
+                  >
+                    Shared by Me
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Sort Button */}
+            <div className="position-relative" ref={sortMenuRef}>
+              <button
+                className="btn btn-outline-secondary d-flex align-items-center justify-content-center"
+                onClick={() => setShowSortMenu(!showSortMenu)}
+                title="Sort"
+                style={{
+                  height: 42,
+                  width: 42,
+                  borderRadius: 8,
+                  padding: 0,
+                  border: "1px solid #e5e7eb"
+                }}
+              >
+                <ArrowUpDown size={18} />
+              </button>
+
+              {showSortMenu && (
+                <div
+                  className="position-absolute bg-white border rounded shadow-lg"
+                  style={{
+                    top: 48,
+                    right: 0,
+                    minWidth: 180,
+                    zIndex: 1050,
+                  }}
+                >
+                  <button
+                    className="btn btn-link text-decoration-none text-dark w-100 text-start px-3 py-2"
+                    onClick={() => {
+                      handleSort("title");
+                      setShowSortMenu(false);
+                    }}
+                    style={{ borderRadius: 0 }}
+                  >
+                    Title
+                  </button>
+                  <button
+                    className="btn btn-link text-decoration-none text-dark w-100 text-start px-3 py-2"
+                    onClick={() => {
+                      handleSort("author");
+                      setShowSortMenu(false);
+                    }}
+                    style={{ borderRadius: 0 }}
+                  >
+                    Author
+                  </button>
+                  <button
+                    className="btn btn-link text-decoration-none text-dark w-100 text-start px-3 py-2"
+                    onClick={() => {
+                      handleSort("year");
+                      setShowSortMenu(false);
+                    }}
+                    style={{ borderRadius: 0 }}
+                  >
+                    Year
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </div>
 
