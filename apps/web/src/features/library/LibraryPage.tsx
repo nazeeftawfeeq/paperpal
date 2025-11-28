@@ -1130,9 +1130,9 @@ export default function LibraryPage() {
           </button>
 
           {/* Add New Button */}
-          <div className="position-relative mt-2" ref={newMenuRef}>
+          <div className="position-relative" ref={newMenuRef}>
           <button
-            className={`btn btn-light border w-100 d-flex align-items-center ${!sidebarCollapsed ? "gap-2" : ""}`}
+            className="btn btn-light border w-100 d-flex align-items-center"
             onClick={() => {
               if (viewMode === "shared-with-me") {
                 setViewMode("home");
@@ -1146,10 +1146,11 @@ export default function LibraryPage() {
             disabled={uploading}
             style={{
               borderRadius: 6,
-              justifyContent: "center",
-              padding: sidebarCollapsed ? "10px" : "8px 12px",
-              minWidth: sidebarCollapsed ? 44 : "auto",
-              minHeight: 44
+              justifyContent: sidebarCollapsed ? "center" : "flex-start",
+              padding: sidebarCollapsed ? "10px 0" : "10px 12px",
+              minHeight: 42,
+              marginBottom: 4,
+              gap: sidebarCollapsed ? 0 : 12
             }}
           >
             {uploading ? (
