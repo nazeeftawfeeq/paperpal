@@ -224,21 +224,11 @@ export default function LibraryPage() {
   const [historyIndex, setHistoryIndex] = useState(0);
   const isNavigatingRef = useRef(false);
 
-  // Column sorting and resizing state
+  // Column sorting state
   type SortField = "title" | "author" | "year";
   type SortDirection = "asc" | "desc";
   const [sortField, setSortField] = useState<SortField>("title");
   const [sortDirection, setSortDirection] = useState<SortDirection>("asc");
-
-  // Column widths (resizable)
-  const [columnWidths, setColumnWidths] = useState({
-    title: 400,
-    author: 200,
-    year: 120,
-  });
-  const [resizingColumn, setResizingColumn] = useState<SortField | null>(null);
-  const [resizeStartX, setResizeStartX] = useState(0);
-  const [resizeStartWidth, setResizeStartWidth] = useState(0);
 
   // Restore viewMode from location state
   useEffect(() => {
@@ -1030,84 +1020,8 @@ export default function LibraryPage() {
     }
   };
 
-  // Column resize handlers
-  const handleResizeStart = (
-    e: React.MouseEvent,
-    column: SortField
-  ) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setResizingColumn(column);
-    setResizeStartX(e.clientX);
-    setResizeStartWidth(columnWidths[column]);
-  };
-
-  useEffect(() => {
-    if (!resizingColumn) return;
-
-    const handleMouseMove = (e: MouseEvent) => {
-      const delta = e.clientX - resizeStartX;
-      const newWidth = Math.max(80, resizeStartWidth + delta); // Min width 80px
-      setColumnWidths((prev) => ({
-        ...prev,
-        [resizingColumn]: newWidth,
-      }));
-    };
-
-    const handleMouseUp = () => {
-      setResizingColumn(null);
-    };
-
-    document.addEventListener("mousemove", handleMouseMove);
-    document.addEventListener("mouseup", handleMouseUp);
-
-    return () => {
-      document.removeEventListener("mousemove", handleMouseMove);
-      document.removeEventListener("mouseup", handleMouseUp);
-    };
-  }, [resizingColumn, resizeStartX, resizeStartWidth]);
-
   return (
     <div className="h-100 d-flex">
-      <style>
-        {`
-          .row-elevate:hover td { background: #f8f9fa !important; }
-          .table tbody tr.row-elevate:hover { box-shadow: 0 1px 0 rgba(0,0,0,0.02) inset; }
-
-          /* Resizable column styles */
-          .resizable-th {
-            position: relative;
-            user-select: none;
-          }
-
-          .resize-handle {
-            position: absolute;
-            right: 0;
-            top: 0;
-            bottom: 0;
-            width: 8px;
-            cursor: col-resize;
-            z-index: 1;
-            border-right: 1px solid transparent;
-            transition: border-color 0.2s;
-          }
-
-          .resize-handle:hover,
-          .resize-handle.resizing {
-            border-right-color: #0d6efd;
-          }
-
-          .sortable-header {
-            cursor: pointer;
-            user-select: none;
-            transition: background-color 0.15s;
-          }
-
-          .sortable-header:hover {
-            background-color: #f8f9fa;
-          }
-        `}
-      </style>
 
       {/* SIDEBAR */}
       <div
@@ -1660,10 +1574,10 @@ export default function LibraryPage() {
               ))}
             </div>
           ) : (
-            <table className="table table-hover align-middle">
-              <thead className="table-light position-sticky top-0">
+            <table className="library-table">
+              <thead>
                 <tr>
-                  <th style={{ width: 36 }}>
+                  <th className="checkbox-col">
                     {selectionMode || selectedItems.length > 0 ? (
                       <input
                         type="checkbox"
@@ -1694,65 +1608,58 @@ export default function LibraryPage() {
 
                   {/* Title Column */}
                   <th
-                    className="resizable-th sortable-header"
-                    style={{ width: columnWidths.title }}
+                    className="sortable-header"
                     onClick={() => handleSort("title")}
                   >
-                    <div className="d-flex align-items-center justify-content-between">
-                      <span>Title</span>
-                      <span style={{ marginLeft: 8, minWidth: 14 }}>
-                        {sortField === "title" && (
-                          sortDirection === "asc" ? "↑" : "↓"
-                        )}
-                      </span>
+                    <div className={`column-header ${sortField === "title" ? "active" : ""}`}>
+                      <span className="header-text">Title</span>
+                      {sortField === "title" && (
+                        sortDirection === "asc" ? (
+                          <ChevronUp className="sort-icon" size={16} />
+                        ) : (
+                          <ChevronDown className="sort-icon" size={16} />
+                        )
+                      )}
                     </div>
-                    <div
-                      className={`resize-handle ${resizingColumn === "title" ? "resizing" : ""}`}
-                      onMouseDown={(e) => handleResizeStart(e, "title")}
-                    />
                   </th>
 
                   {/* Author Column */}
                   <th
-                    className="resizable-th sortable-header"
-                    style={{ width: columnWidths.author }}
+                    className="sortable-header"
                     onClick={() => handleSort("author")}
                   >
-                    <div className="d-flex align-items-center justify-content-between">
-                      <span>Author</span>
-                      <span style={{ marginLeft: 8, minWidth: 14 }}>
-                        {sortField === "author" && (
-                          sortDirection === "asc" ? "↑" : "↓"
-                        )}
-                      </span>
+                    <div className={`column-header ${sortField === "author" ? "active" : ""}`}>
+                      <span className="header-text">Author</span>
+                      {sortField === "author" && (
+                        sortDirection === "asc" ? (
+                          <ChevronUp className="sort-icon" size={16} />
+                        ) : (
+                          <ChevronDown className="sort-icon" size={16} />
+                        )
+                      )}
                     </div>
-                    <div
-                      className={`resize-handle ${resizingColumn === "author" ? "resizing" : ""}`}
-                      onMouseDown={(e) => handleResizeStart(e, "author")}
-                    />
                   </th>
 
                   {/* Year Column */}
                   <th
-                    className="resizable-th sortable-header"
-                    style={{ width: columnWidths.year }}
+                    className="sortable-header"
                     onClick={() => handleSort("year")}
                   >
-                    <div className="d-flex align-items-center justify-content-between">
-                      <span>Year</span>
-                      <span style={{ marginLeft: 8, minWidth: 14 }}>
-                        {sortField === "year" && (
-                          sortDirection === "asc" ? "↑" : "↓"
-                        )}
-                      </span>
+                    <div className={`column-header ${sortField === "year" ? "active" : ""}`}>
+                      <span className="header-text">Year</span>
+                      {sortField === "year" && (
+                        sortDirection === "asc" ? (
+                          <ChevronUp className="sort-icon" size={16} />
+                        ) : (
+                          <ChevronDown className="sort-icon" size={16} />
+                        )
+                      )}
                     </div>
-                    <div
-                      className={`resize-handle ${resizingColumn === "year" ? "resizing" : ""}`}
-                      onMouseDown={(e) => handleResizeStart(e, "year")}
-                    />
                   </th>
 
-                  <th style={{ width: 56 }}></th>
+                  <th className="status-col">Status</th>
+
+                  <th className="actions-col"></th>
                 </tr>
               </thead>
               <tbody>
@@ -1760,20 +1667,19 @@ export default function LibraryPage() {
                   r.kind === "folder" ? (
                     <tr
                       key={`f-${r.folder.id}`}
-                      className={`row-elevate ${
+                      className={`library-row ${
                         selectionMode
                           ? isSelected("folder", r.folder.id)
-                            ? "table-primary"
+                            ? "selected"
                             : ""
                           : isRowFocused(r)
-                          ? "table-active"
+                          ? "focused"
                           : ""
                       }`}
-                      style={{ cursor: "pointer" }}
                       onClick={(e) => handleRowClick(r, e)}
                       onContextMenu={(e) => handleContextMenu(r, e)}
                     >
-                      <td>
+                      <td className="checkbox-cell">
                         {selectionMode || selectedItems.length > 0 ? (
                           <input
                             type="checkbox"
@@ -1781,50 +1687,45 @@ export default function LibraryPage() {
                             onChange={() => toggleSelect("folder", r.folder.id)}
                             onClick={(e) => e.stopPropagation()}
                           />
-                        ) : (
-                          // RESTORED: original folder icon
-                          <FolderIcon
-                            size={20}
-                            className="text-warning"
-                            fill="currentColor"
-                            style={{ opacity: 0.8 }}
-                          />
-                        )}
+                        ) : null}
                       </td>
 
                       {/* Title */}
-                      <td
-                        className="text-truncate"
-                        style={{ maxWidth: columnWidths.title }}
-                        title={r.folder.name}
-                      >
-                        <div className="d-flex align-items-center gap-2">
-                          <span className="fw-medium text-truncate">
+                      <td className="title-cell">
+                        <div className="doc-title-cell">
+                          <div className="doc-icon-wrapper">
+                            <FolderIcon
+                              className="doc-icon"
+                              size={18}
+                              fill="currentColor"
+                            />
+                          </div>
+                          <span className="doc-title-text" title={r.folder.name}>
                             {r.folder.name}
                           </span>
-                          {isShared(r.folder) && (
-                            <span
-                              className="badge rounded-pill bg-secondary-subtle text-secondary flex-shrink-0"
-                              title="Shared"
-                              style={{ fontSize: "0.72rem" }}
-                            >
-                              Shared
-                            </span>
-                          )}
                         </div>
                       </td>
 
                       {/* Author - empty for folders */}
-                      <td className="text-body-secondary small text-truncate">
-                        —
+                      <td className="author-cell">
+                        <span className="doc-author empty">—</span>
                       </td>
 
                       {/* Year - empty for folders */}
-                      <td className="text-body-secondary small text-truncate">
-                        —
+                      <td className="year-cell">
+                        <span className="doc-year empty">—</span>
                       </td>
 
-                      <td className="text-end">
+                      {/* Status */}
+                      <td className="status-cell">
+                        {isShared(r.folder) && (
+                          <span className="status-badge status-shared">
+                            Shared
+                          </span>
+                        )}
+                      </td>
+
+                      <td className="actions-cell">
                         {!selectionMode && selectedItems.length === 0 && (
                           <RowMenu
                             kind="folder"
@@ -1870,22 +1771,21 @@ export default function LibraryPage() {
                   ) : (
                     <tr
                       key={`d-${r.doc.id}`}
-                      className={`row-elevate ${
+                      className={`library-row ${
                         selectionMode
                           ? isSelected("doc", r.doc.id)
-                            ? "table-primary"
+                            ? "selected"
                             : ""
                           : sel?.id === r.doc.id
-                          ? "table-primary"
+                          ? "selected"
                           : isRowFocused(r)
-                          ? "table-active"
+                          ? "focused"
                           : ""
                       }`}
-                      style={{ cursor: "pointer" }}
                       onClick={(e) => handleRowClick(r, e)}
                       onContextMenu={(e) => handleContextMenu(r, e)}
                     >
-                      <td>
+                      <td className="checkbox-cell">
                         {selectionMode || selectedItems.length > 0 ? (
                           <input
                             type="checkbox"
@@ -1893,56 +1793,52 @@ export default function LibraryPage() {
                             onChange={() => toggleSelect("doc", r.doc.id)}
                             onClick={(e) => e.stopPropagation()}
                           />
-                        ) : (
-                          // RESTORED: original file icon
-                          <FileText
-                            size={20}
-                            className="text-danger"
-                            style={{ opacity: 0.8 }}
-                          />
-                        )}
+                        ) : null}
                       </td>
 
                       {/* Title */}
-                      <td
-                        className="text-truncate"
-                        style={{ maxWidth: columnWidths.title }}
-                        title={r.doc.extracted_title || r.doc.title}
-                      >
-                        <div className="d-flex align-items-center gap-2">
-                          <span className="fw-medium text-truncate">
+                      <td className="title-cell">
+                        <div className="doc-title-cell">
+                          <div className="doc-icon-wrapper">
+                            <FileText
+                              className="doc-icon"
+                              size={18}
+                            />
+                          </div>
+                          <span className="doc-title-text" title={r.doc.extracted_title || r.doc.title}>
                             {r.doc.extracted_title || r.doc.title}
                           </span>
-                          {isShared(r.doc) && (
-                            <span
-                              className="badge rounded-pill bg-secondary-subtle text-secondary flex-shrink-0"
-                              title="Shared"
-                              style={{ fontSize: "0.72rem" }}
-                            >
-                              Shared
-                            </span>
-                          )}
                         </div>
                       </td>
 
                       {/* Author */}
-                      <td
-                        className="text-body-secondary small text-truncate"
-                        style={{ maxWidth: columnWidths.author }}
-                        title={r.doc.author || ""}
-                      >
-                        {r.doc.author || "—"}
+                      <td className="author-cell">
+                        <span className={`doc-author ${r.doc.author ? "" : "empty"}`} title={r.doc.author || ""}>
+                          {r.doc.author || "—"}
+                        </span>
                       </td>
 
                       {/* Year */}
-                      <td
-                        className="text-body-secondary small text-truncate"
-                        style={{ maxWidth: columnWidths.year }}
-                      >
-                        {r.doc.publication_year || "—"}
+                      <td className="year-cell">
+                        <span className={`doc-year ${r.doc.publication_year ? "" : "empty"}`}>
+                          {r.doc.publication_year || "—"}
+                        </span>
                       </td>
 
-                      <td className="text-end">
+                      {/* Status */}
+                      <td className="status-cell">
+                        {isShared(r.doc) ? (
+                          <span className="status-badge status-shared">
+                            Shared
+                          </span>
+                        ) : (
+                          <span className="status-badge status-available">
+                            Available
+                          </span>
+                        )}
+                      </td>
+
+                      <td className="actions-cell">
                         {!selectionMode && selectedItems.length === 0 && (
                           <RowMenu
                             kind="doc"
@@ -1988,7 +1884,7 @@ export default function LibraryPage() {
 
                 {!rows.length && !loading && (
                   <tr>
-                    <td colSpan={6} className="py-5">
+                    <td colSpan={6} className="library-table-empty">
                       <div className="text-center">
                         <div
                           style={{
