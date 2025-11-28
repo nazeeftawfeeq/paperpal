@@ -511,6 +511,29 @@ export default function LibraryPage() {
   const isSelected = (kind: "doc" | "folder", id: number) =>
     selectedItems.some((x) => x.kind === kind && x.id === id);
 
+  // Format file size
+  const formatFileSize = (bytes: number): string => {
+    if (bytes === 0) return "0 B";
+    const k = 1024;
+    const sizes = ["B", "KB", "MB", "GB"];
+    const i = Math.floor(Math.log(bytes) / Math.log(k));
+    return Math.round(bytes / Math.pow(k, i) * 10) / 10 + " " + sizes[i];
+  };
+
+  // Format date
+  const formatDate = (dateString: string): string => {
+    const date = new Date(dateString);
+    const now = new Date();
+    const diffTime = Math.abs(now.getTime() - date.getTime());
+    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+
+    if (diffDays === 0) return "Today";
+    if (diffDays === 1) return "Yesterday";
+    if (diffDays < 7) return `${diffDays} days ago`;
+
+    return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  };
+
   const toggleSelect = (kind: "doc" | "folder", id: number) => {
     setSelectedItems((prev) => {
       const exists = prev.some((x) => x.kind === kind && x.id === id);
@@ -1936,125 +1959,40 @@ export default function LibraryPage() {
           </div>
         </div>
 
-        {/* Table */}
+        {/* Document Cards */}
         <div
-          className="table-responsive d-flex align-items-center justify-content-center"
           style={{
             maxHeight: "calc(100vh - 260px)",
             overflow: "auto",
             position: "relative",
             width: "100%",
+            padding: "0 8px",
           }}
         >
           {loading ? (
-            <div className="w-100 px-2">
+            <div className="w-100">
               {[...Array(8)].map((_, i) => (
                 <div
                   key={i}
-                  className="d-flex align-items-center gap-3 px-3 py-2 placeholder-glow"
-                >
-                  <span
-                    className="placeholder col-1 rounded-pill"
-                    style={{ height: 28 }}
-                  ></span>
-                  <span className="placeholder col-6"></span>
-                  <span className="placeholder col-2"></span>
-                  <span className="placeholder col-1"></span>
-                  <span className="placeholder col-2"></span>
-                </div>
+                  className="placeholder-glow mb-2"
+                  style={{
+                    height: 72,
+                    background: "#f8f9fa",
+                    borderRadius: 8,
+                  }}
+                ></div>
               ))}
             </div>
+          ) : rows.length === 0 ? (
+            <div className="text-center py-5">
+              <FileText size={48} className="text-muted mb-3 opacity-25" />
+              <div className="text-muted">No documents found</div>
+            </div>
           ) : (
-            <table className="library-table">
-              <thead>
-                <tr>
-                  <th className="checkbox-col">
-                    {selectionMode || selectedItems.length > 0 ? (
-                      <input
-                        type="checkbox"
-                        aria-label="Select all visible"
-                        checked={
-                          rows.length > 0 &&
-                          rows.every((r) =>
-                            r.kind === "folder"
-                              ? isSelected("folder", r.folder.id)
-                              : isSelected("doc", r.doc.id)
-                          )
-                        }
-                        onChange={(e) => {
-                          if (e.target.checked) {
-                            const all = rows.map((r) =>
-                              r.kind === "folder"
-                                ? { kind: "folder" as const, id: r.folder.id }
-                                : { kind: "doc" as const, id: r.doc.id }
-                            );
-                            setSelectedItems(all);
-                          } else {
-                            setSelectedItems([]);
-                          }
-                        }}
-                      />
-                    ) : null}
-                  </th>
-
-                  {/* Title Column */}
-                  <th
-                    className="sortable-header"
-                    onClick={() => handleSort("title")}
-                  >
-                    <div className={`column-header ${sortField === "title" ? "active" : ""}`}>
-                      <span className="header-text">Title</span>
-                      {sortField === "title" && (
-                        sortDirection === "asc" ? (
-                          <ChevronUp className="sort-icon" size={16} />
-                        ) : (
-                          <ChevronDown className="sort-icon" size={16} />
-                        )
-                      )}
-                    </div>
-                  </th>
-
-                  {/* Author Column */}
-                  <th
-                    className="sortable-header"
-                    onClick={() => handleSort("author")}
-                  >
-                    <div className={`column-header ${sortField === "author" ? "active" : ""}`}>
-                      <span className="header-text">Author</span>
-                      {sortField === "author" && (
-                        sortDirection === "asc" ? (
-                          <ChevronUp className="sort-icon" size={16} />
-                        ) : (
-                          <ChevronDown className="sort-icon" size={16} />
-                        )
-                      )}
-                    </div>
-                  </th>
-
-                  {/* Year Column */}
-                  <th
-                    className="sortable-header"
-                    onClick={() => handleSort("year")}
-                  >
-                    <div className={`column-header ${sortField === "year" ? "active" : ""}`}>
-                      <span className="header-text">Year</span>
-                      {sortField === "year" && (
-                        sortDirection === "asc" ? (
-                          <ChevronUp className="sort-icon" size={16} />
-                        ) : (
-                          <ChevronDown className="sort-icon" size={16} />
-                        )
-                      )}
-                    </div>
-                  </th>
-
-                  <th className="actions-col"></th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((r) =>
+            <div className="d-flex flex-column gap-2">
+              {rows.map((r) =>
                   r.kind === "folder" ? (
-                    <tr
+                    <div
                       key={`f-${r.folder.id}`}
                       className={`library-row ${
                         selectionMode
@@ -2068,7 +2006,7 @@ export default function LibraryPage() {
                       onClick={(e) => handleRowClick(r, e)}
                       onContextMenu={(e) => handleContextMenu(r, e)}
                     >
-                      <td className="checkbox-cell">
+                      <div className="checkbox-cell">
                         {selectionMode || selectedItems.length > 0 ? (
                           <input
                             type="checkbox"
@@ -2077,10 +2015,10 @@ export default function LibraryPage() {
                             onClick={(e) => e.stopPropagation()}
                           />
                         ) : null}
-                      </td>
+                      </div>
 
                       {/* Title */}
-                      <td className="title-cell">
+                      <div className="title-cell">
                         <div className="doc-title-cell">
                           <div className="doc-icon-wrapper">
                             <FolderIcon
@@ -2089,30 +2027,27 @@ export default function LibraryPage() {
                               fill="currentColor"
                             />
                           </div>
-                          <div className="doc-title-content">
-                            <span className="doc-title-text" title={r.folder.name}>
-                              {r.folder.name}
-                            </span>
-                            {isShared(r.folder) && (
-                              <span className="shared-badge">
-                                Shared
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div className="doc-title-content">
+                              <span className="doc-title-text" title={r.folder.name}>
+                                {r.folder.name}
                               </span>
-                            )}
+                              {isShared(r.folder) && (
+                                <span className="shared-badge">
+                                  Shared
+                                </span>
+                              )}
+                            </div>
+                            <div className="doc-metadata">
+                              <span className="doc-metadata-item">
+                                Folder
+                              </span>
+                            </div>
                           </div>
                         </div>
-                      </td>
+                      </div>
 
-                      {/* Author - empty for folders */}
-                      <td className="author-cell">
-                        <span className="doc-author empty">—</span>
-                      </td>
-
-                      {/* Year - empty for folders */}
-                      <td className="year-cell">
-                        <span className="doc-year empty">—</span>
-                      </td>
-
-                      <td className="actions-cell">
+                      <div className="actions-cell">
                         {!selectionMode && selectedItems.length === 0 && (
                           <RowMenu
                             kind="folder"
@@ -2153,10 +2088,10 @@ export default function LibraryPage() {
                             isOwned={isOwner(r.folder)}
                           />
                         )}
-                      </td>
-                    </tr>
+                      </div>
+                    </div>
                   ) : (
-                    <tr
+                    <div
                       key={`d-${r.doc.id}`}
                       className={`library-row ${
                         selectionMode
@@ -2172,7 +2107,7 @@ export default function LibraryPage() {
                       onClick={(e) => handleRowClick(r, e)}
                       onContextMenu={(e) => handleContextMenu(r, e)}
                     >
-                      <td className="checkbox-cell">
+                      <div className="checkbox-cell">
                         {selectionMode || selectedItems.length > 0 ? (
                           <input
                             type="checkbox"
@@ -2181,10 +2116,10 @@ export default function LibraryPage() {
                             onClick={(e) => e.stopPropagation()}
                           />
                         ) : null}
-                      </td>
+                      </div>
 
-                      {/* Title */}
-                      <td className="title-cell">
+                      {/* Title and Metadata */}
+                      <div className="title-cell">
                         <div className="doc-title-cell">
                           <div className="doc-icon-wrapper">
                             <FileText
@@ -2192,34 +2127,43 @@ export default function LibraryPage() {
                               size={18}
                             />
                           </div>
-                          <div className="doc-title-content">
-                            <span className="doc-title-text" title={r.doc.extracted_title || r.doc.title}>
-                              {r.doc.extracted_title || r.doc.title}
-                            </span>
-                            {isShared(r.doc) && (
-                              <span className="shared-badge">
-                                Shared
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div className="doc-title-content">
+                              <span className="doc-title-text" title={r.doc.extracted_title || r.doc.title}>
+                                {r.doc.extracted_title || r.doc.title}
                               </span>
-                            )}
+                              {isShared(r.doc) && (
+                                <span className="shared-badge">
+                                  Shared
+                                </span>
+                              )}
+                            </div>
+                            <div className="doc-metadata">
+                              <span className="doc-metadata-item">
+                                Author: {r.doc.author || "—"}
+                              </span>
+                              {r.doc.publication_year && (
+                                <>
+                                  <span className="doc-metadata-separator">•</span>
+                                  <span className="doc-metadata-item">
+                                    Publication Year: {r.doc.publication_year}
+                                  </span>
+                                </>
+                              )}
+                              <span className="doc-metadata-separator">•</span>
+                              <span className="doc-metadata-item">
+                                Date Added: {r.doc.created_at ? formatDate(r.doc.created_at) : "—"}
+                              </span>
+                              <span className="doc-metadata-separator">•</span>
+                              <span className="doc-metadata-item">
+                                Size: {formatFileSize(r.doc.size_bytes)}
+                              </span>
+                            </div>
                           </div>
                         </div>
-                      </td>
+                      </div>
 
-                      {/* Author */}
-                      <td className="author-cell">
-                        <span className={`doc-author ${r.doc.author ? "" : "empty"}`} title={r.doc.author || ""}>
-                          {r.doc.author || "—"}
-                        </span>
-                      </td>
-
-                      {/* Year */}
-                      <td className="year-cell">
-                        <span className={`doc-year ${r.doc.publication_year ? "" : "empty"}`}>
-                          {r.doc.publication_year || "—"}
-                        </span>
-                      </td>
-
-                      <td className="actions-cell">
+                      <div className="actions-cell">
                         {!selectionMode && selectedItems.length === 0 && (
                           <RowMenu
                             kind="doc"
@@ -2258,46 +2202,11 @@ export default function LibraryPage() {
                             isOwned={isOwner(r.doc)}
                           />
                         )}
-                      </td>
-                    </tr>
+                      </div>
+                    </div>
                   )
                 )}
-
-                {!rows.length && !loading && (
-                  <tr>
-                    <td colSpan={6} className="library-table-empty">
-                      <div className="text-center">
-                        <div
-                          style={{
-                            fontSize: 32,
-                            opacity: 0.7,
-                            marginBottom: 8,
-                          }}
-                        >
-                          📄
-                        </div>
-                        <div
-                          className="fw-semibold"
-                          style={{ fontSize: "0.98rem" }}
-                        >
-                          {viewMode === "home"
-                            ? "Your library is empty"
-                            : "No items shared with you yet"}
-                        </div>
-                        <div
-                          className="text-body-secondary"
-                          style={{ fontSize: "0.9rem" }}
-                        >
-                          {viewMode === "home"
-                            ? "Create a folder or upload PDFs to get started."
-                            : "Ask someone to share a folder or document with you."}
-                        </div>
-                      </div>
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
+            </div>
           )}
         </div>
       </div>
