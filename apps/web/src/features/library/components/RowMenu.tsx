@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from "react";
 import {
-  MoreVertical,
+  MoreHorizontal,
   FolderOpen,
   Pencil,
   Trash2,
@@ -127,7 +127,7 @@ export function RowMenu({
         onClick={handleToggle}
         onMouseDown={(e) => e.stopPropagation()}
       >
-        <MoreVertical size={18} />
+        <MoreHorizontal size={18} />
       </button>
 
       {isOpen && (
