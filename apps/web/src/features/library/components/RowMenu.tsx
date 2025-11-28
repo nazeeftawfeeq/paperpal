@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from "react";
+import { createPortal } from "react-dom";
 import {
   MoreHorizontal,
   FolderOpen,
@@ -52,22 +53,22 @@ export function RowMenu({
     if (!isOpen && buttonRef.current) {
       const rect = buttonRef.current.getBoundingClientRect();
 
-      // Calculate position - align to the right of the button
-      let x = rect.right;
+      // Menu dimensions
+      const menuWidth = 180;
+      const menuHeight = 200;
+
+      // Position menu to the LEFT of the button to prevent overflow
+      // Since the button is in the actions column at the far right
+      let x = rect.left - menuWidth - 4;
       let y = rect.bottom + 4;
 
-      // CRITICAL FIX: Adjust if menu would overflow viewport
-      // Use window.innerWidth (visible viewport) not document width
-      const menuWidth = 180; // estimated menu width
-      const menuHeight = 200; // estimated menu height
-
-      // If menu goes off right edge, align to left edge of button instead
-      if (x + menuWidth > window.innerWidth) {
-        x = rect.left - menuWidth;
+      // If menu goes off left edge, align to right of button
+      if (x < 0) {
+        x = rect.right + 4;
       }
 
-      // If still off-screen (button too far left), align to right edge of viewport
-      if (x < 0) {
+      // If still off right edge, align to right edge of viewport
+      if (x + menuWidth > window.innerWidth) {
         x = window.innerWidth - menuWidth - 8;
       }
 
@@ -76,9 +77,9 @@ export function RowMenu({
         y = rect.top - menuHeight - 4;
       }
 
-      // Clamp to viewport bounds with padding
+      // Ensure menu stays within viewport
       x = Math.max(8, Math.min(x, window.innerWidth - menuWidth - 8));
-      y = Math.max(8, Math.min(y, window.innerHeight - menuHeight - 8));
+      y = Math.max(8, y);
 
       setPosition({ x, y });
     }
@@ -118,31 +119,22 @@ export function RowMenu({
     };
   }, [isOpen]);
 
-  return (
-    <>
-      <button
-        ref={buttonRef}
-        className="btn btn-link p-1 border-0 text-muted hover-text-dark"
-        aria-label="Options"
-        onClick={handleToggle}
-        onMouseDown={(e) => e.stopPropagation()}
-      >
-        <MoreHorizontal size={18} />
-      </button>
-
-      {isOpen && (
-        <div
-          ref={menuRef}
-          className="position-fixed dropdown-menu show p-1 shadow"
-          style={{
-            left: position.x,
-            top: position.y,
-            zIndex: 9999,
-            minWidth: 160,
-          }}
-          onClick={(e) => e.stopPropagation()}
-          role="menu"
-        >
+  const menuContent = isOpen && (
+    <div
+      ref={menuRef}
+      className="position-fixed dropdown-menu show p-1 shadow"
+      style={{
+        left: position.x,
+        top: position.y,
+        zIndex: 9999,
+        minWidth: 180,
+        maxWidth: 180,
+      }}
+      onClick={(e) => e.stopPropagation()}
+      onMouseDown={(e) => e.stopPropagation()}
+      onMouseUp={(e) => e.stopPropagation()}
+      role="menu"
+    >
           {kind === "doc" && docTo ? (
             <Link
               to={docTo}
@@ -228,8 +220,22 @@ export function RowMenu({
               </button>
             </>
           )}
-        </div>
-      )}
+    </div>
+  );
+
+  return (
+    <>
+      <button
+        ref={buttonRef}
+        className="btn btn-link p-1 border-0 text-muted hover-text-dark"
+        aria-label="Options"
+        onClick={handleToggle}
+        onMouseDown={(e) => e.stopPropagation()}
+      >
+        <MoreHorizontal size={18} />
+      </button>
+
+      {isOpen && createPortal(menuContent, document.body)}
     </>
   );
 }
