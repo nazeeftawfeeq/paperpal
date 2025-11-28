@@ -1027,9 +1027,10 @@ export default function LibraryPage() {
       <div
         className="border-end bg-light d-flex flex-column"
         style={{
-          width: sidebarCollapsed ? 60 : 240,
+          width: sidebarCollapsed ? 60 : 320,
           transition: "width 0.3s ease",
           position: "relative",
+          flexShrink: 0,
         }}
       >
         <div
@@ -1657,8 +1658,6 @@ export default function LibraryPage() {
                     </div>
                   </th>
 
-                  <th className="status-col">Status</th>
-
                   <th className="actions-col"></th>
                 </tr>
               </thead>
@@ -1700,9 +1699,16 @@ export default function LibraryPage() {
                               fill="currentColor"
                             />
                           </div>
-                          <span className="doc-title-text" title={r.folder.name}>
-                            {r.folder.name}
-                          </span>
+                          <div className="doc-title-content">
+                            <span className="doc-title-text" title={r.folder.name}>
+                              {r.folder.name}
+                            </span>
+                            {isShared(r.folder) && (
+                              <span className="shared-badge">
+                                Shared
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </td>
 
@@ -1714,15 +1720,6 @@ export default function LibraryPage() {
                       {/* Year - empty for folders */}
                       <td className="year-cell">
                         <span className="doc-year empty">—</span>
-                      </td>
-
-                      {/* Status */}
-                      <td className="status-cell">
-                        {isShared(r.folder) && (
-                          <span className="status-badge status-shared">
-                            Shared
-                          </span>
-                        )}
                       </td>
 
                       <td className="actions-cell">
@@ -1805,9 +1802,16 @@ export default function LibraryPage() {
                               size={18}
                             />
                           </div>
-                          <span className="doc-title-text" title={r.doc.extracted_title || r.doc.title}>
-                            {r.doc.extracted_title || r.doc.title}
-                          </span>
+                          <div className="doc-title-content">
+                            <span className="doc-title-text" title={r.doc.extracted_title || r.doc.title}>
+                              {r.doc.extracted_title || r.doc.title}
+                            </span>
+                            {isShared(r.doc) && (
+                              <span className="shared-badge">
+                                Shared
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </td>
 
@@ -1823,19 +1827,6 @@ export default function LibraryPage() {
                         <span className={`doc-year ${r.doc.publication_year ? "" : "empty"}`}>
                           {r.doc.publication_year || "—"}
                         </span>
-                      </td>
-
-                      {/* Status */}
-                      <td className="status-cell">
-                        {isShared(r.doc) ? (
-                          <span className="status-badge status-shared">
-                            Shared
-                          </span>
-                        ) : (
-                          <span className="status-badge status-available">
-                            Available
-                          </span>
-                        )}
                       </td>
 
                       <td className="actions-cell">
