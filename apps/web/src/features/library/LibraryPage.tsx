@@ -192,10 +192,16 @@ export default function LibraryPage() {
   const [showSearchResults, setShowSearchResults] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
 
+  // Search field type
+  type SearchFieldType = "title" | "filename" | "author" | "year";
+  const [searchFieldType, setSearchFieldType] = useState<SearchFieldType>("title");
+  const [showSearchFieldMenu, setShowSearchFieldMenu] = useState(false);
+  const searchFieldMenuRef = useRef<HTMLDivElement>(null);
+
   // Filter and Sort dropdowns
   const [showFilterMenu, setShowFilterMenu] = useState(false);
   const [showSortMenu, setShowSortMenu] = useState(false);
-  const [filterType, setFilterType] = useState<"all" | "shared">("all");
+  const [filterType, setFilterType] = useState<"all" | "shared" | "documents" | "recent">("all");
   const filterMenuRef = useRef<HTMLDivElement>(null);
   const sortMenuRef = useRef<HTMLDivElement>(null);
 
@@ -234,7 +240,7 @@ export default function LibraryPage() {
   const isNavigatingRef = useRef(false);
 
   // Column sorting state
-  type SortField = "title" | "author" | "year";
+  type SortField = "title" | "author" | "year" | "date_added";
   type SortDirection = "asc" | "desc";
   const [sortField, setSortField] = useState<SortField>("title");
   const [sortDirection, setSortDirection] = useState<SortDirection>("asc");
@@ -320,6 +326,21 @@ export default function LibraryPage() {
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, [showSortMenu]);
+
+  // Close search field menu when clicking outside
+  useEffect(() => {
+    if (!showSearchFieldMenu) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (
+        searchFieldMenuRef.current &&
+        !searchFieldMenuRef.current.contains(e.target as Node)
+      ) {
+        setShowSearchFieldMenu(false);
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, [showSearchFieldMenu]);
 
   useEffect(() => {
     if (!selectionMode) return;
@@ -407,18 +428,55 @@ export default function LibraryPage() {
   const rows: Row[] = useMemo(() => {
     const qx = q.trim().toLowerCase();
 
-    // Filter folders
-    let filteredFolders = folders.filter((f) => !qx || f.name.toLowerCase().includes(qx));
+    // Filter folders based on search field type
+    let filteredFolders = folders.filter((f) => {
+      if (!qx) return true;
+      // For folders, only search by name regardless of field type
+      return f.name.toLowerCase().includes(qx);
+    });
+
+    // Apply filter type to folders
     if (filterType === "shared") {
       filteredFolders = filteredFolders.filter((f) => f.is_shared);
+    } else if (filterType === "documents") {
+      // Exclude folders when showing documents only
+      filteredFolders = [];
     }
+
     const folderRows: Row[] = filteredFolders.map((folder) => ({ kind: "folder", folder }));
 
-    // Filter documents
-    let filteredDocs = docs.filter((d) => !qx || d.title.toLowerCase().includes(qx));
+    // Filter documents based on search field type
+    let filteredDocs = docs.filter((d) => {
+      if (!qx) return true;
+
+      switch (searchFieldType) {
+        case "title":
+          return (d.extracted_title || d.title || "").toLowerCase().includes(qx);
+        case "filename":
+          return (d.title || "").toLowerCase().includes(qx);
+        case "author":
+          return (d.author || "").toLowerCase().includes(qx);
+        case "year":
+          return (d.publication_year?.toString() || "").includes(qx);
+        default:
+          return (d.extracted_title || d.title || "").toLowerCase().includes(qx);
+      }
+    });
+
+    // Apply filter type to documents
     if (filterType === "shared") {
       filteredDocs = filteredDocs.filter((d) => d.is_shared);
+    } else if (filterType === "recent") {
+      // Filter documents from last 7 days
+      const sevenDaysAgo = new Date();
+      sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
+      filteredDocs = filteredDocs.filter((d) => {
+        if (!d.created_at) return false;
+        const createdDate = new Date(d.created_at);
+        return createdDate >= sevenDaysAgo;
+      });
     }
+
     const docRows: Row[] = filteredDocs.map((doc) => ({ kind: "doc", doc }));
 
     // Sort documents by selected field
@@ -438,13 +496,17 @@ export default function LibraryPage() {
         const yearA = a.doc.publication_year || 0;
         const yearB = b.doc.publication_year || 0;
         comparison = yearA - yearB;
+      } else if (sortField === "date_added") {
+        const dateA = a.doc.created_at ? new Date(a.doc.created_at).getTime() : 0;
+        const dateB = b.doc.created_at ? new Date(b.doc.created_at).getTime() : 0;
+        comparison = dateA - dateB;
       }
 
       return sortDirection === "asc" ? comparison : -comparison;
     });
 
     return [...folderRows, ...sortedDocRows];
-  }, [folders, docs, q, sortField, sortDirection, filterType]);
+  }, [folders, docs, q, sortField, sortDirection, filterType, searchFieldType]);
 
   const isSelected = (kind: "doc" | "folder", id: number) =>
     selectedItems.some((x) => x.kind === kind && x.id === id);
@@ -1564,20 +1626,75 @@ export default function LibraryPage() {
         {/* Search and Filter/Sort */}
         <div className="mb-3">
           <div className="d-flex gap-2 align-items-center">
-            <div className="position-relative flex-grow-1">
-              <Search
-                size={18}
-                className="position-absolute"
-                style={{
-                  left: 14,
-                  top: "50%",
-                  transform: "translateY(-50%)",
-                  color: "#9ca3af",
-                }}
-              />
+            <div className="position-relative flex-grow-1" ref={searchFieldMenuRef}>
+              {searchMode === "quick" && (
+                <button
+                  className="d-flex align-items-center position-absolute border-0"
+                  style={{
+                    left: 12,
+                    top: "50%",
+                    transform: "translateY(-50%)",
+                    zIndex: 10,
+                    cursor: "pointer",
+                    padding: "4px 8px",
+                    borderRadius: "4px",
+                    fontSize: "0.9375rem",
+                    color: "#374151",
+                    fontWeight: 600,
+                    textTransform: "capitalize",
+                    letterSpacing: "0.01em",
+                    backgroundColor: showSearchFieldMenu ? "#f3f4f6" : "transparent",
+                    transition: "background-color 0.15s ease"
+                  }}
+                  onClick={() => setShowSearchFieldMenu(!showSearchFieldMenu)}
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.backgroundColor = "#f3f4f6";
+                  }}
+                  onMouseLeave={(e) => {
+                    if (!showSearchFieldMenu) {
+                      e.currentTarget.style.backgroundColor = "transparent";
+                    }
+                  }}
+                >
+                  {searchFieldType === "filename" ? "File Name" : searchFieldType === "year" ? "Year" : searchFieldType}:
+                </button>
+              )}
+
+              {showSearchFieldMenu && (
+                <div
+                  className="position-absolute bg-white border rounded shadow-lg"
+                  style={{
+                    top: 48,
+                    left: 0,
+                    minWidth: 160,
+                    zIndex: 1050,
+                  }}
+                >
+                  {(["title", "filename", "author", "year"] as SearchFieldType[]).map((field) => (
+                    <button
+                      key={field}
+                      className={`btn btn-link text-decoration-none w-100 text-start px-3 py-2 ${
+                        searchFieldType === field ? "text-primary fw-semibold" : "text-dark"
+                      }`}
+                      onClick={() => {
+                        setSearchFieldType(field);
+                        setShowSearchFieldMenu(false);
+                      }}
+                      style={{ borderRadius: 0, textTransform: "capitalize" }}
+                    >
+                      {field === "filename" ? "File Name" : field === "year" ? "Publication Year" : field}
+                    </button>
+                  ))}
+                </div>
+              )}
+
               <input
                 className="form-control modern-search-input"
-                placeholder="Search"
+                placeholder={
+                  searchMode === "semantic"
+                    ? "Ask a question about your documents..."
+                    : `Search by ${searchFieldType === "filename" ? "file name" : searchFieldType}...`
+                }
                 value={searchMode === "quick" ? q : searchQuery}
                 onChange={(e) => {
                   if (searchMode === "quick") {
@@ -1596,7 +1713,9 @@ export default function LibraryPage() {
                   }
                 }}
                 style={{
-                  paddingLeft: 42,
+                  paddingLeft: searchMode === "semantic"
+                    ? 14
+                    : (searchFieldType === "filename" ? 110 : searchFieldType === "year" ? 75 : searchFieldType === "author" ? 85 : 75),
                   height: 42,
                   borderRadius: 8,
                   border: "1px solid #e5e7eb",
@@ -1702,7 +1821,19 @@ export default function LibraryPage() {
                     }}
                     style={{ borderRadius: 0 }}
                   >
-                    All Documents
+                    All
+                  </button>
+                  <button
+                    className={`btn btn-link text-decoration-none w-100 text-start px-3 py-2 ${
+                      filterType === "documents" ? "text-primary fw-semibold" : "text-dark"
+                    }`}
+                    onClick={() => {
+                      setFilterType("documents");
+                      setShowFilterMenu(false);
+                    }}
+                    style={{ borderRadius: 0 }}
+                  >
+                    Documents Only
                   </button>
                   <button
                     className={`btn btn-link text-decoration-none w-100 text-start px-3 py-2 ${
@@ -1715,6 +1846,18 @@ export default function LibraryPage() {
                     style={{ borderRadius: 0 }}
                   >
                     Shared by Me
+                  </button>
+                  <button
+                    className={`btn btn-link text-decoration-none w-100 text-start px-3 py-2 ${
+                      filterType === "recent" ? "text-primary fw-semibold" : "text-dark"
+                    }`}
+                    onClick={() => {
+                      setFilterType("recent");
+                      setShowFilterMenu(false);
+                    }}
+                    style={{ borderRadius: 0 }}
+                  >
+                    This Week
                   </button>
                 </div>
               )}
@@ -1776,6 +1919,16 @@ export default function LibraryPage() {
                     style={{ borderRadius: 0 }}
                   >
                     Year
+                  </button>
+                  <button
+                    className="btn btn-link text-decoration-none text-dark w-100 text-start px-3 py-2"
+                    onClick={() => {
+                      handleSort("date_added");
+                      setShowSortMenu(false);
+                    }}
+                    style={{ borderRadius: 0 }}
+                  >
+                    Date Added
                   </button>
                 </div>
               )}
