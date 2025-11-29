@@ -28,6 +28,10 @@ import { UploadProgressModal } from "./components/UploadProgressModal";
 import SearchResultsModal from "./components/SearchResultsModal";
 import { useUploadProgressContext } from "../../contexts/UploadProgressContext";
 import { CitationsModal } from "../viewer/components/CitationsModal";
+import { ExportOptionsModal } from "./components/ExportOptionsModal";
+import { ExportProgressPanel } from "./components/ExportProgressPanel";
+import { useExportDocument } from "./hooks/useExportDocument";
+import type { ExportItem } from "./types/export";
 
 import {
   FolderPlus,
@@ -63,6 +67,7 @@ import {
   Filter,
   ArrowUpDown,
   Loader2,
+  FileDown,
 } from "lucide-react";
 
 type Row = { kind: "folder"; folder: Folder } | { kind: "doc"; doc: Document };
@@ -176,6 +181,29 @@ export default function LibraryPage() {
   } | null>(null);
   const [citationDocument, setCitationDocument] = useState<Document | null>(null);
 
+  // Export state
+  const [showExportModal, setShowExportModal] = useState(false);
+  const [exportingDocument, setExportingDocument] = useState<Document | null>(null);
+  const [showExportPanel, setShowExportPanel] = useState(false);
+  const exportButtonRef = useRef<HTMLButtonElement>(null);
+  const [exports, setExports] = useState<ExportItem[]>(() => {
+    // Load from localStorage on mount
+    try {
+      const stored = localStorage.getItem('library-exports');
+      if (stored) {
+        const parsed = JSON.parse(stored);
+        return parsed.map((e: any) => ({
+          ...e,
+          startedAt: new Date(e.startedAt),
+        }));
+      }
+    } catch (error) {
+      console.error('Failed to load exports from localStorage:', error);
+    }
+    return [];
+  });
+  const { exportDocument, checkExportStatus } = useExportDocument();
+
   // Sidebar state
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [viewMode, setViewMode] = useState<ViewMode>(
@@ -271,6 +299,67 @@ export default function LibraryPage() {
     window.addEventListener("closeContextMenus", closeAll);
     return () => window.removeEventListener("closeContextMenus", closeAll);
   }, []);
+
+  // Save exports to localStorage whenever they change
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      try {
+        localStorage.setItem('library-exports', JSON.stringify(exports));
+      } catch (error) {
+        console.error('Failed to save exports to localStorage:', error);
+      }
+    }, 500); // Debounce by 500ms
+    return () => clearTimeout(timer);
+  }, [exports]);
+
+  // Poll export statuses
+  useEffect(() => {
+    const activeExports = exports.filter(e =>
+      e.status !== 'completed' && e.status !== 'failed'
+    );
+    if (activeExports.length === 0) return;
+
+    const pollInterval = setInterval(async () => {
+      const statusPromises = activeExports.map(exportItem =>
+        checkExportStatus(exportItem.id)
+          .then(status => ({ exportId: exportItem.id, status }))
+          .catch(error => {
+            console.error(`Failed to check export status for ${exportItem.id}:`, error);
+            return null;
+          })
+      );
+
+      const results = await Promise.all(statusPromises);
+      // Single state update for all exports
+      setExports(prev => {
+        let updated = prev;
+        results.forEach(result => {
+          if (result) {
+            updated = updated.map(e =>
+              e.id === result.exportId
+                ? {
+                    ...e,
+                    status: result.status.status,
+                    progress: result.status.progress,
+                    current_step: result.status.current_step,
+                    download_url: result.status.download_url,
+                    file_path: result.status.file_path,
+                    file_size: result.status.file_size,
+                    filename: result.status.filename,
+                    expires_at: result.status.expires_at,
+                    annotation_count: result.status.annotation_count,
+                    error: result.status.error,
+                  }
+                : e
+            );
+          }
+        });
+        return updated;
+      });
+    }, 3000); // Poll every 3 seconds
+
+    return () => clearInterval(pollInterval);
+  }, [exports, checkExportStatus]);
 
   // Close all row menus when requested
   useEffect(() => {
@@ -677,6 +766,34 @@ export default function LibraryPage() {
     } finally {
       setDeleting(false);
       setActionKind("delete");
+    }
+  };
+
+  const handleExportClick = (doc: Document) => {
+    setExportingDocument(doc);
+    setShowExportModal(true);
+  };
+
+  const handleExport = async (options: any) => {
+    if (!exportingDocument) return;
+
+    try {
+      const taskId = await exportDocument(exportingDocument.id, options);
+
+      const newExport: ExportItem = {
+        id: taskId,
+        documentTitle: exportingDocument.extracted_title || exportingDocument.title,
+        status: 'pending',
+        progress: 0,
+        startedAt: new Date(),
+      };
+
+      setExports(prev => [newExport, ...prev]);
+      setShowExportModal(false);
+      setExportingDocument(null);
+    } catch (error) {
+      console.error('Failed to start export:', error);
+      alert('Failed to start export. Please try again.');
     }
   };
 
@@ -1220,7 +1337,7 @@ export default function LibraryPage() {
           {/* Add New Button */}
           <div className="position-relative" ref={newMenuRef}>
           <button
-            className="btn btn-light border w-100 d-flex align-items-center"
+            className="sidebar-nav-item"
             onClick={() => {
               if (viewMode === "shared-with-me") {
                 setViewMode("home");
@@ -1233,12 +1350,7 @@ export default function LibraryPage() {
             }
             disabled={uploading}
             style={{
-              borderRadius: 6,
               justifyContent: sidebarCollapsed ? "center" : "flex-start",
-              padding: sidebarCollapsed ? "10px 0" : "10px 12px",
-              minHeight: 42,
-              marginBottom: 4,
-              gap: sidebarCollapsed ? 0 : 12
             }}
           >
             {uploading ? (
@@ -1255,7 +1367,7 @@ export default function LibraryPage() {
               <Plus size={20} />
             )}
             {!sidebarCollapsed && (
-              <span className="fw-medium">
+              <span>
                 {uploading ? "Uploading..." : uploadComplete ? "Uploaded" : "Add New"}
               </span>
             )}
@@ -1396,12 +1508,11 @@ export default function LibraryPage() {
         <div className="flex-grow-1"></div>
 
         {!sidebarCollapsed && (
-          <div className="p-3 border-top bg-white">
-            <small className="text-body-secondary">
-              {docs.length} document{docs.length !== 1 ? "s" : ""}
-              <br />
-              {folders.length} folder{folders.length !== 1 ? "s" : ""}
-            </small>
+          <div className="px-3 py-2 border-top" style={{ backgroundColor: "#f9fafb" }}>
+            <div className="text-secondary" style={{ fontSize: "0.8125rem", lineHeight: "1.5" }}>
+              <div>{docs.length} document{docs.length !== 1 ? "s" : ""}</div>
+              <div>{folders.length} folder{folders.length !== 1 ? "s" : ""}</div>
+            </div>
           </div>
         )}
       </div>
@@ -1598,6 +1709,42 @@ export default function LibraryPage() {
                     {
                       uploads.filter(
                         (u) => u.status !== "completed" && u.status !== "failed"
+                      ).length
+                    }
+                  </span>
+                )}
+              </button>
+            )}
+
+            {exports.length > 0 && (
+              <button
+                ref={exportButtonRef}
+                className="btn btn-sm btn-light border-0 position-relative"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setShowExportPanel(!showExportPanel);
+                }}
+                title="Show exports"
+                style={{
+                  width: 32,
+                  height: 32,
+                  padding: 0,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <FileDown size={16} strokeWidth={2} />
+                {exports.filter(
+                  (e) => e.status !== "completed" && e.status !== "failed"
+                ).length > 0 && (
+                  <span
+                    className="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-primary"
+                    style={{ fontSize: "0.6rem", padding: "2px 5px" }}
+                  >
+                    {
+                      exports.filter(
+                        (e) => e.status !== "completed" && e.status !== "failed"
                       ).length
                     }
                   </span>
@@ -1892,18 +2039,20 @@ export default function LibraryPage() {
                   >
                     Documents Only
                   </button>
-                  <button
-                    className={`btn btn-link text-decoration-none w-100 text-start px-3 py-2 ${
-                      filterType === "shared" ? "text-primary fw-semibold" : "text-dark"
-                    }`}
-                    onClick={() => {
-                      setFilterType("shared");
-                      setShowFilterMenu(false);
-                    }}
-                    style={{ borderRadius: 0 }}
-                  >
-                    Shared by Me
-                  </button>
+                  {viewMode !== "shared-with-me" && (
+                    <button
+                      className={`btn btn-link text-decoration-none w-100 text-start px-3 py-2 ${
+                        filterType === "shared" ? "text-primary fw-semibold" : "text-dark"
+                      }`}
+                      onClick={() => {
+                        setFilterType("shared");
+                        setShowFilterMenu(false);
+                      }}
+                      style={{ borderRadius: 0 }}
+                    >
+                      Shared by Me
+                    </button>
+                  )}
                   <button
                     className={`btn btn-link text-decoration-none w-100 text-start px-3 py-2 ${
                       filterType === "recent" ? "text-primary fw-semibold" : "text-dark"
@@ -2259,6 +2408,7 @@ export default function LibraryPage() {
                                   }
                                 : undefined
                             }
+                            onExport={() => handleExportClick(r.doc)}
                             isOwned={isOwner(r.doc)}
                           />
                         )}
@@ -2388,19 +2538,11 @@ export default function LibraryPage() {
                     </h6>
 
                     {sel.author && (
-                      <div className="d-flex align-items-start mb-3">
-                        <User
-                          size={16}
-                          className="text-muted me-2 mt-1 flex-shrink-0"
-                        />
-                        <div style={{ minWidth: 0 }}>
-                          <div className="text-muted small mb-1">Author</div>
-                          <div
-                            style={{
-                              fontSize: "0.9375rem",
-                              wordBreak: "break-word",
-                            }}
-                          >
+                      <div className="d-flex align-items-center gap-2 mb-2">
+                        <User size={14} className="text-muted flex-shrink-0" />
+                        <div className="flex-grow-1" style={{ minWidth: 0 }}>
+                          <div className="text-muted small">Author</div>
+                          <div style={{ wordBreak: "break-word" }}>
                             {sel.author}
                           </div>
                         </div>
@@ -2408,34 +2550,21 @@ export default function LibraryPage() {
                     )}
 
                     {sel.publication_year && (
-                      <div className="d-flex align-items-start mb-3">
-                        <Calendar
-                          size={16}
-                          className="text-muted me-2 mt-1 flex-shrink-0"
-                        />
-                        <div>
-                          <div className="text-muted small mb-1">
-                            Publication Year
-                          </div>
-                          <div style={{ fontSize: "0.9375rem" }}>
-                            {sel.publication_year}
-                          </div>
+                      <div className="d-flex align-items-center gap-2 mb-2">
+                        <Calendar size={14} className="text-muted flex-shrink-0" />
+                        <div className="flex-grow-1">
+                          <div className="text-muted small">Year</div>
+                          <div>{sel.publication_year}</div>
                         </div>
                       </div>
                     )}
 
                     {sel.page_count !== undefined && (
-                      <div className="d-flex align-items-start">
-                        <FileText
-                          size={16}
-                          className="text-muted me-2 mt-1 flex-shrink-0"
-                        />
-                        <div>
-                          <div className="text-muted small mb-1">Pages</div>
-                          <div style={{ fontSize: "0.9375rem" }}>
-                            {sel.page_count}{" "}
-                            {sel.page_count === 1 ? "page" : "pages"}
-                          </div>
+                      <div className="d-flex align-items-center gap-2">
+                        <FileText size={14} className="text-muted flex-shrink-0" />
+                        <div className="flex-grow-1">
+                          <div className="text-muted small">Pages</div>
+                          <div>{sel.page_count}</div>
                         </div>
                       </div>
                     )}
@@ -2533,15 +2662,39 @@ export default function LibraryPage() {
                 )}
               </div>
 
-              {/* Action Button */}
-              <Link
-                className="btn btn-primary w-100 d-flex align-items-center justify-content-center gap-2"
-                to={`/doc/${sel.id}`}
-                state={{ folderId: currentFolderId ?? null, viewMode }}
-              >
-                Open
-                <ArrowRight size={16} />
-              </Link>
+              {/* Action Buttons */}
+              <div className="d-grid gap-2">
+                <Link
+                  className="btn btn-primary w-100 d-flex align-items-center justify-content-center gap-2"
+                  to={`/doc/${sel.id}`}
+                  state={{ folderId: currentFolderId ?? null, viewMode }}
+                >
+                  <FileText size={18} />
+                  Open file
+                </Link>
+
+                <button
+                  className="btn btn-outline-primary w-100 d-flex align-items-center justify-content-center gap-2"
+                  onClick={() => handleExportClick(sel)}
+                >
+                  <FileDown size={18} />
+                  Export file
+                </button>
+
+                <button
+                  className="btn btn-outline-danger w-100 d-flex align-items-center justify-content-center gap-2"
+                  onClick={() => {
+                    if (isOwner(sel)) {
+                      removeDoc(sel.id);
+                    } else {
+                      removeFromShared("document", sel.id);
+                    }
+                  }}
+                >
+                  <Trash2 size={18} />
+                  Delete file
+                </button>
+              </div>
             </>
           ) : (
             <div className="text-body-secondary text-center mt-5">
@@ -2657,6 +2810,16 @@ export default function LibraryPage() {
             if (row.kind === "doc") {
               return () => {
                 setCitationDocument(row.doc);
+                setContextMenu(null);
+              };
+            }
+            return undefined;
+          })()}
+          onExport={(() => {
+            const row = contextMenu.row;
+            if (row.kind === "doc") {
+              return () => {
+                handleExportClick(row.doc);
                 setContextMenu(null);
               };
             }
@@ -2857,6 +3020,18 @@ export default function LibraryPage() {
           isOpen={!!citationDocument}
           onClose={() => setCitationDocument(null)}
           document={citationDocument}
+        />
+      )}
+
+      {showExportModal && exportingDocument && (
+        <ExportOptionsModal
+          documentTitle={exportingDocument.extracted_title || exportingDocument.title}
+          annotationCount={0}
+          onClose={() => {
+            setShowExportModal(false);
+            setExportingDocument(null);
+          }}
+          onExport={handleExport}
         />
       )}
 
@@ -3277,6 +3452,18 @@ export default function LibraryPage() {
               alert("Failed to cancel upload. Please try again.");
             }
           }}
+        />
+      )}
+
+      {/* Export Progress Panel */}
+      {showExportPanel && exports.length > 0 && (
+        <ExportProgressPanel
+          exports={exports}
+          onRemove={(id) => {
+            setExports(prev => prev.filter(e => e.id !== id));
+          }}
+          onClose={() => setShowExportPanel(false)}
+          anchorRef={exportButtonRef}
         />
       )}
     </div>

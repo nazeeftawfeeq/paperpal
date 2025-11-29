@@ -6,6 +6,7 @@ import {
   ArrowRight,
   Share2,
   Quote,
+  FileDown,
 } from "lucide-react";
 import type { Document, Folder } from "../../../lib/api";
 
@@ -21,6 +22,7 @@ type ContextMenuProps = {
   onMove?: () => void;
   onShare?: () => void;
   onCite?: () => void;
+  onExport?: () => void;
   isOwned?: boolean;
   currentFolderId: number | null;
 };
@@ -35,6 +37,7 @@ export default function ContextMenu({
   onMove,
   onShare,
   onCite,
+  onExport,
   isOwned = true,
 }: ContextMenuProps) {
   const adjustedX = Math.min(x, window.innerWidth - 180);
@@ -115,6 +118,19 @@ export default function ContextMenu({
           role="menuitem"
         >
           <Quote size={16} /> Cite
+        </button>
+      )}
+
+      {row.kind === "doc" && onExport && (
+        <button
+          className="dropdown-item d-flex align-items-center gap-2 w-100 text-start px-3 py-1"
+          onClick={(e) => {
+            e.stopPropagation();
+            onExport();
+          }}
+          role="menuitem"
+        >
+          <FileDown size={16} /> Export
         </button>
       )}
 
