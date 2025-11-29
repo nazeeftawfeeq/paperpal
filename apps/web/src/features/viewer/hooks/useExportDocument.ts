@@ -8,7 +8,12 @@ export interface ExportOptions {
     include_own?: boolean;
     include_others?: boolean;
   };
+  page_range?: {
+    mode: 'all' | 'custom';
+    pages?: string; // e.g., "1-5, 8, 11-15"
+  };
   note_render_mode?: 'popup' | 'textbox' | 'none';
+  note_textbox_style?: 'margin' | 'inline' | 'footnote'; // How to render textbox notes
   include_selected_text_in_popup?: boolean;
   show_author_names?: boolean;
   watermark?: {
