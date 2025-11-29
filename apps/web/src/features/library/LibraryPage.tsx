@@ -349,11 +349,13 @@ export default function LibraryPage() {
       const target = e.target as HTMLElement;
       const isInsideTable =
         target.closest("tbody") || target.closest(".table-responsive");
+      const isInsideLibraryRow = target.closest(".library-row");
       const isInsideToolbar = target.closest(".position-fixed");
       const isInsideContextMenu = target.closest(".dropdown-menu");
       const isInsideModal = target.closest(".modal, .bg-white.shadow-lg");
       if (
         !isInsideTable &&
+        !isInsideLibraryRow &&
         !isInsideToolbar &&
         !isInsideContextMenu &&
         !isInsideModal
@@ -526,7 +528,7 @@ export default function LibraryPage() {
     const date = new Date(dateString);
     const now = new Date();
     const diffTime = Math.abs(now.getTime() - date.getTime());
-    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+    const diffDays = Math.floor(diffTime / (1000 * 60 * 60 * 24));
 
     if (diffDays === 0) return "Today";
     if (diffDays === 1) return "Yesterday";
@@ -2084,6 +2086,21 @@ export default function LibraryPage() {
                             <div className="doc-metadata">
                               <span className="doc-metadata-item">
                                 Folder
+                              </span>
+                              {r.folder.created_at && (
+                                <>
+                                  <span className="doc-metadata-separator">•</span>
+                                  <span className="doc-metadata-item">
+                                    Date Added: {formatDate(r.folder.created_at)}
+                                  </span>
+                                </>
+                              )}
+                              <span className="doc-metadata-separator">•</span>
+                              <span className="doc-metadata-item">
+                                {(() => {
+                                  const totalItems = r.folder.documents_count + r.folder.children_count;
+                                  return `${totalItems} ${totalItems === 1 ? 'item' : 'items'}`;
+                                })()}
                               </span>
                             </div>
                           </div>

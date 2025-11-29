@@ -244,6 +244,7 @@ export type Folder = {
   children_count: number;
   documents_count: number;
   owner?: string;
+  created_at: string;
   // NEW FIELDS:
   is_shared?: boolean;
   share_count?: number;

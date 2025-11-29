@@ -186,11 +186,12 @@ class FolderSerializer(serializers.ModelSerializer):
     class Meta:
         model = Folder
         fields = [
-            "id", "name", "parent", "path", "owner", 
+            "id", "name", "parent", "path", "owner",
             "children_count", "documents_count",
-            "is_shared", "share_count", "my_role"  # NEW
+            "is_shared", "share_count", "my_role",  # NEW
+            "created_at"
         ]
-        read_only_fields = ["owner", "path", "children_count", "documents_count"]
+        read_only_fields = ["owner", "path", "children_count", "documents_count", "created_at"]
 
     def get_children_count(self, obj):
         return obj.children.count()
