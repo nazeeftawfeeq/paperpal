@@ -1,11 +1,13 @@
 import { useState } from 'react';
-import { X, Download, FileText, AlertCircle } from 'lucide-react';
+import { X, Download, FileText, AlertCircle, File, StickyNote, Droplet } from 'lucide-react';
 import type { ExportOptions } from '../hooks/useExportDocument';
 import { useMobile } from '../../../hooks/useMobile';
+import { WatermarkPreview } from './WatermarkPreview';
 
 interface ExportOptionsModalProps {
   documentTitle: string;
   annotationCount: number;
+  totalPages?: number;
   onClose: () => void;
   onExport: (options: ExportOptions) => void;
   isExporting?: boolean;
@@ -14,11 +16,17 @@ interface ExportOptionsModalProps {
 export function ExportOptionsModal({
   documentTitle,
   annotationCount,
+  totalPages,
   onClose,
   onExport,
   isExporting = false,
 }: ExportOptionsModalProps) {
   const { isMobile } = useMobile();
+
+  // Page range settings
+  const [pageRangeMode, setPageRangeMode] = useState<'all' | 'custom'>('all');
+  const [customPageRange, setCustomPageRange] = useState('');
+  const [pageRangeError, setPageRangeError] = useState('');
 
   // Annotation filters
   const [includeHighlights, setIncludeHighlights] = useState(true);
@@ -29,6 +37,7 @@ export function ExportOptionsModal({
 
   // Note rendering
   const [noteRenderMode, setNoteRenderMode] = useState<'popup' | 'textbox' | 'none'>('popup');
+  const [noteTextboxStyle, setNoteTextboxStyle] = useState<'margin' | 'inline' | 'footnote'>('margin');
   const [includeSelectedText, setIncludeSelectedText] = useState(true);
   const [showAuthorNames, setShowAuthorNames] = useState(true);
 
@@ -42,7 +51,42 @@ export function ExportOptionsModal({
   // Advanced settings (reserved for future use)
   // const [showAdvanced, setShowAdvanced] = useState(false);
 
+  // Validate page range
+  const validatePageRange = (range: string): boolean => {
+    if (!range.trim()) {
+      setPageRangeError('Please enter a page range');
+      return false;
+    }
+
+    // Parse page range (e.g., "1-5, 8, 11-15")
+    const parts = range.split(',').map(p => p.trim());
+
+    for (const part of parts) {
+      if (part.includes('-')) {
+        const [start, end] = part.split('-').map(n => parseInt(n.trim()));
+        if (isNaN(start) || isNaN(end) || start < 1 || (totalPages && end > totalPages) || start > end) {
+          setPageRangeError(`Invalid range: ${part}`);
+          return false;
+        }
+      } else {
+        const page = parseInt(part);
+        if (isNaN(page) || page < 1 || (totalPages && page > totalPages)) {
+          setPageRangeError(`Invalid page: ${part}`);
+          return false;
+        }
+      }
+    }
+
+    setPageRangeError('');
+    return true;
+  };
+
   const handleExport = () => {
+    // Validate page range if custom mode is selected
+    if (pageRangeMode === 'custom' && !validatePageRange(customPageRange)) {
+      return;
+    }
+
     const types: ('highlight' | 'note' | 'draw')[] = [];
     if (includeHighlights) types.push('highlight');
     if (includeNotes) types.push('note');
@@ -55,7 +99,12 @@ export function ExportOptionsModal({
         include_own: includeOwnAnnotations,
         include_others: includeOthersAnnotations,
       },
+      page_range: {
+        mode: pageRangeMode,
+        pages: pageRangeMode === 'custom' ? customPageRange : undefined,
+      },
       note_render_mode: noteRenderMode,
+      note_textbox_style: noteRenderMode === 'textbox' ? noteTextboxStyle : undefined,
       include_selected_text_in_popup: includeSelectedText,
       show_author_names: showAuthorNames,
       watermark: {
@@ -133,9 +182,76 @@ export function ExportOptionsModal({
                 <FileText size={16} />
                 <div>
                   <div style={{ fontWeight: 600, color: "#212529" }}>{documentTitle}</div>
-                  <div>{annotationCount} annotations</div>
+                  <div>{annotationCount} annotations{totalPages ? ` · ${totalPages} pages` : ''}</div>
                 </div>
               </div>
+            </div>
+
+            {/* Page Range Section */}
+            <div className="mb-4">
+              <div className="d-flex align-items-center gap-2 mb-3">
+                <File size={18} className="text-primary" />
+                <h6 className="mb-0" style={{ fontSize: "0.95rem", fontWeight: 600 }}>
+                  Pages
+                </h6>
+              </div>
+
+              <div className="d-flex flex-column gap-2 mb-3">
+                <div className="form-check">
+                  <input
+                    className="form-check-input"
+                    type="radio"
+                    id="pageRangeAll"
+                    checked={pageRangeMode === 'all'}
+                    onChange={() => {
+                      setPageRangeMode('all');
+                      setPageRangeError('');
+                    }}
+                    style={{ width: "20px", height: "20px" }}
+                  />
+                  <label className="form-check-label ms-2" htmlFor="pageRangeAll" style={{ fontSize: "0.9375rem" }}>
+                    All Pages{totalPages ? ` (1-${totalPages})` : ''}
+                  </label>
+                </div>
+                <div className="form-check">
+                  <input
+                    className="form-check-input"
+                    type="radio"
+                    id="pageRangeCustom"
+                    checked={pageRangeMode === 'custom'}
+                    onChange={() => setPageRangeMode('custom')}
+                    style={{ width: "20px", height: "20px" }}
+                  />
+                  <label className="form-check-label ms-2" htmlFor="pageRangeCustom" style={{ fontSize: "0.9375rem" }}>
+                    Custom Range
+                  </label>
+                </div>
+              </div>
+
+              {pageRangeMode === 'custom' && (
+                <div>
+                  <input
+                    type="text"
+                    className={`form-control ${pageRangeError ? 'is-invalid' : ''}`}
+                    value={customPageRange}
+                    onChange={(e) => {
+                      setCustomPageRange(e.target.value);
+                      setPageRangeError('');
+                    }}
+                    placeholder="e.g., 1-5, 8, 11-15"
+                    style={{ fontSize: "0.9375rem", padding: "10px" }}
+                  />
+                  {pageRangeError ? (
+                    <div className="invalid-feedback d-block" style={{ fontSize: "0.8125rem" }}>
+                      {pageRangeError}
+                    </div>
+                  ) : (
+                    <small className="text-muted d-block mt-1" style={{ fontSize: "0.8125rem" }}>
+                      Enter page numbers and ranges separated by commas
+                    </small>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Annotations Section */}
@@ -229,9 +345,12 @@ export function ExportOptionsModal({
             {/* Note Display Section */}
             {includeNotes && (
               <div className="mb-4">
-                <h6 className="mb-3" style={{ fontSize: "0.95rem", fontWeight: 600 }}>
-                  Notes Display
-                </h6>
+                <div className="d-flex align-items-center gap-2 mb-3">
+                  <StickyNote size={18} className="text-primary" />
+                  <h6 className="mb-0" style={{ fontSize: "0.95rem", fontWeight: 600 }}>
+                    Notes Display
+                  </h6>
+                </div>
 
                 <div className="mb-3 d-flex flex-column gap-2">
                   <div className="form-check">
@@ -278,6 +397,59 @@ export function ExportOptionsModal({
                   </div>
                 </div>
 
+                {/* Textbox Style Options */}
+                {noteRenderMode === 'textbox' && (
+                  <div className="mb-3 ps-3 border-start border-3 border-primary" style={{ borderColor: '#3b82f6 !important' }}>
+                    <label className="form-label" style={{ fontSize: "0.875rem", fontWeight: 500, color: "#64748b" }}>
+                      Text Box Placement
+                    </label>
+                    <div className="d-flex flex-column gap-2">
+                      <div className="form-check">
+                        <input
+                          className="form-check-input"
+                          type="radio"
+                          name="noteTextboxStyle"
+                          id="noteMargin"
+                          checked={noteTextboxStyle === 'margin'}
+                          onChange={() => setNoteTextboxStyle('margin')}
+                          style={{ width: "18px", height: "18px" }}
+                        />
+                        <label className="form-check-label ms-2" htmlFor="noteMargin" style={{ fontSize: "0.875rem" }}>
+                          <strong>Margin notes</strong> — Place in page margins with connector lines
+                        </label>
+                      </div>
+                      <div className="form-check">
+                        <input
+                          className="form-check-input"
+                          type="radio"
+                          name="noteTextboxStyle"
+                          id="noteInline"
+                          checked={noteTextboxStyle === 'inline'}
+                          onChange={() => setNoteTextboxStyle('inline')}
+                          style={{ width: "18px", height: "18px" }}
+                        />
+                        <label className="form-check-label ms-2" htmlFor="noteInline" style={{ fontSize: "0.875rem" }}>
+                          <strong>Inline boxes</strong> — Place near highlighted text
+                        </label>
+                      </div>
+                      <div className="form-check">
+                        <input
+                          className="form-check-input"
+                          type="radio"
+                          name="noteTextboxStyle"
+                          id="noteFootnote"
+                          checked={noteTextboxStyle === 'footnote'}
+                          onChange={() => setNoteTextboxStyle('footnote')}
+                          style={{ width: "18px", height: "18px" }}
+                        />
+                        <label className="form-check-label ms-2" htmlFor="noteFootnote" style={{ fontSize: "0.875rem" }}>
+                          <strong>Footnotes</strong> — Number highlights and list at bottom
+                        </label>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 {noteRenderMode !== 'none' && (
                   <div className="d-flex flex-column gap-2">
                     <div className="form-check">
@@ -314,9 +486,12 @@ export function ExportOptionsModal({
             {/* Watermark Section */}
             <div className="mb-4">
               <div className="d-flex align-items-center justify-content-between mb-3">
-                <h6 className="mb-0" style={{ fontSize: "0.95rem", fontWeight: 600 }}>
-                  Watermark
-                </h6>
+                <div className="d-flex align-items-center gap-2">
+                  <Droplet size={18} className="text-primary" />
+                  <h6 className="mb-0" style={{ fontSize: "0.95rem", fontWeight: 600 }}>
+                    Watermark
+                  </h6>
+                </div>
                 <div className="form-check form-switch">
                   <input
                     className="form-check-input"
@@ -331,6 +506,14 @@ export function ExportOptionsModal({
 
               {watermarkEnabled && (
                 <>
+                  {/* Live Preview */}
+                  <WatermarkPreview
+                    position={watermarkPosition}
+                    opacity={watermarkOpacity}
+                    color={watermarkColor}
+                    text={watermarkText}
+                  />
+
                   <div className="mb-3">
                     <label className="form-label" style={{ fontSize: "0.875rem", fontWeight: 500 }}>
                       Text
@@ -483,7 +666,7 @@ export function ExportOptionsModal({
             </h5>
             <div className="text-muted" style={{ fontSize: '0.85rem' }}>
               <FileText size={14} className="me-1" style={{ display: 'inline', verticalAlign: 'middle' }} />
-              {documentTitle} · {annotationCount} annotations
+              {documentTitle} · {annotationCount} annotations{totalPages ? ` · ${totalPages} pages` : ''}
             </div>
           </div>
           <button
@@ -497,6 +680,70 @@ export function ExportOptionsModal({
 
         {/* Content */}
         <div className="px-4 py-3">
+          {/* Page Range Section */}
+          <div className="mb-4">
+            <div className="d-flex align-items-center gap-2 mb-3">
+              <File size={16} className="text-primary" />
+              <h6 className="mb-0" style={{ fontSize: '0.95rem', fontWeight: 600 }}>
+                Pages
+              </h6>
+            </div>
+
+            <div className="d-flex gap-3 mb-2">
+              <div className="form-check">
+                <input
+                  className="form-check-input"
+                  type="radio"
+                  id="pageRangeAllDesktop"
+                  checked={pageRangeMode === 'all'}
+                  onChange={() => {
+                    setPageRangeMode('all');
+                    setPageRangeError('');
+                  }}
+                />
+                <label className="form-check-label" htmlFor="pageRangeAllDesktop" style={{ fontSize: '0.9rem' }}>
+                  All Pages{totalPages ? ` (1-${totalPages})` : ''}
+                </label>
+              </div>
+              <div className="form-check">
+                <input
+                  className="form-check-input"
+                  type="radio"
+                  id="pageRangeCustomDesktop"
+                  checked={pageRangeMode === 'custom'}
+                  onChange={() => setPageRangeMode('custom')}
+                />
+                <label className="form-check-label" htmlFor="pageRangeCustomDesktop" style={{ fontSize: '0.9rem' }}>
+                  Custom Range
+                </label>
+              </div>
+            </div>
+
+            {pageRangeMode === 'custom' && (
+              <div>
+                <input
+                  type="text"
+                  className={`form-control form-control-sm ${pageRangeError ? 'is-invalid' : ''}`}
+                  value={customPageRange}
+                  onChange={(e) => {
+                    setCustomPageRange(e.target.value);
+                    setPageRangeError('');
+                  }}
+                  placeholder="e.g., 1-5, 8, 11-15"
+                />
+                {pageRangeError ? (
+                  <div className="invalid-feedback d-block" style={{ fontSize: '0.8rem' }}>
+                    {pageRangeError}
+                  </div>
+                ) : (
+                  <small className="text-muted d-block mt-1" style={{ fontSize: '0.8rem' }}>
+                    Enter page numbers and ranges separated by commas
+                  </small>
+                )}
+              </div>
+            )}
+          </div>
+
           {/* Annotations Section */}
           <div className="mb-4">
             <h6 className="mb-3" style={{ fontSize: '0.95rem', fontWeight: 600 }}>
@@ -583,21 +830,24 @@ export function ExportOptionsModal({
           {/* Note Display Section */}
           {includeNotes && (
             <div className="mb-4">
-              <h6 className="mb-3" style={{ fontSize: '0.95rem', fontWeight: 600 }}>
-                Notes Display
-              </h6>
+              <div className="d-flex align-items-center gap-2 mb-3">
+                <StickyNote size={16} className="text-primary" />
+                <h6 className="mb-0" style={{ fontSize: '0.95rem', fontWeight: 600 }}>
+                  Notes Display
+                </h6>
+              </div>
 
               <div className="mb-3">
                 <div className="form-check mb-2">
                   <input
                     className="form-check-input"
                     type="radio"
-                    name="noteRenderMode"
-                    id="notePopup"
+                    name="noteRenderModeDesktop"
+                    id="notePopupDesktop"
                     checked={noteRenderMode === 'popup'}
                     onChange={() => setNoteRenderMode('popup')}
                   />
-                  <label className="form-check-label" htmlFor="notePopup" style={{ fontSize: '0.9rem' }}>
+                  <label className="form-check-label" htmlFor="notePopupDesktop" style={{ fontSize: '0.9rem' }}>
                     As popup annotations (clickable icons)
                   </label>
                 </div>
@@ -605,12 +855,12 @@ export function ExportOptionsModal({
                   <input
                     className="form-check-input"
                     type="radio"
-                    name="noteRenderMode"
-                    id="noteTextbox"
+                    name="noteRenderModeDesktop"
+                    id="noteTextboxDesktop"
                     checked={noteRenderMode === 'textbox'}
                     onChange={() => setNoteRenderMode('textbox')}
                   />
-                  <label className="form-check-label" htmlFor="noteTextbox" style={{ fontSize: '0.9rem' }}>
+                  <label className="form-check-label" htmlFor="noteTextboxDesktop" style={{ fontSize: '0.9rem' }}>
                     As text boxes (always visible)
                   </label>
                 </div>
@@ -618,16 +868,66 @@ export function ExportOptionsModal({
                   <input
                     className="form-check-input"
                     type="radio"
-                    name="noteRenderMode"
-                    id="noteNone"
+                    name="noteRenderModeDesktop"
+                    id="noteNoneDesktop"
                     checked={noteRenderMode === 'none'}
                     onChange={() => setNoteRenderMode('none')}
                   />
-                  <label className="form-check-label" htmlFor="noteNone" style={{ fontSize: '0.9rem' }}>
+                  <label className="form-check-label" htmlFor="noteNoneDesktop" style={{ fontSize: '0.9rem' }}>
                     Don't include notes
                   </label>
                 </div>
               </div>
+
+              {/* Textbox Style Options */}
+              {noteRenderMode === 'textbox' && (
+                <div className="mb-3 ps-3 border-start border-3" style={{ borderColor: '#3b82f6' }}>
+                  <label className="form-label" style={{ fontSize: '0.85rem', fontWeight: 500, color: "#64748b" }}>
+                    Text Box Placement
+                  </label>
+                  <div className="d-flex flex-column gap-2">
+                    <div className="form-check">
+                      <input
+                        className="form-check-input"
+                        type="radio"
+                        name="noteTextboxStyleDesktop"
+                        id="noteMarginDesktop"
+                        checked={noteTextboxStyle === 'margin'}
+                        onChange={() => setNoteTextboxStyle('margin')}
+                      />
+                      <label className="form-check-label" htmlFor="noteMarginDesktop" style={{ fontSize: '0.85rem' }}>
+                        <strong>Margin notes</strong> — Place in page margins with connector lines
+                      </label>
+                    </div>
+                    <div className="form-check">
+                      <input
+                        className="form-check-input"
+                        type="radio"
+                        name="noteTextboxStyleDesktop"
+                        id="noteInlineDesktop"
+                        checked={noteTextboxStyle === 'inline'}
+                        onChange={() => setNoteTextboxStyle('inline')}
+                      />
+                      <label className="form-check-label" htmlFor="noteInlineDesktop" style={{ fontSize: '0.85rem' }}>
+                        <strong>Inline boxes</strong> — Place near highlighted text
+                      </label>
+                    </div>
+                    <div className="form-check">
+                      <input
+                        className="form-check-input"
+                        type="radio"
+                        name="noteTextboxStyleDesktop"
+                        id="noteFootnoteDesktop"
+                        checked={noteTextboxStyle === 'footnote'}
+                        onChange={() => setNoteTextboxStyle('footnote')}
+                      />
+                      <label className="form-check-label" htmlFor="noteFootnoteDesktop" style={{ fontSize: '0.85rem' }}>
+                        <strong>Footnotes</strong> — Number highlights and list at bottom
+                      </label>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {noteRenderMode !== 'none' && (
                 <div>
@@ -663,14 +963,17 @@ export function ExportOptionsModal({
           {/* Watermark Section */}
           <div className="mb-4">
             <div className="d-flex align-items-center justify-content-between mb-3">
-              <h6 className="mb-0" style={{ fontSize: '0.95rem', fontWeight: 600 }}>
-                Watermark
-              </h6>
+              <div className="d-flex align-items-center gap-2">
+                <Droplet size={16} className="text-primary" />
+                <h6 className="mb-0" style={{ fontSize: '0.95rem', fontWeight: 600 }}>
+                  Watermark
+                </h6>
+              </div>
               <div className="form-check form-switch">
                 <input
                   className="form-check-input"
                   type="checkbox"
-                  id="watermarkEnabled"
+                  id="watermarkEnabledDesktop"
                   checked={watermarkEnabled}
                   onChange={(e) => setWatermarkEnabled(e.target.checked)}
                 />
@@ -679,6 +982,14 @@ export function ExportOptionsModal({
 
             {watermarkEnabled && (
               <>
+                {/* Live Preview */}
+                <WatermarkPreview
+                  position={watermarkPosition}
+                  opacity={watermarkOpacity}
+                  color={watermarkColor}
+                  text={watermarkText}
+                />
+
                 <div className="mb-3">
                   <label className="form-label" style={{ fontSize: '0.9rem', fontWeight: 500 }}>
                     Text
