@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef, useCallback, useMemo } from "react";
+import { useEffect, useState, useRef, useCallback } from "react";
 import type { Document as DocType } from "../../lib/api";
 import { getDocument, listDocumentShares, deleteExport, cancelExport } from "../../lib/api";
 
