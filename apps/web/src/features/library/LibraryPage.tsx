@@ -34,6 +34,7 @@ import { ExportOptionsModal } from "./components/ExportOptionsModal";
 import { ExportProgressPanel } from "./components/ExportProgressPanel";
 import { useExportDocument } from "./hooks/useExportDocument";
 import type { ExportItem } from "./types/export";
+import { MobileDetailSheet } from "./components/MobileDetailSheet";
 
 import {
   FolderPlus,
@@ -52,7 +53,6 @@ import {
   X,
   Trash2,
   FolderInput,
-  Share2,
   CheckSquare,
   User,
   Calendar,
@@ -70,7 +70,9 @@ import {
   ArrowUpDown,
   Loader2,
   FileDown,
+  Menu,
 } from "lucide-react";
+import { useMobile } from "../../hooks/useMobile";
 
 type Row = { kind: "folder"; folder: Folder } | { kind: "doc"; doc: Document };
 type ViewMode = "home" | "shared-with-me";
@@ -206,8 +208,12 @@ export default function LibraryPage() {
   });
   const { exportDocument, checkExportStatus, downloadExport } = useExportDocument();
 
+  // Mobile detection
+  const { isMobile } = useMobile();
+
   // Sidebar state
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [viewMode, setViewMode] = useState<ViewMode>(
     () => (location.state as any)?.viewMode || "home"
   );
@@ -1304,30 +1310,86 @@ export default function LibraryPage() {
   return (
     <div className="h-100 d-flex">
 
+      {/* Mobile Backdrop */}
+      {isMobile && mobileSidebarOpen && (
+        <div
+          className="position-fixed d-md-none"
+          style={{
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            backgroundColor: 'rgba(0, 0, 0, 0.5)',
+            zIndex: 1039,
+          }}
+          onClick={() => setMobileSidebarOpen(false)}
+        />
+      )}
+
       {/* SIDEBAR */}
       <div
-        className="border-end bg-light d-flex flex-column"
+        className={`border-end bg-light d-flex flex-column ${isMobile ? (mobileSidebarOpen ? 'mobile-sidebar-open' : '') : ''}`}
         style={{
-          width: sidebarCollapsed ? 60 : 320,
-          transition: "width 0.3s ease",
-          position: "relative",
-          flexShrink: 0,
+          // Desktop: normal sidebar
+          ...(!isMobile ? {
+            width: sidebarCollapsed ? 60 : 320,
+            transition: "width 0.3s ease",
+            position: "relative",
+            flexShrink: 0,
+          } : {
+            // Mobile: overlay sidebar
+            position: 'fixed',
+            top: 0,
+            left: 0,
+            bottom: 0,
+            width: '85%',
+            maxWidth: 320,
+            zIndex: 1040,
+            transform: mobileSidebarOpen ? 'translateX(0)' : 'translateX(-100%)',
+            transition: 'transform 0.3s ease-in-out',
+            boxShadow: mobileSidebarOpen ? '4px 0 16px rgba(0,0,0,0.2)' : 'none',
+          }),
         }}
       >
         <div className="p-3 border-bottom bg-white d-flex align-items-center justify-content-between">
-          {!sidebarCollapsed && <span className="fw-semibold text-secondary" style={{ fontSize: "0.75rem", textTransform: "uppercase", letterSpacing: "0.5px" }}>Library</span>}
-          <button
-            className="btn btn-sm btn-link text-secondary p-0"
-            onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
-            title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-            style={{ marginLeft: sidebarCollapsed ? 0 : "auto" }}
-          >
-            {sidebarCollapsed ? (
-              <ChevronRight size={20} />
-            ) : (
-              <ChevronLeft size={20} />
-            )}
-          </button>
+          {/* Mobile close button */}
+          {isMobile && (
+            <button
+              className="btn btn-sm btn-link text-secondary p-0 d-md-none"
+              onClick={() => setMobileSidebarOpen(false)}
+              title="Close sidebar"
+              style={{ width: 44, height: 44 }}
+              aria-label="Close navigation"
+            >
+              <X size={20} />
+            </button>
+          )}
+
+          {/* Desktop: Library label */}
+          {!isMobile && !sidebarCollapsed && (
+            <span className="fw-semibold text-secondary" style={{ fontSize: "0.75rem", textTransform: "uppercase", letterSpacing: "0.5px" }}>Library</span>
+          )}
+
+          {/* Mobile: Library label */}
+          {isMobile && (
+            <span className="fw-semibold text-secondary" style={{ fontSize: "0.75rem", textTransform: "uppercase", letterSpacing: "0.5px" }}>Library</span>
+          )}
+
+          {/* Desktop collapse button */}
+          {!isMobile && (
+            <button
+              className="btn btn-sm btn-link text-secondary p-0 d-none d-md-block"
+              onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
+              title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+              style={{ marginLeft: sidebarCollapsed ? 0 : "auto" }}
+            >
+              {sidebarCollapsed ? (
+                <ChevronRight size={20} />
+              ) : (
+                <ChevronLeft size={20} />
+              )}
+            </button>
+          )}
         </div>
 
         <nav className="p-3">
@@ -1335,32 +1397,38 @@ export default function LibraryPage() {
             className={`sidebar-nav-item ${
               viewMode === "home" ? "active" : ""
             }`}
-            onClick={() => handleViewModeChange("home")}
+            onClick={() => {
+              handleViewModeChange("home");
+              if (isMobile) setMobileSidebarOpen(false);
+            }}
             disabled={loading}
             style={{
               opacity: loading ? 0.6 : 1,
-              justifyContent: sidebarCollapsed ? "center" : "flex-start",
+              justifyContent: (isMobile || !sidebarCollapsed) ? "flex-start" : "center",
             }}
             title="Home"
           >
             <Home size={20} />
-            {!sidebarCollapsed && <span>Home</span>}
+            {(isMobile || !sidebarCollapsed) && <span>Home</span>}
           </button>
 
           <button
             className={`sidebar-nav-item ${
               viewMode === "shared-with-me" ? "active" : ""
             }`}
-            onClick={() => handleViewModeChange("shared-with-me")}
+            onClick={() => {
+              handleViewModeChange("shared-with-me");
+              if (isMobile) setMobileSidebarOpen(false);
+            }}
             disabled={loading}
             style={{
               opacity: loading ? 0.6 : 1,
-              justifyContent: sidebarCollapsed ? "center" : "flex-start",
+              justifyContent: (isMobile || !sidebarCollapsed) ? "flex-start" : "center",
             }}
             title="Shared with me"
           >
             <Users size={20} />
-            {!sidebarCollapsed && <span>Shared with me</span>}
+            {(isMobile || !sidebarCollapsed) && <span>Shared with me</span>}
           </button>
 
           {/* Add New Button */}
@@ -1379,7 +1447,7 @@ export default function LibraryPage() {
             }
             disabled={uploading}
             style={{
-              justifyContent: sidebarCollapsed ? "center" : "flex-start",
+              justifyContent: (isMobile || !sidebarCollapsed) ? "flex-start" : "center",
             }}
           >
             {uploading ? (
@@ -1395,14 +1463,14 @@ export default function LibraryPage() {
             ) : (
               <Plus size={20} />
             )}
-            {!sidebarCollapsed && (
+            {(isMobile || !sidebarCollapsed) && (
               <span>
                 {uploading ? "Uploading..." : uploadComplete ? "Uploaded" : "Add New"}
               </span>
             )}
           </button>
 
-          {!sidebarCollapsed && showNewMenu && (
+          {(isMobile || !sidebarCollapsed) && showNewMenu && (
             <div
               className="position-absolute bg-white border rounded shadow-lg"
               style={{
@@ -1536,7 +1604,7 @@ export default function LibraryPage() {
 
         <div className="flex-grow-1"></div>
 
-        {!sidebarCollapsed && (
+        {(isMobile || !sidebarCollapsed) && (
           <div className="px-3 py-2 border-top" style={{ backgroundColor: "#f9fafb" }}>
             <div className="text-secondary" style={{ fontSize: "0.8125rem", lineHeight: "1.5" }}>
               <div>{docs.length} document{docs.length !== 1 ? "s" : ""}</div>
@@ -1549,12 +1617,32 @@ export default function LibraryPage() {
       {/* MAIN */}
       <div
         className="flex-grow-1 p-3"
-        style={{ minWidth: 600 }}
+        style={{ minWidth: isMobile ? 0 : 600 }}
         onClick={handleMainClick}
       >
         {/* Top bar */}
         <div className="d-flex align-items-center justify-content-between mb-3">
           <div className="d-flex align-items-center gap-2">
+            {/* Hamburger menu button (mobile only) */}
+            {isMobile && (
+              <button
+                className="btn btn-light border-0 d-md-none"
+                onClick={() => setMobileSidebarOpen(true)}
+                title="Open navigation"
+                style={{
+                  width: 44,
+                  height: 44,
+                  padding: 0,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+                aria-label="Open navigation menu"
+              >
+                <Menu size={20} />
+              </button>
+            )}
+
             <div className="d-flex align-items-center gap-1">
               <button
                 className="btn btn-sm btn-light border-0"
@@ -1562,8 +1650,8 @@ export default function LibraryPage() {
                 disabled={!canGoBack || loading}
                 title="Go back"
                 style={{
-                  width: 28,
-                  height: 28,
+                  width: isMobile ? 44 : 28,
+                  height: isMobile ? 44 : 28,
                   padding: 0,
                   display: "flex",
                   alignItems: "center",
@@ -1579,8 +1667,8 @@ export default function LibraryPage() {
                 disabled={!canGoForward || loading}
                 title="Go forward"
                 style={{
-                  width: 28,
-                  height: 28,
+                  width: isMobile ? 44 : 28,
+                  height: isMobile ? 44 : 28,
                   padding: 0,
                   display: "flex",
                   alignItems: "center",
@@ -1592,11 +1680,17 @@ export default function LibraryPage() {
               </button>
             </div>
 
-            <nav aria-label="breadcrumb">
-              <ol
-                className="breadcrumb mb-0 d-flex align-items-center"
-                style={{ fontSize: "0.9375rem" }}
-              >
+            <div className="breadcrumb-wrapper position-relative" style={{
+              overflowX: isMobile ? 'auto' : 'visible',
+              WebkitOverflowScrolling: 'touch',
+              scrollbarWidth: 'none',
+              msOverflowStyle: 'none',
+            }}>
+              <nav aria-label="breadcrumb" style={{ whiteSpace: isMobile ? 'nowrap' : 'normal' }}>
+                <ol
+                  className="breadcrumb mb-0 d-flex align-items-center"
+                  style={{ fontSize: "0.9375rem" }}
+                >
                 {viewMode === "home" ? (
                   <>
                     <li className="breadcrumb-item">
@@ -1706,6 +1800,19 @@ export default function LibraryPage() {
                 )}
               </ol>
             </nav>
+
+            {/* Fade gradient on right (mobile only) */}
+            {isMobile && (
+              <div className="d-md-none position-absolute" style={{
+                right: 0,
+                top: 0,
+                bottom: 0,
+                width: 50,
+                background: 'linear-gradient(to left, #f9fafb 30%, rgba(249,250,251,0) 100%)',
+                pointerEvents: 'none',
+              }} />
+            )}
+          </div>
           </div>
 
           <div className="d-flex align-items-center gap-2">
@@ -2450,16 +2557,17 @@ export default function LibraryPage() {
         </div>
       </div>
 
-      {/* RIGHT: details panel */}
-      <div
-        className="border-start"
-        style={{
-          width: detailsPanelOpen ? 360 : 0,
-          minWidth: detailsPanelOpen ? 360 : 0,
-          transition: "width 0.3s ease, min-width 0.3s ease",
-          overflow: "hidden",
-        }}
-      >
+      {/* RIGHT: details panel (desktop only) */}
+      {!isMobile && (
+        <div
+          className="border-start d-none d-md-block"
+          style={{
+            width: detailsPanelOpen ? 360 : 0,
+            minWidth: detailsPanelOpen ? 360 : 0,
+            transition: "width 0.3s ease, min-width 0.3s ease",
+            overflow: "hidden",
+          }}
+        >
         <div
           className="p-3"
           style={{ width: 360, height: "100%", overflowY: "auto" }}
@@ -2787,6 +2895,7 @@ export default function LibraryPage() {
           )}
         </div>
       </div>
+      )}
 
       {/* Context Menu */}
       {contextMenu && !selectionMode && (
@@ -3379,17 +3488,35 @@ export default function LibraryPage() {
 
       {(selectionMode || deleting || deleteComplete) && (
         <div
-          className="position-fixed bg-white border rounded-4 shadow-lg d-flex align-items-center gap-3 px-4 py-3"
+          className="position-fixed bg-white border shadow-lg d-flex align-items-center gap-3"
           style={{
-            bottom: 24,
-            left: "50%",
-            transform: "translateX(-50%)",
+            // Desktop: centered bottom floating bar
+            ...(!isMobile ? {
+              bottom: 24,
+              left: "50%",
+              transform: "translateX(-50%)",
+              borderRadius: 16,
+              padding: "12px 16px",
+              minWidth: selectionMode
+                ? canBulkMoveOrShare
+                  ? 400
+                  : 260
+                : undefined,
+            } : {
+              // Mobile: fixed bottom bar with safe area
+              bottom: 0,
+              left: 0,
+              right: 0,
+              borderRadius: 0,
+              borderTop: "1px solid #dee2e6",
+              borderLeft: "none",
+              borderRight: "none",
+              borderBottom: "none",
+              padding: "12px 16px",
+              paddingBottom: "calc(12px + env(safe-area-inset-bottom))",
+              boxShadow: "0 -4px 12px rgba(0,0,0,0.1)",
+            }),
             zIndex: 1040,
-            minWidth: selectionMode
-              ? canBulkMoveOrShare
-                ? 400
-                : 260
-              : undefined,
             animation: "fadeIn 0.2s ease-out",
           }}
         >
@@ -3433,44 +3560,37 @@ export default function LibraryPage() {
               {canBulkMoveOrShare ? (
                 <div className="d-flex align-items-center gap-2">
                   <button
-                    className="btn btn-sm btn-light d-flex align-items-center gap-2"
+                    className="btn btn-sm btn-primary d-flex align-items-center gap-2"
                     onClick={() => setMoveBulk(true)}
                     title="Move selected items"
                     disabled={deleting || deleteComplete}
+                    style={{ minHeight: isMobile ? 44 : 'auto' }}
                   >
-                    <FolderInput size={16} />
+                    <FolderInput size={18} />
                     <span>Move</span>
                   </button>
 
                   <button
-                    className="btn btn-sm btn-light d-flex align-items-center gap-2"
-                    onClick={handleBulkShare}
-                    title="Share selected items"
-                    disabled={deleting || deleteComplete}
-                  >
-                    <Share2 size={16} />
-                    <span>Share</span>
-                  </button>
-
-                  <button
-                    className="btn btn-sm btn-light d-flex align-items-center gap-2 text-danger"
+                    className="btn btn-sm btn-outline-danger d-flex align-items-center gap-2"
                     onClick={bulkDelete}
                     title="Delete selected items"
                     disabled={deleting || deleteComplete}
+                    style={{ minHeight: isMobile ? 44 : 'auto' }}
                   >
-                    <Trash2 size={16} />
+                    <Trash2 size={18} />
                     <span>Delete</span>
                   </button>
                 </div>
               ) : (
                 <div className="d-flex align-items-center gap-2">
                   <button
-                    className="btn btn-sm btn-light d-flex align-items-center gap-2 text-danger"
+                    className="btn btn-sm btn-outline-danger d-flex align-items-center gap-2"
                     onClick={bulkDelete}
                     title="Remove selected items"
                     disabled={deleting || deleteComplete}
+                    style={{ minHeight: isMobile ? 44 : 'auto' }}
                   >
-                    <Trash2 size={16} />
+                    <Trash2 size={18} />
                     <span>Remove</span>
                   </button>
                 </div>
@@ -3485,12 +3605,25 @@ export default function LibraryPage() {
                 onClick={clearSelection}
                 title="Clear selection"
                 disabled={deleting}
+                style={{
+                  minWidth: isMobile ? 44 : 'auto',
+                  minHeight: isMobile ? 44 : 'auto',
+                }}
               >
-                <X size={16} />
+                <X size={20} />
               </button>
             </>
           )}
         </div>
+      )}
+
+      {/* Mobile Detail Sheet */}
+      {isMobile && sel && 'extracted_title' in sel && (
+        <MobileDetailSheet
+          isOpen={detailsPanelOpen}
+          onClose={() => setDetailsPanelOpen(false)}
+          document={sel}
+        />
       )}
 
       {/* Upload Progress Modal */}

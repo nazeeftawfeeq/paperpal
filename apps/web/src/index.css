@@ -507,3 +507,193 @@ body {
   pointer-events: none;
   z-index: 1;
 }
+
+/* ========================================
+   MOBILE RESPONSIVE STYLES (iPhone 13 & Mobile Browsers)
+   Breakpoint: 768px (Bootstrap md)
+   ======================================== */
+
+/* Touch Target Enforcement - Minimum 44x44px for all interactive elements */
+@media (max-width: 767px) {
+  button,
+  a.btn,
+  input[type="checkbox"],
+  input[type="radio"],
+  .clickable {
+    min-width: 44px !important;
+    min-height: 44px !important;
+  }
+
+  /* Increase padding for buttons with icons */
+  button:has(svg) {
+    padding: 12px !important;
+  }
+}
+
+/* Prevent Auto-Zoom on Input Focus (iOS) */
+@media (max-width: 767px) {
+  input,
+  textarea,
+  select {
+    font-size: 16px !important; /* iOS zooms if <16px */
+  }
+
+  /* Allow smaller font for labels and non-interactive text */
+  label,
+  .small,
+  .text-muted {
+    font-size: 14px;
+  }
+}
+
+/* Performance Optimizations - CSS Containment */
+@media (max-width: 767px) {
+  .library-row,
+  .annotation-overlay,
+  .pdf-page {
+    contain: layout style paint;
+  }
+
+  /* GPU acceleration for animations */
+  .mobile-sidebar,
+  .mobile-sheet,
+  .side-panel-mobile,
+  .mobile-modal {
+    will-change: transform;
+  }
+}
+
+/* Library Page - Mobile Card Layout */
+@media (max-width: 767px) {
+  /* Hide table headers on mobile */
+  .library-table thead {
+    display: none;
+  }
+
+  /* Tighter spacing between cards */
+  .library-table {
+    border-spacing: 0 8px;
+  }
+
+  /* Transform rows to vertical stacked cards */
+  .library-row {
+    flex-direction: column !important;
+    position: relative;
+    padding: 12px 16px !important;
+    padding-left: 52px !important; /* Space for checkbox */
+    padding-right: 52px !important; /* Space for actions menu */
+    gap: 8px !important;
+    align-items: flex-start !important;
+  }
+
+  /* Checkbox - absolute position top-left */
+  .checkbox-cell {
+    position: absolute !important;
+    top: 12px !important;
+    left: 12px !important;
+    width: auto !important;
+  }
+
+  /* Title section - full width */
+  .title-cell {
+    width: 100% !important;
+    max-width: 100% !important;
+    padding-left: 0 !important;
+    padding-right: 0 !important;
+  }
+
+  /* Actions menu - absolute position top-right */
+  .actions-cell {
+    position: absolute !important;
+    top: 8px !important;
+    right: 8px !important;
+    margin-left: 0 !important;
+    width: auto !important;
+  }
+
+  /* Document metadata - smaller font and wrap */
+  .doc-metadata {
+    flex-wrap: wrap !important;
+    font-size: 0.75rem !important;
+    gap: 6px 8px !important;
+    margin-top: 4px !important;
+    width: 100% !important;
+    overflow: visible !important;
+  }
+
+  .doc-metadata-item {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex-shrink: 1;
+  }
+
+  .doc-metadata-separator {
+    flex-shrink: 0;
+  }
+
+  /* Document title - prevent overflow */
+  .doc-title-content {
+    overflow: hidden;
+    width: 100%;
+  }
+
+  .doc-title-cell {
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+
+  .doc-title-text {
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    white-space: nowrap !important;
+    display: block !important;
+    max-width: 100% !important;
+  }
+
+  .doc-icon-wrapper {
+    flex-shrink: 0 !important;
+  }
+}
+
+/* Breadcrumbs - Horizontal Scroll */
+@media (max-width: 767px) {
+  .breadcrumb-wrapper::-webkit-scrollbar {
+    display: none; /* Hide scrollbar on WebKit browsers */
+  }
+
+  .breadcrumb-wrapper {
+    scrollbar-width: none; /* Hide scrollbar on Firefox */
+    -ms-overflow-style: none; /* Hide scrollbar on IE/Edge */
+  }
+}
+
+/* Mobile Sidebar Overlay */
+@media (max-width: 767px) {
+  .mobile-sidebar-open {
+    transform: translateX(0) !important;
+  }
+}
+
+/* Mobile Bottom Sheet */
+@media (max-width: 767px) {
+  .mobile-sheet-open {
+    transform: translateY(0) !important;
+  }
+}
+
+/* Edge case: Very small phones (<360px) */
+@media (max-width: 359px) {
+  .library-row {
+    padding: 8px 12px !important;
+    padding-left: 48px !important;
+  }
+
+  .doc-title-text {
+    font-size: 14px !important;
+  }
+
+  .doc-metadata {
+    font-size: 0.7rem;
+  }
+}
