@@ -257,14 +257,10 @@ export function PdfToolbar({
         })}
       </div>
 
-      {/* === DESKTOP ZOOM (centered) ============================= */}
+      {/* === DESKTOP ZOOM (centered with flex) ============================= */}
+      <div className="d-none d-md-block flex-grow-1" />
       <div
         className="d-none d-md-flex align-items-center gap-1"
-        style={{
-          position: "absolute",
-          left: "50%",
-          transform: "translateX(-50%)",
-        }}
       >
         <div style={{ padding: "0px 2px" }}>
           <ZoomOut />
@@ -276,6 +272,7 @@ export function PdfToolbar({
           <ZoomIn />
         </div>
       </div>
+      <div className="d-none d-md-block flex-grow-1" />
 
       {/* === MOBILE ZOOM (clean layout, no nested buttons) ======== */}
       <div className="d-flex d-md-none align-items-center gap-1 ms-auto sk-mobile-zoom-group">
