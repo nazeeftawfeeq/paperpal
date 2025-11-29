@@ -67,12 +67,12 @@ export function PdfToolbar({
 }: PdfToolbarProps) {
   const {
     CurrentPageInput,
-    Download,
-    EnterFullScreen,
+    // Download,
+    // EnterFullScreen,
     GoToNextPage,
     GoToPreviousPage,
     NumberOfPages,
-    Print,
+    // Print,
     ShowSearchPopover,
     Zoom,
     ZoomIn,

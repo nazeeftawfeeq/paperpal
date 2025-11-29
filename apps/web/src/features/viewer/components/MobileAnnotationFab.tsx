@@ -53,7 +53,11 @@ export function MobileAnnotationFab({
     // Only visible on small screens (d-md-none)
     <div
       className="position-fixed d-md-none"
-      style={{ bottom: 20, right: 20, zIndex: 1030 }}
+      style={{
+        bottom: "calc(20px + env(safe-area-inset-bottom))",
+        right: 20,
+        zIndex: 1030
+      }}
     >
       {/* ✅ Confirm button for mobile text selection */}
       {hasPendingSelection &&

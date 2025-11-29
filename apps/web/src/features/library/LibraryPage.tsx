@@ -34,6 +34,7 @@ import { ExportOptionsModal } from "./components/ExportOptionsModal";
 import { ExportProgressPanel } from "./components/ExportProgressPanel";
 import { useExportDocument } from "./hooks/useExportDocument";
 import type { ExportItem } from "./types/export";
+import type { ExportOptions } from "../viewer/hooks/useExportDocument";
 import { MobileDetailSheet } from "./components/MobileDetailSheet";
 
 import {
@@ -196,7 +197,7 @@ export default function LibraryPage() {
       const stored = localStorage.getItem('library-exports');
       if (stored) {
         const parsed = JSON.parse(stored);
-        return parsed.map((e: any) => ({
+        return parsed.map((e: { startedAt: string | number | Date }) => ({
           ...e,
           startedAt: new Date(e.startedAt),
         }));
@@ -215,7 +216,7 @@ export default function LibraryPage() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [viewMode, setViewMode] = useState<ViewMode>(
-    () => (location.state as any)?.viewMode || "home"
+    () => (location.state as { viewMode?: ViewMode })?.viewMode || "home"
   );
   const [detailsPanelOpen, setDetailsPanelOpen] = useState(false);
   const [showNewMenu, setShowNewMenu] = useState(false);
@@ -251,7 +252,7 @@ export default function LibraryPage() {
     null
   );
   const [moveBulk, setMoveBulk] = useState(false);
-  const [_shareBulk, setShareBulk] = useState(false); // TODO
+  // const [_shareBulk, _setShareBulk] = useState(false); // TODO - bulk sharing in development
   const canBulkMoveOrShare = viewMode === "home";
 
   const [actionKind, setActionKind] = useState<"delete" | "remove">("delete");
@@ -284,7 +285,7 @@ export default function LibraryPage() {
 
   // Restore viewMode from location state
   useEffect(() => {
-    const state = location.state as any;
+    const state = location.state as { viewMode?: ViewMode } | null;
     if (state?.viewMode) {
       setViewMode(state.viewMode);
     }
@@ -709,10 +710,10 @@ export default function LibraryPage() {
       navigate("/library");
     }
     const pdfs = files.filter(
-      (f: any) =>
+      (f: File & { webkitRelativePath?: string }) =>
         f.type === "application/pdf" || f.name.toLowerCase().endsWith(".pdf")
     );
-    const paths = pdfs.map((f: any) => f.webkitRelativePath || f.name);
+    const paths = pdfs.map((f: File & { webkitRelativePath?: string }) => f.webkitRelativePath || f.name);
     setUploading(true);
     setUploadComplete(false);
     try {
@@ -782,7 +783,7 @@ export default function LibraryPage() {
     setShowExportModal(true);
   };
 
-  const handleExport = async (options: any) => {
+  const handleExport = async (options: ExportOptions) => {
     if (!exportingDocument) return;
 
     try {
@@ -877,7 +878,7 @@ export default function LibraryPage() {
   async function refreshAfterFolderRename(renamedFolderId: number) {
     const renamed = await getFolder(renamedFolderId);
     const parentId = (renamed.parent as unknown as number) ?? null;
-    const tasks: Promise<any>[] = [];
+    const tasks: Promise<unknown>[] = [];
     if (currentFolderId === parentId) {
       tasks.push(listFolders(currentFolderId, viewMode).then(setFolders));
     }
@@ -895,9 +896,10 @@ export default function LibraryPage() {
       const result = await semanticSearch(searchQuery, currentFolderId, 20);
       setSemanticResults(result.results);
       setShowSearchResults(true);
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Semantic search failed:", error);
-      alert(error.response?.data?.detail || "Search failed. Please try again.");
+      const err = error as { response?: { data?: { detail?: string } } };
+      alert(err.response?.data?.detail || "Search failed. Please try again.");
     } finally {
       setSearchLoading(false);
     }
@@ -1172,13 +1174,14 @@ export default function LibraryPage() {
     }
   };
 
-  const handleBulkShare = () => {
-    if (selectedItems.length === 0) return;
-    alert(
-      `Bulk sharing is currently in development. Please select items one at a time to share them.`
-    );
-    setShareBulk(false);
-  };
+  // Bulk share functionality - currently in development
+  // const handleBulkShare = () => {
+  //   if (selectedItems.length === 0) return;
+  //   alert(
+  //     `Bulk sharing is currently in development. Please select items one at a time to share them.`
+  //   );
+  //   setShareBulk(false);
+  // };
 
   // Three-path handler for Home/Shared nav (fixes "clicking Home in Home" empties list)
   const handleViewModeChange = (mode: ViewMode) => {
@@ -1506,7 +1509,7 @@ export default function LibraryPage() {
                   className="d-none"
                   multiple
                   accept="application/pdf,.pdf"
-                  // @ts-ignore
+                  // @ts-expect-error - webkitdirectory is non-standard but widely supported
                   webkitdirectory=""
                   onChange={onUploadFolder}
                   disabled={uploading}
@@ -1571,7 +1574,7 @@ export default function LibraryPage() {
                   className="d-none"
                   multiple
                   accept="application/pdf,.pdf"
-                  // @ts-ignore
+                  // @ts-expect-error - webkitdirectory is non-standard but widely supported
                   webkitdirectory=""
                   onChange={onUploadFolder}
                   disabled={uploading}
@@ -3078,16 +3081,26 @@ export default function LibraryPage() {
             await moveDocument(moveDoc.id, destId ?? null);
             setMoveDoc(null);
             await load();
-          } catch (err: any) {
+          } catch (err: unknown) {
             // Check if this requires unshare confirmation
+            const error = err as {
+              response?: {
+                status?: number;
+                data?: {
+                  requires_confirmation?: boolean;
+                  share_count?: number;
+                  shared_users?: Array<{ username: string }>;
+                }
+              }
+            };
             if (
-              err.response?.status === 403 &&
-              err.response?.data?.requires_confirmation
+              error.response?.status === 403 &&
+              error.response?.data?.requires_confirmation
             ) {
-              const data = err.response.data;
+              const data = error.response.data;
               const userList = data.shared_users
-                .map((u: any) => u.username)
-                .join(", ");
+                ?.map((u) => u.username)
+                .join(", ") || "";
 
               const confirmed = confirm(
                 `⚠️ This document is shared with ${data.share_count} ${
@@ -3105,11 +3118,11 @@ export default function LibraryPage() {
                 await load();
               }
             } else {
-              console.error("Failed to move document:", err);
-              alert(
-                "Failed to move document: " +
-                  (err.response?.data?.message || err.message)
-              );
+              console.error("Failed to move document:", error);
+              const message = (error as { response?: { data?: { message?: string } }; message?: string }).response?.data?.message
+                || (error as { message?: string }).message
+                || "Unknown error";
+              alert("Failed to move document: " + message);
             }
           }
         }}
@@ -3152,18 +3165,17 @@ export default function LibraryPage() {
           }
 
           // Handle documents that might need unshare confirmation
-          let unshareCount = 0;
           let confirmed = true;
 
           for (const id of selectedDocIds) {
             try {
               await moveDocument(id, destId ?? null);
-            } catch (err: any) {
+            } catch (err: unknown) {
+              const error = err as { response?: { status?: number; data?: { requires_confirmation?: boolean } } };
               if (
-                err.response?.status === 403 &&
-                err.response?.data?.requires_confirmation
+                error.response?.status === 403 &&
+                error.response?.data?.requires_confirmation
               ) {
-                unshareCount++;
                 if (confirmed) {
                   // Ask once for all shared documents
                   confirmed = confirm(

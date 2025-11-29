@@ -21,7 +21,11 @@ import { useUser } from "../../contexts/UserContext";
 import { CollaboratorAvatars } from "./components/CollaboratorAvatars";
 import ShareModal from "../library/components/ShareModal";
 import { ArrowLeft, FileText } from "lucide-react";
-import { MobileAnnotationFab } from "./components/MobileAnnotationFab";
+import { MobileBottomNav } from "./components/MobileBottomNav";
+import { MobileAnnotationSheet } from "./components/MobileAnnotationSheet";
+import { MobileConfirmButton } from "./components/MobileConfirmButton";
+import { useMobile } from "../../hooks/useMobile";
+import { useAutoHideUI } from "../../hooks/useAutoHideUI";
 import { ChatPanel } from "./components/ChatPanel";
 import { AIPanel } from "./components/AIPanel";
 import { TextSelectionMenu } from "./components/TextSelectionMenu";
@@ -168,6 +172,8 @@ type NoteTarget = {
 export default function ViewerPage() {
   const { id } = useParams();
   const { currentUser } = useUser();
+  const { isMobile } = useMobile();
+  const { isHeaderVisible, isBottomNavVisible } = useAutoHideUI();
   const [doc, setDoc] = useState<DocType | null>(null);
   const [selectionData, setSelectionData] = useState<SelectionData | null>(
     null
@@ -202,6 +208,7 @@ export default function ViewerPage() {
   const [drawingThickness, setDrawingThickness] = useState(4);
   const [showDrawingPicker, setShowDrawingPicker] = useState(false);
   const drawButtonRef = useRef<HTMLButtonElement | null>(null);
+  const [showMobileAnnotationSheet, setShowMobileAnnotationSheet] = useState(false);
 
   // Chat and AI state
   const [isChatOpen, setIsChatOpen] = useState(false);
@@ -654,10 +661,11 @@ export default function ViewerPage() {
       // Use cached text layer if available
       let textLayer = textLayerCache.current.get(annotation.page_index);
       if (!textLayer) {
-        textLayer = document.querySelector(
+        const element = document.querySelector(
           `[data-testid="core__page-layer-${annotation.page_index}"] .rpv-core__text-layer`
         ) as HTMLElement | null;
-        if (textLayer) {
+        if (element) {
+          textLayer = element;
           textLayerCache.current.set(annotation.page_index, textLayer);
         }
       }
@@ -1225,7 +1233,6 @@ export default function ViewerPage() {
 
     // Cache for getBoundingClientRect to avoid layout reflows
     let cachedRect: DOMRect | null = null;
-    let cachedTextLayer: HTMLElement | null = null;
 
     // RAF throttling for pointer move
     let rafId: number | null = null;
@@ -1263,7 +1270,6 @@ export default function ViewerPage() {
       // Cache rect for this stroke to avoid repeated getBoundingClientRect calls
       const rect = textLayer.getBoundingClientRect();
       cachedRect = rect;
-      cachedTextLayer = textLayer;
 
       const x = e.clientX - rect.left;
       const y = e.clientY - rect.top;
@@ -1372,7 +1378,6 @@ export default function ViewerPage() {
         drawingTextLayerRef.current = null;
         previewSvgRef.current = null;
         cachedRect = null;
-        cachedTextLayer = null;
         return;
       }
 
@@ -1419,7 +1424,6 @@ export default function ViewerPage() {
       drawingTextLayerRef.current = null;
       previewSvgRef.current = null;
       cachedRect = null;
-      cachedTextLayer = null;
 
       // Resume MutationObserver after drawing completes
       if (mutationObserverRef.current) {
@@ -1443,7 +1447,6 @@ export default function ViewerPage() {
     // Invalidate cache on window resize
     const handleResize = () => {
       cachedRect = null;
-      cachedTextLayer = null;
     };
 
     document.addEventListener("pointerdown", handlePointerDown);
@@ -2133,7 +2136,20 @@ export default function ViewerPage() {
 
       <div
         className="border-bottom d-flex align-items-center justify-content-between px-3 py-2"
-        style={{ backgroundColor: "#f8f9fa" }}
+        style={{
+          backgroundColor: "#f8f9fa",
+          paddingTop: isMobile ? "calc(0.5rem + env(safe-area-inset-top))" : "0.5rem",
+          ...(isMobile ? {
+            position: 'fixed',
+            top: 0,
+            left: 0,
+            right: 0,
+            zIndex: 1040,
+            transform: isHeaderVisible ? 'translateY(0)' : 'translateY(calc(-100% - env(safe-area-inset-top)))',
+            transition: 'transform 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
+            boxShadow: '0 2px 8px rgba(0, 0, 0, 0.08)',
+          } : {})
+        }}
       >
         <div className="d-flex align-items-center flex-grow-1 overflow-hidden gap-3">
           <button
@@ -2157,7 +2173,11 @@ export default function ViewerPage() {
 
               nav(to, { state: { viewMode: fromViewMode } });
             }}
-            style={{ width: "32px", height: "32px", borderRadius: "6px" }}
+            style={{
+              width: isMobile ? "44px" : "32px",
+              height: isMobile ? "44px" : "32px",
+              borderRadius: "6px"
+            }}
             title="Back to library"
           >
             <ArrowLeft size={18} />
@@ -2168,15 +2188,20 @@ export default function ViewerPage() {
             className="d-flex align-items-center gap-2 text-truncate"
             style={{ minWidth: 0 }}
           >
-            <FileText size={20} className="text-muted flex-shrink-0" />
-            <strong className="mb-0 text-truncate">{doc.extracted_title || doc.title}</strong>
+            <FileText size={isMobile ? 18 : 20} className="text-muted flex-shrink-0" />
+            <strong
+              className="mb-0 text-truncate"
+              style={{ fontSize: isMobile ? "0.9rem" : "1rem" }}
+            >
+              {doc.extracted_title || doc.title}
+            </strong>
 
             {/* Avatars sit right after title */}
             <div className="ms-1 flex-shrink-0">
               <CollaboratorAvatars
                 collaborators={collaborators}
                 onClick={() => setShowShareModal(true)}
-                maxVisible={3}
+                maxVisible={isMobile ? 2 : 3}
               />
             </div>
           </div>
@@ -2184,7 +2209,7 @@ export default function ViewerPage() {
 
         <div className="d-flex align-items-center gap-2 flex-shrink-0">
           <span
-            className="badge bg-secondary text-white px-2 py-1"
+            className={`badge bg-secondary text-white px-2 py-1 ${isMobile ? "d-none d-sm-inline-block" : ""}`}
             style={{ fontSize: "0.75rem", fontWeight: "500" }}
           >
             {doc.mime === "application/pdf"
@@ -2200,28 +2225,48 @@ export default function ViewerPage() {
           className="flex-fill position-relative"
           style={{
             minHeight: 0,
-            cursor: "default",
             marginRight: isPanelOpen ? `${panelWidth}px` : '0',
             transition: 'margin-right 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
           }}
         >
-        <Worker workerUrl="https://unpkg.com/pdfjs-dist@3.11.174/build/pdf.worker.min.js">
-          <Viewer
-            fileUrl={doc.file}
-            plugins={[layoutPluginInstance]}
-            defaultScale={
-              window.innerWidth < 768
-                ? SpecialZoomLevel.PageFit // fills width on mobile
-                : 1.5 // 150% zoom on desktop
-            }
-            onDocumentLoad={() => {
-              setPdfLoaded(true);
-              setTimeout(scheduleRender, 0);
+          {/* Transform wrapper - GPU accelerated, no reflow */}
+          <div
+            style={{
+              height: '100%',
+              position: 'relative',
+              transform: isMobile && isHeaderVisible
+                ? 'translateY(calc(60px + env(safe-area-inset-top)))'
+                : 'translateY(0)',
+              transition: 'transform 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
+              willChange: 'transform',
             }}
-            onZoom={() => scheduleAfterLayout(3, 100)}
-            onPageChange={() => scheduleAfterLayout(2, 80)}
-          />
-        </Worker>
+          >
+            <div
+              style={{
+                height: '100%',
+                position: 'relative',
+                cursor: "default",
+              }}
+            >
+              <Worker workerUrl="https://unpkg.com/pdfjs-dist@3.11.174/build/pdf.worker.min.js">
+                <Viewer
+                  fileUrl={doc.file}
+                  plugins={[layoutPluginInstance]}
+                  defaultScale={
+                    window.innerWidth < 768
+                      ? SpecialZoomLevel.PageFit // fills width on mobile
+                      : 1.5 // 150% zoom on desktop
+                  }
+                  onDocumentLoad={() => {
+                    setPdfLoaded(true);
+                    setTimeout(scheduleRender, 0);
+                  }}
+                  onZoom={() => scheduleAfterLayout(3, 100)}
+                  onPageChange={() => scheduleAfterLayout(2, 80)}
+                />
+              </Worker>
+            </div>
+          </div>
         </div>
 
         {/* Side Panel Container */}
@@ -2282,17 +2327,45 @@ export default function ViewerPage() {
         />
       )}
 
-      <MobileAnnotationFab
-        selectedTool={selectedTool}
-        setSelectedTool={setSelectedTool}
-        canAnnotate={canAnnotate}
-        onOpenDrawingPicker={() => setShowDrawingPicker(true)}
-        hasPendingSelection={
-          !!selectionData &&
-          (selectedTool === "highlight" || selectedTool === "note")
-        }
-        onConfirmSelection={handleConfirmSelection}
-      />
+      {isMobile && (
+        <>
+          {/* Mobile confirm button for highlight/note */}
+          {selectionData && (selectedTool === 'highlight' || selectedTool === 'note') && (
+            <MobileConfirmButton
+              onConfirm={handleConfirmSelection}
+              toolType={selectedTool}
+            />
+          )}
+
+          <MobileBottomNav
+            onChatClick={() => {
+              setIsChatOpen(!isChatOpen);
+              if (!isChatOpen) setIsAIOpen(false);
+            }}
+            onAIClick={() => {
+              setIsAIOpen(!isAIOpen);
+              if (!isAIOpen) setIsChatOpen(false);
+            }}
+            onExportClick={handleExportClick}
+            onCiteClick={() => setShowCitationsModal(true)}
+            onAnnotateClick={() => setShowMobileAnnotationSheet(true)}
+            isChatActive={isChatOpen}
+            isAIActive={isAIOpen}
+            hasActiveExport={exports.length > 0}
+            isVisible={isBottomNavVisible}
+            selectedTool={selectedTool}
+            onDeselectTool={() => setSelectedTool(null)}
+          />
+
+          <MobileAnnotationSheet
+            isOpen={showMobileAnnotationSheet}
+            onClose={() => setShowMobileAnnotationSheet(false)}
+            selectedTool={selectedTool}
+            onSelectTool={setSelectedTool}
+            onOpenDrawingPicker={() => setShowDrawingPicker(true)}
+          />
+        </>
+      )}
 
       {showNoteDialog && noteSelected && (
         <NoteDialog
