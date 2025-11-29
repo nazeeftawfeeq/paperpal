@@ -9,6 +9,7 @@ from django.dispatch import receiver
 import uuid
 import re
 from pgvector.django import VectorField
+from django.utils import timezone
 
 User = get_user_model()
 
@@ -25,6 +26,7 @@ class Folder(models.Model):
     )
     # Materialized path like "Research/AI/2025"
     path = models.CharField(max_length=1024, blank=True, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         unique_together = ("owner", "parent", "name")
