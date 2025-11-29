@@ -2441,16 +2441,20 @@ export default function LibraryPage() {
               <div className="mb-3">
                 <div className="d-flex align-items-start gap-2 mb-2">
                   <FileText
-                    size={20}
+                    size={18}
                     className="text-muted mt-1 flex-shrink-0"
                   />
                   <div className="flex-grow-1" style={{ minWidth: 0 }}>
-                    <h5
-                      className="mb-0"
-                      style={{ lineHeight: 1.4, wordBreak: "break-word" }}
+                    <h6
+                      className="mb-0 fw-semibold"
+                      style={{
+                        lineHeight: 1.4,
+                        wordBreak: "break-word",
+                        fontSize: "1rem",
+                      }}
                     >
                       {sel.extracted_title || sel.title}
-                    </h5>
+                    </h6>
                   </div>
                   <button
                     className="btn btn-sm btn-light border-0 p-1 flex-shrink-0"
@@ -2470,14 +2474,17 @@ export default function LibraryPage() {
                   </button>
                 </div>
                 {sel.extracted_title && sel.extracted_title !== sel.title && (
-                  <div className="text-muted small ms-4">
+                  <div className="text-muted ms-4" style={{ fontSize: "0.8125rem" }}>
                     Filename: {sel.title}
                   </div>
                 )}
 
                 {/* Owner Info */}
-                <div className="d-flex align-items-center gap-2 text-muted small ms-4 mt-1">
-                  <ShareModalAvatar name={getOwnerAvatarName(sel)} size={20} />
+                <div
+                  className="d-flex align-items-center gap-2 text-muted ms-4 mt-2"
+                  style={{ fontSize: "0.8125rem" }}
+                >
+                  <ShareModalAvatar name={getOwnerAvatarName(sel)} size={18} />
                   <span>
                     {viewMode === "home" ? "Owner:" : "Shared by:"} {getOwnerDisplay(sel)}
                   </span>
@@ -2526,59 +2533,82 @@ export default function LibraryPage() {
                   </div>
                 )}
 
-              {/* Metadata Card */}
+              {/* Metadata Badges */}
               {(sel.author || sel.publication_year || sel.page_count) && (
-                <div className="card mb-3 bg-light border-0">
-                  <div className="card-body p-3">
-                    <h6
-                      className="text-uppercase fw-semibold text-muted mb-3"
-                      style={{ fontSize: "0.75rem", letterSpacing: "0.5px" }}
+                <div className="d-flex flex-wrap gap-2 mb-3" style={{ minWidth: 0 }}>
+                  {sel.author && (
+                    <span
+                      className="badge text-dark"
+                      style={{
+                        fontSize: "0.8125rem",
+                        fontWeight: 500,
+                        padding: "0.4rem 0.75rem",
+                        backgroundColor: "#f8f9fa",
+                        border: "1px solid #e9ecef",
+                        borderRadius: "6px",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "0.35rem",
+                        maxWidth: "100%",
+                        overflow: "hidden",
+                      }}
                     >
-                      Document Info
-                    </h6>
+                      <User size={13} style={{ flexShrink: 0 }} />
+                      <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {sel.author}
+                      </span>
+                    </span>
+                  )}
 
-                    {sel.author && (
-                      <div className="d-flex align-items-center gap-2 mb-2">
-                        <User size={14} className="text-muted flex-shrink-0" />
-                        <div className="flex-grow-1" style={{ minWidth: 0 }}>
-                          <div className="text-muted small">Author</div>
-                          <div style={{ wordBreak: "break-word" }}>
-                            {sel.author}
-                          </div>
-                        </div>
-                      </div>
-                    )}
+                  {sel.publication_year && (
+                    <span
+                      className="badge text-dark"
+                      style={{
+                        fontSize: "0.8125rem",
+                        fontWeight: 500,
+                        padding: "0.4rem 0.75rem",
+                        backgroundColor: "#f8f9fa",
+                        border: "1px solid #e9ecef",
+                        borderRadius: "6px",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "0.35rem",
+                      }}
+                    >
+                      <Calendar size={13} style={{ flexShrink: 0 }} />
+                      {sel.publication_year}
+                    </span>
+                  )}
 
-                    {sel.publication_year && (
-                      <div className="d-flex align-items-center gap-2 mb-2">
-                        <Calendar size={14} className="text-muted flex-shrink-0" />
-                        <div className="flex-grow-1">
-                          <div className="text-muted small">Year</div>
-                          <div>{sel.publication_year}</div>
-                        </div>
-                      </div>
-                    )}
-
-                    {sel.page_count !== undefined && (
-                      <div className="d-flex align-items-center gap-2">
-                        <FileText size={14} className="text-muted flex-shrink-0" />
-                        <div className="flex-grow-1">
-                          <div className="text-muted small">Pages</div>
-                          <div>{sel.page_count}</div>
-                        </div>
-                      </div>
-                    )}
-                  </div>
+                  {sel.page_count !== undefined && (
+                    <span
+                      className="badge text-dark"
+                      style={{
+                        fontSize: "0.8125rem",
+                        fontWeight: 500,
+                        padding: "0.4rem 0.75rem",
+                        backgroundColor: "#f8f9fa",
+                        border: "1px solid #e9ecef",
+                        borderRadius: "6px",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "0.35rem",
+                      }}
+                    >
+                      <FileText size={13} style={{ flexShrink: 0 }} />
+                      {sel.page_count} pages
+                    </span>
+                  )}
                 </div>
               )}
 
               {/* Summary Card */}
               {sel.summary && (
-                <div className="card mb-3 border shadow-sm">
+                <div className="card mb-3 border-0" style={{ backgroundColor: "#f8f9fa" }}>
                   <div className="card-body p-3">
                     <h6
-                      className="text-uppercase fw-semibold text-muted mb-3"
-                      style={{ fontSize: "0.75rem", letterSpacing: "0.5px" }}
+                      className="fw-semibold text-muted mb-2"
+                      style={{ fontSize: "0.8125rem", letterSpacing: "0.3px" }}
                     >
                       Summary
                     </h6>
@@ -2586,11 +2616,11 @@ export default function LibraryPage() {
                       <p
                         className="mb-0"
                         style={{
-                          fontSize: "0.9375rem",
-                          lineHeight: 1.7,
-                          color: "#212529",
+                          fontSize: "0.875rem",
+                          lineHeight: 1.6,
+                          color: "#495057",
                           whiteSpace: "pre-wrap",
-                          maxHeight: summaryExpanded ? "none" : "120px",
+                          maxHeight: summaryExpanded ? "none" : "100px",
                           overflow: "hidden",
                           transition: "max-height 0.3s ease",
                         }}
@@ -2602,27 +2632,27 @@ export default function LibraryPage() {
                           style={{
                             background: summaryExpanded
                               ? "none"
-                              : "linear-gradient(to bottom, transparent, white)",
+                              : "linear-gradient(to bottom, transparent, #f8f9fa)",
                             position: summaryExpanded ? "relative" : "absolute",
                             bottom: summaryExpanded ? "auto" : 0,
                             left: 0,
                             right: 0,
-                            paddingTop: summaryExpanded ? "8px" : "40px",
+                            paddingTop: summaryExpanded ? "8px" : "32px",
                             paddingBottom: "4px",
                           }}
                         >
                           <button
                             className="btn btn-sm btn-link text-decoration-none p-0 d-flex align-items-center gap-1"
                             onClick={() => setSummaryExpanded(!summaryExpanded)}
-                            style={{ fontSize: "0.875rem" }}
+                            style={{ fontSize: "0.8125rem", fontWeight: 500 }}
                           >
                             {summaryExpanded ? (
                               <>
-                                Show less <ChevronUp size={14} />
+                                Show less <ChevronUp size={13} />
                               </>
                             ) : (
                               <>
-                                Show more <ChevronDown size={14} />
+                                Show more <ChevronDown size={13} />
                               </>
                             )}
                           </button>
@@ -2633,56 +2663,74 @@ export default function LibraryPage() {
                 </div>
               )}
 
-              {/* File Details */}
+              {/* File Details - Compact */}
               <div className="mb-3">
-                <div className="text-muted small mb-2">
-                  <div className="d-flex align-items-center gap-1 mb-1">
-                    <FileText size={14} className="flex-shrink-0" />
-                    <span>{sel.mime}</span>
-                  </div>
-                  <div className="mb-1">
-                    📦 {humanSize(sel.size_bytes)}
-                    {sel.page_count !== undefined &&
-                      ` • ${sel.page_count} pages`}
-                  </div>
-                  <div className="mb-1">
-                    📅 Added {formatDateTime(sel.created_at)}
-                  </div>
+                <div
+                  className="text-muted d-flex flex-wrap align-items-center gap-2"
+                  style={{ fontSize: "0.8125rem", lineHeight: 1.6, fontWeight: 400 }}
+                >
+                  <span>📦 {humanSize(sel.size_bytes)}</span>
+                  <span style={{ opacity: 0.5 }}>•</span>
+                  <span>📅 {formatDateTime(sel.created_at)}</span>
                   {sel.processed_at && (
-                    <div className="mb-1">
-                      ✓ Processed {formatDateTime(sel.processed_at)}
-                    </div>
+                    <>
+                      <span style={{ opacity: 0.5 }}>•</span>
+                      <span>✓ Processed</span>
+                    </>
+                  )}
+                  {sel.was_ocr_processed && (
+                    <>
+                      <span style={{ opacity: 0.5 }}>•</span>
+                      <span
+                        className="badge bg-info-subtle text-info"
+                        style={{
+                          fontSize: "0.75rem",
+                          fontWeight: 500,
+                          padding: "0.25rem 0.5rem",
+                          borderRadius: "4px",
+                        }}
+                      >
+                        <FileCheck size={11} className="me-1" />
+                        OCR
+                      </span>
+                    </>
                   )}
                 </div>
-                {sel.was_ocr_processed && (
-                  <span className="badge bg-info-subtle text-info">
-                    <FileCheck size={12} className="me-1" />
-                    OCR Processed
-                  </span>
-                )}
               </div>
 
-              {/* Action Buttons */}
-              <div className="d-grid gap-2">
+              {/* Action Buttons - Horizontal Layout */}
+              <div className="d-flex gap-2">
                 <Link
-                  className="btn btn-primary w-100 d-flex align-items-center justify-content-center gap-2"
+                  className="btn btn-primary flex-fill d-flex flex-column align-items-center justify-content-center gap-1"
                   to={`/doc/${sel.id}`}
                   state={{ folderId: currentFolderId ?? null, viewMode }}
+                  style={{
+                    fontSize: "0.8125rem",
+                    fontWeight: 500,
+                    padding: "0.65rem 0.5rem",
+                    borderRadius: "6px",
+                  }}
                 >
-                  <FileText size={18} />
-                  Open file
+                  <FileText size={20} strokeWidth={2} />
+                  <span>Open file</span>
                 </Link>
 
                 <button
-                  className="btn btn-outline-primary w-100 d-flex align-items-center justify-content-center gap-2"
+                  className="btn btn-outline-primary flex-fill d-flex flex-column align-items-center justify-content-center gap-1"
                   onClick={() => handleExportClick(sel)}
+                  style={{
+                    fontSize: "0.8125rem",
+                    fontWeight: 500,
+                    padding: "0.65rem 0.5rem",
+                    borderRadius: "6px",
+                  }}
                 >
-                  <FileDown size={18} />
-                  Export file
+                  <FileDown size={20} strokeWidth={2} />
+                  <span>Download file</span>
                 </button>
 
                 <button
-                  className="btn btn-outline-danger w-100 d-flex align-items-center justify-content-center gap-2"
+                  className="btn btn-outline-danger flex-fill d-flex flex-column align-items-center justify-content-center gap-1"
                   onClick={() => {
                     if (isOwner(sel)) {
                       removeDoc(sel.id);
@@ -2690,9 +2738,15 @@ export default function LibraryPage() {
                       removeFromShared("document", sel.id);
                     }
                   }}
+                  style={{
+                    fontSize: "0.8125rem",
+                    fontWeight: 500,
+                    padding: "0.65rem 0.5rem",
+                    borderRadius: "6px",
+                  }}
                 >
-                  <Trash2 size={18} />
-                  Delete file
+                  <Trash2 size={20} strokeWidth={2} />
+                  <span>Delete file</span>
                 </button>
               </div>
             </>

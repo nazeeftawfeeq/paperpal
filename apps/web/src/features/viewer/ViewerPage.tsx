@@ -2169,7 +2169,7 @@ export default function ViewerPage() {
             style={{ minWidth: 0 }}
           >
             <FileText size={20} className="text-muted flex-shrink-0" />
-            <strong className="mb-0 text-truncate">{doc.title}</strong>
+            <strong className="mb-0 text-truncate">{doc.extracted_title || doc.title}</strong>
 
             {/* Avatars sit right after title */}
             <div className="ms-1 flex-shrink-0">
