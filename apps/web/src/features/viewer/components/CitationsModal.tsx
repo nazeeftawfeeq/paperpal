@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { X, Copy, Download, CheckCircle } from 'lucide-react';
 import { getCitation } from '../../../lib/api';
 import type { CitationStyle, Document } from '../../../lib/api';
+import { useMobile } from '../../../hooks/useMobile';
 
 interface CitationsModalProps {
   isOpen: boolean;
@@ -24,6 +25,7 @@ const CITATION_STYLES: CitationStyleOption[] = [
 ];
 
 export function CitationsModal({ isOpen, onClose, document: doc }: CitationsModalProps) {
+  const { isMobile } = useMobile();
   const [selectedStyle, setSelectedStyle] = useState<CitationStyle>('apa');
   const [citation, setCitation] = useState<string>('');
   const [loading, setLoading] = useState(false);
@@ -103,6 +105,207 @@ export function CitationsModal({ isOpen, onClose, document: doc }: CitationsModa
   const journal = doc.journal;
   const publisher = doc.publisher;
 
+  // Mobile: Full-screen modal
+  if (isMobile) {
+    return (
+      <>
+        {/* Backdrop */}
+        <div
+          className="position-fixed top-0 start-0 w-100 h-100"
+          style={{
+            backgroundColor: "rgba(0,0,0,0.5)",
+            zIndex: 1060,
+          }}
+          onClick={onClose}
+        />
+
+        {/* Full-screen modal */}
+        <div
+          className="position-fixed top-0 start-0 w-100 h-100 bg-white d-flex flex-column"
+          style={{
+            zIndex: 1061,
+            paddingTop: "env(safe-area-inset-top)",
+            paddingBottom: "env(safe-area-inset-bottom)",
+          }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          {/* Header */}
+          <div
+            className="d-flex align-items-center justify-content-between px-3 py-3"
+            style={{ borderBottom: "1px solid #e9ecef" }}
+          >
+            <button
+              className="btn btn-sm p-0"
+              onClick={onClose}
+              style={{
+                background: "none",
+                border: "none",
+                color: "#6c757d",
+                width: "32px",
+                height: "32px",
+                borderRadius: "50%",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <X size={20} />
+            </button>
+            <h6 className="mb-0" style={{ fontSize: "1rem", fontWeight: 600 }}>
+              Citations
+            </h6>
+            <div style={{ width: "32px" }} />
+          </div>
+
+          {/* Scrollable Content */}
+          <div className="flex-fill overflow-auto px-3 py-3">
+            {/* Document Information Card */}
+            <div className="mb-4">
+              <h6 className="fw-semibold mb-2" style={{ fontSize: "0.95rem" }}>
+                Document Information
+              </h6>
+              <div className="bg-light rounded-3 p-3">
+                <div className="mb-2">
+                  <strong style={{ fontSize: "0.875rem" }}>Title:</strong>{' '}
+                  <span className="text-muted" style={{ fontSize: "0.875rem" }}>{title}</span>
+                </div>
+                {author && (
+                  <div className="mb-2">
+                    <strong style={{ fontSize: "0.875rem" }}>Author(s):</strong>{' '}
+                    <span className="text-muted" style={{ fontSize: "0.875rem" }}>{author}</span>
+                  </div>
+                )}
+                {year && (
+                  <div className="mb-2">
+                    <strong style={{ fontSize: "0.875rem" }}>Year:</strong>{' '}
+                    <span className="text-muted" style={{ fontSize: "0.875rem" }}>{year}</span>
+                  </div>
+                )}
+                {doi && (
+                  <div className="mb-2">
+                    <strong style={{ fontSize: "0.875rem" }}>DOI:</strong>{' '}
+                    <span className="text-muted" style={{ fontSize: "0.875rem", wordBreak: "break-all" }}>{doi}</span>
+                  </div>
+                )}
+                {journal && (
+                  <div className="mb-2">
+                    <strong style={{ fontSize: "0.875rem" }}>Journal:</strong>{' '}
+                    <span className="text-muted" style={{ fontSize: "0.875rem" }}>{journal}</span>
+                  </div>
+                )}
+                {publisher && (
+                  <div className="mb-2">
+                    <strong style={{ fontSize: "0.875rem" }}>Publisher:</strong>{' '}
+                    <span className="text-muted" style={{ fontSize: "0.875rem" }}>{publisher}</span>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Citation Style Selector */}
+            <div className="mb-3">
+              <label htmlFor="citation-style" className="form-label fw-semibold" style={{ fontSize: "0.875rem" }}>
+                Citation Style
+              </label>
+              <select
+                id="citation-style"
+                className="form-select"
+                value={selectedStyle}
+                onChange={(e) => setSelectedStyle(e.target.value as CitationStyle)}
+                style={{ fontSize: "0.9375rem", padding: "10px" }}
+              >
+                {CITATION_STYLES.map((style) => (
+                  <option key={style.value} value={style.value}>
+                    {style.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Citation Preview */}
+            <div className="mb-3">
+              <label className="form-label fw-semibold" style={{ fontSize: "0.875rem" }}>Preview</label>
+              <div
+                className={`border rounded-3 p-3 ${error ? 'border-danger' : ''}`}
+                style={{
+                  minHeight: '120px',
+                  fontFamily: 'monospace',
+                  fontSize: '0.875rem',
+                  backgroundColor: error ? '#fff5f5' : '#f8f9fa',
+                }}
+              >
+                {loading && (
+                  <div className="text-center text-muted">
+                    <div className="spinner-border spinner-border-sm me-2" role="status">
+                      <span className="visually-hidden">Loading...</span>
+                    </div>
+                    Generating citation...
+                  </div>
+                )}
+                {error && (
+                  <div className="text-danger">
+                    <p className="mb-0" style={{ fontSize: "0.875rem" }}>{error}</p>
+                  </div>
+                )}
+                {!loading && !error && citation && (
+                  <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+                    {citation}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Footer */}
+          <div
+            className="d-flex flex-column gap-2 px-3 py-3"
+            style={{ borderTop: "1px solid #e9ecef" }}
+          >
+            <button
+              onClick={handleCopyToClipboard}
+              className="btn btn-primary w-100 d-flex align-items-center justify-content-center gap-2"
+              disabled={loading || !!error || !citation}
+              style={{
+                fontSize: "0.9375rem",
+                padding: "12px",
+                borderRadius: "12px",
+                fontWeight: 600,
+              }}
+            >
+              {copied ? (
+                <>
+                  <CheckCircle size={18} />
+                  Copied!
+                </>
+              ) : (
+                <>
+                  <Copy size={18} />
+                  Copy to Clipboard
+                </>
+              )}
+            </button>
+            {selectedStyle === 'bibtex' && (
+              <button
+                onClick={handleDownloadBib}
+                className="btn btn-outline-secondary w-100 d-flex align-items-center justify-content-center gap-2"
+                disabled={loading || !!error || !citation}
+                style={{
+                  fontSize: "0.9375rem",
+                  padding: "12px",
+                  borderRadius: "12px",
+                }}
+              >
+                <Download size={18} />
+                Download .bib
+              </button>
+            )}
+          </div>
+        </div>
+      </>
+    );
+  }
+
+  // Desktop: Centered modal
   return (
     <div
       className="position-fixed top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center"

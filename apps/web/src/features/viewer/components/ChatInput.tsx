@@ -1,6 +1,7 @@
 import { useState, type KeyboardEvent, useRef, useEffect } from 'react';
 import { Send } from 'lucide-react';
 import { Button, Form, Spinner } from 'react-bootstrap';
+import { useMobile } from '../../../hooks/useMobile';
 
 interface ChatInputProps {
   onSendMessage: (message: string) => void;
@@ -13,6 +14,7 @@ export function ChatInput({
   disabled = false,
   placeholder = 'Type a message...',
 }: ChatInputProps) {
+  const { isMobile } = useMobile();
   const [message, setMessage] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -51,6 +53,7 @@ export function ChatInput({
       style={{
         borderTop: '1px solid #e9ecef',
         boxShadow: '0 -2px 10px rgba(0, 0, 0, 0.05)',
+        paddingBottom: isMobile ? 'calc(1rem + env(safe-area-inset-bottom))' : '1rem',
       }}
     >
       {/* Input area */}
@@ -97,8 +100,8 @@ export function ChatInput({
           disabled={disabled || !message.trim() || isOverLimit}
           className="d-flex align-items-center justify-content-center"
           style={{
-            width: '40px',
-            height: '40px',
+            width: isMobile ? '44px' : '40px',
+            height: isMobile ? '44px' : '40px',
             borderRadius: '8px',
             padding: 0,
           }}

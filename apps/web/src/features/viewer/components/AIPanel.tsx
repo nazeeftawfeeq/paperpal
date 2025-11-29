@@ -1,9 +1,10 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { X, AlertCircle, Trash2, Send, BotMessageSquare } from 'lucide-react';
+import { X, AlertCircle, Trash2, Send, BotMessageSquare, ArrowLeft } from 'lucide-react';
 import { Button, Spinner, Alert, Form } from 'react-bootstrap';
 import { api } from '../../../lib/api';
 import { type AIConversationData } from './ChatMessage';
 import { formatDistanceToNow } from 'date-fns';
+import { useMobile } from '../../../hooks/useMobile';
 
 interface AIPanelProps {
   documentId: number;
@@ -22,6 +23,7 @@ export function AIPanel({
   initialQuery,
   onQuerySet,
 }: AIPanelProps) {
+  const { isMobile } = useMobile();
   const [conversations, setConversations] = useState<AIConversationData[]>([]);
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(false);
@@ -173,7 +175,20 @@ export function AIPanel({
     <div
       className="h-100 d-flex flex-column"
       style={{
-        width: '100%',
+        ...(isMobile ? {
+          position: 'fixed',
+          top: 0,
+          left: 0,
+          right: 0,
+          bottom: 0,
+          width: '100vw',
+          height: '100vh',
+          zIndex: 1060,
+          transform: isOpen ? 'translateX(0)' : 'translateX(100%)',
+          transition: 'transform 0.3s cubic-bezier(0.4, 0, 0.2, 1)',
+        } : {
+          width: '100%',
+        }),
         background: 'linear-gradient(to bottom, #ffffff 0%, #f8f9fa 100%)',
         boxShadow: '-4px 0 24px rgba(0, 0, 0, 0.12)',
       }}
@@ -183,6 +198,7 @@ export function AIPanel({
         className="p-3 d-flex align-items-center justify-content-between border-bottom"
         style={{
           backgroundColor: '#f8f9fa',
+          paddingTop: isMobile ? 'calc(0.75rem + env(safe-area-inset-top))' : '0.75rem',
         }}
       >
         <div>
@@ -204,6 +220,8 @@ export function AIPanel({
               style={{
                 borderRadius: '6px',
                 border: '1px solid #dee2e6',
+                minWidth: isMobile ? '44px' : 'auto',
+                minHeight: isMobile ? '44px' : 'auto',
               }}
               className="d-flex align-items-center justify-content-center"
             >
@@ -217,10 +235,13 @@ export function AIPanel({
             style={{
               borderRadius: '6px',
               border: '1px solid #dee2e6',
+              minWidth: isMobile ? '44px' : 'auto',
+              minHeight: isMobile ? '44px' : 'auto',
             }}
             className="d-flex align-items-center justify-content-center"
+            title={isMobile ? "Back" : "Close"}
           >
-            <X size={16} />
+            {isMobile ? <ArrowLeft size={16} /> : <X size={16} />}
           </Button>
         </div>
       </div>
@@ -393,6 +414,7 @@ export function AIPanel({
         style={{
           borderTop: '1px solid #e9ecef',
           boxShadow: '0 -2px 10px rgba(0, 0, 0, 0.05)',
+          paddingBottom: isMobile ? 'calc(1rem + env(safe-area-inset-bottom))' : '1rem',
         }}
       >
         <div className="d-flex gap-3 align-items-end">
@@ -433,8 +455,8 @@ export function AIPanel({
             disabled={asking || !query.trim()}
             className="d-flex align-items-center justify-content-center"
             style={{
-              width: '40px',
-              height: '40px',
+              width: isMobile ? '44px' : '40px',
+              height: isMobile ? '44px' : '40px',
               borderRadius: '8px',
               padding: 0,
             }}

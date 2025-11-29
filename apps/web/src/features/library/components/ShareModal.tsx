@@ -12,6 +12,7 @@ import {
   getDocument,
 } from "../../../lib/api";
 import { useUser } from "../../../contexts/UserContext";
+import { useMobile } from "../../../hooks/useMobile";
 
 type Role = "viewer" | "commenter";
 
@@ -55,6 +56,7 @@ export default function ShareModal({
   readOnly = false,
 }: ShareModalProps) {
   const { currentUser } = useUser();
+  const { isMobile } = useMobile();
   const [loading, setLoading] = useState(false);
   const [shares, setShares] = useState<ShareRow[]>([]);
   const [owner, setOwner] = useState<OwnerInfo | null>(null);
@@ -223,6 +225,297 @@ export default function ShareModal({
 
   if (!isOpen) return null;
 
+  // Mobile: Full-screen modal
+  if (isMobile) {
+    return (
+      <>
+        {/* Backdrop */}
+        <div
+          className="position-fixed top-0 start-0 w-100 h-100"
+          style={{
+            backgroundColor: "rgba(0,0,0,0.5)",
+            zIndex: 1050,
+          }}
+          onClick={onClose}
+        />
+
+        {/* Full-screen modal */}
+        <div
+          className="position-fixed top-0 start-0 w-100 h-100 bg-white d-flex flex-column"
+          style={{
+            zIndex: 1051,
+            paddingTop: "env(safe-area-inset-top)",
+            paddingBottom: "env(safe-area-inset-bottom)",
+          }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          {/* Header */}
+          <div
+            className="d-flex align-items-center justify-content-between px-3 py-3"
+            style={{ borderBottom: "1px solid #e9ecef" }}
+          >
+            <button
+              className="btn btn-sm p-0"
+              onClick={onClose}
+              style={{
+                background: "none",
+                border: "none",
+                color: "#6c757d",
+                width: "32px",
+                height: "32px",
+                borderRadius: "50%",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+              }}
+            >
+              <X size={20} />
+            </button>
+            <h6 className="mb-0" style={{ fontSize: "1rem", fontWeight: 600 }}>
+              {title}
+            </h6>
+            <div style={{ width: "32px" }} />
+          </div>
+
+          {error && (
+            <div className="alert alert-danger mx-3 mt-3 mb-0" role="alert" style={{ fontSize: "0.875rem" }}>
+              {error}
+            </div>
+          )}
+
+          {/* Search / Add people - Only show if not read-only */}
+          {!readOnly && (
+            <div className="px-3 pt-3 pb-2">
+              <div className="d-flex flex-column gap-2">
+                <div className="position-relative">
+                  <Search
+                    size={18}
+                    className="position-absolute text-muted"
+                    style={{
+                      left: 12,
+                      top: "50%",
+                      transform: "translateY(-50%)",
+                      pointerEvents: "none",
+                    }}
+                  />
+                  <input
+                    className="form-control ps-5"
+                    placeholder="Add people by name or email..."
+                    value={q}
+                    onChange={(e) => {
+                      setQ(e.target.value);
+                      setShowSuggestions(true);
+                    }}
+                    onFocus={() => setShowSuggestions(true)}
+                    disabled={loading}
+                    style={{
+                      fontSize: "0.9375rem",
+                      height: 44,
+                      border: "2px solid #e9ecef",
+                      borderRadius: "12px",
+                    }}
+                  />
+
+                  {/* Suggestions dropdown */}
+                  {showSuggestions && suggestions.length > 0 && (
+                    <div
+                      className="position-absolute w-100 bg-white border rounded shadow-sm mt-1"
+                      style={{ zIndex: 1052, maxHeight: 240, overflowY: "auto" }}
+                    >
+                      {suggestions.map((person) => (
+                        <button
+                          key={person.id}
+                          className="dropdown-item d-flex align-items-center gap-2 py-2 px-3"
+                          onClick={() => {
+                            setSelected(person);
+                            setQ(getDisplayName(person));
+                            setShowSuggestions(false);
+                          }}
+                        >
+                          <div
+                            className="rounded-circle bg-primary text-white d-flex align-items-center justify-content-center"
+                            style={{ width: 40, height: 40, fontSize: "0.875rem", fontWeight: 600 }}
+                          >
+                            {getInitials(getDisplayName(person))}
+                          </div>
+                          <div className="flex-grow-1 text-start">
+                            <div className="fw-medium" style={{ fontSize: "0.9375rem" }}>
+                              {getDisplayName(person)}
+                            </div>
+                            {person.email && (
+                              <div className="text-muted" style={{ fontSize: "0.8125rem" }}>{person.email}</div>
+                            )}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Role selector and Add button when user is selected */}
+                {selected && (
+                  <div className="d-flex gap-2">
+                    <select
+                      className="form-select flex-fill"
+                      value={role}
+                      onChange={(e) => setRole(e.target.value as Role)}
+                      disabled={loading}
+                      style={{ fontSize: "0.9375rem", height: 44, borderRadius: "12px" }}
+                    >
+                      <option value="viewer">Viewer</option>
+                      <option value="commenter">Commenter</option>
+                    </select>
+                    <button
+                      className="btn btn-primary d-flex align-items-center justify-content-center gap-2"
+                      onClick={addShare}
+                      disabled={loading}
+                      style={{ fontSize: "0.9375rem", height: 44, borderRadius: "12px", minWidth: 100 }}
+                    >
+                      <UserPlus size={18} />
+                      Add
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* People with access list */}
+          <div
+            className={`px-3 py-2 flex-grow-1 ${readOnly ? "pt-3" : ""}`}
+            style={{ overflow: "auto" }}
+          >
+            <div className="mb-2 d-flex align-items-center gap-2">
+              <Users size={18} className="text-muted" />
+              <small className="text-muted text-uppercase fw-semibold" style={{ fontSize: "0.75rem" }}>
+                People with access
+              </small>
+            </div>
+
+            <div
+              className="border rounded"
+              style={{ padding: 8, backgroundColor: "#fafbfc" }}
+            >
+              {/* Owner */}
+              {owner && (
+                <div
+                  className="d-flex align-items-center gap-2 p-2 mb-1 rounded"
+                  style={{ backgroundColor: "white" }}
+                >
+                  <div
+                    className="rounded-circle bg-success text-white d-flex align-items-center justify-content-center flex-shrink-0"
+                    style={{ width: 40, height: 40, fontSize: "0.875rem", fontWeight: 600 }}
+                  >
+                    {getInitials(owner.username)}
+                  </div>
+                  <div className="flex-grow-1 min-width-0">
+                    <div className="fw-medium" style={{ fontSize: "0.9375rem" }}>
+                      {owner.username}{" "}
+                      {currentUser?.username === owner.username && (
+                        <span className="text-muted" style={{ fontSize: "0.8125rem" }}>(you)</span>
+                      )}
+                    </div>
+                    {owner.email && (
+                      <div className="text-muted" style={{ fontSize: "0.8125rem" }}>{owner.email}</div>
+                    )}
+                  </div>
+                  <span
+                    className="badge bg-success-subtle text-success"
+                    style={{ fontSize: "0.75rem" }}
+                  >
+                    Owner
+                  </span>
+                </div>
+              )}
+
+              {/* Shared users */}
+              {shares.length > 0 ? (
+                shares.map((share) => (
+                  <div
+                    key={share.id}
+                    className="d-flex align-items-center gap-2 p-2 mb-1 rounded"
+                    style={{ backgroundColor: "white" }}
+                  >
+                    <div
+                      className="rounded-circle bg-primary text-white d-flex align-items-center justify-content-center flex-shrink-0"
+                      style={{ width: 40, height: 40, fontSize: "0.875rem", fontWeight: 600 }}
+                    >
+                      {getInitials(getDisplayName(share.user))}
+                    </div>
+                    <div className="flex-grow-1 min-width-0">
+                      <div className="fw-medium" style={{ fontSize: "0.9375rem" }}>
+                        {getDisplayName(share.user)}{" "}
+                        {currentUser?.id === share.user.id && (
+                          <span className="text-muted" style={{ fontSize: "0.8125rem" }}>(you)</span>
+                        )}
+                      </div>
+                      {share.user.email && (
+                        <div className="text-muted" style={{ fontSize: "0.8125rem" }}>{share.user.email}</div>
+                      )}
+                    </div>
+                    {readOnly ? (
+                      <span
+                        className="badge bg-secondary-subtle text-secondary"
+                        style={{ fontSize: "0.75rem", textTransform: "capitalize" }}
+                      >
+                        {share.role}
+                      </span>
+                    ) : (
+                      <div className="d-flex flex-column gap-2">
+                        <select
+                          className="form-select form-select-sm"
+                          style={{ fontSize: "0.875rem", minWidth: 110 }}
+                          value={share.role}
+                          onChange={(e) => changeRole(share, e.target.value as Role)}
+                          disabled={loading}
+                        >
+                          <option value="viewer">Viewer</option>
+                          <option value="commenter">Commenter</option>
+                        </select>
+                        <button
+                          className="btn btn-sm btn-outline-danger"
+                          onClick={() => removeShare(share)}
+                          disabled={loading}
+                          title="Remove access"
+                          style={{ fontSize: "0.8125rem" }}
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))
+              ) : (
+                !owner && (
+                  <div className="text-center text-muted py-4" style={{ fontSize: "0.875rem" }}>
+                    No one has access yet
+                  </div>
+                )
+              )}
+            </div>
+          </div>
+
+          {/* Footer */}
+          <div className="px-3 py-3 border-top">
+            <button
+              className="btn btn-primary w-100"
+              onClick={onClose}
+              style={{
+                fontSize: "0.9375rem",
+                padding: "12px",
+                borderRadius: "12px",
+                fontWeight: 600,
+              }}
+            >
+              Done
+            </button>
+          </div>
+        </div>
+      </>
+    );
+  }
+
+  // Desktop: Centered modal
   return (
     <div
       className="position-fixed top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center"
