@@ -17,6 +17,8 @@ import {
   retryDocumentProcessing,
   cancelDocumentProcessing,
   semanticSearch,
+  deleteExport,
+  cancelExport,
 } from "../../lib/api";
 import { Link, useNavigate, useParams, useLocation } from "react-router-dom";
 import { RowMenu } from "./components/RowMenu";
@@ -202,7 +204,7 @@ export default function LibraryPage() {
     }
     return [];
   });
-  const { exportDocument, checkExportStatus } = useExportDocument();
+  const { exportDocument, checkExportStatus, downloadExport } = useExportDocument();
 
   // Sidebar state
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -794,6 +796,33 @@ export default function LibraryPage() {
     } catch (error) {
       console.error('Failed to start export:', error);
       alert('Failed to start export. Please try again.');
+    }
+  };
+
+  const handleRemoveExport = async (id: string) => {
+    // Remove from UI
+    setExports(prev => prev.filter(e => e.id !== id));
+
+    // Delete file from storage
+    try {
+      await deleteExport(id);
+    } catch (error) {
+      console.error('Failed to delete export:', error);
+    }
+  };
+
+  const handleCancelExport = async (id: string) => {
+    try {
+      await cancelExport(id);
+
+      // Update status to cancelled/failed
+      setExports(prev => prev.map(e =>
+        e.id === id
+          ? { ...e, status: 'failed' as const, error: 'Cancelled by user' }
+          : e
+      ));
+    } catch (error) {
+      console.error('Failed to cancel export:', error);
     }
   };
 
@@ -3513,9 +3542,9 @@ export default function LibraryPage() {
       {showExportPanel && exports.length > 0 && (
         <ExportProgressPanel
           exports={exports}
-          onRemove={(id) => {
-            setExports(prev => prev.filter(e => e.id !== id));
-          }}
+          onRemove={handleRemoveExport}
+          onCancel={handleCancelExport}
+          onDownload={downloadExport}
           onClose={() => setShowExportPanel(false)}
           anchorRef={exportButtonRef}
         />

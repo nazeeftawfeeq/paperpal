@@ -21,7 +21,7 @@ export function ExportProgressToast({
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    let intervalId: NodeJS.Timeout;
+    let intervalId: ReturnType<typeof setInterval> | undefined;
     let isMounted = true;
 
     const pollStatus = async () => {
@@ -34,12 +34,12 @@ export function ExportProgressToast({
 
         // Stop polling if completed or failed
         if (result.status === 'completed' || result.status === 'failed') {
-          clearInterval(intervalId);
+          if (intervalId !== undefined) clearInterval(intervalId);
         }
       } catch (err: any) {
         if (!isMounted) return;
         setError(err.message);
-        clearInterval(intervalId);
+        if (intervalId !== undefined) clearInterval(intervalId);
       }
     };
 
@@ -51,7 +51,7 @@ export function ExportProgressToast({
 
     return () => {
       isMounted = false;
-      clearInterval(intervalId);
+      if (intervalId !== undefined) clearInterval(intervalId);
     };
   }, [taskId, onCheckStatus]);
 

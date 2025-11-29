@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { X, Download, FileText, AlertCircle } from 'lucide-react';
 import type { ExportOptions } from '../hooks/useExportDocument';
 
@@ -36,8 +36,8 @@ export function ExportOptionsModal({
   const [watermarkOpacity, setWatermarkOpacity] = useState(30);
   const [watermarkColor, setWatermarkColor] = useState('#888888');
 
-  // Advanced settings
-  const [showAdvanced, setShowAdvanced] = useState(false);
+  // Advanced settings (reserved for future use)
+  // const [showAdvanced, setShowAdvanced] = useState(false);
 
   const handleExport = () => {
     const types: ('highlight' | 'note' | 'draw')[] = [];
