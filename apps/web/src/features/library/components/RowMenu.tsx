@@ -8,6 +8,7 @@ import {
   FileText,
   ArrowRight,
   Share2,
+  FileDown,
 } from "lucide-react";
 import { Link, type To } from "react-router-dom";
 
@@ -18,6 +19,7 @@ type RowMenuProps = {
   onDelete?: () => void;
   onMove?: () => void;
   onShare?: () => void;
+  onExport?: () => void;
   docTo?: To;
   docState?: unknown;
   isOwned?: boolean; // If false, shows "Remove" instead of "Delete"
@@ -30,6 +32,7 @@ export function RowMenu({
   onDelete,
   onMove,
   onShare,
+  onExport,
   docTo,
   docState,
   isOwned = true,
@@ -201,6 +204,20 @@ export function RowMenu({
               role="menuitem"
             >
               <Share2 size={16} /> Share
+            </button>
+          )}
+
+          {kind === "doc" && onExport && (
+            <button
+              className="dropdown-item d-flex align-items-center gap-2 w-100 text-start px-3 py-1"
+              onClick={(e) => {
+                e.stopPropagation();
+                onExport();
+                setIsOpen(false);
+              }}
+              role="menuitem"
+            >
+              <FileDown size={16} /> Export
             </button>
           )}
 
