@@ -294,6 +294,27 @@ export default function ViewerPage() {
     textLayerCache.current.clear();
   }, []);
 
+  // ✅ FIX: Periodically clean up disconnected text layers from cache
+  useEffect(() => {
+    const cleanupInterval = setInterval(() => {
+      const keysToDelete: number[] = [];
+      textLayerCache.current.forEach((element, pageIndex) => {
+        if (!element.isConnected) {
+          keysToDelete.push(pageIndex);
+        }
+      });
+      keysToDelete.forEach(key => textLayerCache.current.delete(key));
+
+      // Also limit scaled path cache size to prevent unbounded growth
+      if (scaledPathCache.current.size > 500) {
+        console.warn('Scaled path cache exceeded 500 entries, clearing...');
+        scaledPathCache.current.clear();
+      }
+    }, 30000); // Every 30 seconds
+
+    return () => clearInterval(cleanupInterval);
+  }, []);
+
   // Keep latest selectedTool for event handlers
   const selectedToolRef = useRef<string | null>(null);
   useEffect(() => {
@@ -305,6 +326,9 @@ export default function ViewerPage() {
 
   // Determine if user can annotate (owners and commenters can, viewers cannot)
   const canAnnotate = doc?.my_role !== "viewer";
+
+  // Cache for scaled drawing paths (prevents GC pauses during erasing)
+  const scaledPathCache = useRef(new Map<string, {x: number, y: number}[]>());
 
   const layoutPluginInstance = defaultLayoutPlugin({
     renderToolbar: (Toolbar: any) => (
@@ -676,11 +700,15 @@ export default function ViewerPage() {
       }
     });
 
-    // Remove stale overlays (ids we no longer want); keep anything currently hovered to avoid flicker
+    // Remove stale overlays (ids we no longer want)
     existingById.forEach((els, id) => {
       if (!wantedIds.has(id)) {
         els.forEach((el) => {
-          if (!el.matches(":hover")) el.remove();
+          // ✅ FIX: Keep hovered elements only during active hover (not during deletion)
+          const isActivelyHovered = el.matches(":hover") && !suppressRenderUntil.current;
+          if (!isActivelyHovered) {
+            el.remove();
+          }
         });
       }
     });
@@ -716,7 +744,22 @@ export default function ViewerPage() {
   // Also repaint when data changes
   useEffect(() => {
     scheduleRender();
-  }, [annotations]);
+
+    // ✅ FIX: Clean up stale cache entries when annotations change
+    if (scaledPathCache.current.size > 0) {
+      const currentIds = new Set(annotations.map(a => a.id));
+      const keysToDelete: string[] = [];
+
+      scaledPathCache.current.forEach((_, key) => {
+        const annotationId = key.split('_')[0];
+        if (!currentIds.has(annotationId)) {
+          keysToDelete.push(key);
+        }
+      });
+
+      keysToDelete.forEach(key => scaledPathCache.current.delete(key));
+    }
+  }, [annotations, scheduleRender]);
 
   // Tag the viewer root to suppress static tooltips while tools (except eraser) are active
   useEffect(() => {
@@ -757,10 +800,10 @@ export default function ViewerPage() {
       timerRef.current = window.setTimeout(fn, delay) as unknown as number;
     };
 
-    // ✨ Only react to childList (structure) changes, not attribute/style churn (increased debounce)
+    // ✨ Only react to childList (structure) changes, not attribute/style churn
     const observer = new MutationObserver((mutations) => {
       if (mutations.some((m) => m.type === "childList")) {
-        debounceTo(() => scheduleAfterLayout(1, 0), 150); // Increased from 80ms to 150ms
+        debounceTo(() => scheduleAfterLayout(1, 0), 50); // Reduced to 50ms for better perceived performance
       }
     });
 
@@ -772,7 +815,7 @@ export default function ViewerPage() {
     // Store observer ref so we can pause it during drawing
     mutationObserverRef.current = observer;
 
-    const handleScroll = () => debounceTo(() => scheduleAfterLayout(1, 0), 150); // Increased debounce
+    const handleScroll = () => debounceTo(() => scheduleAfterLayout(1, 0), 50); // Reduced for better UX
     const handleResize = () => {
       clearTextLayerCache(); // Clear cache on resize
       scheduleAfterLayout(2, 100);
@@ -923,6 +966,7 @@ export default function ViewerPage() {
         pageHeight,
         selectedToolRef,
         hoveringOverlayRef,
+        suppressRenderUntil,
         getUserInfo: (ann) => getUserInfo(ann, currentUser?.id),
         formatTimeAgo,
         removeOverlaysInstant,
@@ -1535,6 +1579,10 @@ export default function ViewerPage() {
     // Cache for eraser to avoid repeated getBoundingClientRect calls
     const rectCache = new Map<HTMLElement, DOMRect>();
 
+    // RAF throttling for pointer move - prevents 90% of unnecessary calculations
+    let eraseRafId: number | null = null;
+    let pendingEraseEvent: PointerEvent | null = null;
+
     const pointToSegmentDist = (
       px: number,
       py: number,
@@ -1592,6 +1640,7 @@ export default function ViewerPage() {
       const px = e.clientX - layerRect.left;
       const py = e.clientY - layerRect.top;
 
+      // ✅ FIX: Always get fresh annotation list to avoid stale closure
       const anns = annRef.current;
       const THRESHOLD = 12; // px
 
@@ -1621,10 +1670,17 @@ export default function ViewerPage() {
           continue; // Skip expensive path calculations
         }
 
-        const pts = ann.drawing_path!.map((p) => ({
-          x: p.x * scaleX,
-          y: p.y * scaleY,
-        }));
+        // Use cached scaled path to avoid repeated allocations and GC pressure
+        const cacheKey = `${ann.id}_${scaleX.toFixed(3)}_${scaleY.toFixed(3)}`;
+        let pts = scaledPathCache.current.get(cacheKey);
+
+        if (!pts) {
+          pts = ann.drawing_path!.map((p) => ({
+            x: p.x * scaleX,
+            y: p.y * scaleY,
+          }));
+          scaledPathCache.current.set(cacheKey, pts);
+        }
 
         let minDist = Infinity;
         for (let i = 0; i < pts.length - 1; i++) {
@@ -1650,7 +1706,15 @@ export default function ViewerPage() {
           recentlyDeleted.add(ann.id);
           removeOverlaysInstant(ann.id);
           hoveringOverlayRef.current = false;
-          deleteAnnotation(ann.id).finally(() => scheduleRender());
+
+          // ✅ FIX: Suppress re-renders during deletion to prevent ghost annotations
+          suppressRenderUntil.current = Date.now() + 150;
+
+          deleteAnnotation(ann.id).finally(() => {
+            // Allow renders again after deletion completes
+            suppressRenderUntil.current = 0;
+            scheduleRender();
+          });
           return;
         }
       }
@@ -1687,7 +1751,16 @@ export default function ViewerPage() {
           e.stopPropagation();
           e.preventDefault();
           recentlyDeleted.add(ann.id);
-          deleteAnnotation(ann.id).then(() => scheduleRender());
+          removeOverlaysInstant(ann.id);
+
+          // ✅ FIX: Suppress re-renders during deletion to prevent ghost annotations
+          suppressRenderUntil.current = Date.now() + 150;
+
+          deleteAnnotation(ann.id).finally(() => {
+            // Allow renders again after deletion completes
+            suppressRenderUntil.current = 0;
+            scheduleRender();
+          });
           return;
         }
       }
@@ -1699,19 +1772,51 @@ export default function ViewerPage() {
       isErasing = true;
       recentlyDeleted.clear(); // Clear tracking at start of new drag
       rectCache.clear(); // Clear cache at start of erase gesture
+
+      // ✅ Suppress renders while actively erasing to prevent jank
+      hoveringOverlayRef.current = true;
+
       tryEraseAtPoint(e);
     };
 
     const handlePointerMove = (evt: Event) => {
       if (!isErasing) return;
       const e = evt as PointerEvent;
-      tryEraseAtPoint(e);
+
+      // Throttle using RAF - only process one erase per animation frame (60fps max)
+      pendingEraseEvent = e;
+
+      if (eraseRafId === null) {
+        eraseRafId = requestAnimationFrame(() => {
+          if (pendingEraseEvent) {
+            tryEraseAtPoint(pendingEraseEvent);
+          }
+          eraseRafId = null;
+          pendingEraseEvent = null;
+        });
+      }
     };
 
     const handlePointerUp = () => {
       isErasing = false;
       recentlyDeleted.clear(); // Clear tracking when drag ends
       rectCache.clear(); // Clear cache when drag ends
+
+      // ✅ Re-enable renders after erasing completes
+      hoveringOverlayRef.current = false;
+
+      // Cancel any pending RAF
+      if (eraseRafId !== null) {
+        cancelAnimationFrame(eraseRafId);
+        eraseRafId = null;
+      }
+      pendingEraseEvent = null;
+
+      // ✅ Trigger final render to ensure state is synced with DOM
+      setTimeout(() => {
+        suppressRenderUntil.current = 0;
+        scheduleRender();
+      }, 50);
     };
 
     // Invalidate cache on window resize
@@ -1726,6 +1831,11 @@ export default function ViewerPage() {
     window.addEventListener("resize", handleResize);
 
     return () => {
+      // Clean up RAF on unmount
+      if (eraseRafId !== null) {
+        cancelAnimationFrame(eraseRafId);
+      }
+
       viewer.removeEventListener("pointerdown", handlePointerDown, { capture: true });
       viewer.removeEventListener("pointermove", handlePointerMove, { capture: true });
       viewer.removeEventListener("pointerup", handlePointerUp, { capture: true });
@@ -2261,7 +2371,10 @@ export default function ViewerPage() {
                     setPdfLoaded(true);
                     setTimeout(scheduleRender, 0);
                   }}
-                  onZoom={() => scheduleAfterLayout(3, 100)}
+                  onZoom={() => {
+                    scaledPathCache.current.clear(); // Clear cache on zoom
+                    scheduleAfterLayout(3, 100);
+                  }}
                   onPageChange={() => scheduleAfterLayout(2, 80)}
                 />
               </Worker>

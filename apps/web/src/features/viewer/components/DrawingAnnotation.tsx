@@ -14,6 +14,7 @@ interface DrawingAnnotationProps {
   pageHeight: number;
   selectedToolRef: RefObject<string | null>;
   hoveringOverlayRef: MutableRefObject<boolean>;
+  suppressRenderUntil: MutableRefObject<number>;
   getUserInfo: (annotation: Annotation) => {
     name: string;
     initials: string;
@@ -34,6 +35,7 @@ export function renderDrawingAnnotation({
   pageHeight,
   selectedToolRef,
   hoveringOverlayRef,
+  suppressRenderUntil,
   getUserInfo,
   formatTimeAgo,
   removeOverlaysInstant,
@@ -133,7 +135,15 @@ export function renderDrawingAnnotation({
     e.preventDefault();
     removeOverlaysInstant(annotation.id);
     hoveringOverlayRef.current = false;
-    deleteAnnotation(annotation.id).finally(() => scheduleRender());
+
+    // ✅ FIX: Suppress re-renders during deletion to prevent ghost annotations
+    suppressRenderUntil.current = Date.now() + 150;
+
+    deleteAnnotation(annotation.id).finally(() => {
+      // Allow renders again after deletion completes
+      suppressRenderUntil.current = 0;
+      scheduleRender();
+    });
   });
 
   svg.appendChild(hit);

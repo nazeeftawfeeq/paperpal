@@ -9,7 +9,18 @@ import {
 } from '../../../lib/api';
 
 export function useAnnotations(documentId: number, currentUser: User | null) {
-  const [annotations, setAnnotations] = useState<Annotation[]>([]);
+  // Initialize with cached annotations for instant display
+  const [annotations, setAnnotations] = useState<Annotation[]>(() => {
+    try {
+      const cached = localStorage.getItem(`annotations_${documentId}`);
+      if (cached) {
+        return JSON.parse(cached);
+      }
+    } catch (err) {
+      console.error('Failed to load cached annotations:', err);
+    }
+    return [];
+  });
   const [selectedTool, setSelectedTool] = useState<ToolType>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -28,7 +39,15 @@ export function useAnnotations(documentId: number, currentUser: User | null) {
 
     try {
       const data = await getAnnotations(documentId);
-      if (!aborted) setAnnotations(data);
+      if (!aborted) {
+        setAnnotations(data);
+        // Cache the fresh data
+        try {
+          localStorage.setItem(`annotations_${documentId}`, JSON.stringify(data));
+        } catch (storageErr) {
+          console.error('Failed to cache annotations:', storageErr);
+        }
+      }
     } catch (err: any) {
       if (!aborted) {
         console.error('Failed to load annotations:', err);

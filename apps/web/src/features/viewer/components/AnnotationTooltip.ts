@@ -111,6 +111,13 @@ export function createDynamicTooltip(
   config.hitElement.addEventListener("mouseenter", onEnter);
   config.hitElement.addEventListener("mouseleave", onLeave);
 
+  // Clean up function to prevent memory leaks
+  const cleanup = () => {
+    config.hitElement.removeEventListener("mouseenter", onEnter);
+    config.hitElement.removeEventListener("mouseleave", onLeave);
+    if (showTimer) clearTimeout(showTimer);
+  };
+
   // Set up observers for responsive positioning - with virtualization
   if (config.viewerEl) {
     let io: IntersectionObserver | null = null;
@@ -144,16 +151,28 @@ export function createDynamicTooltip(
 
     // Mutation observer to clean up when removed
     mo = new MutationObserver(() => {
-      if (!config.svg.isConnected) {
+      if (!config.svg.isConnected || !tip.isConnected) {
+        // ✅ FIX: Clean up ALL resources when removed
+        cleanup();
         if (io) io.disconnect();
         if (ro) ro.disconnect();
         if (mo) mo.disconnect();
+        if (tip.isConnected) tip.remove();
         io = null;
         ro = null;
         mo = null;
       }
     });
-    mo.observe(pageContainer, { childList: true });
+    mo.observe(pageContainer, { childList: true, subtree: true });
+  } else {
+    // ✅ FIX: If no viewer element, still need cleanup tracking
+    const checkRemoved = setInterval(() => {
+      if (!config.hitElement.isConnected || !tip.isConnected) {
+        cleanup();
+        if (tip.isConnected) tip.remove();
+        clearInterval(checkRemoved);
+      }
+    }, 1000);
   }
 
   return tip;
