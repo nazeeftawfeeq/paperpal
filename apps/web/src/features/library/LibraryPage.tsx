@@ -1339,6 +1339,7 @@ export default function LibraryPage() {
             transition: "width 0.3s ease",
             position: "relative",
             flexShrink: 0,
+            overflow: "hidden",
           } : {
             // Mobile: overlay sidebar
             position: 'fixed',
@@ -1351,6 +1352,7 @@ export default function LibraryPage() {
             transform: mobileSidebarOpen ? 'translateX(0)' : 'translateX(-100%)',
             transition: 'transform 0.3s ease-in-out',
             boxShadow: mobileSidebarOpen ? '4px 0 16px rgba(0,0,0,0.2)' : 'none',
+            overflow: "hidden",
           }),
         }}
       >
@@ -1619,10 +1621,11 @@ export default function LibraryPage() {
 
       {/* MAIN */}
       <div
-        className="flex-grow-1 p-3"
-        style={{ minWidth: isMobile ? 0 : 600 }}
+        className="flex-grow-1 d-flex flex-column"
+        style={{ minWidth: isMobile ? 0 : 600, overflow: "hidden" }}
         onClick={handleMainClick}
       >
+        <div className="px-3 pt-3 flex-shrink-0">
         {/* Top bar */}
         <div className="d-flex align-items-center justify-content-between mb-3">
           <div className="d-flex align-items-center gap-2">
@@ -2291,14 +2294,16 @@ export default function LibraryPage() {
             </div>
           </div>
         </div>
+        </div>
 
         {/* Document Cards */}
         <div
+          className="flex-fill"
           style={{
             overflow: "auto",
             position: "relative",
             width: "100%",
-            padding: "0 8px",
+            padding: "0 16px",
           }}
         >
           {loading ? (

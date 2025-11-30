@@ -253,7 +253,7 @@ export default function App() {
           </nav>
         )}
 
-        <div className="flex-fill overflow-auto">
+        <div className="flex-fill" style={{ overflow: 'hidden' }}>
           <Outlet />
         </div>
       </div>
