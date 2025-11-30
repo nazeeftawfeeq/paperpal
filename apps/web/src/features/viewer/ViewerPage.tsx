@@ -1644,12 +1644,16 @@ export default function ViewerPage() {
       const anns = annRef.current;
       const THRESHOLD = 12; // px
 
-      // 1) drawings - with bounding box culling
+      // ✅ NEW: Find ALL matching annotations, then pick the best one to delete
+      const candidates: Array<{ annotation: any; distance: number; zIndex: number }> = [];
+
+      // 1) Check drawings - with bounding box culling
       const pageDraws = anns.filter(
         (a) => a.type === "draw" && a.page_index === pageIndex && a.drawing_path
       );
+
       for (const ann of pageDraws) {
-        if (recentlyDeleted.has(ann.id)) continue; // Skip if already deleted in this drag
+        if (recentlyDeleted.has(ann.id)) continue;
 
         const scaleX = layerRect.width / ann.position.pageWidth;
         const scaleY = layerRect.height / ann.position.pageHeight;
@@ -1660,17 +1664,16 @@ export default function ViewerPage() {
         const bboxRight = bboxLeft + ann.position.width * scaleX;
         const bboxBottom = bboxTop + ann.position.height * scaleY;
 
-        // Early exit if cursor is far from annotation bounding box
         if (
           px < bboxLeft - THRESHOLD ||
           px > bboxRight + THRESHOLD ||
           py < bboxTop - THRESHOLD ||
           py > bboxBottom + THRESHOLD
         ) {
-          continue; // Skip expensive path calculations
+          continue;
         }
 
-        // Use cached scaled path to avoid repeated allocations and GC pressure
+        // Use cached scaled path
         const cacheKey = `${ann.id}_${scaleX.toFixed(3)}_${scaleY.toFixed(3)}`;
         let pts = scaledPathCache.current.get(cacheKey);
 
@@ -1695,38 +1698,21 @@ export default function ViewerPage() {
           if (d < minDist) minDist = d;
         }
 
-        if (minDist <= THRESHOLD) {
-          // Check permission before attempting deletion
-          if (!canDeleteAnnotation(ann)) {
-            continue; // Skip this annotation, check others in case they overlap
-          }
-
-          e.stopPropagation();
-          e.preventDefault();
-          recentlyDeleted.add(ann.id);
-          removeOverlaysInstant(ann.id);
-          hoveringOverlayRef.current = false;
-
-          // ✅ FIX: Suppress re-renders during deletion to prevent ghost annotations
-          suppressRenderUntil.current = Date.now() + 150;
-
-          deleteAnnotation(ann.id).finally(() => {
-            // Allow renders again after deletion completes
-            suppressRenderUntil.current = 0;
-            scheduleRender();
-          });
-          return;
+        if (minDist <= THRESHOLD && canDeleteAnnotation(ann)) {
+          // Drawings have z-index 30 (from DrawingAnnotation.tsx line 63)
+          candidates.push({ annotation: ann, distance: minDist, zIndex: 30 });
         }
       }
 
-      // 2) rectangle (highlight/note)
+      // 2) Check rectangles (highlight/note)
       const pageRects = anns.filter(
         (a) =>
           (a.type === "highlight" || a.type === "note") &&
           a.page_index === pageIndex
       );
+
       for (const ann of pageRects) {
-        if (recentlyDeleted.has(ann.id)) continue; // Skip if already deleted in this drag
+        if (recentlyDeleted.has(ann.id)) continue;
 
         const scaleX = layerRect.width / ann.position.pageWidth;
         const scaleY = layerRect.height / ann.position.pageHeight;
@@ -1742,27 +1728,41 @@ export default function ViewerPage() {
           py >= top - MARGIN &&
           py <= top + height + MARGIN;
 
-        if (inside) {
-          // Check permission before attempting deletion
-          if (!canDeleteAnnotation(ann)) {
-            continue; // Skip this annotation, check others in case they overlap
-          }
+        if (inside && canDeleteAnnotation(ann)) {
+          // Calculate distance from cursor to center of rectangle
+          const centerX = left + width / 2;
+          const centerY = top + height / 2;
+          const distToCenter = Math.hypot(px - centerX, py - centerY);
 
-          e.stopPropagation();
-          e.preventDefault();
-          recentlyDeleted.add(ann.id);
-          removeOverlaysInstant(ann.id);
-
-          // ✅ FIX: Suppress re-renders during deletion to prevent ghost annotations
-          suppressRenderUntil.current = Date.now() + 150;
-
-          deleteAnnotation(ann.id).finally(() => {
-            // Allow renders again after deletion completes
-            suppressRenderUntil.current = 0;
-            scheduleRender();
-          });
-          return;
+          // Highlights/notes have z-index 20 (below drawings)
+          candidates.push({ annotation: ann, distance: distToCenter, zIndex: 20 });
         }
+      }
+
+      // ✅ FIX: Delete the BEST candidate (highest z-index, then closest)
+      if (candidates.length > 0) {
+        // Sort by z-index (descending), then distance (ascending)
+        candidates.sort((a, b) => {
+          if (b.zIndex !== a.zIndex) return b.zIndex - a.zIndex; // Higher z-index first
+          return a.distance - b.distance; // Then closer distance
+        });
+
+        const target = candidates[0].annotation;
+
+        e.stopPropagation();
+        e.preventDefault();
+        recentlyDeleted.add(target.id);
+        removeOverlaysInstant(target.id);
+        hoveringOverlayRef.current = false;
+
+        // Suppress re-renders during deletion to prevent ghost annotations
+        suppressRenderUntil.current = Date.now() + 150;
+
+        deleteAnnotation(target.id).finally(() => {
+          suppressRenderUntil.current = 0;
+          scheduleRender();
+        });
+        return;
       }
     };
 
