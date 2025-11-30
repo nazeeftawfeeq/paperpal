@@ -2295,7 +2295,6 @@ export default function LibraryPage() {
         {/* Document Cards */}
         <div
           style={{
-            maxHeight: "calc(100vh - 260px)",
             overflow: "auto",
             position: "relative",
             width: "100%",
