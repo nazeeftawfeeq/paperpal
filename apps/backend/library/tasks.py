@@ -782,3 +782,97 @@ def cleanup_expired_exports():
         'deleted_size_mb': round(deleted_size_mb, 2),
         'errors': errors
     }
+
+
+@shared_task(bind=True, max_retries=3)
+def process_web_clip_task(self, document_id: int, content: str):
+    """
+    Process web clip content - generate embeddings from text content.
+
+    Args:
+        document_id: ID of the Document to process
+        content: Extracted text content from the webpage
+    """
+    from .embedding_utils import generate_embeddings_for_document
+
+    try:
+        document = Document.objects.get(id=document_id)
+        logger.info(f"Processing web clip: {document.title} (ID: {document_id})")
+
+        update_status(document, 'processing', 10)
+
+        # Store content as plain text (no PDF file for web clips)
+        # We'll just process the content directly into chunks
+
+        update_status(document, 'processing', 30)
+
+        # Generate embeddings from the content
+        if settings.ENABLE_EMBEDDINGS and content.strip():
+            try:
+                logger.info(f"Generating embeddings for web clip {document_id}")
+
+                # Split content into chunks and generate embeddings
+                from .embedding_utils import chunk_text, generate_embedding
+
+                chunks = chunk_text(content)
+                logger.info(f"Split content into {len(chunks)} chunks")
+
+                # Delete existing chunks (if any)
+                DocumentChunk.objects.filter(document=document).delete()
+
+                # Create chunks with embeddings
+                chunk_objects = []
+                for i, chunk_text in enumerate(chunks):
+                    embedding = generate_embedding(chunk_text)
+                    chunk_objects.append(
+                        DocumentChunk(
+                            document=document,
+                            chunk_index=i,
+                            page_number=1,  # Web clips don't have pages
+                            text=chunk_text,
+                            embedding=embedding
+                        )
+                    )
+
+                # Bulk create chunks
+                DocumentChunk.objects.bulk_create(chunk_objects)
+                document.has_embeddings = True
+                document.save(update_fields=['has_embeddings'])
+
+                logger.info(f"Created {len(chunk_objects)} chunks with embeddings")
+
+            except Exception as e:
+                logger.error(f"Failed to generate embeddings for web clip {document_id}: {e}")
+                # Continue anyway - document is still usable without embeddings
+
+        update_status(document, 'processing', 80)
+
+        # Extract metadata using AI (optional)
+        try:
+            metadata = extract_metadata_with_ai(content[:settings.METADATA_CHARS_LIMIT])
+            if metadata.get('title') and not document.title:
+                document.title = metadata['title']
+            if metadata.get('author'):
+                document.author = metadata['author']
+            if metadata.get('year'):
+                document.year = int(metadata['year'])
+            document.save(update_fields=['title', 'author', 'year'])
+        except Exception as e:
+            logger.warning(f"Failed to extract metadata for web clip {document_id}: {e}")
+
+        update_status(document, 'completed', 100)
+        logger.info(f"Web clip processing complete: {document.title}")
+
+        return {'status': 'completed', 'document_id': document_id}
+
+    except Document.DoesNotExist:
+        logger.error(f"Document {document_id} not found")
+        raise
+    except Exception as e:
+        logger.error(f"Failed to process web clip {document_id}: {e}")
+        try:
+            document = Document.objects.get(id=document_id)
+            update_status(document, 'failed', 0)
+        except:
+            pass
+        raise self.retry(exc=e, countdown=60)

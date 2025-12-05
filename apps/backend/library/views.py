@@ -1,5 +1,6 @@
 from typing import List
 from pathlib import Path
+import logging
 
 from django.db import transaction
 from django.db.models import Q, F
@@ -12,7 +13,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.exceptions import PermissionDenied
 
-from .models import Document, DocumentChunk, Annotation, Folder, FolderShare, DocumentShare, ProcessingStatus, ChatMessage, AIConversation
+from .models import Document, DocumentChunk, Annotation, Folder, FolderShare, DocumentShare, ProcessingStatus, ChatMessage, AIConversation, WebClip, WebClipChunk
 from .serializers import (
     DocumentSerializer,
     SearchResultSerializer,
@@ -22,6 +23,7 @@ from .serializers import (
     DocumentShareSerializer,
     ChatMessageSerializer,
     AIConversationSerializer,
+    WebClipSerializer,
 )
 from .permissions import (
     DocumentPermission,
@@ -31,6 +33,8 @@ from .permissions import (
     effective_role_for_folder,
     ShareRole,
 )
+
+logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -494,23 +498,26 @@ class DocumentViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['post'])
     def semantic_search(self, request):
         """
-        Semantic search across documents using vector similarity.
+        Semantic search across documents and web clips using vector similarity.
 
         Request body:
         {
             "query": "search query text",
             "folder_id": null or integer (optional),
-            "limit": 20 (optional)
+            "limit": 20 (optional),
+            "include_web_clips": true (optional, default true)
         }
 
         Returns:
-        List of documents with similarity_score and matching_chunks fields.
+        Combined list of documents and web clips with similarity_score and matching_chunks fields.
         """
         from .embedding_utils import generate_embedding
+        from .serializers import WebClipSearchResultSerializer
 
         query = request.data.get('query', '').strip()
         folder_id = request.data.get('folder_id')
         limit = request.data.get('limit', settings.MAX_SEARCH_RESULTS)
+        include_web_clips = request.data.get('include_web_clips', True)
 
         if not query:
             return Response(
@@ -528,7 +535,7 @@ class DocumentViewSet(viewsets.ModelViewSet):
             # Step 1: Generate embedding for the query
             query_embedding = generate_embedding(query)
 
-            # Step 2: Build base queryset for user's accessible documents
+            # Step 2: Search documents
             user = request.user
             owned = Q(document__owner=user)
 
@@ -540,11 +547,10 @@ class DocumentViewSet(viewsets.ModelViewSet):
 
             accessible_chunks = DocumentChunk.objects.filter(owned | in_shared_folder | directly_shared)
 
-            # Step 3: Filter by folder if specified
+            # Filter by folder if specified
             if folder_id and folder_id != 'null':
                 try:
                     folder_id = int(folder_id)
-                    # Verify user has access to this folder
                     folder = Folder.objects.get(id=folder_id)
                     if folder.owner_id != user.id and folder_id not in shared_folder_ids:
                         return Response(
@@ -558,19 +564,17 @@ class DocumentViewSet(viewsets.ModelViewSet):
                         status=status.HTTP_400_BAD_REQUEST
                     )
 
-            # Step 4: Perform vector similarity search
-            # Use pgvector's CosineDistance to find similar chunks
-            similar_chunks = accessible_chunks.annotate(
+            # Search document chunks
+            similar_doc_chunks = accessible_chunks.annotate(
                 distance=CosineDistance('embedding', query_embedding)
             ).filter(
-                document__has_embeddings=True  # Only search documents with embeddings
-            ).order_by('distance').select_related('document')[:limit * 3]  # Get more chunks to group by document
+                document__has_embeddings=True
+            ).order_by('distance').select_related('document')[:limit * 3]
 
-            # Step 5: Group chunks by document and aggregate scores
+            # Group document chunks by document
             doc_results = {}
-            for chunk in similar_chunks:
+            for chunk in similar_doc_chunks:
                 doc_id = chunk.document_id
-                # Convert distance to similarity score (1 - distance for cosine)
                 similarity = 1 - chunk.distance
 
                 if doc_id not in doc_results:
@@ -578,50 +582,99 @@ class DocumentViewSet(viewsets.ModelViewSet):
                         'document': chunk.document,
                         'max_similarity': similarity,
                         'matching_chunks': [],
-                        'best_page': chunk.page_number  # Track first/best page
+                        'best_page': chunk.page_number,
+                        'type': 'document'
                     }
                 else:
-                    # Keep track of max similarity
                     doc_results[doc_id]['max_similarity'] = max(
                         doc_results[doc_id]['max_similarity'],
                         similarity
                     )
 
-                # Add chunk text and page number (limit to top 2 chunks per document)
                 if len(doc_results[doc_id]['matching_chunks']) < 2:
-                    # Truncate long chunks for display
                     chunk_text = chunk.text[:300] + '...' if len(chunk.text) > 300 else chunk.text
                     doc_results[doc_id]['matching_chunks'].append({
                         'text': chunk_text,
                         'page_number': chunk.page_number
                     })
 
-            # Step 6: Sort by best similarity and limit results
+            # Step 3: Search web clips (if enabled)
+            web_clip_results = {}
+            if include_web_clips:
+                accessible_web_clip_chunks = WebClipChunk.objects.filter(web_clip__owner=user)
+
+                similar_web_clip_chunks = accessible_web_clip_chunks.annotate(
+                    distance=CosineDistance('embedding', query_embedding)
+                ).filter(
+                    web_clip__has_embeddings=True
+                ).order_by('distance').select_related('web_clip')[:limit * 3]
+
+                for chunk in similar_web_clip_chunks:
+                    web_clip_id = chunk.web_clip_id
+                    similarity = 1 - chunk.distance
+
+                    if web_clip_id not in web_clip_results:
+                        web_clip_results[web_clip_id] = {
+                            'web_clip': chunk.web_clip,
+                            'max_similarity': similarity,
+                            'matching_chunks': [],
+                            'type': 'web_clip'
+                        }
+                    else:
+                        web_clip_results[web_clip_id]['max_similarity'] = max(
+                            web_clip_results[web_clip_id]['max_similarity'],
+                            similarity
+                        )
+
+                    if len(web_clip_results[web_clip_id]['matching_chunks']) < 2:
+                        chunk_text = chunk.text[:300] + '...' if len(chunk.text) > 300 else chunk.text
+                        web_clip_results[web_clip_id]['matching_chunks'].append({
+                            'text': chunk_text
+                        })
+
+            # Step 4: Combine and sort all results
+            all_results = list(doc_results.values()) + list(web_clip_results.values())
             sorted_results = sorted(
-                doc_results.values(),
+                all_results,
                 key=lambda x: x['max_similarity'],
                 reverse=True
             )[:limit]
 
-            # Step 7: Serialize results
-            results = []
-            for result in sorted_results:
-                doc = result['document']
-                # Add similarity score, matching chunks, and best page to document data
-                doc.similarity_score = result['max_similarity']
-                doc.matching_chunks = result['matching_chunks']
-                doc.best_page = result['best_page']
-                results.append(doc)
+            # Step 5: Serialize results
+            documents = []
+            web_clips = []
 
-            serializer = SearchResultSerializer(
-                results,
+            for result in sorted_results:
+                if result['type'] == 'document':
+                    doc = result['document']
+                    doc.similarity_score = result['max_similarity']
+                    doc.matching_chunks = result['matching_chunks']
+                    doc.best_page = result['best_page']
+                    documents.append(doc)
+                else:
+                    web_clip = result['web_clip']
+                    web_clips.append({
+                        'web_clip': web_clip,
+                        'similarity_score': result['max_similarity'],
+                        'matching_chunks': result['matching_chunks']
+                    })
+
+            doc_serializer = SearchResultSerializer(
+                documents,
+                many=True,
+                context={'request': request}
+            )
+
+            web_clip_serializer = WebClipSearchResultSerializer(
+                web_clips,
                 many=True,
                 context={'request': request}
             )
 
             return Response({
-                'count': len(results),
-                'results': serializer.data
+                'count': len(sorted_results),
+                'documents': doc_serializer.data,
+                'web_clips': web_clip_serializer.data
             })
 
         except Exception as e:
@@ -630,6 +683,135 @@ class DocumentViewSet(viewsets.ModelViewSet):
             logger.error(f"Semantic search failed: {e}")
             return Response(
                 {'detail': f'Search failed: {str(e)}'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+    @action(detail=False, methods=['post'])
+    def clip_from_web(self, request):
+        """
+        Clip a webpage to the library (for browser extension).
+        Creates a WebClip object with duplicate detection.
+
+        Request body:
+        {
+            "url": "https://example.com/article",
+            "title": "Article Title",
+            "content": "Main text content...",
+            "metadata": {
+                "author": "Author Name",
+                "description": "Article description",
+                "domain": "example.com"
+            }
+        }
+        """
+        from .models import WebClip, WebClipChunk
+
+        url = request.data.get('url', '').strip()
+        title = request.data.get('title', '').strip()
+        content = request.data.get('content', '').strip()
+        metadata = request.data.get('metadata', {})
+
+        if not url or not title:
+            return Response(
+                {'detail': 'url and title are required'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        try:
+            # Check if this URL was already clipped by this user
+            existing_clip = WebClip.objects.filter(owner=request.user, url=url).first()
+
+            if existing_clip:
+                # Update access tracking
+                existing_clip.access_count += 1
+                existing_clip.save(update_fields=['access_count', 'last_accessed'])
+
+                logger.info(f"Returning existing web clip for {url}")
+                from .serializers import WebClipSerializer
+                serializer = WebClipSerializer(existing_clip, context={'request': request})
+                return Response({
+                    **serializer.data,
+                    'message': 'This page was already clipped!',
+                    'is_duplicate': True
+                }, status=status.HTTP_200_OK)
+
+            # Create new WebClip
+            web_clip = WebClip.objects.create(
+                owner=request.user,
+                url=url,
+                title=title,
+                author=metadata.get('author', ''),
+                domain=metadata.get('domain', ''),
+                extracted_text=content
+            )
+
+            # Process content and generate embeddings
+            try:
+                if settings.ENABLE_EMBEDDINGS and content.strip():
+                    from .embedding_utils import chunk_text, generate_embedding
+
+                    # Split content into chunks and generate embeddings
+                    chunks = chunk_text(content)
+                    logger.info(f"Split web clip into {len(chunks)} chunks")
+
+                    # Create chunks with embeddings
+                    chunk_objects = []
+                    for i, (chunk_text_str, token_count) in enumerate(chunks):
+                        embedding = generate_embedding(chunk_text_str)
+                        chunk_objects.append(
+                            WebClipChunk(
+                                web_clip=web_clip,
+                                chunk_index=i,
+                                text=chunk_text_str,
+                                embedding=embedding,
+                                token_count=token_count
+                            )
+                        )
+
+                    # Bulk create chunks
+                    WebClipChunk.objects.bulk_create(chunk_objects)
+                    web_clip.has_embeddings = True
+
+                    logger.info(f"Created {len(chunk_objects)} chunks with embeddings")
+
+                # Generate AI summary
+                if settings.OPENAI_API_KEY and content.strip():
+                    from openai import OpenAI
+                    client = OpenAI(api_key=settings.OPENAI_API_KEY)
+
+                    try:
+                        response = client.chat.completions.create(
+                            model="gpt-4o-mini",
+                            messages=[
+                                {"role": "system", "content": "Summarize the following article in 2-3 sentences."},
+                                {"role": "user", "content": content[:5000]}
+                            ],
+                            max_tokens=200
+                        )
+                        web_clip.summary = response.choices[0].message.content
+                        logger.info("Generated AI summary for web clip")
+                    except Exception as e:
+                        logger.error(f"Failed to generate summary: {e}")
+
+                web_clip.save(update_fields=['has_embeddings', 'summary'])
+
+            except Exception as e:
+                logger.error(f"Failed to process web clip content: {e}")
+                # Don't fail the whole request if processing fails
+                pass
+
+            from .serializers import WebClipSerializer
+            serializer = WebClipSerializer(web_clip, context={'request': request})
+            return Response({
+                **serializer.data,
+                'message': 'Web clip saved successfully!',
+                'is_duplicate': False
+            }, status=status.HTTP_201_CREATED)
+
+        except Exception as e:
+            logger.error(f"Failed to clip from web: {e}")
+            return Response(
+                {'detail': f'Failed to clip page: {str(e)}'},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
@@ -1592,6 +1774,244 @@ Please provide a helpful answer based on the excerpts above."""
         serializer = self.get_serializer(ai_conversation)
         return Response(serializer.data, status=status.HTTP_201_CREATED)
 
+    @action(detail=False, methods=['post'], url_path='chat_with_content')
+    def chat_with_content(self, request):
+        """
+        Chat with webpage content (for browser extension).
+        Creates/retrieves WebClip and saves conversation history.
+
+        Request body:
+        {
+            "url": "https://example.com/article",
+            "title": "Article Title",
+            "content": "Text content to analyze",
+            "query": "Question to ask",
+            "metadata": {"author": "...", "domain": "...", "description": "..."},
+            "include_library": true (optional, default true)
+        }
+
+        Returns:
+        {
+            "ai_response": "AI answer",
+            "web_clip_id": 123,
+            "conversation_id": 456,
+            "related_documents": [...],
+            "is_new_clip": true/false
+        }
+        """
+        from openai import OpenAI
+        from .embedding_utils import generate_embedding, chunk_text
+
+        # Extract parameters
+        url = request.data.get('url', '').strip()
+        title = request.data.get('title', '').strip()
+        content = request.data.get('content', '').strip()
+        query = request.data.get('query', '').strip()
+        metadata = request.data.get('metadata', {})
+        include_library = request.data.get('include_library', True)
+
+        if not url or not title or not content:
+            return Response(
+                {'error': 'url, title, and content are required'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if not query:
+            return Response(
+                {'error': 'query is required'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        try:
+            # Step 1: Create or retrieve WebClip (duplicate detection)
+            web_clip, is_new = WebClip.objects.get_or_create(
+                owner=request.user,
+                url=url,
+                defaults={
+                    'title': title,
+                    'author': metadata.get('author', ''),
+                    'domain': metadata.get('domain', ''),
+                    'extracted_text': content
+                }
+            )
+
+            if is_new:
+                # Process new web clip: generate embeddings and summary
+                try:
+                    if settings.ENABLE_EMBEDDINGS:
+                        chunks = chunk_text(content)
+                        chunk_objects = []
+                        for i, (chunk_text_str, token_count) in enumerate(chunks):
+                            embedding = generate_embedding(chunk_text_str)
+                            chunk_objects.append(
+                                WebClipChunk(
+                                    web_clip=web_clip,
+                                    chunk_index=i,
+                                    text=chunk_text_str,
+                                    embedding=embedding,
+                                    token_count=token_count
+                                )
+                            )
+                        WebClipChunk.objects.bulk_create(chunk_objects)
+                        web_clip.has_embeddings = True
+                        logger.info(f"Created {len(chunk_objects)} chunks for new web clip")
+
+                    # Generate summary
+                    if settings.OPENAI_API_KEY:
+                        client = OpenAI(api_key=settings.OPENAI_API_KEY)
+                        summary_response = client.chat.completions.create(
+                            model="gpt-4o-mini",
+                            messages=[
+                                {"role": "system", "content": "Summarize the following article in 2-3 sentences."},
+                                {"role": "user", "content": content[:5000]}
+                            ],
+                            max_tokens=200
+                        )
+                        web_clip.summary = summary_response.choices[0].message.content
+
+                    web_clip.save(update_fields=['has_embeddings', 'summary'])
+
+                except Exception as e:
+                    logger.error(f"Failed to process new web clip: {e}")
+            else:
+                # Update access tracking
+                web_clip.access_count += 1
+                web_clip.save(update_fields=['access_count', 'last_accessed'])
+
+            # Step 2: Search library for related content
+            related_documents = []
+            if include_library and settings.ENABLE_EMBEDDINGS:
+                try:
+                    query_embedding = generate_embedding(query)
+
+                    # Search documents
+                    owned = Q(document__owner=request.user)
+                    shared_doc_ids = _shared_document_ids_for(request.user)
+                    directly_shared = Q(document_id__in=shared_doc_ids) if shared_doc_ids else Q(pk__in=[])
+
+                    similar_chunks = DocumentChunk.objects.filter(
+                        owned | directly_shared
+                    ).annotate(
+                        distance=CosineDistance('embedding', query_embedding)
+                    ).filter(
+                        document__has_embeddings=True
+                    ).order_by('distance').select_related('document')[:5]
+
+                    seen_doc_ids = set()
+                    for chunk in similar_chunks:
+                        if chunk.document_id not in seen_doc_ids:
+                            seen_doc_ids.add(chunk.document_id)
+                            similarity = 1 - chunk.distance
+                            related_documents.append({
+                                'id': chunk.document.id,
+                                'title': chunk.document.title,
+                                'extracted_title': chunk.document.extracted_title,
+                                'type': 'document',
+                                'similarity_score': float(similarity),
+                                'excerpt': chunk.text[:200]
+                            })
+
+                except Exception as e:
+                    logger.warning(f"Library search failed: {e}")
+
+            # Step 3: Build context and call OpenAI
+            system_message = "You are a helpful research assistant. Answer the user's question based on the provided content."
+
+            context_parts = [f"Content from {title} ({url}):\n{content[:5000]}"]
+
+            if related_documents:
+                context_parts.append("\n\nRelated documents from user's library:")
+                for doc in related_documents:
+                    context_parts.append(f"- {doc['title']}: {doc['excerpt']}")
+
+            client = OpenAI(api_key=settings.OPENAI_API_KEY)
+            response = client.chat.completions.create(
+                model="gpt-4o-mini",
+                messages=[
+                    {"role": "system", "content": system_message},
+                    {"role": "user", "content": f"{''.join(context_parts)}\n\nQuestion: {query}"}
+                ],
+                temperature=0.7,
+                max_tokens=1000
+            )
+
+            ai_response = response.choices[0].message.content
+            token_usage = response.usage.total_tokens
+
+            # Step 4: Save conversation history with related documents
+            conversation = AIConversation.objects.create(
+                web_clip=web_clip,
+                user=request.user,
+                user_question=query,
+                ai_response=ai_response,
+                related_documents=related_documents,
+                ai_model="gpt-4o-mini",
+                token_count=token_usage
+            )
+
+            return Response({
+                'ai_response': ai_response,
+                'web_clip_id': web_clip.id,
+                'conversation_id': conversation.id,
+                'related_documents': related_documents,
+                'is_new_clip': is_new
+            })
+
+        except Exception as e:
+            logger.error(f"chat_with_content failed: {e}")
+            return Response(
+                {'error': f'Chat failed: {str(e)}'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+
+# ---------------------------------------------------------------------------
+# WebClip ViewSet
+# ---------------------------------------------------------------------------
+
+class WebClipViewSet(viewsets.ModelViewSet):
+    """
+    ViewSet for managing web clips from browser extension.
+    Each user can only see and manage their own web clips.
+    """
+    serializer_class = WebClipSerializer
+    permission_classes = [permissions.IsAuthenticated]
+    http_method_names = ['get', 'delete', 'head', 'options']  # No POST/PUT/PATCH - use clip_from_web
+
+    def get_queryset(self):
+        """Return only the current user's web clips."""
+        qs = WebClip.objects.filter(owner=self.request.user).order_by('-created_at')
+
+        # Support filtering by URL
+        url = self.request.query_params.get('url')
+        if url:
+            qs = qs.filter(url=url)
+
+        return qs
+
+    def perform_destroy(self, instance):
+        """Only allow users to delete their own web clips."""
+        if instance.owner_id != self.request.user.id:
+            raise PermissionDenied("You can only delete your own web clips")
+        instance.delete()
+
+    @action(detail=True, methods=['get'], url_path='chat_history')
+    def chat_history(self, request, pk=None):
+        """
+        Get AI chat history for a specific web clip.
+        Returns all AI conversations associated with this web clip.
+        """
+        web_clip = self.get_object()
+
+        # Get conversations for this web clip
+        conversations = AIConversation.objects.filter(
+            user=request.user,
+            web_clip=web_clip
+        ).order_by('-created_at')
+
+        serializer = AIConversationSerializer(conversations, many=True, context={'request': request})
+        return Response(serializer.data)
+
 
 # ---------------------------------------------------------------------------
 # Export Status View
@@ -1791,3 +2211,147 @@ class CancelExportView(APIView):
                 'success': True,
                 'message': f'Task already in state: {task.state}'
             })
+
+
+# ---------------------------------------------------------------------------
+# Citation Generation for Web Pages (Browser Extension)
+# ---------------------------------------------------------------------------
+
+class GenerateWebCitationView(APIView):
+    """Generate citations for web pages (browser extension support)."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        """
+        Generate a citation from webpage metadata.
+
+        Request body:
+        {
+            "url": "https://example.com/article",
+            "title": "Article Title",
+            "author": "Author Name (optional)",
+            "publication_date": "2024-01-15 (optional)",
+            "access_date": "2024-12-04 (optional, defaults to today)",
+            "style": "apa" | "mla" | "chicago" | "ieee" | "harvard" | "bibtex"
+        }
+
+        Returns:
+        {
+            "citation": "Formatted citation string",
+            "style": "apa"
+        }
+        """
+        from datetime import date
+        from urllib.parse import urlparse
+
+        url = request.data.get('url', '').strip()
+        title = request.data.get('title', '').strip()
+        author = request.data.get('author', '').strip()
+        publication_date = request.data.get('publication_date', '')
+        access_date = request.data.get('access_date', date.today().isoformat())
+        style = request.data.get('style', 'apa').lower()
+
+        if not url or not title:
+            return Response(
+                {'error': 'url and title are required'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if style not in ['apa', 'mla', 'chicago', 'ieee', 'harvard', 'bibtex']:
+            return Response(
+                {'error': 'Invalid style. Must be one of: apa, mla, chicago, ieee, harvard, bibtex'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        try:
+            # Extract domain from URL
+            domain = urlparse(url).netloc
+
+            # Generate citation based on style
+            if style == 'apa':
+                # APA: Author. (Year). Title. Site Name. URL
+                parts = []
+                if author:
+                    parts.append(f"{author}.")
+                if publication_date:
+                    parts.append(f"({publication_date[:4]}).")
+                parts.append(f"{title}.")
+                parts.append(f"{domain}.")
+                parts.append(url)
+                citation = " ".join(parts)
+
+            elif style == 'mla':
+                # MLA: Author. "Title." Site Name, Date, URL.
+                parts = []
+                if author:
+                    parts.append(f'{author}.')
+                parts.append(f'"{title}."')
+                parts.append(f'{domain},')
+                if publication_date:
+                    parts.append(f'{publication_date},')
+                parts.append(f'{url}.')
+                citation = " ".join(parts)
+
+            elif style == 'chicago':
+                # Chicago: Author. "Title." Site Name. Date. URL.
+                parts = []
+                if author:
+                    parts.append(f'{author}.')
+                parts.append(f'"{title}."')
+                parts.append(f'{domain}.')
+                if publication_date:
+                    parts.append(f'{publication_date}.')
+                parts.append(f'{url}.')
+                citation = " ".join(parts)
+
+            elif style == 'ieee':
+                # IEEE: [#] Author, "Title," Site Name. URL (accessed: Date).
+                parts = []
+                if author:
+                    parts.append(f'{author},')
+                parts.append(f'"{title},"')
+                parts.append(f'{domain}.')
+                parts.append(f'{url} (accessed: {access_date}).')
+                citation = " ".join(parts)
+
+            elif style == 'harvard':
+                # Harvard: Author (Year) 'Title', Site Name. Available at: URL (Accessed: Date).
+                parts = []
+                if author:
+                    year = publication_date[:4] if publication_date else 'n.d.'
+                    parts.append(f'{author} ({year})')
+                parts.append(f"'{title}',")
+                parts.append(f'{domain}.')
+                parts.append(f'Available at: {url} (Accessed: {access_date}).')
+                citation = " ".join(parts)
+
+            elif style == 'bibtex':
+                # BibTeX format
+                cite_key = title.lower().replace(' ', '_')[:20]
+                bibtex_parts = [
+                    f"@online{{{cite_key},",
+                    f"  title = {{{title}}},"
+                ]
+                if author:
+                    bibtex_parts.append(f"  author = {{{author}}},")
+                if publication_date:
+                    bibtex_parts.append(f"  year = {{{publication_date[:4]}}},")
+                bibtex_parts.extend([
+                    f"  url = {{{url}}},",
+                    f"  urldate = {{{access_date}}}",
+                    "}"
+                ])
+                citation = "\n".join(bibtex_parts)
+
+            return Response({
+                'citation': citation,
+                'style': style
+            })
+
+        except Exception as e:
+            logger.error(f"Citation generation failed: {e}")
+            return Response(
+                {'error': f'Citation generation failed: {str(e)}'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
