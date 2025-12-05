@@ -81,6 +81,17 @@ CORS_ALLOWED_ORIGINS = [
     "http://192.168.0.188:5173",
 ]
 
+# Allow Chrome extension origins during development
+# In production, you would specify the exact extension ID
+if DEBUG:
+    CORS_ALLOW_ALL_ORIGINS = False
+    # Chrome extensions use chrome-extension:// protocol
+    # We need to use CORS_ALLOWED_ORIGIN_REGEXES for extension support
+    import re
+    CORS_ALLOWED_ORIGIN_REGEXES = [
+        r"^chrome-extension://[a-z]+$",  # Chrome extension IDs are lowercase letters
+    ]
+
 
 
 ROOT_URLCONF = 'config.urls'

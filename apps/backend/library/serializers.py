@@ -1,6 +1,9 @@
 from rest_framework import serializers
 from django.contrib.auth import get_user_model
-from .models import Document, Annotation, Folder, FolderShare, DocumentShare, ShareRole, ChatMessage, AIConversation
+from .models import (
+    Document, Annotation, Folder, FolderShare, DocumentShare, ShareRole,
+    ChatMessage, AIConversation, WebClip, WebClipChunk
+)
 from .permissions import effective_role_for_folder, effective_role_for_document, ShareRole as SR, ROLE_ORDER
 
 User = get_user_model()
@@ -323,8 +326,8 @@ class AIConversationSerializer(serializers.ModelSerializer):
         model = AIConversation
         fields = [
             "id", "document", "user", "user_question", "ai_response",
-            "page_reference", "cited_text", "ai_model", "token_count",
-            "created_at"
+            "page_reference", "cited_text", "related_documents", "ai_model",
+            "token_count", "created_at"
         ]
         read_only_fields = ["user", "ai_response", "ai_model", "token_count", "created_at"]
 
@@ -334,3 +337,31 @@ class AIConversationSerializer(serializers.ModelSerializer):
         if len(value) > 5000:
             raise serializers.ValidationError("Question cannot exceed 5000 characters")
         return value
+
+
+# ============================================================================
+# WEB CLIP SERIALIZERS
+# ============================================================================
+
+class WebClipSerializer(serializers.ModelSerializer):
+    """Serializer for WebClip model"""
+    owner = serializers.ReadOnlyField(source="owner.username")
+
+    class Meta:
+        model = WebClip
+        fields = [
+            "id", "owner", "url", "title", "author", "domain",
+            "extracted_text", "summary", "created_at", "last_accessed",
+            "access_count", "has_embeddings"
+        ]
+        read_only_fields = ["owner", "created_at", "last_accessed", "access_count", "has_embeddings"]
+
+
+class WebClipSearchResultSerializer(serializers.Serializer):
+    """Serializer for web clip search results with similarity score"""
+    web_clip = WebClipSerializer()
+    similarity_score = serializers.FloatField()
+    matching_chunks = serializers.ListField(
+        child=serializers.DictField(),
+        required=False
+    )

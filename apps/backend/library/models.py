@@ -431,14 +431,23 @@ class ChatMessage(models.Model):
 
 class AIConversation(models.Model):
     """
-    Stores user-private AI Q&A conversations for documents.
+    Stores user-private AI Q&A conversations for documents and web clips.
     Each record represents a complete question-answer pair.
     Privacy: Users can only see their own AI conversations.
     """
     document = models.ForeignKey(
         Document,
         on_delete=models.CASCADE,
-        related_name="ai_conversations"
+        related_name="ai_conversations",
+        null=True,
+        blank=True
+    )
+    web_clip = models.ForeignKey(
+        'WebClip',
+        on_delete=models.CASCADE,
+        related_name="ai_conversations",
+        null=True,
+        blank=True
     )
     user = models.ForeignKey(
         User,
@@ -455,11 +464,16 @@ class AIConversation(models.Model):
     page_reference = models.IntegerField(
         null=True,
         blank=True,
-        help_text="Optional page number reference (1-based)"
+        help_text="Optional page number reference (1-based, for documents only)"
     )
     cited_text = models.TextField(
         blank=True,
-        help_text="Text quoted from the document"
+        help_text="Text quoted from the document/web clip"
+    )
+    related_documents = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="List of related documents found during this conversation"
     )
     ai_model = models.CharField(
         max_length=50,
@@ -477,9 +491,85 @@ class AIConversation(models.Model):
         ordering = ["-created_at"]
         indexes = [
             models.Index(fields=["document", "user", "created_at"]),
+            models.Index(fields=["web_clip", "user", "created_at"]),
             models.Index(fields=["user", "created_at"]),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                check=~models.Q(document__isnull=True, web_clip__isnull=True),
+                name="ai_conversation_requires_document_or_webclip"
+            )
         ]
 
     def __str__(self) -> str:
         preview = self.user_question[:50] + "..." if len(self.user_question) > 50 else self.user_question
         return f"{self.user.username}: {preview}"
+
+
+# ============================================================================
+# WEB CLIPS - For browser extension
+# ============================================================================
+
+class WebClip(models.Model):
+    """
+    Stores web articles clipped via browser extension.
+    Separate from Document to avoid polluting PDF library.
+    """
+    owner = models.ForeignKey(User, on_delete=models.CASCADE, related_name="web_clips")
+    url = models.URLField(max_length=2000, db_index=True)
+    title = models.CharField(max_length=500)
+    author = models.CharField(max_length=500, blank=True)
+    domain = models.CharField(max_length=200)
+
+    # Cached content (no re-extraction needed)
+    extracted_text = models.TextField(help_text="Full extracted text from page")
+    summary = models.TextField(blank=True, help_text="AI-generated summary")
+
+    # Timestamps
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_accessed = models.DateTimeField(auto_now=True)
+    access_count = models.IntegerField(default=0, help_text="Number of times accessed")
+
+    # Search
+    has_embeddings = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["owner", "url"]),
+            models.Index(fields=["owner", "created_at"]),
+            models.Index(fields=["owner", "has_embeddings"]),
+        ]
+        # Prevent duplicate URLs per user
+        constraints = [
+            models.UniqueConstraint(fields=["owner", "url"], name="unique_webclip_per_user")
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.title} ({self.domain})"
+
+
+class WebClipChunk(models.Model):
+    """
+    Stores text chunks with embeddings for web clips (same as DocumentChunk but for web content).
+    """
+    web_clip = models.ForeignKey(
+        WebClip,
+        on_delete=models.CASCADE,
+        related_name="chunks"
+    )
+    chunk_index = models.IntegerField(help_text="Order of chunk in content (0-based)")
+    text = models.TextField(help_text="Actual chunk text")
+    embedding = VectorField(dimensions=1536, help_text="OpenAI text-embedding-3-small vector")
+    token_count = models.IntegerField(help_text="Number of tokens in this chunk")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["web_clip", "chunk_index"]
+        indexes = [
+            models.Index(fields=["web_clip", "chunk_index"]),
+        ]
+        unique_together = ("web_clip", "chunk_index")
+
+    def __str__(self) -> str:
+        return f"Chunk {self.chunk_index} of {self.web_clip.title}"
