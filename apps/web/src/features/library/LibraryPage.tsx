@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Document, Folder, SearchResult } from "../../lib/api";
+import type { Document, Folder, CombinedSearchResult } from "../../lib/api";
 import {
   listDocumentsByFolder,
   uploadDocumentToFolder,
@@ -225,7 +225,7 @@ export default function LibraryPage() {
 
   // Semantic search
   const [searchMode, setSearchMode] = useState<"quick" | "semantic">("quick");
-  const [semanticResults, setSemanticResults] = useState<SearchResult[]>([]);
+  const [semanticResults, setSemanticResults] = useState<CombinedSearchResult[]>([]);
   const [searchLoading, setSearchLoading] = useState(false);
   const [showSearchResults, setShowSearchResults] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");

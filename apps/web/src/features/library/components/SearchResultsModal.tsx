@@ -1,10 +1,10 @@
-import { X, FileText, Folder as FolderIcon } from "lucide-react";
-import type { SearchResult } from "../../../lib/api";
+import { X, FileText, Folder as FolderIcon, Globe } from "lucide-react";
+import type { CombinedSearchResult } from "../../../lib/api";
 
 type Props = {
   open: boolean;
   query: string;
-  results: SearchResult[];
+  results: CombinedSearchResult[];
   onClose: () => void;
   onOpenDocument: (docId: number) => void;
 };
@@ -81,34 +81,53 @@ export default function SearchResultsModal({
             <div className="d-flex flex-column gap-3">
               {results.map((result) => (
                 <div
-                  key={result.id}
+                  key={`${result.type}-${result.id}`}
                   className="border rounded p-3"
                   style={{ backgroundColor: "#fff" }}
                 >
-                  {/* Document Title and Similarity */}
+                  {/* Document/WebClip Title and Similarity */}
                   <div className="d-flex align-items-start justify-content-between gap-2 mb-2">
                     <div className="d-flex align-items-start gap-2 flex-grow-1" style={{ minWidth: 0 }}>
-                      <FileText size={18} className="mt-1 flex-shrink-0" color="#0d6efd" />
+                      {result.type === 'document' ? (
+                        <FileText size={18} className="mt-1 flex-shrink-0" color="#0d6efd" />
+                      ) : (
+                        <Globe size={18} className="mt-1 flex-shrink-0" color="#17a2b8" />
+                      )}
                       <div className="flex-grow-1" style={{ minWidth: 0 }}>
-                        <h6
-                          className="mb-1"
-                          style={{
-                            fontSize: "0.9375rem",
-                            fontWeight: 600,
-                            overflow: "hidden",
-                            textOverflow: "ellipsis",
-                            display: "-webkit-box",
-                            WebkitLineClamp: 2,
-                            WebkitBoxOrient: "vertical",
-                            wordBreak: "break-word"
-                          }}
-                        >
-                          {result.extracted_title || result.title}
-                        </h6>
-                        {result.folder_path && (
+                        <div className="d-flex align-items-center gap-2 mb-1">
+                          <h6
+                            className="mb-0"
+                            style={{
+                              fontSize: "0.9375rem",
+                              fontWeight: 600,
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                              display: "-webkit-box",
+                              WebkitLineClamp: 2,
+                              WebkitBoxOrient: "vertical",
+                              wordBreak: "break-word"
+                            }}
+                          >
+                            {result.extracted_title || result.title}
+                          </h6>
+                          {result.type === 'web_clip' && (
+                            <span
+                              className="badge bg-info text-white flex-shrink-0"
+                              style={{ fontSize: "0.65rem" }}
+                            >
+                              Web Clip
+                            </span>
+                          )}
+                        </div>
+                        {result.type === 'document' && result.folder_path && (
                           <div className="d-flex align-items-center gap-1 text-muted small mb-1">
                             <FolderIcon size={12} className="flex-shrink-0" />
                             <span className="text-truncate">{result.folder_path}</span>
+                          </div>
+                        )}
+                        {result.type === 'web_clip' && result.domain && (
+                          <div className="text-muted small mb-1">
+                            <span>{result.domain}</span>
                           </div>
                         )}
                       </div>
@@ -135,11 +154,13 @@ export default function SearchResultsModal({
                             color: "#495057",
                           }}
                         >
-                          <div className="d-flex justify-content-between align-items-start mb-1">
-                            <span className="badge bg-secondary" style={{ fontSize: "0.7rem" }}>
-                              Page {chunk.page_number + 1}
-                            </span>
-                          </div>
+                          {result.type === 'document' && chunk.page_number !== undefined && (
+                            <div className="d-flex justify-content-between align-items-start mb-1">
+                              <span className="badge bg-secondary" style={{ fontSize: "0.7rem" }}>
+                                Page {chunk.page_number + 1}
+                              </span>
+                            </div>
+                          )}
                           {chunk.text}
                         </div>
                       ))}
@@ -152,22 +173,41 @@ export default function SearchResultsModal({
                       {result.author && <span>{result.author}</span>}
                       {result.author && result.publication_year && <span> • </span>}
                       {result.publication_year && <span>{result.publication_year}</span>}
-                      {(result.author || result.publication_year) && result.page_count && (
+                      {(result.author || result.publication_year) && result.page_count && result.page_count > 0 && (
                         <span> • </span>
                       )}
-                      {result.page_count > 0 && (
+                      {result.page_count && result.page_count > 0 && (
                         <span>{result.page_count} pages</span>
                       )}
+                      {result.type === 'web_clip' && (
+                        <span className="text-truncate" style={{ maxWidth: '300px' }}>
+                          {new Date(result.created_at).toLocaleDateString()}
+                        </span>
+                      )}
                     </div>
-                    <button
-                      className="btn btn-sm btn-primary"
-                      onClick={() => {
-                        onOpenDocument(result.id);
-                      }}
-                      style={{ fontSize: "0.8125rem" }}
-                    >
-                      Open
-                    </button>
+                    {result.type === 'document' ? (
+                      <button
+                        className="btn btn-sm btn-primary"
+                        onClick={() => {
+                          onOpenDocument(result.id);
+                        }}
+                        style={{ fontSize: "0.8125rem" }}
+                      >
+                        Open
+                      </button>
+                    ) : (
+                      <button
+                        className="btn btn-sm btn-info text-white"
+                        onClick={() => {
+                          if (result.url) {
+                            window.open(result.url, '_blank');
+                          }
+                        }}
+                        style={{ fontSize: "0.8125rem" }}
+                      >
+                        Open URL
+                      </button>
+                    )}
                   </div>
                 </div>
               ))}
