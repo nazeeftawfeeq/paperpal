@@ -205,6 +205,44 @@ export type SearchResult = Document & {
   matching_chunks: Array<{ text: string; page_number: number }>;
   best_page: number;
 };
+
+export type WebClip = {
+  id: number;
+  owner: string;
+  url: string;
+  title: string;
+  author: string;
+  domain: string;
+  extracted_text: string;
+  summary: string;
+  created_at: string;
+  last_accessed: string;
+  access_count: number;
+  has_embeddings: boolean;
+};
+
+export type WebClipSearchResult = {
+  web_clip: WebClip;
+  similarity_score: number;
+  matching_chunks: Array<{ text: string }>;
+};
+
+export type CombinedSearchResult = {
+  type: 'document' | 'web_clip';
+  id: number;
+  title: string;
+  url?: string;
+  domain?: string;
+  author?: string;
+  created_at: string;
+  similarity_score: number;
+  matching_chunks: Array<{ text: string; page_number?: number }>;
+  best_page?: number;
+  page_count?: number;
+  publication_year?: number;
+  folder_path?: string;
+  extracted_title?: string;
+};
 export type Annotation = {
   id: string;
   document: number;
@@ -381,15 +419,56 @@ export async function semanticSearch(
   folderId?: number | null,
   limit?: number
 ) {
-  const r = await api.post<{ count: number; results: SearchResult[] }>(
+  const r = await api.post<{
+    count: number;
+    documents: SearchResult[];
+    web_clips: WebClipSearchResult[];
+  }>(
     '/library/documents/semantic_search/',
     {
       query,
       folder_id: folderId,
       limit: limit || 20,
+      include_web_clips: true,
     }
   );
-  return r.data;
+
+  // Transform the response into a combined array
+  const documentResults: CombinedSearchResult[] = r.data.documents.map(doc => ({
+    type: 'document' as const,
+    id: doc.id,
+    title: doc.title,
+    extracted_title: doc.extracted_title,
+    author: doc.author,
+    publication_year: doc.publication_year,
+    page_count: doc.page_count,
+    folder_path: doc.folder_path,
+    created_at: doc.created_at,
+    similarity_score: doc.similarity_score,
+    matching_chunks: doc.matching_chunks,
+    best_page: doc.best_page,
+  }));
+
+  const webClipResults: CombinedSearchResult[] = r.data.web_clips.map(item => ({
+    type: 'web_clip' as const,
+    id: item.web_clip.id,
+    title: item.web_clip.title,
+    url: item.web_clip.url,
+    domain: item.web_clip.domain,
+    author: item.web_clip.author,
+    created_at: item.web_clip.created_at,
+    similarity_score: item.similarity_score,
+    matching_chunks: item.matching_chunks,
+  }));
+
+  // Combine and sort by similarity
+  const combinedResults = [...documentResults, ...webClipResults]
+    .sort((a, b) => b.similarity_score - a.similarity_score);
+
+  return {
+    count: r.data.count,
+    results: combinedResults,
+  };
 }
 
 /* ---------------- Folders ---------------- */
