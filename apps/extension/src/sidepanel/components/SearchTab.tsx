@@ -119,10 +119,10 @@ export default function SearchTab() {
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', backgroundColor: 'white' }}>
       {/* Search form */}
-      <form onSubmit={handleSearch} style={{ padding: '15px', borderBottom: '1px solid #ddd' }}>
-        <div style={{ display: 'flex', gap: '10px' }}>
+      <form onSubmit={handleSearch} style={{ padding: '16px', borderBottom: '1px solid #f3f4f6' }}>
+        <div style={{ display: 'flex', gap: '8px' }}>
           <input
             type="text"
             value={query}
@@ -131,25 +131,38 @@ export default function SearchTab() {
             disabled={loading}
             style={{
               flex: 1,
-              padding: '10px',
-              border: '1px solid #ddd',
-              borderRadius: '4px',
-              fontSize: '14px'
+              padding: '12px 16px',
+              border: '1px solid #e5e7eb',
+              borderRadius: '10px',
+              fontSize: '14px',
+              backgroundColor: 'white',
+              color: '#1f2937',
+              outline: 'none',
+              transition: 'border-color 0.2s ease'
             }}
+            onFocus={(e) => e.currentTarget.style.borderColor = '#2563eb'}
+            onBlur={(e) => e.currentTarget.style.borderColor = '#e5e7eb'}
             autoFocus
           />
           <button
             type="submit"
             disabled={loading || !query.trim()}
             style={{
-              padding: '10px 20px',
-              backgroundColor: loading || !query.trim() ? '#ccc' : '#0d6efd',
-              color: 'white',
+              padding: '12px 20px',
+              backgroundColor: loading || !query.trim() ? '#e5e7eb' : '#2563eb',
+              color: loading || !query.trim() ? '#9ca3af' : 'white',
               border: 'none',
-              borderRadius: '4px',
+              borderRadius: '10px',
               cursor: loading || !query.trim() ? 'not-allowed' : 'pointer',
               fontSize: '14px',
-              fontWeight: 'bold'
+              fontWeight: '600',
+              transition: 'all 0.2s ease'
+            }}
+            onMouseEnter={(e) => {
+              if (!loading && query.trim()) e.currentTarget.style.backgroundColor = '#1d4ed8';
+            }}
+            onMouseLeave={(e) => {
+              if (!loading && query.trim()) e.currentTarget.style.backgroundColor = '#2563eb';
             }}
           >
             {loading ? 'Searching...' : 'Search'}
@@ -158,19 +171,40 @@ export default function SearchTab() {
       </form>
 
       {/* Results area */}
-      <div style={{ flex: 1, overflowY: 'auto', padding: '15px' }}>
+      <div style={{ flex: 1, overflowY: 'auto', padding: '16px' }}>
         {error && (
-          <div style={{ padding: '15px', backgroundColor: '#f8d7da', color: '#721c24', borderRadius: '4px', fontSize: '13px', marginBottom: '15px' }}>
+          <div style={{ padding: '14px', backgroundColor: '#fef2f2', color: '#991b1b', border: '1px solid #fecaca', borderRadius: '10px', fontSize: '13px', marginBottom: '16px' }}>
             {error}
           </div>
         )}
 
         {!searched && !loading && (
-          <div style={{ textAlign: 'center', color: '#666', padding: '60px 20px' }}>
-            <div style={{ fontSize: '48px', marginBottom: '10px' }}>🔍</div>
-            <div style={{ fontSize: '16px', fontWeight: 'bold', marginBottom: '8px' }}>Search Your Library</div>
-            <div style={{ fontSize: '14px' }}>
-              Use semantic search to find documents by meaning, not just keywords.
+          <div style={{ padding: '32px 20px', textAlign: 'center' }}>
+            <div style={{ fontSize: '48px', marginBottom: '16px' }}>🔍</div>
+            <h3 style={{ margin: '0 0 12px 0', fontSize: '18px', fontWeight: '600', color: '#1f2937' }}>
+              Semantic Library Search
+            </h3>
+            <p style={{ margin: '0 0 20px 0', fontSize: '14px', color: '#6b7280', lineHeight: '1.6' }}>
+              Search across your entire library using AI-powered semantic search.<br />
+              Unlike keyword search, this understands meaning and context.
+            </p>
+
+            <div style={{
+              backgroundColor: '#f9fafb',
+              border: '1px solid #e5e7eb',
+              borderRadius: '10px',
+              padding: '16px',
+              textAlign: 'left',
+              marginTop: '24px'
+            }}>
+              <div style={{ fontSize: '12px', fontWeight: '600', color: '#4b5563', marginBottom: '12px' }}>
+                💡 EXAMPLE SEARCHES
+              </div>
+              <div style={{ fontSize: '13px', color: '#6b7280', lineHeight: '1.8' }}>
+                • "neural network training" → finds papers about backpropagation, SGD<br />
+                • "climate change impact" → finds studies about global warming effects<br />
+                • "quantum computing algorithms" → finds papers on Shor's, Grover's algorithms
+              </div>
             </div>
           </div>
         )}

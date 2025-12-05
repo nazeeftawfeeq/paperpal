@@ -20,12 +20,57 @@ export default function ChatTab() {
   const [chatHistory, setChatHistory] = useState<AIConversation[]>([]);
   const [loadingData, setLoadingData] = useState(true);
   const [expandedHistoryDocs, setExpandedHistoryDocs] = useState<Set<number>>(new Set());
+  const [currentTabUrl, setCurrentTabUrl] = useState<string>('');
+  const [showSummaryModal, setShowSummaryModal] = useState(false);
+  const [showTabWarning, setShowTabWarning] = useState(true);
+  const [hasInitialized, setHasInitialized] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const currentSessionRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    initializeChatTab();
-  }, []);
+    // Only initialize once
+    if (!hasInitialized) {
+      initializeChatTab();
+      setHasInitialized(true);
+    }
+
+    // Always fetch current tab URL for mismatch detection
+    fetchCurrentTabUrl();
+
+    // Listen for tab switches
+    const handleTabActivated = (activeInfo: chrome.tabs.TabActiveInfo) => {
+      fetchCurrentTabUrl();
+      setShowTabWarning(true); // Show warning again on tab switch
+    };
+
+    // Listen for URL changes within the same tab
+    const handleTabUpdated = (tabId: number, changeInfo: chrome.tabs.TabChangeInfo, tab: chrome.tabs.Tab) => {
+      if (changeInfo.url) {
+        fetchCurrentTabUrl();
+        setShowTabWarning(true); // Show warning again on URL change
+      }
+    };
+
+    chrome.tabs.onActivated.addListener(handleTabActivated);
+    chrome.tabs.onUpdated.addListener(handleTabUpdated);
+
+    // Cleanup listeners on unmount
+    return () => {
+      chrome.tabs.onActivated.removeListener(handleTabActivated);
+      chrome.tabs.onUpdated.removeListener(handleTabUpdated);
+    };
+  }, [hasInitialized]);
+
+  const fetchCurrentTabUrl = async () => {
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (tab?.url) {
+        setCurrentTabUrl(tab.url);
+      }
+    } catch (err) {
+      console.error('Failed to fetch current tab URL:', err);
+    }
+  };
 
   useEffect(() => {
     scrollToBottom();
@@ -58,6 +103,7 @@ export default function ChatTab() {
       }
 
       setPageData(data);
+      setCurrentTabUrl(data.url); // Update current tab URL when initializing
 
       // Step 2: Try to fetch existing WebClip by URL
       try {
@@ -70,10 +116,11 @@ export default function ChatTab() {
           const existingClip = clips[0];
           setWebClip(existingClip);
 
-          // Step 3: Load chat history
+          // Step 3: Load chat history (oldest first)
           if (existingClip.id) {
             const history = await libraryApi.getWebClipChatHistory(existingClip.id);
-            setChatHistory(history);
+            // Reverse to show oldest conversations first
+            setChatHistory(history.reverse());
           }
         } else {
           // No WebClip exists - create one automatically
@@ -195,24 +242,222 @@ export default function ChatTab() {
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+    <div style={{
+      display: 'flex',
+      flexDirection: 'column',
+      height: '100%',
+      position: 'relative',
+      overflow: 'hidden',
+      width: '100%'
+    }}>
       {/* Page info header */}
       {pageData && (
-        <div style={{ padding: '15px', backgroundColor: '#f8f9fa', borderBottom: '1px solid #ddd' }}>
-          <div style={{ fontSize: '12px', color: '#666', marginBottom: '5px' }}>
-            Chatting about:
+        <div style={{
+          padding: '16px',
+          backgroundColor: 'white',
+          borderBottom: '1px solid #f3f4f6',
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'flex-start',
+          gap: '12px',
+          width: '100%',
+          boxSizing: 'border-box'
+        }}>
+          <div style={{ flex: 1, minWidth: 0, overflow: 'hidden' }}>
+            <div style={{ fontSize: '11px', color: '#6b7280', marginBottom: '4px', fontWeight: '500' }}>
+              CHATTING ABOUT
+            </div>
+            <div style={{ fontSize: '14px', fontWeight: '600', marginBottom: '4px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: '#1f2937' }}>
+              {pageData.title}
+            </div>
+            <div style={{ fontSize: '11px', color: '#2563eb', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {pageData.url}
+            </div>
           </div>
-          <div style={{ fontSize: '14px', fontWeight: 'bold', marginBottom: '5px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {pageData.title}
+          {webClip && webClip.summary && (
+            <button
+              onClick={() => setShowSummaryModal(true)}
+              style={{
+                padding: '8px 12px',
+                backgroundColor: '#f9fafb',
+                border: '1px solid #e5e7eb',
+                borderRadius: '8px',
+                cursor: 'pointer',
+                fontSize: '12px',
+                fontWeight: '500',
+                color: '#4b5563',
+                transition: 'all 0.2s ease',
+                whiteSpace: 'nowrap'
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.backgroundColor = '#f3f4f6';
+                e.currentTarget.style.borderColor = '#2563eb';
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.backgroundColor = '#f9fafb';
+                e.currentTarget.style.borderColor = '#e5e7eb';
+              }}
+            >
+              📄 Summary
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Summary Modal */}
+      {showSummaryModal && webClip && (
+        <div
+          style={{
+            position: 'fixed',
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            backgroundColor: 'rgba(0, 0, 0, 0.4)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 1000,
+            backdropFilter: 'blur(4px)'
+          }}
+          onClick={() => setShowSummaryModal(false)}
+        >
+          <div
+            style={{
+              backgroundColor: 'white',
+              borderRadius: '12px',
+              padding: '24px',
+              maxWidth: '500px',
+              width: '90%',
+              maxHeight: '80vh',
+              overflowY: 'auto',
+              boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04)'
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '16px' }}>
+              <h3 style={{ margin: 0, fontSize: '18px', fontWeight: '600', color: '#1f2937' }}>
+                📄 Page Summary
+              </h3>
+              <button
+                onClick={() => setShowSummaryModal(false)}
+                style={{
+                  padding: '6px 10px',
+                  backgroundColor: '#f9fafb',
+                  border: '1px solid #e5e7eb',
+                  borderRadius: '6px',
+                  cursor: 'pointer',
+                  fontSize: '14px',
+                  color: '#6b7280',
+                  transition: 'all 0.2s ease'
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.backgroundColor = '#f3f4f6';
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.backgroundColor = '#f9fafb';
+                }}
+              >
+                ✕
+              </button>
+            </div>
+            <div style={{
+              fontSize: '14px',
+              color: '#374151',
+              lineHeight: '1.6',
+              whiteSpace: 'pre-wrap'
+            }}>
+              {webClip.summary}
+            </div>
           </div>
-          <div style={{ fontSize: '12px', color: '#0d6efd', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {pageData.url}
+        </div>
+      )}
+
+      {/* Tab mismatch warning - minimal and collapsible */}
+      {pageData && currentTabUrl && currentTabUrl !== pageData.url && showTabWarning && (
+        <div style={{
+          padding: '10px 16px',
+          backgroundColor: '#fffbeb',
+          borderBottom: '1px solid #fef3c7',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '12px',
+          width: '100%',
+          boxSizing: 'border-box'
+        }}>
+          <div style={{ flex: 1, display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <span style={{ fontSize: '14px' }}>⚠️</span>
+            <span style={{ fontSize: '12px', color: '#92400e', fontWeight: '500' }}>
+              Viewing different page
+            </span>
+          </div>
+          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+            <button
+              onClick={() => {
+                setMessages([]);
+                setChatHistory([]);
+                setWebClip(null);
+                setHasInitialized(false);
+                setShowTabWarning(false);
+              }}
+              style={{
+                padding: '6px 10px',
+                backgroundColor: '#fbbf24',
+                color: '#78350f',
+                border: 'none',
+                borderRadius: '6px',
+                cursor: 'pointer',
+                fontSize: '11px',
+                fontWeight: '600',
+                whiteSpace: 'nowrap',
+                transition: 'all 0.2s ease'
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.backgroundColor = '#f59e0b';
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.backgroundColor = '#fbbf24';
+              }}
+            >
+              Switch
+            </button>
+            <button
+              onClick={() => setShowTabWarning(false)}
+              style={{
+                padding: '4px',
+                backgroundColor: 'transparent',
+                color: '#92400e',
+                border: 'none',
+                cursor: 'pointer',
+                fontSize: '16px',
+                lineHeight: 1,
+                opacity: 0.6,
+                transition: 'opacity 0.2s ease'
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.opacity = '1';
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.opacity = '0.6';
+              }}
+              title="Dismiss"
+            >
+              ✕
+            </button>
           </div>
         </div>
       )}
 
       {/* Messages area */}
-      <div style={{ flex: 1, overflowY: 'auto', padding: '15px' }}>
+      <div style={{
+        flex: 1,
+        overflowY: 'auto',
+        overflowX: 'hidden',
+        padding: '15px',
+        width: '100%',
+        boxSizing: 'border-box'
+      }}>
         {loadingData && (
           <div style={{ textAlign: 'center', color: '#666', padding: '40px 20px' }}>
             <div style={{ fontSize: '48px', marginBottom: '10px' }}>💬</div>
@@ -229,22 +474,6 @@ export default function ChatTab() {
 
         {!loadingData && webClip && (
           <>
-            {/* Summary info box */}
-            <div style={{
-              padding: '15px',
-              backgroundColor: '#e7f3ff',
-              border: '1px solid #b3d9ff',
-              borderRadius: '8px',
-              marginBottom: '20px'
-            }}>
-              <div style={{ fontSize: '12px', fontWeight: 'bold', color: '#0d6efd', marginBottom: '8px' }}>
-                Page Summary
-              </div>
-              <div style={{ fontSize: '13px', color: '#333', lineHeight: '1.6' }}>
-                {webClip.summary || 'No summary available yet.'}
-              </div>
-            </div>
-
             {/* Previous conversations */}
             {chatHistory.length > 0 && (
               <>
@@ -281,7 +510,9 @@ export default function ChatTab() {
                       backgroundColor: '#e3f2fd',
                       borderRadius: '8px',
                       fontSize: '14px',
-                      marginBottom: '8px'
+                      marginBottom: '8px',
+                      wordBreak: 'break-word',
+                      overflowWrap: 'break-word'
                     }}>
                       <div style={{ fontSize: '11px', fontWeight: 'bold', color: '#0d6efd', marginBottom: '4px' }}>
                         You asked:
@@ -296,7 +527,8 @@ export default function ChatTab() {
                       borderRadius: '8px',
                       fontSize: '14px',
                       whiteSpace: 'pre-wrap',
-                      wordBreak: 'break-word'
+                      wordBreak: 'break-word',
+                      overflowWrap: 'break-word'
                     }}>
                       <div style={{ fontSize: '11px', fontWeight: 'bold', color: '#198754', marginBottom: '4px' }}>
                         AI answered:
@@ -397,7 +629,8 @@ export default function ChatTab() {
                   borderRadius: '8px',
                   fontSize: '14px',
                   whiteSpace: 'pre-wrap',
-                  wordBreak: 'break-word'
+                  wordBreak: 'break-word',
+                  overflowWrap: 'break-word'
                 }}>
                   {msg.role === 'user' ? '👤 ' : '🤖 '}
                   {msg.content}
@@ -437,7 +670,9 @@ export default function ChatTab() {
                           border: '1px solid #ddd',
                           borderRadius: '4px',
                           marginBottom: '8px',
-                          cursor: 'pointer'
+                          cursor: 'pointer',
+                          wordBreak: 'break-word',
+                          overflowWrap: 'break-word'
                         }}
                         onClick={() => openDocumentInLibrary(doc.id)}
                       >
@@ -472,8 +707,13 @@ export default function ChatTab() {
       </div>
 
       {/* Input area */}
-      <form onSubmit={handleSendMessage} style={{ borderTop: '1px solid #ddd', padding: '15px' }}>
-        <div style={{ display: 'flex', gap: '10px' }}>
+      <form onSubmit={handleSendMessage} style={{
+        borderTop: '1px solid #ddd',
+        padding: '15px',
+        width: '100%',
+        boxSizing: 'border-box'
+      }}>
+        <div style={{ display: 'flex', gap: '10px', width: '100%' }}>
           <input
             type="text"
             value={input}
