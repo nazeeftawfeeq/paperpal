@@ -123,13 +123,39 @@ export default function CitationsTab() {
   ];
 
   return (
-    <div style={{ padding: '15px', overflowY: 'auto', height: '100%' }}>
-      <h3 style={{ margin: '0 0 20px 0', fontSize: '16px' }}>Generate Citation</h3>
+    <div style={{ padding: '16px', overflowY: 'auto', height: '100%', backgroundColor: 'white' }}>
+      {/* Header with explanation */}
+      <div style={{ marginBottom: '24px' }}>
+        <h3 style={{ margin: '0 0 10px 0', fontSize: '18px', fontWeight: '600', color: '#1f2937' }}>
+          📚 Generate Citation
+        </h3>
+        <p style={{ margin: '0 0 16px 0', fontSize: '13px', color: '#6b7280', lineHeight: '1.6' }}>
+          Automatically create properly formatted citations for the current webpage.<br />
+          Perfect for citing blog posts, articles, or online resources in your papers.
+        </p>
+
+        <div style={{
+          backgroundColor: '#f9fafb',
+          border: '1px solid #e5e7eb',
+          borderRadius: '10px',
+          padding: '14px',
+          marginBottom: '16px'
+        }}>
+          <div style={{ fontSize: '11px', fontWeight: '600', color: '#4b5563', marginBottom: '10px' }}>
+            💡 COMMON USE CASES
+          </div>
+          <div style={{ fontSize: '12px', color: '#6b7280', lineHeight: '1.7' }}>
+            • Citing blog posts in your literature review<br />
+            • Referencing online documentation<br />
+            • Adding web sources to bibliography
+          </div>
+        </div>
+      </div>
 
       <form onSubmit={handleGenerate}>
         {/* Title */}
-        <div style={{ marginBottom: '15px' }}>
-          <label style={{ display: 'block', fontSize: '12px', fontWeight: 'bold', marginBottom: '5px', color: '#666' }}>
+        <div style={{ marginBottom: '14px' }}>
+          <label style={{ display: 'block', fontSize: '12px', fontWeight: '600', marginBottom: '6px', color: '#4b5563' }}>
             Title *
           </label>
           <input
@@ -139,18 +165,22 @@ export default function CitationsTab() {
             required
             style={{
               width: '100%',
-              padding: '8px',
-              border: '1px solid #ddd',
-              borderRadius: '4px',
+              padding: '10px 12px',
+              border: '1px solid #e5e7eb',
+              borderRadius: '8px',
               fontSize: '14px',
-              boxSizing: 'border-box'
+              boxSizing: 'border-box',
+              outline: 'none',
+              transition: 'border-color 0.2s ease'
             }}
+            onFocus={(e) => e.currentTarget.style.borderColor = '#2563eb'}
+            onBlur={(e) => e.currentTarget.style.borderColor = '#e5e7eb'}
           />
         </div>
 
         {/* Author */}
-        <div style={{ marginBottom: '15px' }}>
-          <label style={{ display: 'block', fontSize: '12px', fontWeight: 'bold', marginBottom: '5px', color: '#666' }}>
+        <div style={{ marginBottom: '14px' }}>
+          <label style={{ display: 'block', fontSize: '12px', fontWeight: '600', marginBottom: '6px', color: '#4b5563' }}>
             Author
           </label>
           <input
@@ -160,18 +190,22 @@ export default function CitationsTab() {
             placeholder="Last, First"
             style={{
               width: '100%',
-              padding: '8px',
-              border: '1px solid #ddd',
-              borderRadius: '4px',
+              padding: '10px 12px',
+              border: '1px solid #e5e7eb',
+              borderRadius: '8px',
               fontSize: '14px',
-              boxSizing: 'border-box'
+              boxSizing: 'border-box',
+              outline: 'none',
+              transition: 'border-color 0.2s ease'
             }}
+            onFocus={(e) => e.currentTarget.style.borderColor = '#2563eb'}
+            onBlur={(e) => e.currentTarget.style.borderColor = '#e5e7eb'}
           />
         </div>
 
         {/* Publication Date */}
-        <div style={{ marginBottom: '15px' }}>
-          <label style={{ display: 'block', fontSize: '12px', fontWeight: 'bold', marginBottom: '5px', color: '#666' }}>
+        <div style={{ marginBottom: '14px' }}>
+          <label style={{ display: 'block', fontSize: '12px', fontWeight: '600', marginBottom: '6px', color: '#4b5563' }}>
             Publication Date
           </label>
           <input
@@ -180,18 +214,22 @@ export default function CitationsTab() {
             onChange={(e) => setMetadata({ ...metadata, publicationDate: e.target.value })}
             style={{
               width: '100%',
-              padding: '8px',
-              border: '1px solid #ddd',
-              borderRadius: '4px',
+              padding: '10px 12px',
+              border: '1px solid #e5e7eb',
+              borderRadius: '8px',
               fontSize: '14px',
-              boxSizing: 'border-box'
+              boxSizing: 'border-box',
+              outline: 'none',
+              transition: 'border-color 0.2s ease'
             }}
+            onFocus={(e) => e.currentTarget.style.borderColor = '#2563eb'}
+            onBlur={(e) => e.currentTarget.style.borderColor = '#e5e7eb'}
           />
         </div>
 
         {/* URL */}
-        <div style={{ marginBottom: '15px' }}>
-          <label style={{ display: 'block', fontSize: '12px', fontWeight: 'bold', marginBottom: '5px', color: '#666' }}>
+        <div style={{ marginBottom: '14px' }}>
+          <label style={{ display: 'block', fontSize: '12px', fontWeight: '600', marginBottom: '6px', color: '#4b5563' }}>
             URL *
           </label>
           <input
@@ -201,18 +239,22 @@ export default function CitationsTab() {
             required
             style={{
               width: '100%',
-              padding: '8px',
-              border: '1px solid #ddd',
-              borderRadius: '4px',
+              padding: '10px 12px',
+              border: '1px solid #e5e7eb',
+              borderRadius: '8px',
               fontSize: '14px',
-              boxSizing: 'border-box'
+              boxSizing: 'border-box',
+              outline: 'none',
+              transition: 'border-color 0.2s ease'
             }}
+            onFocus={(e) => e.currentTarget.style.borderColor = '#2563eb'}
+            onBlur={(e) => e.currentTarget.style.borderColor = '#e5e7eb'}
           />
         </div>
 
         {/* Access Date */}
-        <div style={{ marginBottom: '15px' }}>
-          <label style={{ display: 'block', fontSize: '12px', fontWeight: 'bold', marginBottom: '5px', color: '#666' }}>
+        <div style={{ marginBottom: '14px' }}>
+          <label style={{ display: 'block', fontSize: '12px', fontWeight: '600', marginBottom: '6px', color: '#4b5563' }}>
             Access Date *
           </label>
           <input
@@ -222,18 +264,22 @@ export default function CitationsTab() {
             required
             style={{
               width: '100%',
-              padding: '8px',
-              border: '1px solid #ddd',
-              borderRadius: '4px',
+              padding: '10px 12px',
+              border: '1px solid #e5e7eb',
+              borderRadius: '8px',
               fontSize: '14px',
-              boxSizing: 'border-box'
+              boxSizing: 'border-box',
+              outline: 'none',
+              transition: 'border-color 0.2s ease'
             }}
+            onFocus={(e) => e.currentTarget.style.borderColor = '#2563eb'}
+            onBlur={(e) => e.currentTarget.style.borderColor = '#e5e7eb'}
           />
         </div>
 
         {/* Citation Style */}
-        <div style={{ marginBottom: '20px' }}>
-          <label style={{ display: 'block', fontSize: '12px', fontWeight: 'bold', marginBottom: '8px', color: '#666' }}>
+        <div style={{ marginBottom: '18px' }}>
+          <label style={{ display: 'block', fontSize: '12px', fontWeight: '600', marginBottom: '10px', color: '#4b5563' }}>
             Citation Style
           </label>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
@@ -243,14 +289,25 @@ export default function CitationsTab() {
                 type="button"
                 onClick={() => handleStyleChange(s.value)}
                 style={{
-                  padding: '6px 12px',
-                  backgroundColor: style === s.value ? '#0d6efd' : 'white',
-                  color: style === s.value ? 'white' : '#333',
-                  border: '1px solid #ddd',
-                  borderRadius: '4px',
+                  padding: '8px 14px',
+                  backgroundColor: style === s.value ? '#2563eb' : 'white',
+                  color: style === s.value ? 'white' : '#6b7280',
+                  border: '1px solid #e5e7eb',
+                  borderRadius: '8px',
                   cursor: 'pointer',
                   fontSize: '12px',
-                  fontWeight: style === s.value ? 'bold' : 'normal'
+                  fontWeight: style === s.value ? '600' : '500',
+                  transition: 'all 0.2s ease'
+                }}
+                onMouseEnter={(e) => {
+                  if (style !== s.value) {
+                    e.currentTarget.style.backgroundColor = '#f9fafb';
+                  }
+                }}
+                onMouseLeave={(e) => {
+                  if (style !== s.value) {
+                    e.currentTarget.style.backgroundColor = 'white';
+                  }
                 }}
               >
                 {s.label}
@@ -265,15 +322,26 @@ export default function CitationsTab() {
           disabled={loading || !metadata.title || !metadata.url}
           style={{
             width: '100%',
-            padding: '10px',
-            backgroundColor: loading || !metadata.title || !metadata.url ? '#ccc' : '#198754',
-            color: 'white',
+            padding: '12px',
+            backgroundColor: loading || !metadata.title || !metadata.url ? '#e5e7eb' : '#059669',
+            color: loading || !metadata.title || !metadata.url ? '#9ca3af' : 'white',
             border: 'none',
-            borderRadius: '4px',
+            borderRadius: '10px',
             cursor: loading || !metadata.title || !metadata.url ? 'not-allowed' : 'pointer',
             fontSize: '14px',
-            fontWeight: 'bold',
-            marginBottom: '20px'
+            fontWeight: '600',
+            marginBottom: '20px',
+            transition: 'all 0.2s ease'
+          }}
+          onMouseEnter={(e) => {
+            if (!loading && metadata.title && metadata.url) {
+              e.currentTarget.style.backgroundColor = '#047857';
+            }
+          }}
+          onMouseLeave={(e) => {
+            if (!loading && metadata.title && metadata.url) {
+              e.currentTarget.style.backgroundColor = '#059669';
+            }
           }}
         >
           {loading ? 'Generating...' : 'Generate Citation'}
@@ -282,7 +350,7 @@ export default function CitationsTab() {
 
       {/* Error */}
       {error && (
-        <div style={{ padding: '12px', backgroundColor: '#f8d7da', color: '#721c24', borderRadius: '4px', fontSize: '13px', marginBottom: '15px' }}>
+        <div style={{ padding: '14px', backgroundColor: '#fef2f2', color: '#991b1b', border: '1px solid #fecaca', borderRadius: '10px', fontSize: '13px', marginBottom: '16px' }}>
           {error}
         </div>
       )}
@@ -290,19 +358,20 @@ export default function CitationsTab() {
       {/* Citation preview */}
       {citation && (
         <div>
-          <div style={{ fontSize: '12px', fontWeight: 'bold', marginBottom: '8px', color: '#666' }}>
-            Preview:
+          <div style={{ fontSize: '12px', fontWeight: '600', marginBottom: '10px', color: '#4b5563' }}>
+            PREVIEW
           </div>
           <div style={{
-            padding: '15px',
-            backgroundColor: '#f8f9fa',
-            border: '1px solid #ddd',
-            borderRadius: '4px',
+            padding: '16px',
+            backgroundColor: '#f9fafb',
+            border: '1px solid #e5e7eb',
+            borderRadius: '10px',
             fontSize: '13px',
-            lineHeight: '1.6',
-            marginBottom: '15px',
+            lineHeight: '1.7',
+            marginBottom: '16px',
             whiteSpace: 'pre-wrap',
-            wordBreak: 'break-word'
+            wordBreak: 'break-word',
+            color: '#374151'
           }}>
             {citation}
           </div>
@@ -312,15 +381,22 @@ export default function CitationsTab() {
             onClick={handleCopyToClipboard}
             style={{
               width: '100%',
-              padding: '10px',
-              backgroundColor: copied ? '#198754' : '#0d6efd',
+              padding: '12px',
+              backgroundColor: copied ? '#059669' : '#2563eb',
               color: 'white',
               border: 'none',
-              borderRadius: '4px',
+              borderRadius: '10px',
               cursor: 'pointer',
               fontSize: '14px',
-              fontWeight: 'bold',
-              marginBottom: '10px'
+              fontWeight: '600',
+              marginBottom: '10px',
+              transition: 'all 0.2s ease'
+            }}
+            onMouseEnter={(e) => {
+              if (!copied) e.currentTarget.style.backgroundColor = '#1d4ed8';
+            }}
+            onMouseLeave={(e) => {
+              if (!copied) e.currentTarget.style.backgroundColor = '#2563eb';
             }}
           >
             {copied ? '✓ Copied!' : '📋 Copy to Clipboard'}
@@ -339,14 +415,21 @@ export default function CitationsTab() {
               }}
               style={{
                 width: '100%',
-                padding: '10px',
+                padding: '12px',
                 backgroundColor: 'white',
-                color: '#333',
-                border: '1px solid #ddd',
-                borderRadius: '4px',
+                color: '#4b5563',
+                border: '1px solid #e5e7eb',
+                borderRadius: '10px',
                 cursor: 'pointer',
                 fontSize: '14px',
-                fontWeight: 'bold'
+                fontWeight: '600',
+                transition: 'all 0.2s ease'
+              }}
+              onMouseEnter={(e) => {
+                e.currentTarget.style.backgroundColor = '#f9fafb';
+              }}
+              onMouseLeave={(e) => {
+                e.currentTarget.style.backgroundColor = 'white';
               }}
             >
               💾 Download BibTeX

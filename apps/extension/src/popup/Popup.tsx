@@ -203,86 +203,167 @@ export default function Popup() {
   }
 
   return (
-    <div style={{ width: '350px', padding: '20px' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
-        <h2 style={{ margin: 0 }}>🎓 PaperPal</h2>
-        <button
-          onClick={handleLogout}
-          style={{
-            padding: '5px 10px',
-            fontSize: '12px',
-            backgroundColor: '#dc3545',
-            color: 'white',
-            border: 'none',
-            borderRadius: '4px',
-            cursor: 'pointer'
-          }}
-        >
-          Logout
-        </button>
+    <div style={{
+      width: '360px',
+      minHeight: '280px',
+      backgroundColor: 'white',
+      fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
+      position: 'relative'
+    }}>
+      {/* Floating clip button - top right */}
+      <button
+        onClick={handleClipPage}
+        title="Clip This Page"
+        style={{
+          position: 'absolute',
+          top: '16px',
+          right: '16px',
+          padding: '10px',
+          fontSize: '18px',
+          backgroundColor: 'rgba(37, 99, 235, 0.08)',
+          color: '#2563eb',
+          border: '1px solid rgba(37, 99, 235, 0.2)',
+          borderRadius: '10px',
+          cursor: 'pointer',
+          transition: 'all 0.2s ease',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          zIndex: 10,
+          backdropFilter: 'blur(10px)'
+        }}
+        onMouseEnter={(e) => {
+          e.currentTarget.style.backgroundColor = 'rgba(37, 99, 235, 0.15)';
+          e.currentTarget.style.transform = 'scale(1.05)';
+        }}
+        onMouseLeave={(e) => {
+          e.currentTarget.style.backgroundColor = 'rgba(37, 99, 235, 0.08)';
+          e.currentTarget.style.transform = 'scale(1)';
+        }}
+      >
+        📋
+      </button>
+
+      {/* Header */}
+      <div style={{ padding: '24px 24px 20px 24px' }}>
+        <h2 style={{
+          margin: '0 0 6px 0',
+          fontSize: '22px',
+          fontWeight: '600',
+          color: '#1f2937',
+          letterSpacing: '-0.02em'
+        }}>
+          🎓 PaperPal
+        </h2>
+        <div style={{ fontSize: '13px', color: '#6b7280' }}>
+          {user?.email}
+        </div>
       </div>
 
-      <div style={{ marginBottom: '20px', padding: '10px', backgroundColor: '#f8f9fa', borderRadius: '4px' }}>
-        <div style={{ fontSize: '13px', color: '#666' }}>
-          ● {user?.email}
-        </div>
-        <div style={{ fontSize: '12px', color: '#198754', marginTop: '5px' }}>
-          Connected to localhost:8000 ✓
-        </div>
-      </div>
-
-      <div style={{ marginBottom: '20px' }}>
-        <h3 style={{ fontSize: '14px', marginBottom: '10px' }}>Quick Actions</h3>
-
-        <button
-          onClick={handleClipPage}
-          style={{
-            width: '100%',
-            padding: '12px',
-            marginBottom: '10px',
-            backgroundColor: 'white',
-            border: '1px solid #ddd',
-            borderRadius: '4px',
-            cursor: 'pointer',
-            fontSize: '14px',
-            textAlign: 'left'
-          }}
-        >
-          📋 Clip This Page
-        </button>
-
-        <button
+      {/* Main content */}
+      <div style={{ padding: '0 24px 24px 24px' }}>
+        {/* Primary action */}
+        <div
           onClick={handleOpenChat}
           style={{
-            width: '100%',
-            padding: '12px',
-            marginBottom: '10px',
-            backgroundColor: 'white',
-            border: '1px solid #ddd',
-            borderRadius: '4px',
+            padding: '16px',
+            backgroundColor: '#f9fafb',
+            border: '1px solid #e5e7eb',
+            borderRadius: '10px',
             cursor: 'pointer',
-            fontSize: '14px',
+            marginBottom: '12px',
+            transition: 'all 0.2s ease',
             textAlign: 'left'
           }}
+          onMouseEnter={(e) => {
+            e.currentTarget.style.backgroundColor = '#f3f4f6';
+            e.currentTarget.style.borderColor = '#2563eb';
+          }}
+          onMouseLeave={(e) => {
+            e.currentTarget.style.backgroundColor = '#f9fafb';
+            e.currentTarget.style.borderColor = '#e5e7eb';
+          }}
         >
-          🤖 Chat with Page
-        </button>
+          <div style={{ fontSize: '15px', fontWeight: '600', color: '#1f2937', marginBottom: '4px' }}>
+            🤖 Open Side Panel
+          </div>
+          <div style={{ fontSize: '12px', color: '#6b7280', lineHeight: '1.5' }}>
+            Chat • Search • Citations
+          </div>
+        </div>
 
+        {/* Secondary action */}
         <button
           onClick={handleOpenLibrary}
           style={{
             width: '100%',
-            padding: '12px',
+            padding: '14px 16px',
             backgroundColor: 'white',
-            border: '1px solid #ddd',
-            borderRadius: '4px',
+            border: '1px solid #e5e7eb',
+            borderRadius: '10px',
             cursor: 'pointer',
             fontSize: '14px',
-            textAlign: 'left'
+            fontWeight: '500',
+            color: '#4b5563',
+            textAlign: 'left',
+            transition: 'all 0.2s ease',
+            marginBottom: '16px'
+          }}
+          onMouseEnter={(e) => {
+            e.currentTarget.style.backgroundColor = '#f9fafb';
+            e.currentTarget.style.borderColor = '#d1d5db';
+          }}
+          onMouseLeave={(e) => {
+            e.currentTarget.style.backgroundColor = 'white';
+            e.currentTarget.style.borderColor = '#e5e7eb';
           }}
         >
           📚 Open Library
         </button>
+
+        {/* Status footer */}
+        <div style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          paddingTop: '16px',
+          borderTop: '1px solid #f3f4f6'
+        }}>
+          <div style={{
+            fontSize: '11px',
+            color: '#059669',
+            fontWeight: '500',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '4px'
+          }}>
+            <span style={{ fontSize: '8px' }}>●</span> Connected
+          </div>
+          <button
+            onClick={handleLogout}
+            style={{
+              padding: '6px 10px',
+              fontSize: '11px',
+              backgroundColor: 'transparent',
+              color: '#dc2626',
+              border: '1px solid #fecaca',
+              borderRadius: '6px',
+              cursor: 'pointer',
+              fontWeight: '500',
+              transition: 'all 0.2s ease'
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.backgroundColor = '#fef2f2';
+              e.currentTarget.style.borderColor = '#dc2626';
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.backgroundColor = 'transparent';
+              e.currentTarget.style.borderColor = '#fecaca';
+            }}
+          >
+            Logout
+          </button>
+        </div>
       </div>
     </div>
   );
