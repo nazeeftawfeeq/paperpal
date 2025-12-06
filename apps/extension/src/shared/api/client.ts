@@ -194,6 +194,11 @@ export const libraryApi = {
   getWebClipByUrl: async (url: string) => {
     const response = await api.get(`/library/web-clips/?url=${encodeURIComponent(url)}`);
     return response.data;
+  },
+
+  getDocuments: async () => {
+    const response = await api.get('/library/documents/');
+    return response.data;
   }
 };
 

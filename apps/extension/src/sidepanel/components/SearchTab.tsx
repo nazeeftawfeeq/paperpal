@@ -46,7 +46,13 @@ interface CombinedSearchResult {
   best_page?: number;
 }
 
-export default function SearchTab() {
+interface SearchTabProps {
+  totalDocs: number;
+  totalWebClips: number;
+  statsLoaded: boolean;
+}
+
+export default function SearchTab({ totalDocs, totalWebClips, statsLoaded }: SearchTabProps) {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<CombinedSearchResult[]>([]);
   const [loading, setLoading] = useState(false);
@@ -188,6 +194,57 @@ export default function SearchTab() {
               Search across your entire library using AI-powered semantic search.<br />
               Unlike keyword search, this understands meaning and context.
             </p>
+
+            {!statsLoaded ? (
+              <div style={{
+                display: 'inline-flex',
+                gap: '8px',
+                padding: '8px 16px',
+                backgroundColor: '#f9fafb',
+                border: '1px solid #e5e7eb',
+                borderRadius: '8px',
+                fontSize: '12px',
+                color: '#6b7280',
+                marginBottom: '20px',
+                alignItems: 'center'
+              }}>
+                <div style={{
+                  width: '14px',
+                  height: '14px',
+                  border: '2px solid #e5e7eb',
+                  borderTop: '2px solid #2563eb',
+                  borderRadius: '50%',
+                  animation: 'spin 0.8s linear infinite'
+                }} />
+                <style>{`
+                  @keyframes spin {
+                    0% { transform: rotate(0deg); }
+                    100% { transform: rotate(360deg); }
+                  }
+                `}</style>
+                Loading library stats...
+              </div>
+            ) : (totalDocs > 0 || totalWebClips > 0) ? (
+              <div style={{
+                display: 'inline-flex',
+                gap: '12px',
+                padding: '8px 16px',
+                backgroundColor: '#f0f9ff',
+                border: '1px solid #bae6fd',
+                borderRadius: '8px',
+                fontSize: '12px',
+                color: '#0369a1',
+                marginBottom: '20px'
+              }}>
+                <span style={{ fontWeight: '600' }}>
+                  📄 {totalDocs} PDF{totalDocs !== 1 ? 's' : ''}
+                </span>
+                <span style={{ color: '#bae6fd' }}>•</span>
+                <span style={{ fontWeight: '600' }}>
+                  🌐 {totalWebClips} Web Clip{totalWebClips !== 1 ? 's' : ''}
+                </span>
+              </div>
+            ) : null}
 
             <div style={{
               backgroundColor: '#f9fafb',
