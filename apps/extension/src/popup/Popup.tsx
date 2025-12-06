@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { authApi } from '../shared/api/client';
 import { User } from '../shared/types/api';
+import { LogOut, MessageSquare, Library, Clipboard, Check, AlertCircle, Loader2 } from 'lucide-react';
 
 export default function Popup() {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
@@ -10,6 +11,8 @@ export default function Popup() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [loginLoading, setLoginLoading] = useState(false);
+  const [clipStatus, setClipStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
+  const [clipMessage, setClipMessage] = useState('');
 
   useEffect(() => {
     checkAuthStatus();
@@ -59,6 +62,9 @@ export default function Popup() {
   };
 
   const handleClipPage = async () => {
+    setClipStatus('loading');
+    setClipMessage('');
+    
     try {
       // Get current tab
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -81,8 +87,7 @@ export default function Popup() {
       }
 
       if (!response.success) {
-        alert('Failed to extract page data');
-        return;
+        throw new Error('Failed to extract page data');
       }
 
       // Send to background to clip
@@ -92,15 +97,22 @@ export default function Popup() {
       });
 
       if (clipResponse.success) {
-        const message = clipResponse.data.is_duplicate
-          ? '✓ This page was already in your library!'
-          : '✓ Page clipped successfully!';
-        alert(message);
+        setClipStatus('success');
+        setClipMessage(clipResponse.data.is_duplicate
+          ? 'Page already in library'
+          : 'Page clipped successfully');
+        
+        // Reset status after 3 seconds
+        setTimeout(() => {
+          setClipStatus('idle');
+          setClipMessage('');
+        }, 3000);
       } else {
-        alert('Failed to clip page: ' + clipResponse.error);
+        throw new Error(clipResponse.error || 'Failed to clip page');
       }
     } catch (err: any) {
-      alert('Error: ' + err.message + '\n\nTip: Try reloading the page first.');
+      setClipStatus('error');
+      setClipMessage(err.message || 'Error clipping page');
     }
   };
 
@@ -110,6 +122,7 @@ export default function Popup() {
       const currentWindow = await chrome.windows.getCurrent();
       if (currentWindow.id !== undefined) {
         await chrome.sidePanel.open({ windowId: currentWindow.id });
+        window.close(); // Close popup
       }
     } catch (error) {
       console.error('Failed to open side panel:', error);
@@ -123,247 +136,171 @@ export default function Popup() {
 
   if (loading) {
     return (
-      <div style={{ width: '350px', padding: '20px', textAlign: 'center' }}>
-        Loading...
+      <div className="auth-container" style={{ width: '360px', minHeight: '400px' }}>
+        <Loader2 className="animate-spin" size={24} color="#2563eb" />
       </div>
     );
   }
 
   if (!isAuthenticated) {
     return (
-      <div style={{ width: '350px', padding: '20px' }}>
-        <h2 style={{ margin: '0 0 20px 0' }}>🎓 PaperPal</h2>
-        <p style={{ marginBottom: '20px', color: '#666' }}>Login to start</p>
+      <div className="auth-container" style={{ width: '360px', minHeight: '450px' }}>
+        <div className="auth-icon">
+          🎓
+        </div>
+        <h2 className="auth-title">Welcome Back</h2>
+        <p className="auth-subtitle">
+          Sign in to access your research library and AI assistant
+        </p>
 
-        <form onSubmit={handleLogin}>
-          <div style={{ marginBottom: '15px' }}>
+        <form onSubmit={handleLogin} className="w-full">
+          <div className="form-group">
             <input
               type="text"
               placeholder="Username"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
-              style={{
-                width: '100%',
-                padding: '10px',
-                border: '1px solid #ddd',
-                borderRadius: '4px',
-                fontSize: '14px'
-              }}
+              className="input"
               required
             />
           </div>
 
-          <div style={{ marginBottom: '15px' }}>
+          <div className="form-group">
             <input
               type="password"
               placeholder="Password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              style={{
-                width: '100%',
-                padding: '10px',
-                border: '1px solid #ddd',
-                borderRadius: '4px',
-                fontSize: '14px'
-              }}
+              className="input"
               required
             />
           </div>
 
           {error && (
-            <div style={{ color: 'red', marginBottom: '15px', fontSize: '13px' }}>
-              {error}
+            <div className="error-message">
+              <AlertCircle size={16} />
+              <span>{error}</span>
             </div>
           )}
 
           <button
             type="submit"
             disabled={loginLoading}
-            style={{
-              width: '100%',
-              padding: '10px',
-              backgroundColor: '#0d6efd',
-              color: 'white',
-              border: 'none',
-              borderRadius: '4px',
-              fontSize: '14px',
-              cursor: loginLoading ? 'not-allowed' : 'pointer',
-              opacity: loginLoading ? 0.6 : 1
-            }}
+            className="btn btn-primary w-full"
+            style={{ padding: '10px' }}
           >
-            {loginLoading ? 'Logging in...' : 'Login'}
+            {loginLoading ? (
+              <>
+                <Loader2 className="animate-spin" size={16} style={{ marginRight: '8px' }} />
+                Signing in...
+              </>
+            ) : 'Sign In'}
           </button>
         </form>
-
-        <div style={{ marginTop: '15px', fontSize: '13px', textAlign: 'center', color: '#666' }}>
-          Backend: <span style={{ color: '#198754' }}>localhost:8000</span>
+        
+        <div style={{ marginTop: 'auto', paddingTop: '20px', fontSize: '12px', color: '#9ca3af' }}>
+          PaperPal Extension v1.0
         </div>
       </div>
     );
   }
 
   return (
-    <div style={{
-      width: '360px',
-      minHeight: '280px',
-      backgroundColor: 'white',
-      fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
-      position: 'relative'
-    }}>
-      {/* Floating clip button - top right */}
-      <button
-        onClick={handleClipPage}
-        title="Clip This Page"
-        style={{
-          position: 'absolute',
-          top: '16px',
-          right: '16px',
-          padding: '10px',
-          fontSize: '18px',
-          backgroundColor: 'rgba(37, 99, 235, 0.08)',
-          color: '#2563eb',
-          border: '1px solid rgba(37, 99, 235, 0.2)',
-          borderRadius: '10px',
-          cursor: 'pointer',
-          transition: 'all 0.2s ease',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          zIndex: 10,
-          backdropFilter: 'blur(10px)'
-        }}
-        onMouseEnter={(e) => {
-          e.currentTarget.style.backgroundColor = 'rgba(37, 99, 235, 0.15)';
-          e.currentTarget.style.transform = 'scale(1.05)';
-        }}
-        onMouseLeave={(e) => {
-          e.currentTarget.style.backgroundColor = 'rgba(37, 99, 235, 0.08)';
-          e.currentTarget.style.transform = 'scale(1)';
-        }}
-      >
-        📋
-      </button>
-
+    <div className="flex flex-col h-full bg-gray-50" style={{ width: '360px', minHeight: '400px' }}>
       {/* Header */}
-      <div style={{ padding: '24px 24px 20px 24px' }}>
-        <h2 style={{
-          margin: '0 0 6px 0',
-          fontSize: '22px',
-          fontWeight: '600',
-          color: '#1f2937',
-          letterSpacing: '-0.02em'
-        }}>
-          🎓 PaperPal
-        </h2>
-        <div style={{ fontSize: '13px', color: '#6b7280' }}>
-          {user?.email}
+      <div className="popup-header">
+        <div className="brand">
+          <span>🎓</span>
+          <span>PaperPal</span>
+        </div>
+        <div className="user-avatar">
+          {user?.username?.charAt(0).toUpperCase()}
         </div>
       </div>
 
-      {/* Main content */}
-      <div style={{ padding: '0 24px 24px 24px' }}>
-        {/* Primary action */}
-        <div
-          onClick={handleOpenChat}
-          style={{
-            padding: '16px',
-            backgroundColor: '#f9fafb',
-            border: '1px solid #e5e7eb',
-            borderRadius: '10px',
-            cursor: 'pointer',
-            marginBottom: '12px',
-            transition: 'all 0.2s ease',
-            textAlign: 'left'
-          }}
-          onMouseEnter={(e) => {
-            e.currentTarget.style.backgroundColor = '#f3f4f6';
-            e.currentTarget.style.borderColor = '#2563eb';
-          }}
-          onMouseLeave={(e) => {
-            e.currentTarget.style.backgroundColor = '#f9fafb';
-            e.currentTarget.style.borderColor = '#e5e7eb';
-          }}
-        >
-          <div style={{ fontSize: '15px', fontWeight: '600', color: '#1f2937', marginBottom: '4px' }}>
-            🤖 Open Side Panel
+      {/* Main Content */}
+      <div className="dashboard-content">
+        {/* Clip Card */}
+        <div className="card clip-card">
+          <div className="clip-header">
+            <div>
+              <h3 style={{ margin: 0, fontSize: '15px', fontWeight: '600', color: '#111827' }}>Current Page</h3>
+              <p style={{ margin: '4px 0 0 0', fontSize: '12px', color: '#4b5563' }}>Save this page to your library</p>
+            </div>
+            <div className="clip-icon">
+              <Clipboard size={20} />
+            </div>
           </div>
-          <div style={{ fontSize: '12px', color: '#6b7280', lineHeight: '1.5' }}>
-            Chat • Search • Citations
-          </div>
-        </div>
-
-        {/* Secondary action */}
-        <button
-          onClick={handleOpenLibrary}
-          style={{
-            width: '100%',
-            padding: '14px 16px',
-            backgroundColor: 'white',
-            border: '1px solid #e5e7eb',
-            borderRadius: '10px',
-            cursor: 'pointer',
-            fontSize: '14px',
-            fontWeight: '500',
-            color: '#4b5563',
-            textAlign: 'left',
-            transition: 'all 0.2s ease',
-            marginBottom: '16px'
-          }}
-          onMouseEnter={(e) => {
-            e.currentTarget.style.backgroundColor = '#f9fafb';
-            e.currentTarget.style.borderColor = '#d1d5db';
-          }}
-          onMouseLeave={(e) => {
-            e.currentTarget.style.backgroundColor = 'white';
-            e.currentTarget.style.borderColor = '#e5e7eb';
-          }}
-        >
-          📚 Open Library
-        </button>
-
-        {/* Status footer */}
-        <div style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          paddingTop: '16px',
-          borderTop: '1px solid #f3f4f6'
-        }}>
-          <div style={{
-            fontSize: '11px',
-            color: '#059669',
-            fontWeight: '500',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '4px'
-          }}>
-            <span style={{ fontSize: '8px' }}>●</span> Connected
-          </div>
+          
           <button
-            onClick={handleLogout}
-            style={{
-              padding: '6px 10px',
-              fontSize: '11px',
-              backgroundColor: 'transparent',
-              color: '#dc2626',
-              border: '1px solid #fecaca',
-              borderRadius: '6px',
-              cursor: 'pointer',
-              fontWeight: '500',
-              transition: 'all 0.2s ease'
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.backgroundColor = '#fef2f2';
-              e.currentTarget.style.borderColor = '#dc2626';
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.backgroundColor = 'transparent';
-              e.currentTarget.style.borderColor = '#fecaca';
-            }}
+            onClick={handleClipPage}
+            disabled={clipStatus === 'loading' || clipStatus === 'success'}
+            className={`btn w-full justify-center ${
+              clipStatus === 'success' ? 'btn-success' : 
+              clipStatus === 'error' ? 'btn-primary' : // Use primary for error to allow retry
+              'btn-primary'
+            }`}
+            style={{ padding: '10px' }}
           >
-            Logout
+            {clipStatus === 'loading' ? (
+              <Loader2 className="animate-spin" size={16} style={{ marginRight: '8px' }} />
+            ) : clipStatus === 'success' ? (
+              <Check size={16} style={{ marginRight: '8px' }} />
+            ) : clipStatus === 'error' ? (
+              <AlertCircle size={16} style={{ marginRight: '8px' }} />
+            ) : (
+              <Clipboard size={16} style={{ marginRight: '8px' }} />
+            )}
+            {clipStatus === 'loading' ? 'Clipping...' : 
+             clipStatus === 'success' ? 'Saved!' : 
+             clipStatus === 'error' ? 'Retry Clip' : 
+             'Clip to Library'}
           </button>
+          
+          {clipMessage && (
+            <div style={{ 
+              marginTop: '8px', 
+              fontSize: '12px', 
+              textAlign: 'center',
+              color: clipStatus === 'success' ? '#059669' : '#dc2626'
+            }}>
+              {clipMessage}
+            </div>
+          )}
         </div>
+
+        {/* Quick Actions */}
+        <div className="action-grid">
+          <div className="card action-card card-hover" onClick={handleOpenChat}>
+            <div className="action-icon-wrapper" style={{ backgroundColor: '#f3e8ff', color: '#9333ea' }}>
+              <MessageSquare size={20} />
+            </div>
+            <span style={{ fontSize: '13px', fontWeight: '500', color: '#111827' }}>AI Chat</span>
+          </div>
+
+          <div className="card action-card card-hover" onClick={handleOpenLibrary}>
+            <div className="action-icon-wrapper" style={{ backgroundColor: '#ffedd5', color: '#ea580c' }}>
+              <Library size={20} />
+            </div>
+            <span style={{ fontSize: '13px', fontWeight: '500', color: '#111827' }}>Library</span>
+          </div>
+        </div>
+      </div>
+
+      {/* Footer */}
+      <div className="popup-footer">
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#059669', fontWeight: '500' }}>
+          <div style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: '#059669' }}></div>
+          Connected
+        </div>
+        <button 
+          onClick={handleLogout}
+          className="btn-ghost"
+          style={{ padding: '4px 8px', fontSize: '12px', display: 'flex', alignItems: 'center', gap: '4px' }}
+        >
+          <LogOut size={14} />
+          Logout
+        </button>
       </div>
     </div>
   );

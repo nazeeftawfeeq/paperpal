@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import ChatTab from './components/ChatTab';
 import SearchTab from './components/SearchTab';
 import CitationsTab from './components/CitationsTab';
+import { MessageSquare, Search, FileText, Loader2 } from 'lucide-react';
 
 type TabType = 'chat' | 'search' | 'citations';
 
@@ -46,30 +47,28 @@ export default function SidePanel() {
 
   if (loading) {
     return (
-      <div style={{ padding: '20px', textAlign: 'center' }}>
-        Loading...
+      <div className="auth-container">
+        <Loader2 className="animate-spin" size={24} color="#2563eb" />
       </div>
     );
   }
 
   if (!isAuthenticated) {
     return (
-      <div style={{ padding: '20px' }}>
-        <h2 style={{ margin: '0 0 20px 0' }}>🎓 PaperPal</h2>
-        <p style={{ color: '#666' }}>Please login through the extension popup to use the side panel.</p>
+      <div className="auth-container">
+        <div className="auth-icon">
+          🎓
+        </div>
+        <h2 className="auth-title">PaperPal Side Panel</h2>
+        <p className="auth-subtitle" style={{ maxWidth: '240px' }}>
+          Please login through the extension popup to access the AI assistant and your library.
+        </p>
         <button
           onClick={() => {
-            chrome.runtime.openOptionsPage();
+            // This might not work in all contexts, but it's a fallback
+            alert('Please click the extension icon in your toolbar to login.');
           }}
-          style={{
-            padding: '10px 20px',
-            backgroundColor: '#0d6efd',
-            color: 'white',
-            border: 'none',
-            borderRadius: '4px',
-            cursor: 'pointer',
-            marginTop: '15px'
-          }}
+          className="btn btn-primary"
         >
           Open Extension Popup
         </button>
@@ -78,97 +77,47 @@ export default function SidePanel() {
   }
 
   return (
-    <div style={{
-      display: 'flex',
-      flexDirection: 'column',
-      height: '100vh',
-      fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif',
-      backgroundColor: 'white'
-    }}>
+    <div className="flex flex-col h-screen">
       {/* Header with pill-style tabs */}
-      <div style={{
-        borderBottom: '1px solid #f3f4f6',
-        backgroundColor: 'white',
-        padding: '16px 16px 12px 16px'
-      }}>
-        <div style={{
-          display: 'flex',
-          gap: '6px',
-          padding: '4px',
-          backgroundColor: '#f9fafb',
-          borderRadius: '12px',
-          border: '1px solid #e5e7eb'
-        }}>
+      <div className="sidepanel-header">
+        <div className="tab-nav">
           <button
             onClick={() => setActiveTab('chat')}
-            style={{
-              flex: 1,
-              padding: '10px 16px',
-              backgroundColor: activeTab === 'chat' ? 'white' : 'transparent',
-              color: activeTab === 'chat' ? '#1f2937' : '#6b7280',
-              border: 'none',
-              borderRadius: '8px',
-              cursor: 'pointer',
-              fontSize: '13px',
-              fontWeight: activeTab === 'chat' ? '600' : '500',
-              transition: 'all 0.2s ease',
-              boxShadow: activeTab === 'chat' ? '0 1px 3px rgba(0, 0, 0, 0.1)' : 'none'
-            }}
+            className={`tab-btn ${activeTab === 'chat' ? 'active' : ''}`}
           >
-            💬 Chat
+            <MessageSquare size={16} />
+            Chat
           </button>
           <button
             onClick={() => setActiveTab('search')}
-            style={{
-              flex: 1,
-              padding: '10px 16px',
-              backgroundColor: activeTab === 'search' ? 'white' : 'transparent',
-              color: activeTab === 'search' ? '#1f2937' : '#6b7280',
-              border: 'none',
-              borderRadius: '8px',
-              cursor: 'pointer',
-              fontSize: '13px',
-              fontWeight: activeTab === 'search' ? '600' : '500',
-              transition: 'all 0.2s ease',
-              boxShadow: activeTab === 'search' ? '0 1px 3px rgba(0, 0, 0, 0.1)' : 'none'
-            }}
+            className={`tab-btn ${activeTab === 'search' ? 'active' : ''}`}
           >
-            🔍 Search
+            <Search size={16} />
+            Search
           </button>
           <button
             onClick={() => setActiveTab('citations')}
-            style={{
-              flex: 1,
-              padding: '10px 16px',
-              backgroundColor: activeTab === 'citations' ? 'white' : 'transparent',
-              color: activeTab === 'citations' ? '#1f2937' : '#6b7280',
-              border: 'none',
-              borderRadius: '8px',
-              cursor: 'pointer',
-              fontSize: '13px',
-              fontWeight: activeTab === 'citations' ? '600' : '500',
-              transition: 'all 0.2s ease',
-              boxShadow: activeTab === 'citations' ? '0 1px 3px rgba(0, 0, 0, 0.1)' : 'none'
-            }}
+            className={`tab-btn ${activeTab === 'citations' ? 'active' : ''}`}
           >
-            📋 Cite
+            <FileText size={16} />
+            Cite
           </button>
         </div>
       </div>
 
       {/* Tab content - Keep all tabs mounted to preserve state */}
-      <div style={{ flex: 1, overflow: 'auto', backgroundColor: 'white' }}>
-        <div style={{ display: activeTab === 'chat' ? 'flex' : 'none', height: '100%' }}>
+      <div className="flex-1 overflow-hidden relative" style={{ backgroundColor: 'white' }}>
+        <div className={`absolute inset-0 ${activeTab === 'chat' ? '' : 'hidden'}`}>
           <ChatTab />
         </div>
-        <div style={{ display: activeTab === 'search' ? 'block' : 'none', height: '100%' }}>
+        <div className={`absolute inset-0 ${activeTab === 'search' ? '' : 'hidden'}`}>
           <SearchTab
             totalDocs={libraryStats?.totalDocs ?? 0}
             totalWebClips={libraryStats?.totalWebClips ?? 0}
             statsLoaded={libraryStats !== null}
           />
         </div>
-        <div style={{ display: activeTab === 'citations' ? 'block' : 'none', height: '100%' }}>
+        <div className={`absolute inset-0 ${activeTab === 'citations' ? '' : 'hidden'}`}>
           <CitationsTab />
         </div>
       </div>

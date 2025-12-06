@@ -70,7 +70,7 @@ export default function App() {
 
   return (
     <UploadProgressProvider>
-      <div className="d-flex flex-column vh-100">
+      <div className="d-flex flex-column vh-100" style={{ overflow: 'hidden' }}>
         {!isViewerRoute && !isAuthRoute && (
           <nav
             className="d-flex align-items-center justify-content-between px-4 border-bottom"
@@ -253,7 +253,7 @@ export default function App() {
           </nav>
         )}
 
-        <div className="flex-fill" style={{ overflow: 'hidden' }}>
+        <div style={{ flex: 1, overflow: 'hidden', minHeight: 0 }}>
           <Outlet />
         </div>
       </div>

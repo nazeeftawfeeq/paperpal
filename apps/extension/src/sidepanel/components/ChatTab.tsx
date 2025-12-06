@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { PageMetadata, MessageResponse } from '../../shared/types/messages';
 import { RelatedDocument, ChatWithContentResponse, AIConversation, WebClip } from '../../shared/types/api';
 import { libraryApi } from '../../shared/api/client';
+import { Send, Loader2, AlertCircle, FileText, ChevronDown, ChevronUp, X } from 'lucide-react';
 
 interface Message {
   role: 'user' | 'assistant';
@@ -242,35 +243,18 @@ export default function ChatTab() {
   };
 
   return (
-    <div style={{
-      display: 'flex',
-      flexDirection: 'column',
-      height: '100%',
-      position: 'relative',
-      overflow: 'hidden',
-      width: '100%'
-    }}>
+    <div className="flex flex-col h-full relative overflow-hidden w-full bg-gray-50">
       {/* Page info header */}
       {pageData && (
-        <div style={{
-          padding: '16px',
-          backgroundColor: 'white',
-          borderBottom: '1px solid #f3f4f6',
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'flex-start',
-          gap: '12px',
-          width: '100%',
-          boxSizing: 'border-box'
-        }}>
-          <div style={{ flex: 1, minWidth: 0, overflow: 'hidden' }}>
-            <div style={{ fontSize: '11px', color: '#6b7280', marginBottom: '4px', fontWeight: '500' }}>
-              CHATTING ABOUT
+        <div className="page-info-bar">
+          <div className="flex-1 overflow-hidden">
+            <div style={{ fontSize: '11px', fontWeight: '600', color: '#6b7280', textTransform: 'uppercase', marginBottom: '4px' }}>
+              Chatting About
             </div>
-            <div style={{ fontSize: '14px', fontWeight: '600', marginBottom: '4px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: '#1f2937' }}>
+            <div style={{ fontSize: '14px', fontWeight: '600', color: '#111827', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', marginBottom: '2px' }}>
               {pageData.title}
             </div>
-            <div style={{ fontSize: '11px', color: '#2563eb', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            <div style={{ fontSize: '12px', color: '#2563eb', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
               {pageData.url}
             </div>
           </div>
@@ -279,56 +263,14 @@ export default function ChatTab() {
               {webClip.summary ? (
                 <button
                   onClick={() => setShowSummaryModal(true)}
-                  style={{
-                    padding: '8px 12px',
-                    backgroundColor: '#f9fafb',
-                    border: '1px solid #e5e7eb',
-                    borderRadius: '8px',
-                    cursor: 'pointer',
-                    fontSize: '12px',
-                    fontWeight: '500',
-                    color: '#4b5563',
-                    transition: 'all 0.2s ease',
-                    whiteSpace: 'nowrap'
-                  }}
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.backgroundColor = '#f3f4f6';
-                    e.currentTarget.style.borderColor = '#2563eb';
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.backgroundColor = '#f9fafb';
-                    e.currentTarget.style.borderColor = '#e5e7eb';
-                  }}
+                  className="btn btn-secondary"
+                  style={{ padding: '6px 10px', fontSize: '12px' }}
                 >
-                  📄 Summary
+                  <FileText size={14} style={{ marginRight: '6px' }} /> Summary
                 </button>
               ) : (
-                <div style={{
-                  padding: '8px 12px',
-                  backgroundColor: '#f9fafb',
-                  border: '1px solid #e5e7eb',
-                  borderRadius: '8px',
-                  fontSize: '12px',
-                  color: '#6b7280',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  whiteSpace: 'nowrap'
-                }}>
-                  <div style={{
-                    width: '12px',
-                    height: '12px',
-                    border: '2px solid #e5e7eb',
-                    borderTop: '2px solid #2563eb',
-                    borderRadius: '50%',
-                    animation: 'spin 0.8s linear infinite'
-                  }} />
-                  <style>{`
-                    @keyframes spin {
-                      0% { transform: rotate(0deg); }
-                      100% { transform: rotate(360deg); }
-                    }
-                  `}</style>
+                <div style={{ padding: '6px 10px', backgroundColor: '#f9fafb', border: '1px solid #e5e7eb', borderRadius: '6px', fontSize: '12px', color: '#6b7280', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <Loader2 size={12} className="animate-spin" />
                   Summarizing...
                 </div>
               )}
@@ -339,89 +281,65 @@ export default function ChatTab() {
 
       {/* Summary Modal */}
       {showSummaryModal && webClip && (
-        <div
+        <div 
           style={{
             position: 'fixed',
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            backgroundColor: 'rgba(0, 0, 0, 0.4)',
+            inset: 0,
+            backgroundColor: 'rgba(0,0,0,0.4)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            zIndex: 1000,
-            backdropFilter: 'blur(4px)'
+            zIndex: 50,
+            backdropFilter: 'blur(4px)',
+            padding: '16px'
           }}
           onClick={() => setShowSummaryModal(false)}
         >
-          <div
+          <div 
             style={{
               backgroundColor: 'white',
               borderRadius: '12px',
               padding: '24px',
-              maxWidth: '500px',
-              width: '90%',
+              width: '100%',
+              maxWidth: '450px',
               maxHeight: '80vh',
               overflowY: 'auto',
-              boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04)'
+              boxShadow: '0 20px 25px -5px rgba(0,0,0,0.1)'
             }}
             onClick={(e) => e.stopPropagation()}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '16px' }}>
-              <h3 style={{ margin: 0, fontSize: '18px', fontWeight: '600', color: '#1f2937' }}>
-                📄 Page Summary
+              <h3 style={{ margin: 0, fontSize: '18px', fontWeight: '700', color: '#111827', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <FileText size={20} color="#2563eb" /> Page Summary
               </h3>
               <button
                 onClick={() => setShowSummaryModal(false)}
-                style={{
-                  padding: '6px 10px',
-                  backgroundColor: '#f9fafb',
-                  border: '1px solid #e5e7eb',
-                  borderRadius: '6px',
-                  cursor: 'pointer',
-                  fontSize: '14px',
-                  color: '#6b7280',
-                  transition: 'all 0.2s ease'
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.backgroundColor = '#f3f4f6';
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.backgroundColor = '#f9fafb';
-                }}
+                className="btn-ghost btn-icon"
               >
-                ✕
+                <X size={18} />
               </button>
             </div>
-            <div style={{
-              fontSize: '14px',
-              color: '#374151',
-              lineHeight: '1.6',
-              whiteSpace: 'pre-wrap'
-            }}>
+            <div style={{ fontSize: '14px', color: '#374151', lineHeight: '1.6', whiteSpace: 'pre-wrap' }}>
               {webClip.summary}
             </div>
           </div>
         </div>
       )}
 
-      {/* Tab mismatch warning - minimal and collapsible */}
+      {/* Tab mismatch warning */}
       {pageData && currentTabUrl && currentTabUrl !== pageData.url && showTabWarning && (
         <div style={{
           padding: '10px 16px',
           backgroundColor: '#fffbeb',
-          borderBottom: '1px solid #fef3c7',
+          borderBottom: '1px solid #fcd34d',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          gap: '12px',
-          width: '100%',
-          boxSizing: 'border-box'
+          gap: '12px'
         }}>
           <div style={{ flex: 1, display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <span style={{ fontSize: '14px' }}>⚠️</span>
-            <span style={{ fontSize: '12px', color: '#92400e', fontWeight: '500' }}>
+            <AlertCircle size={16} color="#b45309" />
+            <span style={{ fontSize: '12px', fontWeight: '500', color: '#92400e' }}>
               Viewing different page
             </span>
           </div>
@@ -435,72 +353,40 @@ export default function ChatTab() {
                 setShowTabWarning(false);
               }}
               style={{
-                padding: '6px 10px',
+                padding: '4px 8px',
                 backgroundColor: '#fbbf24',
                 color: '#78350f',
                 border: 'none',
-                borderRadius: '6px',
-                cursor: 'pointer',
+                borderRadius: '4px',
                 fontSize: '11px',
                 fontWeight: '600',
-                whiteSpace: 'nowrap',
-                transition: 'all 0.2s ease'
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.backgroundColor = '#f59e0b';
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.backgroundColor = '#fbbf24';
+                cursor: 'pointer'
               }}
             >
               Switch
             </button>
             <button
               onClick={() => setShowTabWarning(false)}
-              style={{
-                padding: '4px',
-                backgroundColor: 'transparent',
-                color: '#92400e',
-                border: 'none',
-                cursor: 'pointer',
-                fontSize: '16px',
-                lineHeight: 1,
-                opacity: 0.6,
-                transition: 'opacity 0.2s ease'
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.opacity = '1';
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.opacity = '0.6';
-              }}
-              title="Dismiss"
+              style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#92400e' }}
             >
-              ✕
+              <X size={14} />
             </button>
           </div>
         </div>
       )}
 
       {/* Messages area */}
-      <div style={{
-        flex: 1,
-        overflowY: 'auto',
-        overflowX: 'hidden',
-        padding: '15px',
-        width: '100%',
-        boxSizing: 'border-box'
-      }}>
+      <div className="chat-container">
         {loadingData && (
-          <div style={{ textAlign: 'center', color: '#666', padding: '40px 20px' }}>
-            <div style={{ fontSize: '48px', marginBottom: '10px' }}>💬</div>
-            <div style={{ fontSize: '14px' }}>Loading page data...</div>
+          <div className="flex flex-col items-center justify-center h-full text-center" style={{ color: '#9ca3af', marginTop: '40px' }}>
+            <Loader2 size={32} className="animate-spin" style={{ marginBottom: '12px', opacity: 0.5 }} />
+            <div style={{ fontSize: '14px', fontWeight: '500' }}>Loading page data...</div>
           </div>
         )}
 
-
         {error && (
-          <div style={{ padding: '15px', backgroundColor: '#f8d7da', color: '#721c24', borderRadius: '4px', fontSize: '13px' }}>
+          <div className="error-message">
+            <AlertCircle size={16} />
             {error}
           </div>
         )}
@@ -510,68 +396,41 @@ export default function ChatTab() {
             {/* Previous conversations */}
             {chatHistory.length > 0 && (
               <>
-                <div style={{
-                  fontSize: '12px',
-                  fontWeight: 'bold',
-                  color: '#6c757d',
-                  marginBottom: '15px',
-                  textAlign: 'center',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '10px'
-                }}>
-                  <div style={{ flex: 1, height: '1px', backgroundColor: '#dee2e6' }}></div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px', margin: '24px 0', fontSize: '12px', fontWeight: '500', color: '#9ca3af' }}>
+                  <div style={{ height: '1px', backgroundColor: '#e5e7eb', flex: 1 }}></div>
                   <span>Previous Conversations</span>
-                  <div style={{ flex: 1, height: '1px', backgroundColor: '#dee2e6' }}></div>
+                  <div style={{ height: '1px', backgroundColor: '#e5e7eb', flex: 1 }}></div>
                 </div>
 
                 {chatHistory.map((conversation) => (
-                  <div key={conversation.id} style={{ marginBottom: '20px' }}>
+                  <div key={conversation.id} style={{ marginBottom: '24px', opacity: 0.8 }}>
                     {/* Timestamp */}
-                    <div style={{
-                      fontSize: '11px',
-                      color: '#6c757d',
-                      marginBottom: '8px',
-                      textAlign: 'center'
-                    }}>
+                    <div style={{ fontSize: '12px', color: '#9ca3af', marginBottom: '8px', textAlign: 'center' }}>
                       {formatTimestamp(conversation.created_at)}
                     </div>
 
                     {/* User Question */}
-                    <div style={{
-                      padding: '12px',
-                      backgroundColor: '#e3f2fd',
-                      borderRadius: '8px',
-                      fontSize: '14px',
-                      marginBottom: '8px',
-                      wordBreak: 'break-word',
-                      overflowWrap: 'break-word'
-                    }}>
-                      <div style={{ fontSize: '11px', fontWeight: 'bold', color: '#0d6efd', marginBottom: '4px' }}>
-                        You asked:
+                    <div className="message-group user">
+                      <div className="message-bubble user" style={{ backgroundColor: '#eff6ff', color: '#1f2937', border: '1px solid #bfdbfe' }}>
+                        {conversation.user_question}
                       </div>
-                      {conversation.user_question}
                     </div>
 
                     {/* AI Response */}
-                    <div style={{
-                      padding: '12px',
-                      backgroundColor: '#f8f9fa',
-                      borderRadius: '8px',
-                      fontSize: '14px',
-                      whiteSpace: 'pre-wrap',
-                      wordBreak: 'break-word',
-                      overflowWrap: 'break-word'
-                    }}>
-                      <div style={{ fontSize: '11px', fontWeight: 'bold', color: '#198754', marginBottom: '4px' }}>
-                        AI answered:
+                    <div className="message-group assistant">
+                      <div className="message-bubble assistant">
+                        <div style={{ fontSize: '11px', fontWeight: '700', color: '#059669', marginBottom: '4px', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                          🤖 AI Assistant
+                        </div>
+                        <div style={{ whiteSpace: 'pre-wrap' }}>
+                          {conversation.ai_response}
+                        </div>
                       </div>
-                      {conversation.ai_response}
                     </div>
 
                     {/* Related documents for history */}
                     {conversation.related_documents && conversation.related_documents.length > 0 && (
-                      <div style={{ marginTop: '10px', paddingLeft: '10px' }}>
+                      <div style={{ marginLeft: '8px', marginBottom: '16px' }}>
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
@@ -587,91 +446,77 @@ export default function ChatTab() {
                           }}
                           style={{
                             fontSize: '12px',
-                            fontWeight: 'bold',
-                            color: '#0d6efd',
+                            fontWeight: '500',
+                            color: '#2563eb',
                             background: 'none',
                             border: 'none',
                             cursor: 'pointer',
-                            textDecoration: 'underline',
-                            padding: 0,
-                            marginBottom: expandedHistoryDocs.has(conversation.id) ? '8px' : 0
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '4px',
+                            padding: '4px 0'
                           }}
                         >
-                          📚 {expandedHistoryDocs.has(conversation.id) ? 'Hide' : 'Show'} related from your library ({conversation.related_documents.length})
+                          {expandedHistoryDocs.has(conversation.id) ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                          {expandedHistoryDocs.has(conversation.id) ? 'Hide' : 'Show'} related sources ({conversation.related_documents.length})
                         </button>
 
-                        {expandedHistoryDocs.has(conversation.id) && conversation.related_documents.map((doc) => (
-                          <div
-                            key={doc.id}
-                            style={{
-                              padding: '10px',
-                              backgroundColor: 'white',
-                              border: '1px solid #ddd',
-                              borderRadius: '4px',
-                              marginBottom: '8px',
-                              cursor: 'pointer'
-                            }}
-                            onClick={() => openDocumentInLibrary(doc.id)}
-                          >
-                            <div style={{ fontSize: '13px', fontWeight: 'bold', marginBottom: '4px' }}>
-                              📄 {doc.extracted_title || doc.title}
-                            </div>
-                            <div style={{ fontSize: '12px', color: '#666', marginBottom: '4px' }}>
-                              Match: {Math.round(doc.similarity_score * 100)}%
-                            </div>
-                            <div style={{ fontSize: '12px', color: '#666' }}>
-                              {doc.excerpt}
-                            </div>
-                            <div style={{ fontSize: '11px', color: '#0d6efd', marginTop: '6px' }}>
-                              Click to open in PaperPal →
-                            </div>
+                        {expandedHistoryDocs.has(conversation.id) && (
+                          <div style={{ marginTop: '8px', paddingLeft: '8px', borderLeft: '2px solid #e5e7eb', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                            {conversation.related_documents.map((doc) => (
+                              <div
+                                key={doc.id}
+                                onClick={() => openDocumentInLibrary(doc.id)}
+                                className="card card-hover"
+                                style={{ padding: '10px', cursor: 'pointer' }}
+                              >
+                                <div style={{ fontSize: '12px', fontWeight: '600', color: '#111827', marginBottom: '4px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                  📄 {doc.extracted_title || doc.title}
+                                </div>
+                                <div style={{ fontSize: '10px', color: '#6b7280', marginBottom: '6px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                  <span style={{ backgroundColor: '#ecfdf5', color: '#059669', padding: '2px 6px', borderRadius: '4px' }}>
+                                    {Math.round(doc.similarity_score * 100)}% Match
+                                  </span>
+                                </div>
+                                <div style={{ fontSize: '12px', color: '#4b5563', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+                                  {doc.excerpt}
+                                </div>
+                              </div>
+                            ))}
                           </div>
-                        ))}
+                        )}
                       </div>
                     )}
                   </div>
                 ))}
 
-                <div
-                  ref={currentSessionRef}
-                  style={{
-                    fontSize: '12px',
-                    fontWeight: 'bold',
-                    color: '#6c757d',
-                    marginBottom: '15px',
-                    marginTop: '20px',
-                    textAlign: 'center',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '10px'
-                  }}
-                >
-                  <div style={{ flex: 1, height: '1px', backgroundColor: '#dee2e6' }}></div>
+                <div ref={currentSessionRef} style={{ display: 'flex', alignItems: 'center', gap: '12px', margin: '24px 0', fontSize: '12px', fontWeight: '500', color: '#2563eb' }}>
+                  <div style={{ height: '1px', backgroundColor: '#bfdbfe', flex: 1 }}></div>
                   <span>Current Session</span>
-                  <div style={{ flex: 1, height: '1px', backgroundColor: '#dee2e6' }}></div>
+                  <div style={{ height: '1px', backgroundColor: '#bfdbfe', flex: 1 }}></div>
                 </div>
               </>
             )}
 
             {/* Current session messages */}
             {messages.map((msg, idx) => (
-              <div key={idx} style={{ marginBottom: '20px' }}>
-                <div style={{
-                  padding: '12px',
-                  backgroundColor: msg.role === 'user' ? '#e3f2fd' : '#f8f9fa',
-                  borderRadius: '8px',
-                  fontSize: '14px',
-                  whiteSpace: 'pre-wrap',
-                  wordBreak: 'break-word',
-                  overflowWrap: 'break-word'
-                }}>
-                  {msg.role === 'user' ? '👤 ' : '🤖 '}
-                  {msg.content}
+              <div key={idx} style={{ marginBottom: '16px' }}>
+                <div className={`message-group ${msg.role}`}>
+                  <div className={`message-bubble ${msg.role}`}>
+                    {msg.role === 'assistant' && (
+                      <div style={{ fontSize: '11px', fontWeight: '700', color: '#059669', marginBottom: '4px', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                        🤖 AI Assistant
+                      </div>
+                    )}
+                    <div style={{ whiteSpace: 'pre-wrap' }}>
+                      {msg.content}
+                    </div>
+                  </div>
                 </div>
 
                 {/* Related documents */}
                 {msg.relatedDocuments && msg.relatedDocuments.length > 0 && (
-                  <div style={{ marginTop: '10px', paddingLeft: '10px' }}>
+                  <div style={{ marginLeft: '8px', marginTop: '4px' }}>
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
@@ -681,56 +526,56 @@ export default function ChatTab() {
                       }}
                       style={{
                         fontSize: '12px',
-                        fontWeight: 'bold',
-                        color: '#0d6efd',
+                        fontWeight: '500',
+                        color: '#2563eb',
                         background: 'none',
                         border: 'none',
                         cursor: 'pointer',
-                        textDecoration: 'underline',
-                        padding: 0,
-                        marginBottom: msg.showAllRelated ? '8px' : 0
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                        padding: '4px 0'
                       }}
                     >
-                      📚 {msg.showAllRelated ? 'Hide' : 'Show'} related from your library ({msg.relatedDocuments.length})
+                      {msg.showAllRelated ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                      {msg.showAllRelated ? 'Hide' : 'Show'} related sources ({msg.relatedDocuments.length})
                     </button>
 
-                    {msg.showAllRelated && msg.relatedDocuments.map((doc) => (
-                      <div
-                        key={doc.id}
-                        style={{
-                          padding: '10px',
-                          backgroundColor: 'white',
-                          border: '1px solid #ddd',
-                          borderRadius: '4px',
-                          marginBottom: '8px',
-                          cursor: 'pointer',
-                          wordBreak: 'break-word',
-                          overflowWrap: 'break-word'
-                        }}
-                        onClick={() => openDocumentInLibrary(doc.id)}
-                      >
-                        <div style={{ fontSize: '13px', fontWeight: 'bold', marginBottom: '4px' }}>
-                          📄 {doc.extracted_title || doc.title}
-                        </div>
-                        <div style={{ fontSize: '12px', color: '#666', marginBottom: '4px' }}>
-                          Match: {Math.round(doc.similarity_score * 100)}%
-                        </div>
-                        <div style={{ fontSize: '12px', color: '#666' }}>
-                          {doc.excerpt}
-                        </div>
-                        <div style={{ fontSize: '11px', color: '#0d6efd', marginTop: '6px' }}>
-                          Click to open in PaperPal →
-                        </div>
+                    {msg.showAllRelated && (
+                      <div style={{ marginTop: '8px', paddingLeft: '8px', borderLeft: '2px solid #e5e7eb', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                        {msg.relatedDocuments.map((doc) => (
+                          <div
+                            key={doc.id}
+                            onClick={() => openDocumentInLibrary(doc.id)}
+                            className="card card-hover"
+                            style={{ padding: '10px', cursor: 'pointer' }}
+                          >
+                            <div style={{ fontSize: '12px', fontWeight: '600', color: '#111827', marginBottom: '4px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                              📄 {doc.extracted_title || doc.title}
+                            </div>
+                            <div style={{ fontSize: '10px', color: '#6b7280', marginBottom: '6px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                              <span style={{ backgroundColor: '#ecfdf5', color: '#059669', padding: '2px 6px', borderRadius: '4px' }}>
+                                {Math.round(doc.similarity_score * 100)}% Match
+                              </span>
+                            </div>
+                            <div style={{ fontSize: '12px', color: '#4b5563', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+                              {doc.excerpt}
+                            </div>
+                          </div>
+                        ))}
                       </div>
-                    ))}
+                    )}
                   </div>
                 )}
               </div>
             ))}
 
             {loading && (
-              <div style={{ padding: '12px', backgroundColor: '#f8f9fa', borderRadius: '8px', fontSize: '14px', color: '#666' }}>
-                🤖 Thinking...
+              <div className="message-group assistant">
+                <div className="message-bubble assistant" style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#6b7280' }}>
+                  <Loader2 size={16} className="animate-spin" color="#2563eb" />
+                  Thinking...
+                </div>
               </div>
             )}
           </>
@@ -740,43 +585,22 @@ export default function ChatTab() {
       </div>
 
       {/* Input area */}
-      <form onSubmit={handleSendMessage} style={{
-        borderTop: '1px solid #ddd',
-        padding: '15px',
-        width: '100%',
-        boxSizing: 'border-box'
-      }}>
-        <div style={{ display: 'flex', gap: '10px', width: '100%' }}>
+      <form onSubmit={handleSendMessage} className="chat-input-area">
+        <div className="chat-input-wrapper">
           <input
             type="text"
             value={input}
             onChange={(e) => setInput(e.target.value)}
             placeholder="Ask about this page..."
             disabled={loading || !pageData || !webClip}
-            style={{
-              flex: 1,
-              padding: '10px',
-              border: '1px solid #ddd',
-              borderRadius: '4px',
-              fontSize: '14px',
-              backgroundColor: 'white'
-            }}
+            className="chat-input"
           />
           <button
             type="submit"
             disabled={loading || !input.trim() || !pageData || !webClip}
-            style={{
-              padding: '10px 20px',
-              backgroundColor: (loading || !input.trim() || !webClip) ? '#ccc' : '#0d6efd',
-              color: 'white',
-              border: 'none',
-              borderRadius: '4px',
-              cursor: (loading || !input.trim() || !webClip) ? 'not-allowed' : 'pointer',
-              fontSize: '14px',
-              fontWeight: 'bold'
-            }}
+            className="send-btn"
           >
-            Send
+            <Send size={16} />
           </button>
         </div>
       </form>
