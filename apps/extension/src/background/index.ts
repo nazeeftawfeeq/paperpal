@@ -39,6 +39,10 @@ chrome.runtime.onMessage.addListener((message: ExtensionMessage, _sender, sendRe
       handleOpenSidePanel().then(sendResponse);
       return true;
 
+    case 'getLibraryStats':
+      handleGetLibraryStats().then(sendResponse);
+      return true;
+
     default:
       sendResponse({ success: false, error: 'Unknown action' });
       return false;
@@ -156,6 +160,55 @@ async function handleOpenSidePanel(): Promise<MessageResponse> {
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to open side panel'
+    };
+  }
+}
+
+// Get library statistics (document and web clip counts)
+async function handleGetLibraryStats(): Promise<MessageResponse> {
+  try {
+    console.log('[Background] Fetching library stats...');
+
+    // Fetch web clips count
+    let webClipCount = 0;
+    try {
+      const webClipsResponse = await libraryApi.getWebClips();
+      console.log('[Background] Web clips response:', webClipsResponse);
+      webClipCount = Array.isArray(webClipsResponse)
+        ? webClipsResponse.length
+        : (webClipsResponse.results?.length || 0);
+    } catch (err) {
+      console.error('[Background] Error fetching web clips:', err);
+      // Continue even if web clips fetch fails
+    }
+
+    // Fetch documents count from the list endpoint
+    let documentCount = 0;
+    try {
+      const documentsResponse = await libraryApi.getDocuments();
+      console.log('[Background] Documents response:', documentsResponse);
+      documentCount = Array.isArray(documentsResponse)
+        ? documentsResponse.length
+        : (documentsResponse.results?.length || 0);
+    } catch (err) {
+      console.error('[Background] Error fetching documents:', err);
+      // Continue even if documents fetch fails
+    }
+
+    console.log('[Background] Final counts - Docs:', documentCount, 'WebClips:', webClipCount);
+
+    return {
+      success: true,
+      data: {
+        document_count: documentCount,
+        web_clip_count: webClipCount
+      }
+    };
+  } catch (error) {
+    console.error('[Background] Failed to get library stats:', error);
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'Failed to get library stats'
     };
   }
 }

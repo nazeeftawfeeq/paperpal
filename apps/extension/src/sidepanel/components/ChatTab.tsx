@@ -38,13 +38,13 @@ export default function ChatTab() {
     fetchCurrentTabUrl();
 
     // Listen for tab switches
-    const handleTabActivated = (activeInfo: chrome.tabs.TabActiveInfo) => {
+    const handleTabActivated = (_activeInfo: chrome.tabs.TabActiveInfo) => {
       fetchCurrentTabUrl();
       setShowTabWarning(true); // Show warning again on tab switch
     };
 
     // Listen for URL changes within the same tab
-    const handleTabUpdated = (tabId: number, changeInfo: chrome.tabs.TabChangeInfo, tab: chrome.tabs.Tab) => {
+    const handleTabUpdated = (_tabId: number, changeInfo: chrome.tabs.TabChangeInfo, _tab: chrome.tabs.Tab) => {
       if (changeInfo.url) {
         fetchCurrentTabUrl();
         setShowTabWarning(true); // Show warning again on URL change
@@ -274,32 +274,65 @@ export default function ChatTab() {
               {pageData.url}
             </div>
           </div>
-          {webClip && webClip.summary && (
-            <button
-              onClick={() => setShowSummaryModal(true)}
-              style={{
-                padding: '8px 12px',
-                backgroundColor: '#f9fafb',
-                border: '1px solid #e5e7eb',
-                borderRadius: '8px',
-                cursor: 'pointer',
-                fontSize: '12px',
-                fontWeight: '500',
-                color: '#4b5563',
-                transition: 'all 0.2s ease',
-                whiteSpace: 'nowrap'
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.backgroundColor = '#f3f4f6';
-                e.currentTarget.style.borderColor = '#2563eb';
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.backgroundColor = '#f9fafb';
-                e.currentTarget.style.borderColor = '#e5e7eb';
-              }}
-            >
-              📄 Summary
-            </button>
+          {webClip && (
+            <>
+              {webClip.summary ? (
+                <button
+                  onClick={() => setShowSummaryModal(true)}
+                  style={{
+                    padding: '8px 12px',
+                    backgroundColor: '#f9fafb',
+                    border: '1px solid #e5e7eb',
+                    borderRadius: '8px',
+                    cursor: 'pointer',
+                    fontSize: '12px',
+                    fontWeight: '500',
+                    color: '#4b5563',
+                    transition: 'all 0.2s ease',
+                    whiteSpace: 'nowrap'
+                  }}
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.backgroundColor = '#f3f4f6';
+                    e.currentTarget.style.borderColor = '#2563eb';
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.backgroundColor = '#f9fafb';
+                    e.currentTarget.style.borderColor = '#e5e7eb';
+                  }}
+                >
+                  📄 Summary
+                </button>
+              ) : (
+                <div style={{
+                  padding: '8px 12px',
+                  backgroundColor: '#f9fafb',
+                  border: '1px solid #e5e7eb',
+                  borderRadius: '8px',
+                  fontSize: '12px',
+                  color: '#6b7280',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  whiteSpace: 'nowrap'
+                }}>
+                  <div style={{
+                    width: '12px',
+                    height: '12px',
+                    border: '2px solid #e5e7eb',
+                    borderTop: '2px solid #2563eb',
+                    borderRadius: '50%',
+                    animation: 'spin 0.8s linear infinite'
+                  }} />
+                  <style>{`
+                    @keyframes spin {
+                      0% { transform: rotate(0deg); }
+                      100% { transform: rotate(360deg); }
+                    }
+                  `}</style>
+                  Summarizing...
+                </div>
+              )}
+            </>
           )}
         </div>
       )}

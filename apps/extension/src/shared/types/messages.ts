@@ -28,7 +28,8 @@ export type ExtensionMessage =
   | { action: 'generateCitation'; data: CitationMetadata }
   | { action: 'openSidePanel' }
   | { action: 'getAuthStatus' }
-  | { action: 'logout' };
+  | { action: 'logout' }
+  | { action: 'getLibraryStats' };
 
 // Messages to content script
 export type ContentScriptMessage =

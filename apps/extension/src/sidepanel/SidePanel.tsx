@@ -9,9 +9,12 @@ export default function SidePanel() {
   const [activeTab, setActiveTab] = useState<TabType>('chat');
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [libraryStats, setLibraryStats] = useState<{ totalDocs: number; totalWebClips: number } | null>(null);
 
   useEffect(() => {
     checkAuthStatus();
+    // Fetch library stats immediately when side panel opens
+    fetchLibraryStats();
   }, []);
 
   const checkAuthStatus = async () => {
@@ -24,6 +27,20 @@ export default function SidePanel() {
       console.error('Failed to check auth status:', err);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const fetchLibraryStats = async () => {
+    try {
+      const response = await chrome.runtime.sendMessage({ action: 'getLibraryStats' });
+      if (response.success && response.data) {
+        setLibraryStats({
+          totalDocs: response.data.document_count,
+          totalWebClips: response.data.web_clip_count
+        });
+      }
+    } catch (err) {
+      console.error('Failed to fetch library stats:', err);
     }
   };
 
@@ -145,7 +162,11 @@ export default function SidePanel() {
           <ChatTab />
         </div>
         <div style={{ display: activeTab === 'search' ? 'block' : 'none', height: '100%' }}>
-          <SearchTab />
+          <SearchTab
+            totalDocs={libraryStats?.totalDocs ?? 0}
+            totalWebClips={libraryStats?.totalWebClips ?? 0}
+            statsLoaded={libraryStats !== null}
+          />
         </div>
         <div style={{ display: activeTab === 'citations' ? 'block' : 'none', height: '100%' }}>
           <CitationsTab />
