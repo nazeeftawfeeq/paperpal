@@ -42,7 +42,7 @@ const hardLogout = () => {
   // Hard redirect so in-memory state is cleared too
   // Only redirect if not already on login page to prevent reload loops
   if (!window.location.pathname.includes("/login") &&
-      !window.location.pathname.includes("/register")) {
+    !window.location.pathname.includes("/register")) {
     window.location.replace("/login");
   }
 };
@@ -475,16 +475,16 @@ export async function semanticSearch(
 
 export async function listFolders(
   parentId?: number | null,
-  viewMode?: "home" | "shared-by-me" | "shared-with-me"  // ADD "shared-by-me" here
+  viewMode?: "all" | "home" | "shared-by-me" | "shared-with-me" | "webclips"
 ) {
   const parent = parentId === null ? "null" : parentId?.toString() ?? undefined;
   const params: any = parent ? { parent } : {};
-  
+
   // Only add the view param for shared-with-me (shared-by-me will be implemented later)
   if (viewMode === "shared-with-me") {
     params.view = "shared-with-me";
   }
-  
+
   const r = await api.get<Folder[]>("/library/folders/", { params });
   return r.data;
 }
@@ -520,15 +520,17 @@ export async function getFolder(id: number) {
 
 export async function listDocumentsByFolder(
   folderId?: number | null,
-  viewMode?: "home" | "shared-by-me" | "shared-with-me"  // ADD "shared-by-me" here
+  viewMode?: "all" | "home" | "shared-by-me" | "shared-with-me" | "webclips"
 ) {
   const folder = folderId === null ? "null" : folderId?.toString() ?? undefined;
   const params: any = folder ? { folder } : {};
-  
+
   if (viewMode === "shared-with-me") {
     params.view = "shared-with-me";
+  } else if (viewMode === "all") {
+    params.view = "all";
   }
-  
+
   const r = await api.get<Document[]>("/library/documents/", { params });
   return r.data;
 }
@@ -611,25 +613,25 @@ export async function listDocumentShares(docId: number) {
   const r = await api.get(`/library/document-shares/?document=${docId}`);
   return r.data;
 }
-export async function createFolderShare(payload: {folder: number; user_id: number; role: string; can_reshare?: boolean;}) {
+export async function createFolderShare(payload: { folder: number; user_id: number; role: string; can_reshare?: boolean; }) {
   const r = await api.post(`/library/folder-shares/`, payload);
   return r.data;
 }
-export async function createDocumentShare(payload: {document: number; user_id: number; role: string; can_reshare?: boolean;}) {
+export async function createDocumentShare(payload: { document: number; user_id: number; role: string; can_reshare?: boolean; }) {
   const r = await api.post(`/library/document-shares/`, payload);
   return r.data;
 }
-export async function updateShare(kind: "folder"|"document", id: number, patch: Partial<{role: string; can_reshare: boolean;}>) {
+export async function updateShare(kind: "folder" | "document", id: number, patch: Partial<{ role: string; can_reshare: boolean; }>) {
   const base = kind === "folder" ? "folder-shares" : "document-shares";
   const r = await api.patch(`/library/${base}/${id}/`, patch);
   return r.data;
 }
-export async function deleteShare(kind: "folder"|"document", id: number) {
+export async function deleteShare(kind: "folder" | "document", id: number) {
   const base = kind === "folder" ? "folder-shares" : "document-shares";
   await api.delete(`/library/${base}/${id}/`);
 }
 
-export async function removeMyShareAccess(kind: "folder"|"document", itemId: number) {
+export async function removeMyShareAccess(kind: "folder" | "document", itemId: number) {
   // Use the dedicated backend endpoint to remove current user's own share
   const base = kind === "folder" ? "folder-shares" : "document-shares";
   const itemKey = kind === "folder" ? "folder" : "document";
@@ -666,4 +668,15 @@ export async function getCitation(docId: number, style: CitationStyle = 'apa'): 
     params: { style }
   });
   return r.data;
+}
+
+/* ---------------- Web Clips ---------------- */
+
+export async function listWebClips() {
+  const r = await api.get<WebClip[]>('/library/web-clips/');
+  return r.data;
+}
+
+export async function deleteWebClip(id: number) {
+  await api.delete(`/library/web-clips/${id}/`);
 }

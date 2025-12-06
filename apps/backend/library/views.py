@@ -103,6 +103,11 @@ class DocumentViewSet(viewsets.ModelViewSet):
         if self.action == 'list':
             qs = qs.filter(processing_status=ProcessingStatus.COMPLETED)
 
+        # For "all" view mode, return all documents without folder filtering
+        if view_mode == "all":
+            return qs
+
+
         # Accept ?folder= or ?folder_id=
         folder = self.request.query_params.get("folder", "__MISSING__")
         folder_id = self.request.query_params.get("folder_id", "__MISSING__")
