@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { MessageResponse } from '../../shared/types/messages';
+import { Search, FileText, Globe, Loader2, AlertCircle, ArrowRight } from 'lucide-react';
 
 // New backend response format interfaces
 interface MatchingChunk {
@@ -9,6 +10,7 @@ interface MatchingChunk {
 interface DocumentResult {
   id: number;
   title: string;
+  extracted_title?: string;
   author?: string;
   created_at: string;
   similarity_score: number;
@@ -82,7 +84,7 @@ export default function SearchTab({ totalDocs, totalWebClips, statsLoaded }: Sea
         const documentResults: CombinedSearchResult[] = searchData.documents.map(doc => ({
           type: 'document',
           id: doc.id,
-          title: doc.title,
+          title: doc.extracted_title || doc.title,
           author: doc.author,
           created_at: doc.created_at,
           similarity_score: doc.similarity_score,
@@ -125,246 +127,180 @@ export default function SearchTab({ totalDocs, totalWebClips, statsLoaded }: Sea
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', backgroundColor: 'white' }}>
+    <div className="flex flex-col h-full bg-gray-50">
       {/* Search form */}
-      <form onSubmit={handleSearch} style={{ padding: '16px', borderBottom: '1px solid #f3f4f6' }}>
-        <div style={{ display: 'flex', gap: '8px' }}>
+      <form onSubmit={handleSearch} className="search-header">
+        <div className="search-input-wrapper">
           <input
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search your library..."
             disabled={loading}
-            style={{
-              flex: 1,
-              padding: '12px 16px',
-              border: '1px solid #e5e7eb',
-              borderRadius: '10px',
-              fontSize: '14px',
-              backgroundColor: 'white',
-              color: '#1f2937',
-              outline: 'none',
-              transition: 'border-color 0.2s ease'
-            }}
-            onFocus={(e) => e.currentTarget.style.borderColor = '#2563eb'}
-            onBlur={(e) => e.currentTarget.style.borderColor = '#e5e7eb'}
+            className="search-input"
             autoFocus
           />
           <button
             type="submit"
             disabled={loading || !query.trim()}
-            style={{
-              padding: '12px 20px',
-              backgroundColor: loading || !query.trim() ? '#e5e7eb' : '#2563eb',
-              color: loading || !query.trim() ? '#9ca3af' : 'white',
-              border: 'none',
-              borderRadius: '10px',
-              cursor: loading || !query.trim() ? 'not-allowed' : 'pointer',
-              fontSize: '14px',
-              fontWeight: '600',
-              transition: 'all 0.2s ease'
-            }}
-            onMouseEnter={(e) => {
-              if (!loading && query.trim()) e.currentTarget.style.backgroundColor = '#1d4ed8';
-            }}
-            onMouseLeave={(e) => {
-              if (!loading && query.trim()) e.currentTarget.style.backgroundColor = '#2563eb';
-            }}
+            className="search-btn"
           >
-            {loading ? 'Searching...' : 'Search'}
+            {loading ? <Loader2 size={16} className="animate-spin" /> : <Search size={16} />}
           </button>
         </div>
       </form>
 
       {/* Results area */}
-      <div style={{ flex: 1, overflowY: 'auto', padding: '16px' }}>
+      <div className="flex-1 overflow-y-auto" style={{ padding: '16px' }}>
         {error && (
-          <div style={{ padding: '14px', backgroundColor: '#fef2f2', color: '#991b1b', border: '1px solid #fecaca', borderRadius: '10px', fontSize: '13px', marginBottom: '16px' }}>
+          <div className="error-message">
+            <AlertCircle size={16} />
             {error}
           </div>
         )}
 
         {!searched && !loading && (
-          <div style={{ padding: '32px 20px', textAlign: 'center' }}>
-            <div style={{ fontSize: '48px', marginBottom: '16px' }}>🔍</div>
-            <h3 style={{ margin: '0 0 12px 0', fontSize: '18px', fontWeight: '600', color: '#1f2937' }}>
+          <div className="flex flex-col items-center justify-center text-center" style={{ padding: '32px 16px' }}>
+            <div style={{
+              width: '64px',
+              height: '64px',
+              backgroundColor: '#eff6ff',
+              borderRadius: '50%',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              color: '#2563eb',
+              marginBottom: '16px'
+            }}>
+              <Search size={32} />
+            </div>
+            <h3 style={{ fontSize: '18px', fontWeight: '700', color: '#111827', marginBottom: '8px' }}>
               Semantic Library Search
             </h3>
-            <p style={{ margin: '0 0 20px 0', fontSize: '14px', color: '#6b7280', lineHeight: '1.6' }}>
-              Search across your entire library using AI-powered semantic search.<br />
+            <p style={{ fontSize: '14px', color: '#6b7280', maxWidth: '280px', marginBottom: '24px', lineHeight: '1.5' }}>
+              Search across your entire library using AI-powered semantic search.
               Unlike keyword search, this understands meaning and context.
             </p>
 
             {!statsLoaded ? (
-              <div style={{
-                display: 'inline-flex',
-                gap: '8px',
-                padding: '8px 16px',
-                backgroundColor: '#f9fafb',
-                border: '1px solid #e5e7eb',
-                borderRadius: '8px',
-                fontSize: '12px',
-                color: '#6b7280',
-                marginBottom: '20px',
-                alignItems: 'center'
-              }}>
-                <div style={{
-                  width: '14px',
-                  height: '14px',
-                  border: '2px solid #e5e7eb',
-                  borderTop: '2px solid #2563eb',
-                  borderRadius: '50%',
-                  animation: 'spin 0.8s linear infinite'
-                }} />
-                <style>{`
-                  @keyframes spin {
-                    0% { transform: rotate(0deg); }
-                    100% { transform: rotate(360deg); }
-                  }
-                `}</style>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '8px 16px', backgroundColor: 'white', border: '1px solid #e5e7eb', borderRadius: '999px', fontSize: '12px', color: '#6b7280', marginBottom: '24px' }}>
+                <Loader2 size={12} className="animate-spin" color="#2563eb" />
                 Loading library stats...
               </div>
             ) : (totalDocs > 0 || totalWebClips > 0) ? (
-              <div style={{
-                display: 'inline-flex',
-                gap: '12px',
-                padding: '8px 16px',
-                backgroundColor: '#f0f9ff',
-                border: '1px solid #bae6fd',
-                borderRadius: '8px',
-                fontSize: '12px',
-                color: '#0369a1',
-                marginBottom: '20px'
-              }}>
-                <span style={{ fontWeight: '600' }}>
-                  📄 {totalDocs} PDF{totalDocs !== 1 ? 's' : ''}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '8px 16px', backgroundColor: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '999px', fontSize: '12px', color: '#1d4ed8', marginBottom: '24px' }}>
+                <span style={{ fontWeight: '600', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                  <FileText size={12} /> {totalDocs} PDF{totalDocs !== 1 ? 's' : ''}
                 </span>
-                <span style={{ color: '#bae6fd' }}>•</span>
-                <span style={{ fontWeight: '600' }}>
-                  🌐 {totalWebClips} Web Clip{totalWebClips !== 1 ? 's' : ''}
+                <span style={{ color: '#93c5fd' }}>•</span>
+                <span style={{ fontWeight: '600', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                  <Globe size={12} /> {totalWebClips} Web Clip{totalWebClips !== 1 ? 's' : ''}
                 </span>
               </div>
             ) : null}
 
-            <div style={{
-              backgroundColor: '#f9fafb',
-              border: '1px solid #e5e7eb',
-              borderRadius: '10px',
-              padding: '16px',
-              textAlign: 'left',
-              marginTop: '24px'
-            }}>
-              <div style={{ fontSize: '12px', fontWeight: '600', color: '#4b5563', marginBottom: '12px' }}>
-                💡 EXAMPLE SEARCHES
+            <div className="card" style={{ width: '100%', padding: '16px', textAlign: 'left' }}>
+              <div style={{ fontSize: '12px', fontWeight: '700', color: '#9ca3af', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '12px' }}>
+                Example Searches
               </div>
-              <div style={{ fontSize: '13px', color: '#6b7280', lineHeight: '1.8' }}>
-                • "neural network training" → finds papers about backpropagation, SGD<br />
-                • "climate change impact" → finds studies about global warming effects<br />
-                • "quantum computing algorithms" → finds papers on Shor's, Grover's algorithms
-              </div>
+              <ul style={{ margin: 0, padding: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: '10px', fontSize: '14px', color: '#4b5563' }}>
+                <li style={{ display: 'flex', alignItems: 'flex-start', gap: '8px' }}>
+                  <span style={{ color: '#2563eb', marginTop: '2px' }}>•</span>
+                  <span>"neural network training"</span>
+                </li>
+                <li style={{ display: 'flex', alignItems: 'flex-start', gap: '8px' }}>
+                  <span style={{ color: '#2563eb', marginTop: '2px' }}>•</span>
+                  <span>"climate change impact"</span>
+                </li>
+                <li style={{ display: 'flex', alignItems: 'flex-start', gap: '8px' }}>
+                  <span style={{ color: '#2563eb', marginTop: '2px' }}>•</span>
+                  <span>"quantum computing algorithms"</span>
+                </li>
+              </ul>
             </div>
           </div>
         )}
 
         {searched && !loading && results.length === 0 && !error && (
-          <div style={{ textAlign: 'center', color: '#666', padding: '40px 20px' }}>
-            <div style={{ fontSize: '48px', marginBottom: '10px' }}>📭</div>
+          <div className="flex flex-col items-center justify-center text-center" style={{ padding: '48px 16px', color: '#6b7280' }}>
+            <div style={{ fontSize: '48px', marginBottom: '12px' }}>📭</div>
             <div style={{ fontSize: '14px' }}>No documents found matching "{query}"</div>
           </div>
         )}
 
         {results.length > 0 && (
           <>
-            <div style={{ fontSize: '13px', color: '#666', marginBottom: '15px', fontWeight: 'bold' }}>
-              {results.length} result{results.length !== 1 ? 's' : ''} for "{query}"
+            <div style={{ fontSize: '12px', fontWeight: '700', color: '#9ca3af', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '16px', paddingLeft: '4px' }}>
+              {results.length} result{results.length !== 1 ? 's' : ''} found
             </div>
 
-            {results.map((result) => (
-              <div
-                key={`${result.type}-${result.id}`}
-                style={{
-                  padding: '15px',
-                  backgroundColor: 'white',
-                  border: '1px solid #ddd',
-                  borderRadius: '8px',
-                  marginBottom: '12px',
-                  cursor: 'pointer',
-                  transition: 'box-shadow 0.2s'
-                }}
-                onClick={() => handleResultClick(result)}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.boxShadow = '0 2px 8px rgba(0,0,0,0.1)';
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.boxShadow = 'none';
-                }}
-              >
-                {/* Title with icon and badge */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
-                  <div style={{ fontSize: '16px' }}>
-                    {result.type === 'document' ? '📄' : '🌐'}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              {results.map((result) => (
+                <div
+                  key={`${result.type}-${result.id}`}
+                  onClick={() => handleResultClick(result)}
+                  className="result-item"
+                >
+                  {/* Title with icon and badge */}
+                  <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px', marginBottom: '8px' }}>
+                    <div className={`result-icon ${result.type === 'document' ? 'doc' : 'web'}`}>
+                      {result.type === 'document' ? <FileText size={18} /> : <Globe size={18} />}
+                    </div>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '2px' }}>
+                        <h4 style={{ margin: 0, fontSize: '14px', fontWeight: '600', color: '#111827', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {result.title}
+                        </h4>
+                        {result.type === 'web_clip' && (
+                          <span style={{ padding: '2px 6px', backgroundColor: '#eff6ff', color: '#2563eb', borderRadius: '4px', fontSize: '10px', fontWeight: '700', textTransform: 'uppercase', flexShrink: 0 }}>
+                            Web Clip
+                          </span>
+                        )}
+                      </div>
+                      <div style={{ fontSize: '12px', color: '#6b7280', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        {result.author && <span>{result.author}</span>}
+                        {result.author && <span style={{ color: '#d1d5db' }}>•</span>}
+                        <span>{new Date(result.created_at).toLocaleDateString()}</span>
+                      </div>
+                    </div>
                   </div>
-                  <div style={{ fontSize: '14px', fontWeight: 'bold', color: '#333', flex: 1 }}>
-                    {result.title}
-                  </div>
-                  {result.type === 'web_clip' && (
+
+                  {/* Match percentage */}
+                  <div style={{ marginBottom: '12px', display: 'flex', alignItems: 'center', gap: '8px' }}>
                     <span style={{
-                      display: 'inline-block',
+                      display: 'inline-flex',
+                      alignItems: 'center',
                       padding: '2px 8px',
-                      backgroundColor: '#e7f3ff',
-                      color: '#0d6efd',
                       borderRadius: '4px',
-                      fontSize: '10px',
-                      fontWeight: 'bold',
-                      whiteSpace: 'nowrap'
+                      fontSize: '11px',
+                      fontWeight: '700',
+                      backgroundColor: result.similarity_score > 0.8 ? '#ecfdf5' : '#fffbeb',
+                      color: result.similarity_score > 0.8 ? '#059669' : '#b45309'
                     }}>
-                      Web Clip
+                      {Math.round(result.similarity_score * 100)}% Match
                     </span>
+                    {result.type === 'document' && result.best_page && (
+                      <span style={{ fontSize: '11px', color: '#9ca3af' }}>
+                        Page {result.best_page}
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Matching chunks */}
+                  {result.matching_chunks && result.matching_chunks.length > 0 && (
+                    <div style={{ fontSize: '12px', color: '#4b5563', lineHeight: '1.5', backgroundColor: '#f9fafb', padding: '10px', borderRadius: '8px', border: '1px solid #f3f4f6' }}>
+                      "{result.matching_chunks[0].text.slice(0, 150)}
+                      {result.matching_chunks[0].text.length > 150 && '...'}"
+                    </div>
                   )}
-                </div>
 
-                {/* Author and date */}
-                <div style={{ fontSize: '12px', color: '#666', marginBottom: '8px' }}>
-                  {result.author && <span>{result.author} • </span>}
-                  {new Date(result.created_at).toLocaleDateString()}
-                </div>
-
-                {/* Match percentage */}
-                <div style={{ marginBottom: '8px' }}>
-                  <span style={{
-                    display: 'inline-block',
-                    padding: '2px 8px',
-                    backgroundColor: result.similarity_score > 0.8 ? '#d4edda' : '#fff3cd',
-                    color: result.similarity_score > 0.8 ? '#155724' : '#856404',
-                    borderRadius: '12px',
-                    fontSize: '11px',
-                    fontWeight: 'bold'
-                  }}>
-                    {Math.round(result.similarity_score * 100)}% match
-                  </span>
-                </div>
-
-                {/* Matching chunks */}
-                {result.matching_chunks && result.matching_chunks.length > 0 && (
-                  <div style={{ fontSize: '13px', color: '#666', lineHeight: '1.5', marginBottom: '8px' }}>
-                    {result.matching_chunks[0].text.slice(0, 200)}
-                    {result.matching_chunks[0].text.length > 200 && '...'}
+                  {/* Open link */}
+                  <div style={{ marginTop: '12px', display: 'flex', alignItems: 'center', fontSize: '12px', fontWeight: '500', color: '#2563eb' }}>
+                    {result.type === 'web_clip' ? 'Open in New Tab' : 'Open in PaperPal'} <ArrowRight size={12} style={{ marginLeft: '4px' }} />
                   </div>
-                )}
-
-                {/* Best page reference (only for documents) */}
-                {result.type === 'document' && result.best_page && (
-                  <div style={{ fontSize: '11px', color: '#0d6efd', marginTop: '6px' }}>
-                    Page {result.best_page}
-                  </div>
-                )}
-
-                {/* Open link */}
-                <div style={{ fontSize: '12px', color: '#0d6efd', marginTop: '10px', fontWeight: 'bold' }}>
-                  Click to open in PaperPal →
                 </div>
-              </div>
-            ))}
+              ))}
+            </div>
           </>
         )}
       </div>

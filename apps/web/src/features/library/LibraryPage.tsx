@@ -2630,14 +2630,14 @@ export default function LibraryPage() {
         </div>
         </div>
 
-        {/* Document Cards */}
         <div
-          className="flex-fill"
           style={{
+            flex: 1, // Forces flex-basis: 0, preventing overflow
             overflow: "auto",
             position: "relative",
             width: "100%",
-            padding: "0 16px",
+            padding: "0 16px 8px 16px", // Added bottom padding to match gap
+            minHeight: 0,
           }}
         >
           {loading ? (

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { CitationMetadata, MessageResponse } from '../../shared/types/messages';
 import { CitationResponse } from '../../shared/types/api';
+import { BookOpen, Copy, Check, Download, Loader2, AlertCircle, RefreshCw } from 'lucide-react';
 
 type CitationStyle = 'apa' | 'mla' | 'chicago' | 'ieee' | 'harvard' | 'bibtex';
 
@@ -123,64 +124,57 @@ export default function CitationsTab() {
   ];
 
   return (
-    <div style={{ padding: '16px', overflowY: 'auto', height: '100%', backgroundColor: 'white' }}>
+    <div className="citation-container">
       {/* Header with explanation */}
-      <div style={{ marginBottom: '24px' }}>
-        <h3 style={{ margin: '0 0 10px 0', fontSize: '18px', fontWeight: '600', color: '#1f2937' }}>
-          📚 Generate Citation
-        </h3>
-        <p style={{ margin: '0 0 16px 0', fontSize: '13px', color: '#6b7280', lineHeight: '1.6' }}>
-          Automatically create properly formatted citations for the current webpage.<br />
-          Perfect for citing blog posts, articles, or online resources in your papers.
-        </p>
-
-        <div style={{
-          backgroundColor: '#f9fafb',
-          border: '1px solid #e5e7eb',
-          borderRadius: '10px',
-          padding: '14px',
-          marginBottom: '16px'
-        }}>
-          <div style={{ fontSize: '11px', fontWeight: '600', color: '#4b5563', marginBottom: '10px' }}>
-            💡 COMMON USE CASES
+      <div className="citation-header">
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
+          <div style={{ width: '32px', height: '32px', backgroundColor: '#f3e8ff', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#9333ea' }}>
+            <BookOpen size={16} />
           </div>
-          <div style={{ fontSize: '12px', color: '#6b7280', lineHeight: '1.7' }}>
-            • Citing blog posts in your literature review<br />
-            • Referencing online documentation<br />
-            • Adding web sources to bibliography
+          <h3 style={{ margin: 0, fontSize: '18px', fontWeight: '700', color: '#111827' }}>
+            Generate Citation
+          </h3>
+        </div>
+        
+        <div className="card" style={{ padding: '16px', marginBottom: '16px' }}>
+          <div style={{ fontSize: '12px', fontWeight: '700', color: '#9ca3af', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '8px' }}>
+            Common Use Cases
           </div>
+          <ul style={{ margin: 0, padding: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '14px', color: '#4b5563' }}>
+            <li style={{ display: 'flex', alignItems: 'flex-start', gap: '8px' }}>
+              <span style={{ color: '#9333ea', marginTop: '2px' }}>•</span>
+              <span>Citing blog posts in your literature review</span>
+            </li>
+            <li style={{ display: 'flex', alignItems: 'flex-start', gap: '8px' }}>
+              <span style={{ color: '#9333ea', marginTop: '2px' }}>•</span>
+              <span>Referencing online documentation</span>
+            </li>
+            <li style={{ display: 'flex', alignItems: 'flex-start', gap: '8px' }}>
+              <span style={{ color: '#9333ea', marginTop: '2px' }}>•</span>
+              <span>Adding web sources to bibliography</span>
+            </li>
+          </ul>
         </div>
       </div>
 
-      <form onSubmit={handleGenerate}>
+      <form onSubmit={handleGenerate} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
         {/* Title */}
-        <div style={{ marginBottom: '14px' }}>
-          <label style={{ display: 'block', fontSize: '12px', fontWeight: '600', marginBottom: '6px', color: '#4b5563' }}>
-            Title *
+        <div className="form-group">
+          <label style={{ display: 'block', fontSize: '12px', fontWeight: '600', color: '#374151', marginBottom: '6px' }}>
+            Title <span style={{ color: '#dc2626' }}>*</span>
           </label>
           <input
             type="text"
             value={metadata.title}
             onChange={(e) => setMetadata({ ...metadata, title: e.target.value })}
             required
-            style={{
-              width: '100%',
-              padding: '10px 12px',
-              border: '1px solid #e5e7eb',
-              borderRadius: '8px',
-              fontSize: '14px',
-              boxSizing: 'border-box',
-              outline: 'none',
-              transition: 'border-color 0.2s ease'
-            }}
-            onFocus={(e) => e.currentTarget.style.borderColor = '#2563eb'}
-            onBlur={(e) => e.currentTarget.style.borderColor = '#e5e7eb'}
+            className="input"
           />
         </div>
 
         {/* Author */}
-        <div style={{ marginBottom: '14px' }}>
-          <label style={{ display: 'block', fontSize: '12px', fontWeight: '600', marginBottom: '6px', color: '#4b5563' }}>
+        <div className="form-group">
+          <label style={{ display: 'block', fontSize: '12px', fontWeight: '600', color: '#374151', marginBottom: '6px' }}>
             Author
           </label>
           <input
@@ -188,98 +182,56 @@ export default function CitationsTab() {
             value={metadata.author}
             onChange={(e) => setMetadata({ ...metadata, author: e.target.value })}
             placeholder="Last, First"
-            style={{
-              width: '100%',
-              padding: '10px 12px',
-              border: '1px solid #e5e7eb',
-              borderRadius: '8px',
-              fontSize: '14px',
-              boxSizing: 'border-box',
-              outline: 'none',
-              transition: 'border-color 0.2s ease'
-            }}
-            onFocus={(e) => e.currentTarget.style.borderColor = '#2563eb'}
-            onBlur={(e) => e.currentTarget.style.borderColor = '#e5e7eb'}
+            className="input"
           />
         </div>
 
-        {/* Publication Date */}
-        <div style={{ marginBottom: '14px' }}>
-          <label style={{ display: 'block', fontSize: '12px', fontWeight: '600', marginBottom: '6px', color: '#4b5563' }}>
-            Publication Date
-          </label>
-          <input
-            type="date"
-            value={metadata.publicationDate}
-            onChange={(e) => setMetadata({ ...metadata, publicationDate: e.target.value })}
-            style={{
-              width: '100%',
-              padding: '10px 12px',
-              border: '1px solid #e5e7eb',
-              borderRadius: '8px',
-              fontSize: '14px',
-              boxSizing: 'border-box',
-              outline: 'none',
-              transition: 'border-color 0.2s ease'
-            }}
-            onFocus={(e) => e.currentTarget.style.borderColor = '#2563eb'}
-            onBlur={(e) => e.currentTarget.style.borderColor = '#e5e7eb'}
-          />
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
+          {/* Publication Date */}
+          <div className="form-group">
+            <label style={{ display: 'block', fontSize: '12px', fontWeight: '600', color: '#374151', marginBottom: '6px' }}>
+              Publication Date
+            </label>
+            <input
+              type="date"
+              value={metadata.publicationDate}
+              onChange={(e) => setMetadata({ ...metadata, publicationDate: e.target.value })}
+              className="input"
+            />
+          </div>
+
+          {/* Access Date */}
+          <div className="form-group">
+            <label style={{ display: 'block', fontSize: '12px', fontWeight: '600', color: '#374151', marginBottom: '6px' }}>
+              Access Date <span style={{ color: '#dc2626' }}>*</span>
+            </label>
+            <input
+              type="date"
+              value={metadata.accessDate}
+              onChange={(e) => setMetadata({ ...metadata, accessDate: e.target.value })}
+              required
+              className="input"
+            />
+          </div>
         </div>
 
         {/* URL */}
-        <div style={{ marginBottom: '14px' }}>
-          <label style={{ display: 'block', fontSize: '12px', fontWeight: '600', marginBottom: '6px', color: '#4b5563' }}>
-            URL *
+        <div className="form-group">
+          <label style={{ display: 'block', fontSize: '12px', fontWeight: '600', color: '#374151', marginBottom: '6px' }}>
+            URL <span style={{ color: '#dc2626' }}>*</span>
           </label>
           <input
             type="url"
             value={metadata.url}
             onChange={(e) => setMetadata({ ...metadata, url: e.target.value })}
             required
-            style={{
-              width: '100%',
-              padding: '10px 12px',
-              border: '1px solid #e5e7eb',
-              borderRadius: '8px',
-              fontSize: '14px',
-              boxSizing: 'border-box',
-              outline: 'none',
-              transition: 'border-color 0.2s ease'
-            }}
-            onFocus={(e) => e.currentTarget.style.borderColor = '#2563eb'}
-            onBlur={(e) => e.currentTarget.style.borderColor = '#e5e7eb'}
-          />
-        </div>
-
-        {/* Access Date */}
-        <div style={{ marginBottom: '14px' }}>
-          <label style={{ display: 'block', fontSize: '12px', fontWeight: '600', marginBottom: '6px', color: '#4b5563' }}>
-            Access Date *
-          </label>
-          <input
-            type="date"
-            value={metadata.accessDate}
-            onChange={(e) => setMetadata({ ...metadata, accessDate: e.target.value })}
-            required
-            style={{
-              width: '100%',
-              padding: '10px 12px',
-              border: '1px solid #e5e7eb',
-              borderRadius: '8px',
-              fontSize: '14px',
-              boxSizing: 'border-box',
-              outline: 'none',
-              transition: 'border-color 0.2s ease'
-            }}
-            onFocus={(e) => e.currentTarget.style.borderColor = '#2563eb'}
-            onBlur={(e) => e.currentTarget.style.borderColor = '#e5e7eb'}
+            className="input"
           />
         </div>
 
         {/* Citation Style */}
-        <div style={{ marginBottom: '18px' }}>
-          <label style={{ display: 'block', fontSize: '12px', fontWeight: '600', marginBottom: '10px', color: '#4b5563' }}>
+        <div className="form-group">
+          <label style={{ display: 'block', fontSize: '12px', fontWeight: '600', color: '#374151', marginBottom: '8px' }}>
             Citation Style
           </label>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
@@ -288,27 +240,7 @@ export default function CitationsTab() {
                 key={s.value}
                 type="button"
                 onClick={() => handleStyleChange(s.value)}
-                style={{
-                  padding: '8px 14px',
-                  backgroundColor: style === s.value ? '#2563eb' : 'white',
-                  color: style === s.value ? 'white' : '#6b7280',
-                  border: '1px solid #e5e7eb',
-                  borderRadius: '8px',
-                  cursor: 'pointer',
-                  fontSize: '12px',
-                  fontWeight: style === s.value ? '600' : '500',
-                  transition: 'all 0.2s ease'
-                }}
-                onMouseEnter={(e) => {
-                  if (style !== s.value) {
-                    e.currentTarget.style.backgroundColor = '#f9fafb';
-                  }
-                }}
-                onMouseLeave={(e) => {
-                  if (style !== s.value) {
-                    e.currentTarget.style.backgroundColor = 'white';
-                  }
-                }}
+                className={`style-chip ${style === s.value ? 'active' : ''}`}
               >
                 {s.label}
               </button>
@@ -320,121 +252,79 @@ export default function CitationsTab() {
         <button
           type="submit"
           disabled={loading || !metadata.title || !metadata.url}
-          style={{
-            width: '100%',
-            padding: '12px',
-            backgroundColor: loading || !metadata.title || !metadata.url ? '#e5e7eb' : '#059669',
-            color: loading || !metadata.title || !metadata.url ? '#9ca3af' : 'white',
-            border: 'none',
-            borderRadius: '10px',
-            cursor: loading || !metadata.title || !metadata.url ? 'not-allowed' : 'pointer',
-            fontSize: '14px',
-            fontWeight: '600',
-            marginBottom: '20px',
-            transition: 'all 0.2s ease'
-          }}
-          onMouseEnter={(e) => {
-            if (!loading && metadata.title && metadata.url) {
-              e.currentTarget.style.backgroundColor = '#047857';
-            }
-          }}
-          onMouseLeave={(e) => {
-            if (!loading && metadata.title && metadata.url) {
-              e.currentTarget.style.backgroundColor = '#059669';
-            }
-          }}
+          className="btn btn-success w-full"
+          style={{ padding: '10px' }}
         >
-          {loading ? 'Generating...' : 'Generate Citation'}
+          {loading ? (
+            <>
+              <Loader2 size={16} className="animate-spin" style={{ marginRight: '8px' }} />
+              Generating...
+            </>
+          ) : (
+            <>
+              <RefreshCw size={16} style={{ marginRight: '8px' }} />
+              Generate Citation
+            </>
+          )}
         </button>
       </form>
 
       {/* Error */}
       {error && (
-        <div style={{ padding: '14px', backgroundColor: '#fef2f2', color: '#991b1b', border: '1px solid #fecaca', borderRadius: '10px', fontSize: '13px', marginBottom: '16px' }}>
+        <div className="error-message" style={{ marginTop: '16px' }}>
+          <AlertCircle size={16} />
           {error}
         </div>
       )}
 
       {/* Citation preview */}
       {citation && (
-        <div>
-          <div style={{ fontSize: '12px', fontWeight: '600', marginBottom: '10px', color: '#4b5563' }}>
-            PREVIEW
+        <div style={{ marginTop: '24px', animation: 'fadeIn 0.3s ease-in-out' }}>
+          <div style={{ fontSize: '12px', fontWeight: '700', color: '#9ca3af', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '8px' }}>
+            Preview
           </div>
-          <div style={{
-            padding: '16px',
-            backgroundColor: '#f9fafb',
-            border: '1px solid #e5e7eb',
-            borderRadius: '10px',
-            fontSize: '13px',
-            lineHeight: '1.7',
-            marginBottom: '16px',
-            whiteSpace: 'pre-wrap',
-            wordBreak: 'break-word',
-            color: '#374151'
-          }}>
+          <div className="citation-preview">
             {citation}
           </div>
 
-          {/* Action buttons */}
-          <button
-            onClick={handleCopyToClipboard}
-            style={{
-              width: '100%',
-              padding: '12px',
-              backgroundColor: copied ? '#059669' : '#2563eb',
-              color: 'white',
-              border: 'none',
-              borderRadius: '10px',
-              cursor: 'pointer',
-              fontSize: '14px',
-              fontWeight: '600',
-              marginBottom: '10px',
-              transition: 'all 0.2s ease'
-            }}
-            onMouseEnter={(e) => {
-              if (!copied) e.currentTarget.style.backgroundColor = '#1d4ed8';
-            }}
-            onMouseLeave={(e) => {
-              if (!copied) e.currentTarget.style.backgroundColor = '#2563eb';
-            }}
-          >
-            {copied ? '✓ Copied!' : '📋 Copy to Clipboard'}
-          </button>
-
-          {style === 'bibtex' && (
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '12px' }}>
             <button
-              onClick={() => {
-                const blob = new Blob([citation], { type: 'text/plain' });
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement('a');
-                a.href = url;
-                a.download = `citation.bib`;
-                a.click();
-                URL.revokeObjectURL(url);
-              }}
-              style={{
-                width: '100%',
-                padding: '12px',
-                backgroundColor: 'white',
-                color: '#4b5563',
-                border: '1px solid #e5e7eb',
-                borderRadius: '10px',
-                cursor: 'pointer',
-                fontSize: '14px',
-                fontWeight: '600',
-                transition: 'all 0.2s ease'
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.backgroundColor = '#f9fafb';
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.backgroundColor = 'white';
-              }}
+              onClick={handleCopyToClipboard}
+              className={`btn w-full ${copied ? 'btn-success' : 'btn-primary'}`}
+              style={{ padding: '10px' }}
             >
-              💾 Download BibTeX
+              {copied ? (
+                <>
+                  <Check size={16} style={{ marginRight: '8px' }} />
+                  Copied!
+                </>
+              ) : (
+                <>
+                  <Copy size={16} style={{ marginRight: '8px' }} />
+                  Copy to Clipboard
+                </>
+              )}
             </button>
-          )}
+
+            {style === 'bibtex' && (
+              <button
+                onClick={() => {
+                  const blob = new Blob([citation], { type: 'text/plain' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `citation.bib`;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                }}
+                className="btn btn-secondary w-full"
+                style={{ padding: '10px' }}
+              >
+                <Download size={16} style={{ marginRight: '8px' }} />
+                Download BibTeX
+              </button>
+            )}
+          </div>
         </div>
       )}
     </div>
