@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Document, Folder, CombinedSearchResult } from "../../lib/api";
+import type { Document, Folder, CombinedSearchResult, WebClip } from "../../lib/api";
 import {
   listDocumentsByFolder,
   uploadDocumentToFolder,
@@ -19,6 +19,8 @@ import {
   semanticSearch,
   deleteExport,
   cancelExport,
+  listWebClips,
+  deleteWebClip,
 } from "../../lib/api";
 import { Link, useNavigate, useParams, useLocation } from "react-router-dom";
 import { RowMenu } from "./components/RowMenu";
@@ -72,11 +74,16 @@ import {
   Loader2,
   FileDown,
   Menu,
+  Globe,
+  Library,
 } from "lucide-react";
 import { useMobile } from "../../hooks/useMobile";
 
-type Row = { kind: "folder"; folder: Folder } | { kind: "doc"; doc: Document };
-type ViewMode = "home" | "shared-with-me";
+type Row = 
+  | { kind: "folder"; folder: Folder } 
+  | { kind: "doc"; doc: Document }
+  | { kind: "webclip"; clip: WebClip };
+type ViewMode = "all" | "home" | "shared-with-me" | "webclips";
 
 /* -------------------------------------------
    Avatar + helpers (ShareModal style, smaller)
@@ -167,7 +174,9 @@ export default function LibraryPage() {
   const [crumbs, setCrumbs] = useState<Folder[]>([]);
   const [docs, setDocs] = useState<Document[]>([]);
   const [folders, setFolders] = useState<Folder[]>([]);
+  const [webclips, setWebclips] = useState<WebClip[]>([]);
   const [sel, setSel] = useState<Document | null>(null);
+  const [selWebclip, setSelWebclip] = useState<WebClip | null>(null);
   const [focusedRow, setFocusedRow] = useState<Row | null>(null);
   const [q, setQ] = useState("");
   const [uploading, setUploading] = useState(false);
@@ -216,7 +225,7 @@ export default function LibraryPage() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [viewMode, setViewMode] = useState<ViewMode>(
-    () => (location.state as { viewMode?: ViewMode })?.viewMode || "home"
+    () => (location.state as { viewMode?: ViewMode })?.viewMode || "all"
   );
   const [detailsPanelOpen, setDetailsPanelOpen] = useState(false);
   const [showNewMenu, setShowNewMenu] = useState(false);
@@ -239,14 +248,14 @@ export default function LibraryPage() {
   // Filter and Sort dropdowns
   const [showFilterMenu, setShowFilterMenu] = useState(false);
   const [showSortMenu, setShowSortMenu] = useState(false);
-  const [filterType, setFilterType] = useState<"all" | "shared" | "documents" | "recent">("all");
+  const [filterType, setFilterType] = useState<"all" | "shared" | "documents" | "recent" | "webclips">("all");
   const filterMenuRef = useRef<HTMLDivElement>(null);
   const sortMenuRef = useRef<HTMLDivElement>(null);
 
   // Multi-select
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedItems, setSelectedItems] = useState<
-    Array<{ kind: "doc" | "folder"; id: number }>
+    Array<{ kind: "doc" | "folder" | "webclip"; id: number }>
   >([]);
   const [lastSelectedIndex, setLastSelectedIndex] = useState<number | null>(
     null
@@ -278,7 +287,7 @@ export default function LibraryPage() {
   const isNavigatingRef = useRef(false);
 
   // Column sorting state
-  type SortField = "title" | "author" | "year" | "date_added";
+  type SortField = "title" | "author" | "year" | "date_added" | "domain";
   type SortDirection = "asc" | "desc";
   const [sortField, setSortField] = useState<SortField>("title");
   const [sortDirection, setSortDirection] = useState<SortDirection>("asc");
@@ -537,10 +546,13 @@ export default function LibraryPage() {
     });
 
     // Apply filter type to folders
-    if (filterType === "shared") {
+    // Hide folders completely in All Content and Web Clips views (flat list)
+    if (viewMode === "all" || viewMode === "webclips") {
+      filteredFolders = [];
+    } else if (filterType === "shared") {
       filteredFolders = filteredFolders.filter((f) => f.is_shared);
-    } else if (filterType === "documents") {
-      // Exclude folders when showing documents only
+    } else if (filterType === "documents" || filterType === "webclips") {
+      // Exclude folders when showing documents only or webclips only
       filteredFolders = [];
     }
 
@@ -576,9 +588,40 @@ export default function LibraryPage() {
         const createdDate = new Date(d.created_at);
         return createdDate >= sevenDaysAgo;
       });
+    } else if (filterType === "webclips") {
+      // Exclude documents when showing webclips only
+      filteredDocs = [];
     }
 
     const docRows: Row[] = filteredDocs.map((doc) => ({ kind: "doc", doc }));
+
+    // Filter webclips based on search query
+    let filteredWebclips = webclips.filter((clip) => {
+      if (!qx) return true;
+      // Search by title and domain
+      return (
+        (clip.title || "").toLowerCase().includes(qx) ||
+        (clip.domain || "").toLowerCase().includes(qx) ||
+        (clip.author || "").toLowerCase().includes(qx)
+      );
+    });
+
+    // Apply filter type to webclips
+    if (filterType === "recent") {
+      const sevenDaysAgo = new Date();
+      sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
+      filteredWebclips = filteredWebclips.filter((clip) => {
+        if (!clip.created_at) return false;
+        const createdDate = new Date(clip.created_at);
+        return createdDate >= sevenDaysAgo;
+      });
+    } else if (filterType === "documents" || filterType === "shared") {
+      // For "documents" or "shared" filter, exclude webclips
+      filteredWebclips = [];
+    }
+    // For "webclips" filter: handled below in docRows (exclude docs)
+
+    const webclipRows: Row[] = filteredWebclips.map((clip) => ({ kind: "webclip", clip }));
 
     // Sort documents by selected field
     const sortedDocRows = [...docRows].sort((a, b) => {
@@ -606,10 +649,95 @@ export default function LibraryPage() {
       return sortDirection === "asc" ? comparison : -comparison;
     });
 
-    return [...folderRows, ...sortedDocRows];
-  }, [folders, docs, q, sortField, sortDirection, filterType, searchFieldType]);
+    // Sort webclips by date added (most recent first by default)
+    const sortedWebclipRows = [...webclipRows].sort((a, b) => {
+      if (a.kind !== "webclip" || b.kind !== "webclip") return 0;
+      
+      let comparison = 0;
+      if (sortField === "title") {
+        const titleA = a.clip.title || "";
+        const titleB = b.clip.title || "";
+        comparison = titleA.localeCompare(titleB);
+      } else if (sortField === "domain") {
+        const domainA = a.clip.domain || "";
+        const domainB = b.clip.domain || "";
+        comparison = domainA.localeCompare(domainB);
+      } else if (sortField === "author") {
+        const authorA = a.clip.author || "";
+        const authorB = b.clip.author || "";
+        comparison = authorA.localeCompare(authorB);
+      } else if (sortField === "date_added") {
+        const dateA = a.clip.created_at ? new Date(a.clip.created_at).getTime() : 0;
+        const dateB = b.clip.created_at ? new Date(b.clip.created_at).getTime() : 0;
+        comparison = dateA - dateB;
+      } else {
+        // Default sort by date for webclips
+        const dateA = a.clip.created_at ? new Date(a.clip.created_at).getTime() : 0;
+        const dateB = b.clip.created_at ? new Date(b.clip.created_at).getTime() : 0;
+        comparison = dateB - dateA; // Most recent first
+      }
 
-  const isSelected = (kind: "doc" | "folder", id: number) =>
+      return sortDirection === "asc" ? comparison : -comparison;
+    });
+
+    // For "all" viewMode, mix docs and webclips together sorted by the selected field
+    // For other viewModes, keep them separate
+    if (viewMode === "all" || viewMode === "webclips") {
+      // Combine docs and webclips, then sort together by the current sortField
+      const mixedContentRows: Row[] = [...sortedDocRows, ...sortedWebclipRows].sort((a, b) => {
+        // Helper to get title
+        const getTitle = (row: Row): string => {
+          if (row.kind === "doc") {
+            return row.doc.extracted_title || row.doc.title || "";
+          } else if (row.kind === "webclip") {
+            return row.clip.title || "";
+          }
+          return "";
+        };
+        
+        // Helper to get author
+        const getAuthor = (row: Row): string => {
+          if (row.kind === "doc") {
+            return row.doc.author || "";
+          } else if (row.kind === "webclip") {
+            return row.clip.author || "";
+          }
+          return "";
+        };
+        
+        // Helper to get date
+        const getDate = (row: Row): number => {
+          if (row.kind === "doc") {
+            return row.doc.created_at ? new Date(row.doc.created_at).getTime() : 0;
+          } else if (row.kind === "webclip") {
+            return row.clip.created_at ? new Date(row.clip.created_at).getTime() : 0;
+          }
+          return 0;
+        };
+        
+        let comparison = 0;
+        
+        if (sortField === "title") {
+          comparison = getTitle(a).localeCompare(getTitle(b));
+        } else if (sortField === "author") {
+          comparison = getAuthor(a).localeCompare(getAuthor(b));
+        } else if (sortField === "date_added") {
+          comparison = getDate(a) - getDate(b);
+        } else {
+          // Default: sort by title
+          comparison = getTitle(a).localeCompare(getTitle(b));
+        }
+        
+        return sortDirection === "asc" ? comparison : -comparison;
+      });
+      
+      return [...folderRows, ...mixedContentRows];
+    }
+
+    return [...folderRows, ...sortedDocRows, ...sortedWebclipRows];
+  }, [folders, docs, webclips, q, sortField, sortDirection, filterType, searchFieldType, viewMode]);
+
+  const isSelected = (kind: "doc" | "folder" | "webclip", id: number) =>
     selectedItems.some((x) => x.kind === kind && x.id === id);
 
   // Format file size
@@ -635,7 +763,7 @@ export default function LibraryPage() {
     return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
   };
 
-  const toggleSelect = (kind: "doc" | "folder", id: number) => {
+  const toggleSelect = (kind: "doc" | "folder" | "webclip", id: number) => {
     setSelectedItems((prev) => {
       const exists = prev.some((x) => x.kind === kind && x.id === id);
       if (exists) return prev.filter((x) => !(x.kind === kind && x.id === id));
@@ -918,26 +1046,39 @@ export default function LibraryPage() {
     }
     e.stopPropagation();
 
-    // shift+click range
-    if (e.shiftKey && lastSelectedIndex !== null) {
-      const currentIndex = rows.findIndex((r) => {
-        if (r.kind === "folder" && row.kind === "folder") {
-          return r.folder.id === row.folder.id;
+    // Helper to find row index
+    const findRowIndex = (targetRow: Row) => {
+      return rows.findIndex((r) => {
+        if (r.kind === "folder" && targetRow.kind === "folder") {
+          return r.folder.id === targetRow.folder.id;
         }
-        if (r.kind === "doc" && row.kind === "doc") {
-          return r.doc.id === row.doc.id;
+        if (r.kind === "doc" && targetRow.kind === "doc") {
+          return r.doc.id === targetRow.doc.id;
+        }
+        if (r.kind === "webclip" && targetRow.kind === "webclip") {
+          return r.clip.id === targetRow.clip.id;
         }
         return false;
       });
+    };
+
+    // Helper to get selection item from row
+    const getSelectionItem = (r: Row): { kind: "doc" | "folder" | "webclip"; id: number } | null => {
+      if (r.kind === "folder") return { kind: "folder", id: r.folder.id };
+      if (r.kind === "doc") return { kind: "doc", id: r.doc.id };
+      if (r.kind === "webclip") return { kind: "webclip", id: r.clip.id };
+      return null;
+    };
+
+    // shift+click range
+    if (e.shiftKey && lastSelectedIndex !== null) {
+      const currentIndex = findRowIndex(row);
       const start = Math.min(lastSelectedIndex, currentIndex);
       const end = Math.max(lastSelectedIndex, currentIndex);
       const rangeItems = rows
         .slice(start, end + 1)
-        .map((r) =>
-          r.kind === "folder"
-            ? { kind: "folder" as const, id: r.folder.id }
-            : { kind: "doc" as const, id: r.doc.id }
-        );
+        .map(getSelectionItem)
+        .filter((item): item is { kind: "doc" | "folder" | "webclip"; id: number } => item !== null);
       setSelectedItems(rangeItems);
       setSelectionMode(true);
       return;
@@ -945,46 +1086,36 @@ export default function LibraryPage() {
 
     // ctrl/cmd multi
     if (e.ctrlKey || e.metaKey) {
-      const currentIndex = rows.findIndex((r) => {
-        if (r.kind === "folder" && row.kind === "folder") {
-          return r.folder.id === row.folder.id;
-        }
-        if (r.kind === "doc" && row.kind === "doc") {
-          return r.doc.id === row.doc.id;
-        }
-        return false;
-      });
+      const currentIndex = findRowIndex(row);
       setLastSelectedIndex(currentIndex);
       if (row.kind === "folder") toggleSelect("folder", row.folder.id);
-      else toggleSelect("doc", row.doc.id);
+      else if (row.kind === "doc") toggleSelect("doc", row.doc.id);
+      else if (row.kind === "webclip") toggleSelect("webclip", row.clip.id);
       setSelectionMode(true);
       return;
     }
 
     // regular selection mode click
     if (selectionMode) {
-      const currentIndex = rows.findIndex((r) => {
-        if (r.kind === "folder" && row.kind === "folder") {
-          return r.folder.id === row.folder.id;
-        }
-        if (r.kind === "doc" && row.kind === "doc") {
-          return r.doc.id === row.doc.id;
-        }
-        return false;
-      });
+      const currentIndex = findRowIndex(row);
       setLastSelectedIndex(currentIndex);
       if (row.kind === "folder") toggleSelect("folder", row.folder.id);
-      else toggleSelect("doc", row.doc.id);
+      else if (row.kind === "doc") toggleSelect("doc", row.doc.id);
+      else if (row.kind === "webclip") toggleSelect("webclip", row.clip.id);
       return;
     }
 
+    // Check if already focused
     const isAlreadyFocused =
       (row.kind === "folder" &&
         focusedRow?.kind === "folder" &&
         row.folder.id === focusedRow.folder.id) ||
       (row.kind === "doc" &&
         focusedRow?.kind === "doc" &&
-        row.doc.id === focusedRow.doc.id);
+        row.doc.id === focusedRow.doc.id) ||
+      (row.kind === "webclip" &&
+        focusedRow?.kind === "webclip" &&
+        row.clip.id === focusedRow.clip.id);
 
     if (isAlreadyFocused) {
       if (clickTimerRef.current) {
@@ -993,12 +1124,16 @@ export default function LibraryPage() {
       }
       if (row.kind === "folder") {
         setSel(null);
+        setSelWebclip(null);
         setFocusedRow(null);
         navigate(`/library/f/${row.folder.id}`, { state: { viewMode } });
-      } else {
+      } else if (row.kind === "doc") {
         navigate(`/doc/${row.doc.id}`, {
           state: { folderId: currentFolderId ?? null, viewMode },
         });
+      } else if (row.kind === "webclip") {
+        // Open webclip URL in new tab
+        window.open(row.clip.url, "_blank", "noopener,noreferrer");
       }
       lastClickRef.current = null;
     } else {
@@ -1012,7 +1147,10 @@ export default function LibraryPage() {
           row.folder.id === lastClick.row.folder.id) ||
           (row.kind === "doc" &&
             lastClick.row.kind === "doc" &&
-            row.doc.id === lastClick.row.doc.id));
+            row.doc.id === lastClick.row.doc.id) ||
+          (row.kind === "webclip" &&
+            lastClick.row.kind === "webclip" &&
+            row.clip.id === lastClick.row.clip.id));
 
       if (isDoubleClick) {
         if (clickTimerRef.current) {
@@ -1021,12 +1159,16 @@ export default function LibraryPage() {
         }
         if (row.kind === "folder") {
           setSel(null);
+          setSelWebclip(null);
           setFocusedRow(null);
           navigate(`/library/f/${row.folder.id}`, { state: { viewMode } });
-        } else {
+        } else if (row.kind === "doc") {
           navigate(`/doc/${row.doc.id}`, {
             state: { folderId: currentFolderId ?? null, viewMode },
           });
+        } else if (row.kind === "webclip") {
+          // Open webclip URL in new tab
+          window.open(row.clip.url, "_blank", "noopener,noreferrer");
         }
         lastClickRef.current = null;
       } else {
@@ -1034,8 +1176,16 @@ export default function LibraryPage() {
         if (clickTimerRef.current) clearTimeout(clickTimerRef.current);
         clickTimerRef.current = window.setTimeout(() => {
           setFocusedRow(row);
-          if (row.kind === "doc") setSel(row.doc);
-          else setSel(null);
+          if (row.kind === "doc") {
+            setSel(row.doc);
+            setSelWebclip(null);
+          } else if (row.kind === "webclip") {
+            setSel(null);
+            setSelWebclip(row.clip);
+          } else {
+            setSel(null);
+            setSelWebclip(null);
+          }
           clickTimerRef.current = null;
         }, 300);
       }
@@ -1192,6 +1342,9 @@ export default function LibraryPage() {
       setCrumbs([]);
       setSelectedItems([]);
       setSelectionMode(false);
+      // Reset navigation history on viewmode change
+      setNavigationHistory([{ folderId: null, viewMode: mode }]);
+      setHistoryIndex(0);
       navigate("/library", { state: { viewMode: mode }, replace: true });
       setViewMode(mode);
       return;
@@ -1286,13 +1439,36 @@ export default function LibraryPage() {
   async function load() {
     setLoading(true);
     try {
-      const [d, f] = await Promise.all([
-        listDocumentsByFolder(currentFolderId ?? null, viewMode),
-        listFolders(currentFolderId ?? null, viewMode),
-      ]);
-      setDocs(d);
-      setFolders(f);
-      if (!d.length) setSel(null);
+      // For webclips view, only fetch webclips (no folders/docs)
+      if (viewMode === "webclips") {
+        const clips = await listWebClips();
+        setWebclips(clips);
+        setDocs([]);
+        setFolders([]);
+        setSel(null);
+        setSelWebclip(null);
+      } else if (viewMode === "all") {
+        // Fetch everything - docs, folders, and webclips
+        const [d, f, clips] = await Promise.all([
+          listDocumentsByFolder(currentFolderId ?? null, viewMode),
+          listFolders(currentFolderId ?? null, viewMode),
+          listWebClips(),
+        ]);
+        setDocs(d);
+        setFolders(f);
+        setWebclips(clips);
+        if (!d.length) setSel(null);
+      } else {
+        // home or shared-with-me: just docs and folders
+        const [d, f] = await Promise.all([
+          listDocumentsByFolder(currentFolderId ?? null, viewMode),
+          listFolders(currentFolderId ?? null, viewMode),
+        ]);
+        setDocs(d);
+        setFolders(f);
+        setWebclips([]);
+        if (!d.length) setSel(null);
+      }
     } finally {
       setLoading(false);
     }
@@ -1398,6 +1574,27 @@ export default function LibraryPage() {
         </div>
 
         <nav className="p-3">
+          {/* All Content - Default landing page */}
+          <button
+            className={`sidebar-nav-item ${
+              viewMode === "all" ? "active" : ""
+            }`}
+            onClick={() => {
+              handleViewModeChange("all");
+              if (isMobile) setMobileSidebarOpen(false);
+            }}
+            disabled={loading}
+            style={{
+              opacity: loading ? 0.6 : 1,
+              justifyContent: (isMobile || !sidebarCollapsed) ? "flex-start" : "center",
+            }}
+            title="All Content"
+          >
+            <Library size={20} />
+            {(isMobile || !sidebarCollapsed) && <span>All Content</span>}
+          </button>
+
+          {/* My Library (was Home) */}
           <button
             className={`sidebar-nav-item ${
               viewMode === "home" ? "active" : ""
@@ -1411,12 +1608,13 @@ export default function LibraryPage() {
               opacity: loading ? 0.6 : 1,
               justifyContent: (isMobile || !sidebarCollapsed) ? "flex-start" : "center",
             }}
-            title="Home"
+            title="My Library"
           >
             <Home size={20} />
-            {(isMobile || !sidebarCollapsed) && <span>Home</span>}
+            {(isMobile || !sidebarCollapsed) && <span>My Library</span>}
           </button>
 
+          {/* Shared with me */}
           <button
             className={`sidebar-nav-item ${
               viewMode === "shared-with-me" ? "active" : ""
@@ -1436,12 +1634,33 @@ export default function LibraryPage() {
             {(isMobile || !sidebarCollapsed) && <span>Shared with me</span>}
           </button>
 
+          {/* Web Clips */}
+          <button
+            className={`sidebar-nav-item ${
+              viewMode === "webclips" ? "active" : ""
+            }`}
+            onClick={() => {
+              handleViewModeChange("webclips");
+              if (isMobile) setMobileSidebarOpen(false);
+            }}
+            disabled={loading}
+            style={{
+              opacity: loading ? 0.6 : 1,
+              justifyContent: (isMobile || !sidebarCollapsed) ? "flex-start" : "center",
+            }}
+            title="Web Clips"
+          >
+            <Globe size={20} />
+            {(isMobile || !sidebarCollapsed) && <span>Web Clips</span>}
+          </button>
+
           {/* Add New Button */}
           <div className="position-relative" ref={newMenuRef}>
           <button
             className="sidebar-nav-item"
             onClick={() => {
-              if (viewMode === "shared-with-me") {
+              // Redirect to My Library if in any other viewmode
+              if (viewMode !== "home") {
                 setViewMode("home");
                 navigate("/library");
               }
@@ -1712,7 +1931,7 @@ export default function LibraryPage() {
                         }}
                       >
                         <Home size={16} className="me-1" strokeWidth={2} />
-                        Home
+                        My Library
                       </button>
                     </li>
 
@@ -1750,7 +1969,7 @@ export default function LibraryPage() {
                       );
                     })}
                   </>
-                ) : (
+                ) : viewMode === "shared-with-me" ? (
                   <>
                     <li className="breadcrumb-item">
                       <button
@@ -1803,6 +2022,33 @@ export default function LibraryPage() {
                       );
                     })}
                   </>
+                ) : viewMode === "webclips" ? (
+                  <li className="breadcrumb-item">
+                    <span
+                      className="d-flex align-items-center"
+                      style={{
+                        color: "#212529",
+                        fontWeight: 600,
+                      }}
+                    >
+                      <Globe size={16} className="me-1" strokeWidth={2} />
+                      Web Clips
+                    </span>
+                  </li>
+                ) : (
+                  // viewMode === "all"
+                  <li className="breadcrumb-item">
+                    <span
+                      className="d-flex align-items-center"
+                      style={{
+                        color: "#212529",
+                        fontWeight: 600,
+                      }}
+                    >
+                      <Library size={16} className="me-1" strokeWidth={2} />
+                      All Content
+                    </span>
+                  </li>
                 )}
               </ol>
             </nav>
@@ -2157,6 +2403,7 @@ export default function LibraryPage() {
                     zIndex: 1050,
                   }}
                 >
+                  {/* All option - always shown */}
                   <button
                     className={`btn btn-link text-decoration-none w-100 text-start px-3 py-2 ${
                       filterType === "all" ? "text-primary fw-semibold" : "text-dark"
@@ -2169,19 +2416,39 @@ export default function LibraryPage() {
                   >
                     All
                   </button>
+
+                  {/* Recent - always shown */}
                   <button
                     className={`btn btn-link text-decoration-none w-100 text-start px-3 py-2 ${
-                      filterType === "documents" ? "text-primary fw-semibold" : "text-dark"
+                      filterType === "recent" ? "text-primary fw-semibold" : "text-dark"
                     }`}
                     onClick={() => {
-                      setFilterType("documents");
+                      setFilterType("recent");
                       setShowFilterMenu(false);
                     }}
                     style={{ borderRadius: 0 }}
                   >
-                    Documents Only
+                    Recent
                   </button>
-                  {viewMode !== "shared-with-me" && (
+
+                  {/* Documents Only - shown for home, shared-with-me, all */}
+                  {(viewMode === "home" || viewMode === "shared-with-me" || viewMode === "all") && (
+                    <button
+                      className={`btn btn-link text-decoration-none w-100 text-start px-3 py-2 ${
+                        filterType === "documents" ? "text-primary fw-semibold" : "text-dark"
+                      }`}
+                      onClick={() => {
+                        setFilterType("documents");
+                        setShowFilterMenu(false);
+                      }}
+                      style={{ borderRadius: 0 }}
+                    >
+                      Documents
+                    </button>
+                  )}
+
+                  {/* Shared by Me - only for home */}
+                  {viewMode === "home" && (
                     <button
                       className={`btn btn-link text-decoration-none w-100 text-start px-3 py-2 ${
                         filterType === "shared" ? "text-primary fw-semibold" : "text-dark"
@@ -2195,18 +2462,22 @@ export default function LibraryPage() {
                       Shared by Me
                     </button>
                   )}
-                  <button
-                    className={`btn btn-link text-decoration-none w-100 text-start px-3 py-2 ${
-                      filterType === "recent" ? "text-primary fw-semibold" : "text-dark"
-                    }`}
-                    onClick={() => {
-                      setFilterType("recent");
-                      setShowFilterMenu(false);
-                    }}
-                    style={{ borderRadius: 0 }}
-                  >
-                    This Week
-                  </button>
+
+                  {/* Web Clips - only for all content */}
+                  {viewMode === "all" && (
+                    <button
+                      className={`btn btn-link text-decoration-none w-100 text-start px-3 py-2 ${
+                        filterType === "webclips" ? "text-primary fw-semibold" : "text-dark"
+                      }`}
+                      onClick={() => {
+                        setFilterType("webclips");
+                        setShowFilterMenu(false);
+                      }}
+                      style={{ borderRadius: 0 }}
+                    >
+                      Web Clips
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -2249,45 +2520,108 @@ export default function LibraryPage() {
                     zIndex: 1050,
                   }}
                 >
+                  {/* Title - always shown */}
                   <button
-                    className="btn btn-link text-decoration-none text-dark w-100 text-start px-3 py-2"
+                    className="btn btn-link text-decoration-none w-100 text-start px-3 py-2 d-flex align-items-center gap-1"
                     onClick={() => {
                       handleSort("title");
                       setShowSortMenu(false);
                     }}
-                    style={{ borderRadius: 0 }}
+                    style={{
+                      borderRadius: 0,
+                      background: sortField === "title" ? "rgba(59, 130, 246, 0.08)" : "transparent",
+                      color: sortField === "title" ? "#2563eb" : "#374151",
+                      fontWeight: sortField === "title" ? 600 : 400,
+                    }}
                   >
                     Title
+                    {sortField === "title" && (
+                      sortDirection === "asc" ? <ChevronUp size={14} /> : <ChevronDown size={14} />
+                    )}
                   </button>
+
+                  {/* Domain - only for webclips */}
+                  {viewMode === "webclips" && (
+                    <button
+                      className="btn btn-link text-decoration-none w-100 text-start px-3 py-2 d-flex align-items-center gap-1"
+                      onClick={() => {
+                        handleSort("domain");
+                        setShowSortMenu(false);
+                      }}
+                      style={{
+                        borderRadius: 0,
+                        background: sortField === "domain" ? "rgba(59, 130, 246, 0.08)" : "transparent",
+                        color: sortField === "domain" ? "#2563eb" : "#374151",
+                        fontWeight: sortField === "domain" ? 600 : 400,
+                      }}
+                    >
+                      Domain
+                      {sortField === "domain" && (
+                        sortDirection === "asc" ? <ChevronUp size={14} /> : <ChevronDown size={14} />
+                      )}
+                    </button>
+                  )}
+
+                  {/* Author - always shown */}
                   <button
-                    className="btn btn-link text-decoration-none text-dark w-100 text-start px-3 py-2"
+                    className="btn btn-link text-decoration-none w-100 text-start px-3 py-2 d-flex align-items-center gap-1"
                     onClick={() => {
                       handleSort("author");
                       setShowSortMenu(false);
                     }}
-                    style={{ borderRadius: 0 }}
+                    style={{
+                      borderRadius: 0,
+                      background: sortField === "author" ? "rgba(59, 130, 246, 0.08)" : "transparent",
+                      color: sortField === "author" ? "#2563eb" : "#374151",
+                      fontWeight: sortField === "author" ? 600 : 400,
+                    }}
                   >
                     Author
+                    {sortField === "author" && (
+                      sortDirection === "asc" ? <ChevronUp size={14} /> : <ChevronDown size={14} />
+                    )}
                   </button>
+
+                  {/* Year - only for home, shared-with-me */}
+                  {(viewMode === "home" || viewMode === "shared-with-me") && (
+                    <button
+                      className="btn btn-link text-decoration-none w-100 text-start px-3 py-2 d-flex align-items-center gap-1"
+                      onClick={() => {
+                        handleSort("year");
+                        setShowSortMenu(false);
+                      }}
+                      style={{
+                        borderRadius: 0,
+                        background: sortField === "year" ? "rgba(59, 130, 246, 0.08)" : "transparent",
+                        color: sortField === "year" ? "#2563eb" : "#374151",
+                        fontWeight: sortField === "year" ? 600 : 400,
+                      }}
+                    >
+                      Year
+                      {sortField === "year" && (
+                        sortDirection === "asc" ? <ChevronUp size={14} /> : <ChevronDown size={14} />
+                      )}
+                    </button>
+                  )}
+
+                  {/* Date Added - always shown */}
                   <button
-                    className="btn btn-link text-decoration-none text-dark w-100 text-start px-3 py-2"
-                    onClick={() => {
-                      handleSort("year");
-                      setShowSortMenu(false);
-                    }}
-                    style={{ borderRadius: 0 }}
-                  >
-                    Year
-                  </button>
-                  <button
-                    className="btn btn-link text-decoration-none text-dark w-100 text-start px-3 py-2"
+                    className="btn btn-link text-decoration-none w-100 text-start px-3 py-2 d-flex align-items-center gap-1"
                     onClick={() => {
                       handleSort("date_added");
                       setShowSortMenu(false);
                     }}
-                    style={{ borderRadius: 0 }}
+                    style={{
+                      borderRadius: 0,
+                      background: sortField === "date_added" ? "rgba(59, 130, 246, 0.08)" : "transparent",
+                      color: sortField === "date_added" ? "#2563eb" : "#374151",
+                      fontWeight: sortField === "date_added" ? 600 : 400,
+                    }}
                   >
                     Date Added
+                    {sortField === "date_added" && (
+                      sortDirection === "asc" ? <ChevronUp size={14} /> : <ChevronDown size={14} />
+                    )}
                   </button>
                 </div>
               )}
@@ -2327,8 +2661,10 @@ export default function LibraryPage() {
             </div>
           ) : (
             <div className="d-flex flex-column gap-2">
-              {rows.map((r) =>
-                  r.kind === "folder" ? (
+              {rows.map((r) => {
+                // Folder row
+                if (r.kind === "folder") {
+                  return (
                     <div
                       key={`f-${r.folder.id}`}
                       className={`library-row ${
@@ -2442,7 +2778,12 @@ export default function LibraryPage() {
                         )}
                       </div>
                     </div>
-                  ) : (
+                  );
+                }
+
+                // Document row
+                if (r.kind === "doc") {
+                  return (
                     <div
                       key={`d-${r.doc.id}`}
                       className={`library-row ${
@@ -2557,8 +2898,100 @@ export default function LibraryPage() {
                         )}
                       </div>
                     </div>
-                  )
-                )}
+                  );
+                }
+
+                // Webclip row
+                if (r.kind === "webclip") {
+                  return (
+                    <div
+                      key={`wc-${r.clip.id}`}
+                      className={`library-row ${
+                        selWebclip?.id === r.clip.id
+                          ? "selected"
+                          : isRowFocused(r)
+                          ? "focused"
+                          : ""
+                      }`}
+                      onClick={(e) => handleRowClick(r, e)}
+                      onContextMenu={(e) => handleContextMenu(r, e)}
+                    >
+                      <div className="checkbox-cell">
+                        {selectionMode && (
+                          <input
+                            type="checkbox"
+                            checked={isSelected("webclip", r.clip.id)}
+                            onChange={(e) => {
+                              e.stopPropagation();
+                              toggleSelect("webclip", r.clip.id);
+                            }}
+                            onClick={(e) => e.stopPropagation()}
+                          />
+                        )}
+                      </div>
+
+                      {/* Title and Metadata */}
+                      <div className="title-cell">
+                        <div className="doc-title-cell">
+                          <div className="doc-icon-wrapper webclip-icon">
+                            <Globe
+                              className="doc-icon"
+                              size={18}
+                            />
+                          </div>
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div className="doc-title-content">
+                              <span className="doc-title-text" title={r.clip.title || r.clip.url}>
+                                {r.clip.title || r.clip.url}
+                              </span>
+                              {r.clip.domain && (
+                                <span className="domain-badge">
+                                  {r.clip.domain}
+                                </span>
+                              )}
+                            </div>
+                            <div className="doc-metadata">
+                              {r.clip.author && (
+                                <>
+                                  <span className="doc-metadata-item">
+                                    {r.clip.author}
+                                  </span>
+                                  <span className="doc-metadata-separator">•</span>
+                                </>
+                              )}
+                              <span className="doc-metadata-item">
+                                {r.clip.created_at ? formatDate(r.clip.created_at) : "—"}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="actions-cell">
+                        {!selectionMode && selectedItems.length === 0 && (
+                          <RowMenu
+                            kind="webclip"
+                            onOpenUrl={() => {
+                              window.open(r.clip.url, "_blank", "noopener,noreferrer");
+                            }}
+                            onCopyUrl={() => {
+                              navigator.clipboard.writeText(r.clip.url);
+                            }}
+                            onDelete={async () => {
+                              if (confirm("Delete this web clip?")) {
+                                await deleteWebClip(r.clip.id);
+                                await load();
+                              }
+                            }}
+                          />
+                        )}
+                      </div>
+                    </div>
+                  );
+                }
+
+                return null;
+              })}
             </div>
           )}
         </div>
@@ -2917,7 +3350,7 @@ export default function LibraryPage() {
               navigate(`/library/f/${contextMenu.row.folder.id}`, {
                 state: { viewMode },
               });
-            } else {
+            } else if (contextMenu.row.kind === "doc") {
               navigate(`/doc/${contextMenu.row.doc.id}`, {
                 state: { folderId: currentFolderId ?? null, viewMode },
               });
@@ -2933,7 +3366,7 @@ export default function LibraryPage() {
                     setContextMenu(null);
                   }
                 : undefined;
-            } else {
+            } else if (row.kind === "doc") {
               return isOwner(row.doc)
                 ? () => {
                     onRenameDoc(row.doc);
@@ -2941,13 +3374,14 @@ export default function LibraryPage() {
                   }
                 : undefined;
             }
+            return undefined;
           })()}
           onDelete={() => {
             if (contextMenu.row.kind === "folder") {
               if (isOwner(contextMenu.row.folder))
                 onDeleteFolder(contextMenu.row.folder);
               else removeFromShared("folder", contextMenu.row.folder.id);
-            } else {
+            } else if (contextMenu.row.kind === "doc") {
               if (isOwner(contextMenu.row.doc))
                 removeDoc(contextMenu.row.doc.id);
               else removeFromShared("document", contextMenu.row.doc.id);
@@ -2963,7 +3397,7 @@ export default function LibraryPage() {
                     setContextMenu(null);
                   }
                 : undefined;
-            } else {
+            } else if (row.kind === "doc") {
               return isOwner(row.doc)
                 ? () => {
                     setMoveDoc(row.doc);
@@ -2971,6 +3405,7 @@ export default function LibraryPage() {
                   }
                 : undefined;
             }
+            return undefined;
           })()}
           onShare={(() => {
             const row = contextMenu.row;
@@ -2985,7 +3420,7 @@ export default function LibraryPage() {
                     setContextMenu(null);
                   }
                 : undefined;
-            } else {
+            } else if (row.kind === "doc") {
               return isOwner(row.doc)
                 ? () => {
                     setShareTarget({
@@ -2997,12 +3432,13 @@ export default function LibraryPage() {
                   }
                 : undefined;
             }
+            return undefined;
           })()}
           isOwned={(() => {
             const row = contextMenu.row;
-            return row.kind === "folder"
-              ? isOwner(row.folder)
-              : isOwner(row.doc);
+            if (row.kind === "folder") return isOwner(row.folder);
+            if (row.kind === "doc") return isOwner(row.doc);
+            return false;
           })()}
           onCite={(() => {
             const row = contextMenu.row;
@@ -3019,6 +3455,26 @@ export default function LibraryPage() {
             if (row.kind === "doc") {
               return () => {
                 handleExportClick(row.doc);
+                setContextMenu(null);
+              };
+            }
+            return undefined;
+          })()}
+          onOpenUrl={(() => {
+            const row = contextMenu.row;
+            if (row.kind === "webclip") {
+              return () => {
+                window.open(row.clip.url, "_blank", "noopener,noreferrer");
+                setContextMenu(null);
+              };
+            }
+            return undefined;
+          })()}
+          onCopyUrl={(() => {
+            const row = contextMenu.row;
+            if (row.kind === "webclip") {
+              return () => {
+                navigator.clipboard.writeText(row.clip.url);
                 setContextMenu(null);
               };
             }

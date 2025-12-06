@@ -9,17 +9,21 @@ import {
   ArrowRight,
   Share2,
   FileDown,
+  ExternalLink,
+  Copy,
 } from "lucide-react";
 import { Link, type To } from "react-router-dom";
 
 type RowMenuProps = {
-  kind: "folder" | "doc";
+  kind: "folder" | "doc" | "webclip";
   onOpen?: () => void;
   onRename?: () => void;
   onDelete?: () => void;
   onMove?: () => void;
   onShare?: () => void;
   onExport?: () => void;
+  onOpenUrl?: () => void; // For webclips: open URL in new tab
+  onCopyUrl?: () => void; // For webclips: copy URL to clipboard
   docTo?: To;
   docState?: unknown;
   isOwned?: boolean; // If false, shows "Remove" instead of "Delete"
@@ -33,6 +37,8 @@ export function RowMenu({
   onMove,
   onShare,
   onExport,
+  onOpenUrl,
+  onCopyUrl,
   docTo,
   docState,
   isOwned = true,
@@ -138,7 +144,20 @@ export function RowMenu({
       onMouseUp={(e) => e.stopPropagation()}
       role="menu"
     >
-          {kind === "doc" && docTo ? (
+          {kind === "webclip" ? (
+            // Webclip: Open URL in new tab
+            <button
+              className="dropdown-item d-flex align-items-center gap-2 w-100 text-start px-3 py-1"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenUrl?.();
+                setIsOpen(false);
+              }}
+              role="menuitem"
+            >
+              <ExternalLink size={16} /> Open in new tab
+            </button>
+          ) : kind === "doc" && docTo ? (
             <Link
               to={docTo}
               state={docState}
@@ -162,6 +181,20 @@ export function RowMenu({
               role="menuitem"
             >
               <FolderOpen size={16} /> Open
+            </button>
+          )}
+
+          {kind === "webclip" && onCopyUrl && (
+            <button
+              className="dropdown-item d-flex align-items-center gap-2 w-100 text-start px-3 py-1"
+              onClick={(e) => {
+                e.stopPropagation();
+                onCopyUrl();
+                setIsOpen(false);
+              }}
+              role="menuitem"
+            >
+              <Copy size={16} /> Copy URL
             </button>
           )}
 
