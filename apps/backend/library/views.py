@@ -51,6 +51,77 @@ def _shared_document_ids_for(user) -> List[int]:
     return list(DocumentShare.objects.filter(user=user).values_list("document_id", flat=True))
 
 
+def _get_all_descendant_folders(folder: Folder) -> List[Folder]:
+    """Get all descendant folders recursively"""
+    descendants = []
+    children = Folder.objects.filter(parent=folder)
+    for child in children:
+        descendants.append(child)
+        descendants.extend(_get_all_descendant_folders(child))
+    return descendants
+
+
+def _get_all_descendant_documents(folder: Folder) -> List[Document]:
+    """Get all documents in folder and all descendant folders"""
+    all_folders = [folder] + _get_all_descendant_folders(folder)
+    return list(Document.objects.filter(folder__in=all_folders))
+
+
+def _get_ancestor_folders(folder: Folder) -> List[Folder]:
+    """Get all ancestor folders by traversing the parent chain"""
+    ancestors = []
+    current = folder.parent
+    while current:
+        ancestors.append(current)
+        current = current.parent
+    return ancestors
+
+
+def _share_folder_hierarchy(folder: Folder, user, role: str, can_reshare: bool, created_by):
+    """
+    Automatically create FolderShare records for the given folder and all its ancestors.
+    This ensures that when a document is shared, the user can see the folder hierarchy.
+    """
+    folders_to_share = [folder] + _get_ancestor_folders(folder)
+
+    for f in folders_to_share:
+        # Use get_or_create to avoid duplicate shares
+        FolderShare.objects.get_or_create(
+            folder=f,
+            user=user,
+            defaults={
+                'role': role,
+                'can_reshare': can_reshare,
+                'created_by': created_by
+            }
+        )
+
+
+def _should_unshare_folder(folder: Folder, user):
+    """
+    Check if a folder should remain shared with a user.
+    Returns False if there are any documents or subfolders still shared with the user.
+    """
+    # Check if any documents in this folder are shared with the user
+    has_shared_docs = DocumentShare.objects.filter(
+        document__folder=folder,
+        user=user
+    ).exists()
+
+    if has_shared_docs:
+        return False
+
+    # Check if any subfolders or their descendants are shared
+    descendants = _get_all_descendant_folders(folder)
+    for desc in descendants:
+        if FolderShare.objects.filter(folder=desc, user=user).exists():
+            return False
+        if DocumentShare.objects.filter(document__folder=desc, user=user).exists():
+            return False
+
+    return True
+
+
 # ---------------------------------------------------------------------------
 # ViewSets
 # ---------------------------------------------------------------------------
@@ -91,6 +162,14 @@ class DocumentViewSet(viewsets.ModelViewSet):
                 Document.objects.select_related("owner", "folder")
                 .filter(direct_shared)
                 .exclude(owner=u)
+                .distinct()
+                .order_by("-created_at")
+            )
+        elif view_mode == "all":
+            # Show ALL documents: owned + shared-with-me
+            qs = (
+                Document.objects.select_related("owner", "folder")
+                .filter(owned | direct_shared)
                 .distinct()
                 .order_by("-created_at")
             )
@@ -961,22 +1040,6 @@ class FolderViewSet(viewsets.ModelViewSet):
 # Share CRUD with CASCADE logic
 # ---------------------------------------------------------------------------
 
-def _get_all_descendant_folders(folder: Folder) -> List[Folder]:
-    """Get all descendant folders recursively"""
-    descendants = []
-    children = Folder.objects.filter(parent=folder)
-    for child in children:
-        descendants.append(child)
-        descendants.extend(_get_all_descendant_folders(child))
-    return descendants
-
-
-def _get_all_descendant_documents(folder: Folder) -> List[Document]:
-    """Get all documents in folder and all descendant folders"""
-    all_folders = [folder] + _get_all_descendant_folders(folder)
-    return list(Document.objects.filter(folder__in=all_folders))
-
-
 class FolderShareViewSet(viewsets.ModelViewSet):
     serializer_class = FolderShareSerializer
     permission_classes = [permissions.IsAuthenticated]
@@ -1211,7 +1274,40 @@ class DocumentShareViewSet(viewsets.ModelViewSet):
         doc = serializer.validated_data["document"]
         if doc.owner_id != self.request.user.id:
             raise PermissionDenied("Only the owner can share a document.")
-        serializer.save(created_by=self.request.user)
+
+        # Save the document share
+        share = serializer.save(created_by=self.request.user)
+
+        # If the document is in a folder, automatically share the folder hierarchy
+        if doc.folder:
+            _share_folder_hierarchy(
+                folder=doc.folder,
+                user=share.user,
+                role=share.role,
+                can_reshare=share.can_reshare,
+                created_by=self.request.user
+            )
+
+    def perform_destroy(self, instance):
+        """
+        When deleting a document share, check if the folder should still be shared.
+        If no other documents in the folder hierarchy are shared with the user, remove the folder shares.
+        """
+        document = instance.document
+        user = instance.user
+
+        # Delete the document share
+        instance.delete()
+
+        # If the document was in a folder, check if we should unshare the folder hierarchy
+        if document.folder:
+            folders_to_check = [document.folder] + _get_ancestor_folders(document.folder)
+
+            # Check each folder from innermost to outermost
+            for folder in folders_to_check:
+                if _should_unshare_folder(folder, user):
+                    # Remove the folder share
+                    FolderShare.objects.filter(folder=folder, user=user).delete()
 
     @action(detail=False, methods=['delete'], url_path='document/(?P<document_id>[^/.]+)/remove-my-access')
     def remove_my_access(self, request, document_id=None):
@@ -1230,7 +1326,19 @@ class DocumentShareViewSet(viewsets.ModelViewSet):
         # Find the share for the current user
         try:
             share = DocumentShare.objects.get(document=document, user=request.user)
+            # Delete the document share
             share.delete()
+
+            # If the document was in a folder, check if we should unshare the folder hierarchy
+            if document.folder:
+                folders_to_check = [document.folder] + _get_ancestor_folders(document.folder)
+
+                # Check each folder from innermost to outermost
+                for folder in folders_to_check:
+                    if _should_unshare_folder(folder, request.user):
+                        # Remove the folder share
+                        FolderShare.objects.filter(folder=folder, user=request.user).delete()
+
             return Response(status=status.HTTP_204_NO_CONTENT)
         except DocumentShare.DoesNotExist:
             return Response(

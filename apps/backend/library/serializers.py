@@ -197,10 +197,42 @@ class FolderSerializer(serializers.ModelSerializer):
         read_only_fields = ["owner", "path", "children_count", "documents_count", "created_at"]
 
     def get_children_count(self, obj):
-        return obj.children.count()
+        """Count only child folders the current user has access to"""
+        request = self.context.get('request')
+        if not request or not request.user or not request.user.is_authenticated:
+            return 0
+
+        user = request.user
+        children = obj.children.all()
+
+        # If user is owner, they can see all children
+        if obj.owner_id == user.id:
+            return children.count()
+
+        # Otherwise, only count children they have access to
+        accessible_count = 0
+        for child in children:
+            if effective_role_for_folder(user, child):
+                accessible_count += 1
+        return accessible_count
 
     def get_documents_count(self, obj):
-        return obj.documents.count()
+        """Count only documents the current user has access to"""
+        request = self.context.get('request')
+        if not request or not request.user or not request.user.is_authenticated:
+            return 0
+
+        user = request.user
+        documents = obj.documents.filter(processing_status='completed')
+
+        # If user is owner, they can see all documents
+        if obj.owner_id == user.id:
+            return documents.count()
+
+        # Otherwise, only count documents they have access to (via DocumentShare)
+        from .models import DocumentShare
+        shared_doc_ids = DocumentShare.objects.filter(user=user).values_list('document_id', flat=True)
+        return documents.filter(id__in=shared_doc_ids).count()
     
     def get_is_shared(self, obj):
         """Check if this folder has any shares"""

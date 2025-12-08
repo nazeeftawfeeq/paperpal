@@ -590,7 +590,10 @@ export default function LibraryPage() {
     if (viewMode === "all" || viewMode === "webclips") {
       filteredFolders = [];
     } else if (filterType === "shared") {
-      filteredFolders = filteredFolders.filter((f) => f.is_shared);
+      // Show folders that are shared by me OR shared with me
+      filteredFolders = filteredFolders.filter((f) =>
+        f.is_shared || (f.my_role && f.my_role !== 'owner')
+      );
     } else if (filterType === "documents" || filterType === "webclips") {
       // Exclude folders when showing documents only or webclips only
       filteredFolders = [];
@@ -618,7 +621,10 @@ export default function LibraryPage() {
 
     // Apply filter type to documents
     if (filterType === "shared") {
-      filteredDocs = filteredDocs.filter((d) => d.is_shared);
+      // Show documents that are shared by me OR shared with me
+      filteredDocs = filteredDocs.filter((d) =>
+        d.is_shared || (d.my_role && d.my_role !== 'owner')
+      );
     } else if (filterType === "recent") {
       // Filter documents from last 7 days
       const sevenDaysAgo = new Date();
@@ -2520,6 +2526,22 @@ export default function LibraryPage() {
                       style={{ borderRadius: 0 }}
                     >
                       Shared by Me
+                    </button>
+                  )}
+
+                  {/* Shared - for all content view (shows shared by me + shared with me) */}
+                  {viewMode === "all" && (
+                    <button
+                      className={`btn btn-link text-decoration-none w-100 text-start px-3 py-2 ${
+                        filterType === "shared" ? "text-primary fw-semibold" : "text-dark"
+                      }`}
+                      onClick={() => {
+                        setFilterType("shared");
+                        setShowFilterMenu(false);
+                      }}
+                      style={{ borderRadius: 0 }}
+                    >
+                      Shared
                     </button>
                   )}
 
