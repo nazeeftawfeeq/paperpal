@@ -519,6 +519,26 @@ export default function LibraryPage() {
     if (sel) setDetailsPanelOpen(true);
   }, [sel]);
 
+  // Auto-close details panel when switching views or focusing on a folder
+  useEffect(() => {
+    // Close details panel when view mode changes
+    setDetailsPanelOpen(false);
+  }, [viewMode]);
+
+  useEffect(() => {
+    // Keep details panel closed in webclips view (it's only for docs, not webclips)
+    if (viewMode === "webclips" && detailsPanelOpen) {
+      setDetailsPanelOpen(false);
+    }
+  }, [viewMode, detailsPanelOpen]);
+
+  useEffect(() => {
+    // Close details panel when focused row is a folder or webclip (not a doc)
+    if (focusedRow && (focusedRow.kind === "folder" || focusedRow.kind === "webclip")) {
+      setDetailsPanelOpen(false);
+    }
+  }, [focusedRow]);
+
   async function loadBreadcrumb() {
     if (currentFolderId === null) {
       setCrumbs([]);
@@ -1225,6 +1245,25 @@ export default function LibraryPage() {
     setDetailsPanelOpen(false);
   };
 
+  // Handler for sidebar and header clicks to unfocus when clicking empty space
+  const handleUnfocusClick = (e: React.MouseEvent) => {
+    const t = e.target as HTMLElement;
+    // Only unfocus if clicking on empty space (not on buttons, links, etc.)
+    if (
+      t.closest(
+        "button, a, input, label, textarea, select, .btn, .form-control"
+      )
+    )
+      return;
+
+    setSel(null);
+    setFocusedRow(null);
+    setSelectionMode(false);
+    setSelectedItems([]);
+    setContextMenu(null);
+    setDetailsPanelOpen(false);
+  };
+
   useEffect(() => {
     if (!contextMenu) return;
     const close = () => setContextMenu(null);
@@ -1531,6 +1570,7 @@ export default function LibraryPage() {
             overflow: "hidden",
           }),
         }}
+        onClick={handleUnfocusClick}
       >
         <div className="p-3 border-bottom bg-white d-flex align-items-center justify-content-between">
           {/* Mobile close button */}
@@ -1844,7 +1884,7 @@ export default function LibraryPage() {
         style={{ minWidth: isMobile ? 0 : 600, overflow: "hidden" }}
         onClick={handleMainClick}
       >
-        <div className="px-3 pt-3 flex-shrink-0">
+        <div className="px-3 pt-3 flex-shrink-0" onClick={handleUnfocusClick}>
         {/* Top bar */}
         <div className="d-flex align-items-center justify-content-between mb-3">
           <div className="d-flex align-items-center gap-2">
@@ -2907,7 +2947,11 @@ export default function LibraryPage() {
                     <div
                       key={`wc-${r.clip.id}`}
                       className={`library-row ${
-                        selWebclip?.id === r.clip.id
+                        selectionMode
+                          ? isSelected("webclip", r.clip.id)
+                            ? "selected"
+                            : ""
+                          : selWebclip?.id === r.clip.id
                           ? "selected"
                           : isRowFocused(r)
                           ? "focused"
