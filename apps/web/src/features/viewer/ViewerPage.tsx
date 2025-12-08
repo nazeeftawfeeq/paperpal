@@ -205,7 +205,7 @@ export default function ViewerPage() {
   const previewSvgRef = useRef<SVGSVGElement | null>(null);
   const pathDataRef = useRef<string>("");
   const [drawingColor, setDrawingColor] = useState("#000000");
-  const [drawingThickness, setDrawingThickness] = useState(4);
+  const [drawingThickness, setDrawingThickness] = useState(2);
   const [showDrawingPicker, setShowDrawingPicker] = useState(false);
   const drawButtonRef = useRef<HTMLButtonElement | null>(null);
   const [showMobileAnnotationSheet, setShowMobileAnnotationSheet] = useState(false);
@@ -341,6 +341,7 @@ export default function ViewerPage() {
             showDrawingPicker={showDrawingPicker}
             setShowDrawingPicker={setShowDrawingPicker}
             drawButtonRef={drawButtonRef}
+            drawingColor={drawingColor}
             canAnnotate={canAnnotate}
             isChatOpen={isChatOpen}
             onChatToggle={() => {

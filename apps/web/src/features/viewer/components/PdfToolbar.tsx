@@ -33,6 +33,7 @@ interface PdfToolbarProps {
   showDrawingPicker: boolean;
   setShowDrawingPicker: (show: boolean) => void;
   drawButtonRef: RefObject<HTMLButtonElement | null>;
+  drawingColor: string;
   canAnnotate?: boolean;
   isChatOpen?: boolean;
   onChatToggle?: () => void;
@@ -53,6 +54,7 @@ export function PdfToolbar({
   showDrawingPicker,
   setShowDrawingPicker,
   drawButtonRef,
+  drawingColor,
   canAnnotate = true,
   isChatOpen = false,
   onChatToggle,
@@ -178,9 +180,30 @@ export function PdfToolbar({
                     borderRadius: "6px 0 0 6px",
                     height: "100%",
                     opacity: !canAnnotate ? 0.5 : 1,
+                    position: "relative",
                   }}
                 >
-                  <Icon size={17} strokeWidth={selectedTool === id ? 2.5 : 2} />
+                  <Icon
+                    size={17}
+                    strokeWidth={selectedTool === id ? 2.5 : 2}
+                    style={{
+                      color: selectedTool === id ? drawingColor : undefined,
+                    }}
+                  />
+                  {/* Color indicator dot */}
+                  <div
+                    style={{
+                      position: "absolute",
+                      bottom: "4px",
+                      right: "4px",
+                      width: "8px",
+                      height: "8px",
+                      borderRadius: "50%",
+                      backgroundColor: drawingColor,
+                      border: selectedTool === id ? "1.5px solid white" : "1.5px solid rgba(0,0,0,0.2)",
+                      boxShadow: "0 1px 2px rgba(0,0,0,0.2)",
+                    }}
+                  />
                 </button>
                 <button
                   onMouseDown={(e) => {
