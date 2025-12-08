@@ -2541,7 +2541,7 @@ export default function ViewerPage() {
         <ShareModal
           kind="document"
           targetId={Number(id)}
-          targetName={doc.title}
+          targetName={doc.extracted_title || doc.title}
           isOpen={showShareModal}
           onClose={() => setShowShareModal(false)}
           readOnly={doc?.my_role !== "owner"} // Only owners can modify shares

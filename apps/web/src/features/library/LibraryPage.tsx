@@ -2946,7 +2946,7 @@ export default function LibraryPage() {
                                     setShareTarget({
                                       kind: "document",
                                       id: r.doc.id,
-                                      name: r.doc.title,
+                                      name: r.doc.extracted_title || r.doc.title,
                                     });
                                     setContextMenu(null);
                                   }
@@ -3490,7 +3490,7 @@ export default function LibraryPage() {
                     setShareTarget({
                       kind: "document",
                       id: row.doc.id,
-                      name: row.doc.title,
+                      name: row.doc.extracted_title || row.doc.title,
                     });
                     setContextMenu(null);
                   }
