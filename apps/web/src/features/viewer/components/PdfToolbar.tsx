@@ -287,15 +287,16 @@ export function PdfToolbar({
       </div>
       </div>
 
-      {/* Center section: Zoom (centered to viewport) */}
+      {/* Center section: Zoom (centered to viewport on large screens, normal flow on smaller) */}
       <div
         className="d-none d-md-flex align-items-center gap-1"
         style={{
-          position: "absolute",
-          left: "50%",
-          transform: "translateX(-50%)",
-          top: 0,
-          bottom: 0,
+          position: window.innerWidth >= 1280 ? "absolute" : "relative",
+          left: window.innerWidth >= 1280 ? "50%" : "auto",
+          transform: window.innerWidth >= 1280 ? "translateX(-50%)" : "none",
+          top: window.innerWidth >= 1280 ? 0 : "auto",
+          bottom: window.innerWidth >= 1280 ? 0 : "auto",
+          marginLeft: window.innerWidth >= 1280 ? 0 : "16px",
         }}
       >
         <div style={{ padding: "0px 2px" }}>
