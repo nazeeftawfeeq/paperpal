@@ -221,8 +221,28 @@ export default function LibraryPage() {
   // Mobile detection
   const { isMobile } = useMobile();
 
+  // Responsive sidebar width based on screen size
+  const getSidebarWidth = () => {
+    if (typeof window === 'undefined') return 320;
+    const width = window.innerWidth;
+    // Smaller laptops (768px - 1366px): use narrower sidebar
+    if (width >= 768 && width <= 1366) return 240;
+    // Larger screens: use full width
+    return 320;
+  };
+
   // Sidebar state
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarWidth, setSidebarWidth] = useState(getSidebarWidth());
+
+  // Update sidebar width on window resize
+  useEffect(() => {
+    const handleResize = () => {
+      setSidebarWidth(getSidebarWidth());
+    };
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [viewMode, setViewMode] = useState<ViewMode>(
     () => (location.state as { viewMode?: ViewMode })?.viewMode || "all"
@@ -1550,7 +1570,7 @@ export default function LibraryPage() {
         style={{
           // Desktop: normal sidebar
           ...(!isMobile ? {
-            width: sidebarCollapsed ? 60 : 320,
+            width: sidebarCollapsed ? 60 : sidebarWidth,
             transition: "width 0.3s ease",
             position: "relative",
             flexShrink: 0,
