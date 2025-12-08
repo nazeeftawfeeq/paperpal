@@ -144,7 +144,13 @@ export function renderHighlightNoteAnnotation({
   const widthHL = annotation.position.width * scaleX;
 
   if (annotation.type === "highlight") {
-    const lastRect = rectsToRender[rectsToRender.length - 1];
+    // Find the rightmost rectangle for badge positioning
+    // This handles multi-line highlights correctly
+    const rightmostRect = rectsToRender.reduce((rightmost, rect) => {
+      const currentRight = rect.x + rect.width;
+      const rightmostRight = rightmost.x + rightmost.width;
+      return currentRight > rightmostRight ? rect : rightmost;
+    }, rectsToRender[0]);
 
     // Smaller badge size (same as note badges)
     const baseSize = 18;
@@ -153,8 +159,8 @@ export function renderHighlightNoteAnnotation({
     const borderWidth = Math.max(1, Math.min(1.5, scaledSize * 0.08));
 
     // Position badge exactly half-in, half-out at bottom-right corner
-    const badgeLeft = lastRect.x * scaleX + lastRect.width * scaleX - scaledSize / 2;
-    const badgeTop = lastRect.y * scaleY + lastRect.height * scaleY - scaledSize / 2;
+    const badgeLeft = rightmostRect.x * scaleX + rightmostRect.width * scaleX - scaledSize / 2;
+    const badgeTop = rightmostRect.y * scaleY + rightmostRect.height * scaleY - scaledSize / 2;
 
     const badge = document.createElement("div");
     badge.className = "sk-layer-ui annotation-badge";
