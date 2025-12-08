@@ -51,6 +51,9 @@ class PDFExportService:
         # Open original PDF
         self.pdf = Pdf.open(self.original_pdf_path)
 
+        # Get page range to export
+        pages_to_include = self._get_pages_to_include()
+
         # Group annotations by page
         annotations_by_page = self._group_annotations_by_page()
 
@@ -65,12 +68,67 @@ class PDFExportService:
             if self.options.get('watermark', {}).get('enabled', False):
                 self._apply_watermark_to_page(page)
 
+        # Remove pages not in the specified range (in reverse order to maintain indices)
+        if pages_to_include is not None:
+            for page_num in reversed(range(len(self.pdf.pages))):
+                if page_num not in pages_to_include:
+                    del self.pdf.pages[page_num]
+
         # Save to buffer
         output = BytesIO()
         self.pdf.save(output)
         output.seek(0)
 
         return output
+
+    def _get_pages_to_include(self) -> Optional[set]:
+        """
+        Get the set of page indices to include based on page_range option.
+
+        Returns:
+            Set of 0-based page indices to include, or None to include all pages
+        """
+        page_range = self.options.get('page_range', {})
+        mode = page_range.get('mode', 'all')
+
+        if mode == 'all':
+            return None  # Include all pages
+
+        # Parse custom page range
+        pages_str = page_range.get('pages', '')
+        if not pages_str:
+            return None  # If no pages specified, include all
+
+        pages_to_include = set()
+
+        try:
+            # Parse comma-separated parts (e.g., "1-5, 8, 11-15")
+            parts = pages_str.split(',')
+
+            for part in parts:
+                part = part.strip()
+
+                if '-' in part:
+                    # Range (e.g., "1-5")
+                    start_str, end_str = part.split('-', 1)
+                    start = int(start_str.strip())
+                    end = int(end_str.strip())
+
+                    # Convert from 1-based to 0-based indexing
+                    for page_num in range(start - 1, end):
+                        pages_to_include.add(page_num)
+                else:
+                    # Single page (e.g., "8")
+                    page_num = int(part)
+                    # Convert from 1-based to 0-based indexing
+                    pages_to_include.add(page_num - 1)
+
+            return pages_to_include if pages_to_include else None
+
+        except (ValueError, AttributeError) as e:
+            import logging
+            logging.warning(f"Failed to parse page range '{pages_str}': {e}. Including all pages.")
+            return None  # On error, include all pages
 
     def _group_annotations_by_page(self) -> Dict[int, List[Dict]]:
         """Group annotations by page index."""
