@@ -180,28 +180,14 @@ export function PdfToolbar({
                     borderRadius: "6px 0 0 6px",
                     height: "100%",
                     opacity: !canAnnotate ? 0.5 : 1,
-                    position: "relative",
                   }}
                 >
                   <Icon
                     size={17}
-                    strokeWidth={selectedTool === id ? 2.5 : 2}
+                    strokeWidth={2.5}
                     style={{
-                      color: selectedTool === id ? drawingColor : undefined,
-                    }}
-                  />
-                  {/* Color indicator dot */}
-                  <div
-                    style={{
-                      position: "absolute",
-                      bottom: "4px",
-                      right: "4px",
-                      width: "8px",
-                      height: "8px",
-                      borderRadius: "50%",
-                      backgroundColor: drawingColor,
-                      border: selectedTool === id ? "1.5px solid white" : "1.5px solid rgba(0,0,0,0.2)",
-                      boxShadow: "0 1px 2px rgba(0,0,0,0.2)",
+                      color: drawingColor,
+                      filter: selectedTool === id ? "drop-shadow(0 0 1px rgba(255,255,255,0.8)) drop-shadow(0 0 1px rgba(255,255,255,0.8))" : "none",
                     }}
                   />
                 </button>
@@ -247,7 +233,14 @@ export function PdfToolbar({
                     opacity: !canAnnotate ? 0.5 : 1,
                   }}
                 >
-                  <ChevronDown size={12} strokeWidth={2.5} />
+                  <ChevronDown
+                    size={12}
+                    strokeWidth={2.5}
+                    style={{
+                      color: drawingColor,
+                      filter: selectedTool === id ? "drop-shadow(0 0 1px rgba(255,255,255,0.8)) drop-shadow(0 0 1px rgba(255,255,255,0.8))" : "none",
+                    }}
+                  />
                 </button>
               </div>
             );
