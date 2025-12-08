@@ -9,9 +9,9 @@ import {
   Minus,
   Plus,
   MessageCircle,
-  BotMessageSquare,
-  FileDown,
-  Quote,
+  Sparkles,
+  Download,
+  BookText,
 } from "lucide-react";
 
 interface PdfToolbarProps {
@@ -81,6 +81,12 @@ export function PdfToolbar({
     ZoomOut,
   } = slots;
 
+  // Standardized icon styling
+  const ICON_SIZE = 18;
+  const ICON_STROKE = 2;
+  const ICON_STROKE_ACTIVE = 2.5;
+  const BUTTON_HEIGHT = 34;
+
   const annotationTools = [
     { id: "highlight" as const, Icon: Highlighter, label: "Highlight" },
     { id: "note" as const, Icon: MessageSquare, label: "Note" },
@@ -99,18 +105,23 @@ export function PdfToolbar({
   return (
     <div
       className="d-flex align-items-center w-100 bg-light border-bottom px-2 py-1 sk-pdf-toolbar"
-      style={{ minHeight: "40px" }}
+      style={{
+        minHeight: "40px",
+        position: "relative",
+      }}
     >
-      {/* Search (desktop only) */}
-      <div className="d-none d-md-block" style={{ padding: "0px 2px" }}>
-        <ShowSearchPopover />
-      </div>
+      {/* Left section: Search + Page Nav + Annotation Tools */}
+      <div className="d-flex align-items-center">
+        {/* Search (desktop only) */}
+        <div className="d-none d-md-block" style={{ padding: "0px 2px" }}>
+          <ShowSearchPopover />
+        </div>
 
-      {/* Page navigation (both desktop + mobile) */}
-      <div
-        className="d-flex align-items-center gap-1 sk-page-nav"
-        style={{ marginLeft: "8px" }}
-      >
+        {/* Page navigation (both desktop + mobile) */}
+        <div
+          className="d-flex align-items-center gap-1 sk-page-nav"
+          style={{ marginLeft: "8px" }}
+        >
         <div style={{ padding: "0px 2px" }}>
           <GoToPreviousPage />
         </div>
@@ -138,12 +149,11 @@ export function PdfToolbar({
       <div
         className="d-none d-md-flex align-items-center gap-2"
         style={{
-          borderLeft: "1px solid rgba(0, 0, 0, 0.15)",
-          borderRight: "1px solid rgba(0, 0, 0, 0.15)",
-          marginLeft: "12px",
-          marginRight: "auto",
-          paddingLeft: "12px",
-          paddingRight: "12px",
+          borderLeft: "1px solid rgba(0, 0, 0, 0.1)",
+          borderRight: "1px solid rgba(0, 0, 0, 0.1)",
+          marginLeft: "16px",
+          paddingLeft: "16px",
+          paddingRight: "16px",
           cursor: !canAnnotate ? "not-allowed" : "default",
         }}
       >
@@ -156,7 +166,7 @@ export function PdfToolbar({
                   display: "flex",
                   alignItems: "stretch",
                   gap: "0",
-                  height: "32px",
+                  height: `${BUTTON_HEIGHT}px`,
                 }}
               >
                 <button
@@ -173,7 +183,7 @@ export function PdfToolbar({
                   }
                   disabled={!canAnnotate}
                   style={{
-                    padding: "0 10px",
+                    padding: "0 12px",
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
@@ -183,8 +193,8 @@ export function PdfToolbar({
                   }}
                 >
                   <Icon
-                    size={17}
-                    strokeWidth={2.5}
+                    size={ICON_SIZE}
+                    strokeWidth={selectedTool === id ? ICON_STROKE_ACTIVE : ICON_STROKE}
                     style={{
                       color: drawingColor,
                       filter: selectedTool === id ? "drop-shadow(0 0 1px rgba(255,255,255,0.8)) drop-shadow(0 0 1px rgba(255,255,255,0.8))" : "none",
@@ -219,7 +229,7 @@ export function PdfToolbar({
                   }
                   disabled={!canAnnotate}
                   style={{
-                    padding: "0 6px",
+                    padding: "0 8px",
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
@@ -229,13 +239,13 @@ export function PdfToolbar({
                         ? "1px solid rgba(255,255,255,0.25)"
                         : "1px solid rgba(0,0,0,0.08)",
                     height: "100%",
-                    minWidth: "24px",
+                    minWidth: "28px",
                     opacity: !canAnnotate ? 0.5 : 1,
                   }}
                 >
                   <ChevronDown
-                    size={12}
-                    strokeWidth={2.5}
+                    size={14}
+                    strokeWidth={selectedTool === id ? ICON_STROKE_ACTIVE : ICON_STROKE}
                     style={{
                       color: drawingColor,
                       filter: selectedTool === id ? "drop-shadow(0 0 1px rgba(255,255,255,0.8)) drop-shadow(0 0 1px rgba(255,255,255,0.8))" : "none",
@@ -258,25 +268,35 @@ export function PdfToolbar({
               title={canAnnotate ? label : "Viewers cannot annotate documents"}
               disabled={!canAnnotate}
               style={{
-                padding: "0 10px",
+                padding: "0 12px",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
                 borderRadius: "6px",
-                height: "32px",
+                height: `${BUTTON_HEIGHT}px`,
                 opacity: !canAnnotate ? 0.5 : 1,
               }}
             >
-              <Icon size={17} strokeWidth={selectedTool === id ? 2.5 : 2} />
+              <Icon
+                size={ICON_SIZE}
+                strokeWidth={selectedTool === id ? ICON_STROKE_ACTIVE : ICON_STROKE}
+              />
             </button>
           );
         })}
       </div>
+      </div>
 
-      {/* === DESKTOP ZOOM (centered with flex) ============================= */}
-      <div className="d-none d-md-block flex-grow-1" />
+      {/* Center section: Zoom (centered to viewport) */}
       <div
         className="d-none d-md-flex align-items-center gap-1"
+        style={{
+          position: "absolute",
+          left: "50%",
+          transform: "translateX(-50%)",
+          top: 0,
+          bottom: 0,
+        }}
       >
         <div style={{ padding: "0px 2px" }}>
           <ZoomOut />
@@ -288,7 +308,6 @@ export function PdfToolbar({
           <ZoomIn />
         </div>
       </div>
-      <div className="d-none d-md-block flex-grow-1" />
 
       {/* === MOBILE ZOOM (clean layout, no nested buttons) ======== */}
       <div className="d-flex d-md-none align-items-center gap-1 ms-auto sk-mobile-zoom-group">
@@ -296,8 +315,8 @@ export function PdfToolbar({
           type="button"
           className="btn btn-sm btn-light border-0 sk-mobile-zoom-btn"
           style={{
-            width: 32,
-            height: 32,
+            width: BUTTON_HEIGHT,
+            height: BUTTON_HEIGHT,
             borderRadius: 8,
             display: "flex",
             alignItems: "center",
@@ -305,7 +324,7 @@ export function PdfToolbar({
           }}
           onClick={() => triggerZoomButton("Zoom out")}
         >
-          <Minus size={16} />
+          <Minus size={ICON_SIZE} strokeWidth={ICON_STROKE} />
         </button>
 
         <div
@@ -322,8 +341,8 @@ export function PdfToolbar({
           type="button"
           className="btn btn-sm btn-light border-0 sk-mobile-zoom-btn"
           style={{
-            width: 32,
-            height: 32,
+            width: BUTTON_HEIGHT,
+            height: BUTTON_HEIGHT,
             borderRadius: 8,
             display: "flex",
             alignItems: "center",
@@ -331,175 +350,178 @@ export function PdfToolbar({
           }}
           onClick={() => triggerZoomButton("Zoom in")}
         >
-          <Plus size={16} />
+          <Plus size={ICON_SIZE} strokeWidth={ICON_STROKE} />
         </button>
       </div>
 
-      {/* Desktop-only utility buttons on the far right */}
-      {onAIToggle && (
-        <button
-          onClick={onAIToggle}
-          className={`btn btn-sm d-none d-md-flex align-items-center gap-2 ${
-            isAIOpen ? "btn-primary sk-paperpal-active" : "btn-light border-0"
-          }`}
-          title="PaperPal AI Assistant"
-          style={{
-            padding: "0 12px",
-            borderRadius: "8px",
-            height: "34px",
-            marginLeft: "auto",
-            marginRight: "8px",
-            background: isAIOpen ? '#7c3aed' : undefined,
-            borderColor: isAIOpen ? '#7c3aed' : undefined,
-            fontWeight: '500',
-            fontSize: '0.875rem',
-          }}
-        >
-          <BotMessageSquare size={18} strokeWidth={2.5} />
-          <span>PaperPal</span>
-        </button>
-      )}
-      {onChatToggle && (
-        <button
-          onClick={onChatToggle}
-          className={`btn btn-sm d-none d-md-flex align-items-center gap-2 ${
-            isChatOpen ? "btn-primary sk-chat-active" : "btn-light border-0"
-          }`}
-          title="Chat with collaborators"
-          style={{
-            padding: "0 12px",
-            borderRadius: "8px",
-            height: "34px",
-            marginLeft: onAIToggle ? "0" : "auto",
-            marginRight: "8px",
-            background: isChatOpen ? '#0ea5e9' : undefined,
-            borderColor: isChatOpen ? '#0ea5e9' : undefined,
-            fontWeight: '500',
-            fontSize: '0.875rem',
-          }}
-        >
-          <MessageCircle size={18} strokeWidth={2.5} />
-          <span>Chat</span>
-        </button>
-      )}
-      {onOpenCitations && (
-        <button
-          onClick={onOpenCitations}
-          className="btn btn-sm btn-light border-0 d-none d-md-flex align-items-center gap-2"
-          title="Generate citation"
-          style={{
-            padding: "0 12px",
-            borderRadius: "8px",
-            height: "34px",
-            marginLeft: (onChatToggle || onAIToggle) ? "0" : "auto",
-            marginRight: "8px",
-            fontWeight: '500',
-            fontSize: '0.875rem',
-          }}
-        >
-          <Quote size={17} strokeWidth={2} />
-          <span>Cite</span>
-        </button>
-      )}
-      {onExport && (
+      {/* Right section: Utility Tools */}
+      <div className="d-none d-md-flex align-items-center" style={{ marginLeft: "auto" }}>
         <div
-          className="d-none d-md-flex align-items-center position-relative"
+          className="d-flex align-items-center gap-2"
           style={{
-            marginRight: "8px",
+            borderLeft: "1px solid rgba(0, 0, 0, 0.1)",
+            paddingLeft: "16px",
           }}
         >
-          {hasActiveExport && onToggleExportProgress ? (
-            // Unified button group when there are active exports
-            <div
-              style={{
-                display: "flex",
-                alignItems: "stretch",
-                gap: "0",
-                height: "34px",
-                position: "relative",
-              }}
-            >
-              <button
-                onClick={onExport}
-                className="btn btn-sm btn-light border-0 d-flex align-items-center gap-2"
-                title="Export PDF with annotations"
-                style={{
-                  padding: "0 12px",
-                  borderRadius: "8px 0 0 8px",
-                  height: "100%",
-                  fontWeight: '500',
-                  fontSize: '0.875rem',
-                }}
-              >
-                <FileDown size={17} strokeWidth={2} />
-                <span>Export</span>
-              </button>
-              <button
-                ref={exportButtonRef}
-                onClick={onToggleExportProgress}
-                className="btn btn-sm btn-light border-0 d-flex align-items-center justify-content-center"
-                title={showExportProgress ? "Hide export progress" : "Show export progress"}
-                style={{
-                  padding: "0 8px",
-                  borderRadius: "0 8px 8px 0",
-                  borderLeft: "1px solid rgba(0,0,0,0.08)",
-                  height: "100%",
-                  minWidth: "32px",
-                }}
-              >
-                <ChevronDown
-                  size={14}
-                  strokeWidth={2}
-                  style={{
-                    transform: showExportProgress ? 'rotate(180deg)' : 'rotate(0deg)',
-                    transition: 'transform 0.2s',
-                  }}
-                />
-              </button>
-              <div
-                style={{
-                  position: 'absolute',
-                  top: '-4px',
-                  right: '-4px',
-                  minWidth: '18px',
-                  height: '18px',
-                  borderRadius: '9px',
-                  background: '#007bff',
-                  color: 'white',
-                  fontSize: '0.625rem',
-                  fontWeight: 600,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  padding: '0 5px',
-                  border: '2px solid white',
-                  boxShadow: '0 2px 4px rgba(0,0,0,0.1)',
-                  pointerEvents: 'none',
-                }}
-              >
-                1
-              </div>
-            </div>
-          ) : (
-            // Single button when no active exports
+        {onAIToggle && (
+          <button
+            onClick={onAIToggle}
+            className={`btn btn-sm ${
+              isAIOpen ? "btn-primary" : "btn-light border-0"
+            }`}
+            title="PaperPal AI Assistant"
+            style={{
+              padding: "0 12px",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              borderRadius: "6px",
+              height: `${BUTTON_HEIGHT}px`,
+              background: isAIOpen ? '#7c3aed' : undefined,
+              borderColor: isAIOpen ? '#7c3aed' : undefined,
+            }}
+          >
+            <Sparkles
+              size={ICON_SIZE}
+              strokeWidth={isAIOpen ? ICON_STROKE_ACTIVE : ICON_STROKE}
+            />
+          </button>
+        )}
+        {onChatToggle && (
+          <button
+            onClick={onChatToggle}
+            className={`btn btn-sm ${
+              isChatOpen ? "btn-primary" : "btn-light border-0"
+            }`}
+            title="Chat with collaborators"
+            style={{
+              padding: "0 12px",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              borderRadius: "6px",
+              height: `${BUTTON_HEIGHT}px`,
+              background: isChatOpen ? '#0ea5e9' : undefined,
+              borderColor: isChatOpen ? '#0ea5e9' : undefined,
+            }}
+          >
+            <MessageCircle
+              size={ICON_SIZE}
+              strokeWidth={isChatOpen ? ICON_STROKE_ACTIVE : ICON_STROKE}
+            />
+          </button>
+        )}
+        {onOpenCitations && (
+          <button
+            onClick={onOpenCitations}
+            className="btn btn-sm btn-light border-0"
+            title="Generate citation"
+            style={{
+              padding: "0 12px",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              borderRadius: "6px",
+              height: `${BUTTON_HEIGHT}px`,
+            }}
+          >
+            <BookText size={ICON_SIZE} strokeWidth={ICON_STROKE} />
+          </button>
+        )}
+        {onExport && !hasActiveExport && (
+          <button
+            onClick={onExport}
+            className="btn btn-sm btn-light border-0"
+            title="Export PDF with annotations"
+            style={{
+              padding: "0 12px",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              borderRadius: "6px",
+              height: `${BUTTON_HEIGHT}px`,
+            }}
+          >
+            <Download size={ICON_SIZE} strokeWidth={ICON_STROKE} />
+          </button>
+        )}
+        {onExport && hasActiveExport && onToggleExportProgress && (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "stretch",
+              gap: "0",
+              height: `${BUTTON_HEIGHT}px`,
+              position: "relative",
+            }}
+          >
             <button
               onClick={onExport}
-              className="btn btn-sm btn-light border-0 d-flex align-items-center gap-2"
+              className="btn btn-sm btn-light border-0"
               title="Export PDF with annotations"
               style={{
                 padding: "0 12px",
-                borderRadius: "8px",
-                height: "34px",
-                fontWeight: '500',
-                fontSize: '0.875rem',
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                borderRadius: "6px 0 0 6px",
+                height: "100%",
               }}
             >
-              <FileDown size={17} strokeWidth={2} />
-              <span>Export</span>
+              <Download size={ICON_SIZE} strokeWidth={ICON_STROKE} />
             </button>
-          )}
+            <button
+              ref={exportButtonRef}
+              onClick={onToggleExportProgress}
+              className="btn btn-sm btn-light border-0"
+              title={showExportProgress ? "Hide export progress" : "Show export progress"}
+              style={{
+                padding: "0 8px",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                borderRadius: "0 6px 6px 0",
+                borderLeft: "1px solid rgba(0,0,0,0.08)",
+                height: "100%",
+                minWidth: "28px",
+              }}
+            >
+              <ChevronDown
+                size={14}
+                strokeWidth={ICON_STROKE}
+                style={{
+                  transform: showExportProgress ? 'rotate(180deg)' : 'rotate(0deg)',
+                  transition: 'transform 0.2s',
+                }}
+              />
+            </button>
+            <div
+              style={{
+                position: 'absolute',
+                top: '-4px',
+                right: '-4px',
+                minWidth: '18px',
+                height: '18px',
+                borderRadius: '9px',
+                background: '#007bff',
+                color: 'white',
+                fontSize: '0.625rem',
+                fontWeight: 600,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                padding: '0 5px',
+                border: '2px solid white',
+                boxShadow: '0 2px 4px rgba(0,0,0,0.1)',
+                pointerEvents: 'none',
+              }}
+            >
+              1
+            </div>
+          </div>
+        )}
         </div>
-      )}
+      </div>
     </div>
   );
 }
