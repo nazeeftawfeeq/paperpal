@@ -71,8 +71,12 @@ class DocumentViewSet(viewsets.ModelViewSet):
         direct_ids = _shared_document_ids_for(u)
         direct_shared = Q(id__in=direct_ids)
 
-        # For detail actions, allow owned OR shared
-        if getattr(self, "action", None) in {"retrieve", "update", "partial_update", "destroy"}:
+        # For detail actions (including custom actions), allow owned OR shared
+        if getattr(self, "action", None) in {
+            "retrieve", "update", "partial_update", "destroy",
+            "annotations", "processing_status", "retry_processing",
+            "cancel_processing", "export", "citation"
+        }:
             qs = (
                 Document.objects.select_related("owner", "folder")
                 .filter(owned | direct_shared)

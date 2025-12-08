@@ -32,6 +32,23 @@ export function CitationsModal({ isOpen, onClose, document: doc }: CitationsModa
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
+  // Handle ESC key
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+
+    if (isOpen) {
+      document.addEventListener('keydown', handleKeyDown);
+    }
+
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isOpen, onClose]);
+
   // Fetch citation when modal opens or style changes
   useEffect(() => {
     if (isOpen) {
@@ -86,12 +103,6 @@ export function CitationsModal({ isOpen, onClose, document: doc }: CitationsModa
 
   const handleBackdropClick = (e: React.MouseEvent) => {
     if (e.target === e.currentTarget) {
-      onClose();
-    }
-  };
-
-  const handleEscape = (e: React.KeyboardEvent) => {
-    if (e.key === 'Escape') {
       onClose();
     }
   };
@@ -314,7 +325,6 @@ export function CitationsModal({ isOpen, onClose, document: doc }: CitationsModa
         zIndex: 1060,
       }}
       onClick={handleBackdropClick}
-      onKeyDown={handleEscape}
       role="dialog"
       aria-modal="true"
       aria-labelledby="citations-modal-title"
