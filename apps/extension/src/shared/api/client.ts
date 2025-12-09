@@ -197,7 +197,8 @@ export const libraryApi = {
   },
 
   getDocuments: async () => {
-    const response = await api.get('/library/documents/');
+    // Use view=all to get all documents including those in nested folders
+    const response = await api.get('/library/documents/?view=all');
     return response.data;
   }
 };
