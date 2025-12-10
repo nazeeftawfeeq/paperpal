@@ -1,0 +1,433 @@
+# 📚 PaperPal – Personal Research Assistant
+
+<p align="center">
+  <strong>An AI-powered research assistant for organizing, annotating, and understanding your PDF documents</strong>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Django-5.2-092E20?logo=django" alt="Django">
+  <img src="https://img.shields.io/badge/React-19-61DAFB?logo=react" alt="React">
+  <img src="https://img.shields.io/badge/TypeScript-5.8-3178C6?logo=typescript" alt="TypeScript">
+  <img src="https://img.shields.io/badge/PostgreSQL-pgvector-336791?logo=postgresql" alt="PostgreSQL">
+  <img src="https://img.shields.io/badge/Chrome-Extension-4285F4?logo=googlechrome" alt="Chrome Extension">
+</p>
+
+---
+
+## ✨ Features
+
+### 📁 Document Library Management
+- **Folder Organization** – Create nested folder structures to organize your research papers
+- **Document Upload** – Upload PDFs with automatic metadata extraction (title, authors, publication year)
+- **Smart Processing** – Automatic text extraction with OCR fallback for scanned documents
+- **Semantic Search** – Find documents using natural language queries powered by OpenAI embeddings
+
+### 📖 Advanced PDF Viewer
+- **Responsive Viewer** – Smooth PDF rendering with zoom, page navigation, and thumbnails
+- **Highlights & Notes** – Create color-coded highlights with attached notes
+- **Freehand Drawing** – Annotate directly on pages with customizable pen tools
+- **Text Selection** – Select text to highlight, copy, or ask AI questions about it
+- **Export Options** – Export annotated PDFs with customizable watermarks
+
+### 🤖 AI-Powered Features
+- **Document Chat** – Ask questions about your documents and get AI-generated answers with citations
+- **Auto-Summarization** – Generate concise summaries of lengthy research papers
+- **Metadata Extraction** – Automatically extract title, authors, and publication details using GPT-4o-mini
+
+### 🔗 Chrome Extension
+- **Side Panel** – Access your library without leaving your current tab
+- **Quick Save** – Save PDFs from any webpage directly to your library
+- **Context Integration** – Highlight text on any page and search your library for related documents
+
+### 👥 Collaboration
+- **Document Sharing** – Share documents with other users as viewers or commenters
+- **Real-time Avatars** – See who else is viewing a shared document
+- **Annotation Visibility** – View and interact with shared annotations
+
+---
+
+## 🏗️ Architecture
+
+```
+personal-research-assistant/
+├── apps/
+│   ├── backend/          # Django REST API
+│   ├── web/              # React SPA
+│   └── extension/        # Chrome Extension (MV3)
+```
+
+### Backend (`apps/backend`)
+| Technology | Purpose |
+|------------|---------|
+| Django 5.2 | Web framework |
+| Django REST Framework | API layer |
+| Celery + Redis | Async task processing |
+| PostgreSQL + pgvector | Database with vector search |
+| OpenAI API | Embeddings, summarization, chat |
+| ocrmypdf / Tesseract | OCR processing |
+| Cloudflare R2 | Object storage |
+
+### Web App (`apps/web`)
+| Technology | Purpose |
+|------------|---------|
+| React 19 | UI framework |
+| Vite 7 | Build tool & dev server |
+| TypeScript 5.8 | Type safety |
+| TanStack Query | Server state management |
+| react-pdf-viewer | PDF rendering |
+| Lucide React | Icon library |
+| Bootstrap 5 | CSS framework |
+
+### Extension (`apps/extension`)
+| Technology | Purpose |
+|------------|---------|
+| Manifest V3 | Chrome extension platform |
+| React 19 | Side panel & popup UI |
+| CRXJS Vite Plugin | Extension bundling |
+
+---
+
+## 🚀 Getting Started
+
+### Prerequisites
+
+- **Python 3.11+**
+- **Node.js 20+**
+- **PostgreSQL 15+** with pgvector extension
+- **Redis** (for Celery task queue)
+- **Tesseract OCR** (optional, for scanned PDFs)
+- **OpenAI API Key** (required for AI features)
+
+> [!IMPORTANT]
+> An **OpenAI API key** is required for the following features to work:
+> - AI Chat with documents
+> - Auto-summarization
+> - Semantic search (embeddings)
+> - Metadata extraction
+> 
+> Without a valid API key, the app will run but these features will fail.
+
+### Backend Setup
+
+1. **Navigate to the backend directory:**
+   ```bash
+   cd apps/backend
+   ```
+
+2. **Create and activate a virtual environment:**
+   ```bash
+   python -m venv .venv
+   source .venv/bin/activate  # On Windows: .venv\Scripts\activate
+   ```
+
+3. **Install dependencies:**
+   ```bash
+   pip install -r requirements.txt
+   ```
+
+4. **Configure environment variables:**
+   ```bash
+   cp .env.example .env
+   # Edit .env with your configuration (API keys, database URL, etc.)
+   ```
+
+   > [!CAUTION]
+   > **Never commit your `.env` file!** It contains sensitive credentials. The `.gitignore` is already configured to exclude `.env` files.
+
+5. **Run database migrations:**
+   ```bash
+   python manage.py migrate
+   ```
+
+6. **Start the development server:**
+   ```bash
+   python manage.py runserver
+   ```
+
+7. **Start Celery worker** (in a separate terminal):
+   ```bash
+   # Linux/Mac
+   celery -A config worker --loglevel=info
+
+   # Windows (requires --pool=solo)
+   celery -A config worker --loglevel=info --pool=solo
+   ```
+
+### Web App Setup
+
+1. **Navigate to the web app directory:**
+   ```bash
+   cd apps/web
+   ```
+
+2. **Install dependencies:**
+   ```bash
+   npm install
+   ```
+
+3. **Configure environment variables:**
+   ```bash
+   # Create .env.local file
+   cp .env.example .env.local
+   # Edit .env.local if you need to change the API base URL
+   ```
+
+4. **Start the development server:**
+   ```bash
+   npm run dev
+   ```
+
+5. **Open the app:**
+   Navigate to `http://localhost:5173` in your browser.
+
+### Chrome Extension Setup
+
+1. **Navigate to the extension directory:**
+   ```bash
+   cd apps/extension
+   ```
+
+2. **Install dependencies:**
+   ```bash
+   npm install
+   ```
+
+3. **Build the extension:**
+   ```bash
+   npm run build
+   ```
+
+4. **Load in Chrome:**
+   - Open `chrome://extensions/`
+   - Enable "Developer mode"
+   - Click "Load unpacked"
+   - Select the `apps/extension/dist` folder
+
+---
+
+## ⚙️ Configuration
+
+### Environment Variables
+
+The backend requires the following environment variables (see `apps/backend/.env.example` for full details):
+
+#### Required Variables
+
+| Variable | Description |
+|----------|-------------|
+| `SECRET_KEY` | Django secret key (generate with: `python -c "from django.core.management.utils import get_random_secret_key; print(get_random_secret_key())"`) |
+| `DATABASE_URL` | PostgreSQL connection URL with credentials |
+| `REDIS_URL` | Redis connection for Celery (default: `redis://localhost:6379/0`) |
+| `OPENAI_API_KEY` | OpenAI API key for AI features (required for chat, search, summarization) |
+
+#### Storage Configuration (Cloudflare R2)
+
+| Variable | Description |
+|----------|-------------|
+| `USE_R2` | Enable R2 storage (`1` = enabled, `0` = use local storage) |
+| `R2_ACCESS_KEY_ID` | Cloudflare R2 access key |
+| `R2_SECRET_ACCESS_KEY` | Cloudflare R2 secret key |
+| `R2_BUCKET_NAME` | R2 bucket name |
+| `R2_ENDPOINT_URL` | R2 S3-compatible endpoint URL |
+| `R2_PUBLIC_BASE` | Public R2 domain for file access |
+
+#### Optional Configuration
+
+| Variable | Description | Default |
+|----------|-------------|---------|
+| `DEBUG` | Enable debug mode | `True` |
+| `CORS_ORIGINS` | Comma-separated list of allowed frontend origins | `http://localhost:5173,http://127.0.0.1:5173` |
+| `ALLOWED_HOSTS` | Comma-separated list of allowed hosts (for production) | (empty, uses DEBUG defaults) |
+| `ENABLE_OCR` | Enable OCR processing | `1` |
+| `ENABLE_EMBEDDINGS` | Enable semantic search embeddings | `1` |
+
+> [!NOTE]
+> All configuration is done via environment variables. **Never hardcode credentials in your code.** See [apps/backend/.env.example](apps/backend/.env.example) for a complete configuration template.
+
+### OCR Configuration
+
+OCR can be configured with different strategies:
+
+| Strategy | Behavior |
+|----------|----------|
+| `smart` | Run OCR only when text extraction is insufficient (default) |
+| `always` | Run OCR on all PDFs |
+| `never` | Skip OCR entirely |
+
+---
+
+## 🔒 Security
+
+### Environment Files
+
+This project uses environment variables for all sensitive configuration:
+
+- **Backend:** `apps/backend/.env` (local only, not committed)
+- **Frontend:** `apps/web/.env.local` (local only, not committed)
+- **Templates:** `.env.example` files are committed as documentation
+
+The `.gitignore` is configured to exclude all `.env` files except `.env.example` templates.
+
+### Best Practices
+
+1. **Never commit `.env` files** - All `.env` files are automatically ignored by git
+2. **Use `.env.example` as a template** - Copy to `.env` and fill in your own values
+3. **Rotate credentials regularly** - Change API keys and passwords periodically
+4. **Use strong secrets** - Generate secure random values for `SECRET_KEY` and passwords
+5. **Environment-specific configuration** - Use different credentials for development/production
+
+### CORS Configuration
+
+The backend CORS policy can be customized via the `CORS_ORIGINS` environment variable:
+
+```bash
+# In apps/backend/.env
+CORS_ORIGINS=http://localhost:5173,http://127.0.0.1:5173,https://your-domain.com
+```
+
+This allows your frontend to communicate with the backend API from the specified origins.
+
+---
+
+## 📁 Project Structure
+
+### Backend Structure
+```
+apps/backend/
+├── accounts/          # User authentication & registration
+├── config/            # Django settings & configuration
+├── library/           # Core library functionality
+│   ├── models.py      # Folder, Document, Annotation, Share models
+│   ├── views.py       # REST API endpoints
+│   ├── serializers.py # DRF serializers
+│   ├── tasks.py       # Celery async tasks
+│   └── services/      # Business logic services
+└── requirements.txt   # Python dependencies
+```
+
+### Web App Structure
+```
+apps/web/src/
+├── app/               # App-level components & routing
+├── contexts/          # React contexts (auth, etc.)
+├── features/
+│   ├── auth/          # Authentication pages
+│   ├── library/       # Document library UI
+│   └── viewer/        # PDF viewer & annotation UI
+│       └── components/
+│           ├── AIPanel.tsx           # AI chat interface
+│           ├── AnnotationLayer.tsx   # PDF annotation rendering
+│           ├── AnnotationToolbar.tsx # Annotation tools
+│           ├── ExportOptionsModal.tsx# Export configuration
+│           ├── PdfToolbar.tsx        # Viewer controls
+│           └── ...
+├── hooks/             # Custom React hooks
+└── lib/               # Utility functions
+```
+
+---
+
+## 🛠️ Development
+
+### Running Tests
+
+**Backend:**
+```bash
+cd apps/backend
+python manage.py test
+```
+
+**Web App:**
+```bash
+cd apps/web
+npm run lint
+```
+
+### Building for Production
+
+**Backend:**
+Configure production settings and deploy using your preferred method (Docker, Gunicorn, etc.)
+
+**Web App:**
+```bash
+cd apps/web
+npm run build
+```
+The production build will be in the `dist/` folder.
+
+---
+
+## ❓ Troubleshooting
+
+### Document stuck on "Processing..."
+
+Document processing (text extraction, OCR, metadata, summarization, embeddings) happens **asynchronously via Celery**. If your documents stay in "Processing" status:
+
+1. **Ensure Redis is running:**
+   ```bash
+   redis-cli ping  # Should return PONG
+   ```
+
+2. **Ensure Celery worker is running:**
+   ```bash
+   cd apps/backend
+   celery -A config worker -l info
+   ```
+
+3. **Check Celery logs** for any errors related to OpenAI API, OCR, or database connections.
+
+### AI features returning errors
+
+- Verify your `OPENAI_API_KEY` is set correctly in `apps/backend/.env`
+- Check that you have sufficient OpenAI API credits
+- Review the Celery worker logs for detailed error messages
+
+### OCR not working
+
+- Ensure Tesseract is installed and accessible in your PATH
+- On Windows, set `TESSERACT_CMD` in `.env` to the full path (e.g., `C:\Program Files\Tesseract-OCR\tesseract.exe`)
+
+---
+
+## 📄 API Overview
+
+The backend exposes a REST API with the following main endpoints:
+
+| Endpoint | Description |
+|----------|-------------|
+| `POST /api/accounts/register/` | User registration |
+| `POST /api/accounts/login/` | JWT authentication |
+| `GET /api/library/folders/` | List user folders |
+| `POST /api/library/folders/` | Create folder |
+| `GET /api/library/documents/` | List documents |
+| `POST /api/library/documents/` | Upload document |
+| `GET /api/library/documents/{id}/` | Get document details |
+| `GET /api/library/annotations/` | List annotations |
+| `POST /api/library/annotations/` | Create annotation |
+| `POST /api/library/search/` | Semantic search |
+| `POST /api/library/chat/` | AI chat with document |
+
+---
+
+## 🤝 Contributing
+
+1. Fork the repository
+2. Create a feature branch (`git checkout -b feature/amazing-feature`)
+3. Commit your changes (`git commit -m 'Add amazing feature'`)
+4. Push to the branch (`git push origin feature/amazing-feature`)
+5. Open a Pull Request
+
+---
+
+## 📝 License
+
+This project is private and not licensed for public use.
+
+---
+
+## 🙏 Acknowledgments
+
+- [react-pdf-viewer](https://react-pdf-viewer.dev/) for PDF rendering
+- [OpenAI](https://openai.com/) for AI capabilities
+- [Cloudflare R2](https://www.cloudflare.com/products/r2/) for storage
+- [pgvector](https://github.com/pgvector/pgvector) for vector similarity search
