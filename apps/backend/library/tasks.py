@@ -1,0 +1,878 @@
+import os
+import json
+import tempfile
+import logging
+from pathlib import Path
+from typing import Optional, Dict, Any
+from datetime import datetime, timedelta
+
+from celery import shared_task
+from django.conf import settings
+from django.utils import timezone
+from django.core.files.base import ContentFile
+from tenacity import retry, stop_after_attempt, wait_exponential
+
+import pypdf
+import ocrmypdf
+from openai import OpenAI
+
+from .models import Document, DocumentChunk, ProcessingStatus, Annotation
+
+logger = logging.getLogger(__name__)
+
+
+# ============================================================================
+# HELPER FUNCTIONS
+# ============================================================================
+
+def update_status(document: Document, status: str, progress: int):
+    """Update document processing status and progress."""
+    document.processing_status = status
+    document.processing_progress = progress
+    document.save(update_fields=['processing_status', 'processing_progress'])
+    logger.info(f"Document {document.id}: {status} ({progress}%)")
+
+
+def extract_text_with_page_count(document: Document) -> tuple[str, int, list[str]]:
+    """
+    Extract text from PDF using pypdf and return page count and per-page text.
+
+    Returns:
+        tuple[str, int, list[str]]: (extracted_text, page_count, page_texts)
+    """
+    try:
+        with document.file.open('rb') as f:
+            reader = pypdf.PdfReader(f)
+            page_count = len(reader.pages)
+            page_texts = []
+
+            for page in reader.pages:
+                text = page.extract_text()
+                page_texts.append(text if text else "")
+
+            full_text = '\n\n'.join(page_texts)
+            chars_per_page = len(full_text) / page_count if page_count > 0 else 0
+            logger.info(
+                f"Document {document.id}: Extracted {len(full_text)} characters "
+                f"from {page_count} pages ({chars_per_page:.1f} chars/page)"
+            )
+            return full_text, page_count, page_texts
+    except Exception as e:
+        logger.error(f"Document {document.id}: pypdf extraction failed: {e}")
+        return "", 0, []
+
+
+def should_run_ocr(extracted_text: str, page_count: int) -> tuple[bool, str]:
+    """
+    Determine if OCR is needed based on text quality metrics.
+
+    Args:
+        extracted_text: Text extracted via pypdf
+        page_count: Number of pages in PDF
+
+    Returns:
+        tuple[bool, str]: (should_run_ocr, reason)
+    """
+    # Strategy: Always OCR
+    if settings.OCR_STRATEGY == 'always':
+        return True, "strategy_always"
+
+    # Strategy: Never OCR
+    if settings.OCR_STRATEGY == 'never':
+        return False, "strategy_never"
+
+    # Strategy: Smart (default)
+    if not extracted_text.strip():
+        return True, "no_text_found"
+
+    if page_count == 0:
+        return True, "no_pages_detected"
+
+    # Calculate characters per page
+    chars_per_page = len(extracted_text) / page_count
+    min_threshold = settings.OCR_MIN_CHARS_PER_PAGE
+
+    if chars_per_page < min_threshold:
+        return True, f"sparse_text_{chars_per_page:.1f}_cpp_below_{min_threshold}"
+
+    return False, f"sufficient_text_{chars_per_page:.1f}_cpp"
+
+
+def run_ocr_and_overwrite(document: Document, force: bool = False):
+    """
+    Run OCRmyPDF on the document and overwrite the original file in R2.
+
+    Args:
+        document: Document to process
+        force: If True, use force_ocr (rasterize). If False, use redo_ocr (preserve quality).
+    """
+    mode = "force_ocr" if force else "redo_ocr"
+    logger.info(f"Document {document.id}: Starting OCR processing (mode={mode})")
+
+    # Download from R2 to temp file
+    with tempfile.NamedTemporaryFile(suffix='.pdf', delete=False) as tmp_in:
+        document.file.seek(0)
+        tmp_in.write(document.file.read())
+        tmp_in_path = tmp_in.name
+
+    # Create output path
+    tmp_out_path = tmp_in_path.replace('.pdf', '_ocr.pdf')
+
+    try:
+        # Run OCRmyPDF with redo_ocr or force_ocr
+        # Note: redo_ocr is incompatible with deskew/clean, so only use those with force_ocr
+        if force:
+            # force_ocr mode: full rasterization with all enhancements
+            ocrmypdf.ocr(
+                tmp_in_path,
+                tmp_out_path,
+                force_ocr=True,
+                skip_text=False,
+                deskew=True,            # Only with force_ocr
+                rotate_pages=True,
+                optimize=1,
+                tesseract_timeout=300,
+            )
+        else:
+            # redo_ocr mode: preserve quality, minimal processing
+            ocrmypdf.ocr(
+                tmp_in_path,
+                tmp_out_path,
+                redo_ocr=True,
+                skip_text=False,
+                rotate_pages=True,
+                optimize=1,
+                tesseract_timeout=300,
+            )
+
+        # Upload back to R2 (overwrite original)
+        with open(tmp_out_path, 'rb') as f:
+            document.file.save(document.file.name, f, save=True)
+
+        logger.info(f"Document {document.id}: OCR completed (mode={mode})")
+
+    except Exception as e:
+        logger.error(f"Document {document.id}: OCR failed (mode={mode}): {e}")
+
+        # If redo_ocr failed and we haven't tried force_ocr yet, retry with force
+        if not force:
+            logger.info(f"Document {document.id}: Retrying with force_ocr")
+            # Clean up temp files first
+            if os.path.exists(tmp_in_path):
+                os.remove(tmp_in_path)
+            if os.path.exists(tmp_out_path):
+                os.remove(tmp_out_path)
+            # Retry with force
+            return run_ocr_and_overwrite(document, force=True)
+        raise
+    finally:
+        # Cleanup temp files
+        if os.path.exists(tmp_in_path):
+            os.remove(tmp_in_path)
+        if os.path.exists(tmp_out_path):
+            os.remove(tmp_out_path)
+
+
+def extract_metadata_with_llm(text: str) -> Dict[str, Any]:
+    """Extract title, author, publication year, and citation metadata using GPT-4o-mini."""
+    if not settings.OPENAI_API_KEY:
+        logger.warning("OPENAI_API_KEY not set, skipping metadata extraction")
+        return {}
+
+    client = OpenAI(api_key=settings.OPENAI_API_KEY)
+
+    # Use first 3000 characters (usually contains title/author/abstract)
+    prompt_text = text[:3000]
+
+    for attempt in range(3):
+        try:
+            response = client.chat.completions.create(
+                model="gpt-4o-mini",
+                messages=[
+                    {
+                        "role": "system",
+                        "content": (
+                            "Extract the following metadata from this research paper/document:\n"
+                            "- title: The document title\n"
+                            "- author: Author name(s) (comma-separated if multiple)\n"
+                            "- year: Publication year (integer)\n"
+                            "- doi: DOI identifier (if present)\n"
+                            "- journal: Journal or conference name (if present)\n"
+                            "- volume: Volume number (if present)\n"
+                            "- issue: Issue number (if present)\n"
+                            "- pages: Page range (e.g., '123-145' or '123' if present)\n"
+                            "- url: URL or web address (if present)\n"
+                            "- publisher: Publisher name (if present)\n\n"
+                            "Return ONLY valid JSON with these keys. If a field cannot be determined, omit it or use null."
+                        )
+                    },
+                    {
+                        "role": "user",
+                        "content": prompt_text
+                    }
+                ],
+                response_format={"type": "json_object"},
+                temperature=0.1,
+                max_tokens=500
+            )
+
+            result = json.loads(response.choices[0].message.content)
+            logger.info(f"Metadata extracted: {result}")
+            return result
+        except Exception as e:
+            logger.error(f"Metadata extraction attempt {attempt + 1} failed: {e}")
+            if attempt == 2:  # Last attempt
+                return {}
+            import time
+            time.sleep(2 ** attempt)  # Exponential backoff
+
+    return {}
+
+
+def generate_summary_with_llm(text: str) -> str:
+    """Generate a short summary using GPT-4o-mini."""
+    if not settings.OPENAI_API_KEY:
+        logger.warning("OPENAI_API_KEY not set, skipping summarization")
+        return ""
+
+    client = OpenAI(api_key=settings.OPENAI_API_KEY)
+
+    # Truncate to ~8000 tokens worth of text (GPT-4o-mini has 128k context but we keep it reasonable)
+    max_chars = 30000
+    truncated = text[:max_chars]
+
+    for attempt in range(3):
+        try:
+            response = client.chat.completions.create(
+                model="gpt-4o-mini",
+                messages=[
+                    {
+                        "role": "system",
+                        "content": (
+                            "You are a research assistant. Summarize this document in 1-2 concise paragraphs. "
+                            "Focus on the main findings, methodology, and conclusions. "
+                            "Be clear and informative."
+                        )
+                    },
+                    {
+                        "role": "user",
+                        "content": truncated
+                    }
+                ],
+                temperature=0.3,
+                max_tokens=300
+            )
+
+            summary = response.choices[0].message.content.strip()
+            logger.info(f"Summary generated: {len(summary)} characters")
+            return summary
+        except Exception as e:
+            logger.error(f"Summary generation attempt {attempt + 1} failed: {e}")
+            if attempt == 2:  # Last attempt
+                return ""
+            import time
+            time.sleep(2 ** attempt)  # Exponential backoff
+
+    return ""
+
+
+def generate_embeddings_for_document(document: Document, full_text: str, page_texts: list[str] = None) -> int:
+    """
+    Generate embeddings for a document by chunking its text and creating DocumentChunk objects.
+
+    Args:
+        document: The Document instance
+        full_text: The full text content to chunk and embed
+        page_texts: Optional list of per-page text for page tracking
+
+    Returns:
+        int: Number of chunks created
+
+    Raises:
+        Exception: If embedding generation fails
+    """
+    if not settings.ENABLE_EMBEDDINGS:
+        logger.info(f"Document {document.id}: Embeddings disabled, skipping")
+        return 0
+
+    if not settings.OPENAI_API_KEY:
+        logger.warning(f"Document {document.id}: OPENAI_API_KEY not set, skipping embeddings")
+        return 0
+
+    if not full_text or not full_text.strip():
+        logger.warning(f"Document {document.id}: No text available for embedding generation")
+        return 0
+
+    try:
+        # Import here to avoid circular imports
+        from .embedding_utils import chunk_text, chunk_text_with_pages, generate_embeddings_batch
+
+        # Step 1: Chunk the text with page tracking if available
+        logger.info(f"Document {document.id}: Chunking text for embeddings")
+
+        if page_texts:
+            # Use page-aware chunking
+            chunks = chunk_text_with_pages(
+                page_texts,
+                chunk_size=settings.CHUNK_SIZE,
+                overlap=settings.CHUNK_OVERLAP
+            )
+            has_page_info = True
+        else:
+            # Fallback to traditional chunking
+            chunks_basic = chunk_text(
+                full_text,
+                chunk_size=settings.CHUNK_SIZE,
+                overlap=settings.CHUNK_OVERLAP
+            )
+            # Convert to format with page_number=0
+            chunks = [(text, tokens, 0) for text, tokens in chunks_basic]
+            has_page_info = False
+
+        if not chunks:
+            logger.warning(f"Document {document.id}: No chunks generated")
+            return 0
+
+        logger.info(f"Document {document.id}: Generated {len(chunks)} chunks (page_aware={has_page_info})")
+
+        # Step 2: Generate embeddings in batch
+        chunk_texts = [text for text, _, _ in chunks]
+        logger.info(f"Document {document.id}: Generating embeddings for {len(chunk_texts)} chunks")
+
+        embeddings = generate_embeddings_batch(chunk_texts)
+
+        # Step 3: Delete existing chunks (if any) and create new ones
+        logger.info(f"Document {document.id}: Deleting old chunks and creating new ones")
+        document.chunks.all().delete()
+
+        chunk_objects = []
+        for idx, ((text, token_count, page_number), embedding) in enumerate(zip(chunks, embeddings)):
+            chunk_objects.append(DocumentChunk(
+                document=document,
+                chunk_index=idx,
+                page_number=page_number,
+                text=text,
+                embedding=embedding,
+                token_count=token_count
+            ))
+
+        # Bulk create for efficiency
+        DocumentChunk.objects.bulk_create(chunk_objects)
+
+        # Step 4: Update document metadata
+        document.has_embeddings = True
+        document.embeddings_generated_at = timezone.now()
+        document.chunk_count = len(chunk_objects)
+        document.save(update_fields=['has_embeddings', 'embeddings_generated_at', 'chunk_count'])
+
+        logger.info(
+            f"Document {document.id}: Successfully created {len(chunk_objects)} chunks with embeddings"
+        )
+        return len(chunk_objects)
+
+    except Exception as e:
+        logger.error(f"Document {document.id}: Embedding generation failed: {e}")
+        # Mark as no embeddings but don't fail the entire processing
+        document.has_embeddings = False
+        document.save(update_fields=['has_embeddings'])
+        raise
+
+
+# ============================================================================
+# MAIN PROCESSING TASK
+# ============================================================================
+
+@shared_task(bind=True, max_retries=3)
+def process_document_task(self, document_id: int):
+    """
+    Main processing task for documents.
+
+    Steps:
+    1. Extract text + page count with pypdf (20% progress)
+    2. Assess if OCR is needed based on text quality
+    3. If needed, run OCRmyPDF (40% progress)
+    4. Extract metadata with LLM (60% progress - shows "Extracting Metadata")
+    5. Generate summary with LLM (75% progress - shows "Generating Summary")
+    6. Generate embeddings (90% progress - shows "Generating Embeddings")
+    7. Mark as completed (100% progress)
+    """
+    try:
+        document = Document.objects.get(id=document_id)
+        logger.info(f"Starting processing for document {document.id}: {document.title}")
+
+        # Step 1: Text Extraction + Page Count
+        update_status(document, ProcessingStatus.EXTRACTING_TEXT, 20)
+        extracted_text, page_count, page_texts = extract_text_with_page_count(document)
+
+        # Save page count immediately
+        document.page_count = page_count
+        document.save(update_fields=['page_count'])
+
+        # Step 2: Assess if OCR is needed
+        needs_ocr, ocr_reason = should_run_ocr(extracted_text, page_count)
+        logger.info(
+            f"Document {document.id}: OCR assessment - "
+            f"needs_ocr={needs_ocr}, reason={ocr_reason}"
+        )
+
+        if needs_ocr:
+            logger.info(f"Document {document.id}: Running OCR ({ocr_reason})")
+            update_status(document, ProcessingStatus.RUNNING_OCR, 40)
+
+            if settings.ENABLE_OCR:
+                run_ocr_and_overwrite(document, force=False)  # Try redo_ocr first
+                extracted_text, page_count, page_texts = extract_text_with_page_count(document)
+                document.was_ocr_processed = True
+                document.page_count = page_count  # Update after OCR
+                document.save(update_fields=['was_ocr_processed', 'page_count'])
+            else:
+                logger.warning(f"Document {document.id}: OCR disabled in settings")
+
+        # Save extracted text
+        document.full_text = extracted_text
+        document.save(update_fields=['full_text'])
+
+        if not extracted_text.strip():
+            raise Exception("No text could be extracted from PDF")
+
+        # Step 3: Metadata Extraction (60%)
+        update_status(document, ProcessingStatus.EXTRACTING_METADATA, 60)
+        metadata = extract_metadata_with_llm(extracted_text)
+
+        if metadata:
+            # Handle title
+            title = metadata.get('title')
+            if title:
+                document.extracted_title = str(title)[:500]
+
+            # Handle author (could be string or list)
+            author = metadata.get('author')
+            if author:
+                if isinstance(author, list):
+                    document.author = ', '.join(str(a) for a in author)[:500]
+                else:
+                    document.author = str(author)[:500]
+
+            # Handle year
+            year = metadata.get('year')
+            if year and isinstance(year, (int, str)):
+                try:
+                    document.publication_year = int(year)
+                except (ValueError, TypeError):
+                    pass
+
+            # Handle citation fields
+            doi = metadata.get('doi')
+            if doi:
+                document.doi = str(doi)[:100]
+
+            journal = metadata.get('journal')
+            if journal:
+                document.journal = str(journal)[:300]
+
+            volume = metadata.get('volume')
+            if volume:
+                document.volume = str(volume)[:50]
+
+            issue = metadata.get('issue')
+            if issue:
+                document.issue = str(issue)[:50]
+
+            pages = metadata.get('pages')
+            if pages:
+                document.pages = str(pages)[:50]
+
+            url = metadata.get('url')
+            if url:
+                document.url = str(url)[:200]
+
+            publisher = metadata.get('publisher')
+            if publisher:
+                document.publisher = str(publisher)[:300]
+
+            document.save(update_fields=[
+                'extracted_title', 'author', 'publication_year',
+                'doi', 'journal', 'volume', 'issue', 'pages', 'url', 'publisher'
+            ])
+
+        # Step 4: Summarization (75%)
+        update_status(document, ProcessingStatus.SUMMARIZING, 75)
+        summary = generate_summary_with_llm(extracted_text)
+
+        if summary:
+            document.summary = summary
+            document.save(update_fields=['summary'])
+
+        # Step 5: Generate embeddings (90%)
+        update_status(document, ProcessingStatus.GENERATING_EMBEDDINGS, 90)
+        try:
+            chunk_count = generate_embeddings_for_document(document, extracted_text, page_texts)
+            logger.info(f"Document {document.id}: Created {chunk_count} embedding chunks")
+        except Exception as e:
+            # Log but don't fail the entire task if embeddings fail
+            logger.error(f"Document {document.id}: Embedding generation failed but continuing: {e}")
+
+        # Step 6: Mark as completed
+        update_status(document, ProcessingStatus.COMPLETED, 100)
+        document.processed_at = timezone.now()
+        document.save(update_fields=['processed_at'])
+
+        logger.info(f"Document {document.id}: Processing completed successfully")
+
+    except Document.DoesNotExist:
+        logger.error(f"Document {document_id} not found")
+        raise
+
+    except Exception as e:
+        logger.error(f"Document {document_id}: Processing failed: {e}")
+
+        try:
+            document = Document.objects.get(id=document_id)
+            document.processing_status = ProcessingStatus.FAILED
+            document.processing_error = str(e)[:500]
+            document.save(update_fields=['processing_status', 'processing_error'])
+        except:
+            pass
+
+        # Retry the task if retries remaining
+        if self.request.retries < self.max_retries:
+            raise self.retry(exc=e, countdown=60)  # Retry after 60 seconds
+        else:
+            raise
+
+
+# ============================================================================
+# PDF EXPORT TASK
+# ============================================================================
+
+@shared_task(bind=True, max_retries=2)
+def export_pdf_with_annotations_task(self, document_id: int, user_id: int, options: Dict) -> Dict:
+    """
+    Export a PDF document with annotations and watermark.
+
+    Args:
+        document_id: ID of the document to export
+        user_id: ID of the user requesting the export
+        options: Export configuration dict
+
+    Returns:
+        Dict with download_url, expires_at, file_size, etc.
+    """
+    try:
+        from django.contrib.auth import get_user_model
+        from .services.pdf_export import export_pdf_with_annotations
+        from django.core.files.storage import default_storage
+
+        User = get_user_model()
+
+        logger.info(f"Starting PDF export for document {document_id} by user {user_id}")
+
+        # Get document and user
+        document = Document.objects.get(id=document_id)
+        user = User.objects.get(id=user_id)
+
+        # Check permissions (basic check - expand based on your permission system)
+        if not (document.owner == user or
+                document.shared_with.filter(id=user_id).exists() or
+                user.is_staff):
+            raise Exception("User does not have permission to export this document")
+
+        # Get annotations based on filters
+        annotations = Annotation.objects.filter(document=document)
+
+        annotation_filters = options.get('annotation_filters', {})
+
+        # Filter by annotation types
+        types_to_include = annotation_filters.get('types', ['highlight', 'note', 'draw'])
+        annotations = annotations.filter(type__in=types_to_include)
+
+        # Filter by user ownership
+        include_own = annotation_filters.get('include_own', True)
+        include_others = annotation_filters.get('include_others', False)
+
+        if include_own and not include_others:
+            annotations = annotations.filter(user=user)
+        elif include_others and not include_own:
+            annotations = annotations.exclude(user=user)
+        elif not include_own and not include_others:
+            annotations = annotations.none()
+        # else: both True, include all (no filter)
+
+        # Convert to list of dicts for export service
+        annotations_data = list(annotations.select_related('user').values(
+            'id', 'type', 'page_index', 'text', 'note', 'position',
+            'drawing_path', 'color', 'stroke_width', 'created_at',
+            'user__id', 'user__username', 'user__email',
+            'user__first_name', 'user__last_name'
+        ))
+
+        # Restructure user data
+        for ann in annotations_data:
+            ann['user'] = {
+                'id': ann.pop('user__id'),
+                'username': ann.pop('user__username'),
+                'email': ann.pop('user__email'),
+                'first_name': ann.pop('user__first_name', ''),
+                'last_name': ann.pop('user__last_name', ''),
+            }
+
+        # Add user and document to options for watermark templates (as dicts, not model instances)
+        options['user'] = {
+            'id': user.id,
+            'username': user.username,
+            'email': user.email,
+            'first_name': user.first_name or '',
+            'last_name': user.last_name or '',
+        }
+        options['document'] = {
+            'id': document.id,
+            'title': document.title,
+        }
+
+        # Download original PDF to temp file
+        with tempfile.NamedTemporaryFile(suffix='.pdf', delete=False) as tmp_file:
+            document.file.seek(0)
+            tmp_file.write(document.file.read())
+            tmp_pdf_path = tmp_file.name
+
+        try:
+            # Export PDF with annotations
+            logger.info(f"Document {document_id}: Exporting with {len(annotations_data)} annotations")
+            output_buffer = export_pdf_with_annotations(
+                tmp_pdf_path,
+                annotations_data,
+                options
+            )
+
+            # Generate unique filename
+            timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+            base_name = os.path.splitext(document.title)[0]
+            export_filename = f"{base_name}_annotated_{timestamp}.pdf"
+
+            # Save to storage (temporary location with expiration)
+            storage_path = f"exports/{user_id}/{export_filename}"
+
+            # Save the exported PDF
+            saved_path = default_storage.save(
+                storage_path,
+                ContentFile(output_buffer.getvalue())
+            )
+
+            # Generate signed URL with expiration (24 hours)
+            download_url = default_storage.url(saved_path)
+
+            # Get file size
+            file_size = len(output_buffer.getvalue())
+
+            logger.info(
+                f"Document {document_id}: Export completed successfully. "
+                f"File size: {file_size} bytes, Path: {saved_path}"
+            )
+
+            return {
+                'success': True,
+                'download_url': download_url,
+                'file_path': saved_path,
+                'file_size': file_size,
+                'filename': export_filename,
+                'expires_at': (datetime.now() + timedelta(hours=24)).isoformat(),
+                'annotation_count': len(annotations_data),
+            }
+
+        finally:
+            # Cleanup temp file
+            if os.path.exists(tmp_pdf_path):
+                os.remove(tmp_pdf_path)
+
+    except Document.DoesNotExist:
+        logger.error(f"Document {document_id} not found for export")
+        return {
+            'success': False,
+            'error': 'Document not found'
+        }
+
+    except Exception as e:
+        logger.error(f"PDF export failed for document {document_id}: {e}", exc_info=True)
+
+        # Retry the task if retries remaining
+        if self.request.retries < self.max_retries:
+            raise self.retry(exc=e, countdown=30)  # Retry after 30 seconds
+
+        return {
+            'success': False,
+            'error': str(e)
+        }
+
+
+@shared_task
+def cleanup_expired_exports():
+    """
+    Delete export files older than 1 hour.
+
+    This is a safety net for orphaned exports. Most files should be deleted
+    when users close the export modal, but this catches edge cases like:
+    - Browser crashes
+    - Page refreshes during export
+    - Users leaving tabs open
+    - Network errors preventing DELETE request
+    """
+    from django.core.files.storage import default_storage
+
+    cutoff_time = timezone.now() - timedelta(hours=1)
+    deleted_count = 0
+    deleted_size = 0
+    errors = []
+
+    try:
+        # List all user directories in exports/
+        directories, _ = default_storage.listdir('exports')
+
+        for user_dir in directories:
+            user_exports_path = f'exports/{user_dir}'
+
+            try:
+                # List files in this user's export directory
+                _, files = default_storage.listdir(user_exports_path)
+
+                for filename in files:
+                    file_path = f'{user_exports_path}/{filename}'
+
+                    try:
+                        # Get file modification time
+                        modified_time = default_storage.get_modified_time(file_path)
+
+                        if modified_time < cutoff_time:
+                            # Get size before deleting for logging
+                            try:
+                                file_size = default_storage.size(file_path)
+                                deleted_size += file_size
+                            except Exception:
+                                pass  # Size not critical for deletion
+
+                            # Delete the file
+                            default_storage.delete(file_path)
+                            deleted_count += 1
+                            logger.info(f"Cleanup: deleted orphaned export {file_path}")
+
+                    except Exception as e:
+                        error_msg = f"Failed to process {file_path}: {str(e)}"
+                        logger.error(error_msg)
+                        errors.append(error_msg)
+
+            except Exception as e:
+                error_msg = f"Failed to list files in {user_exports_path}: {str(e)}"
+                logger.error(error_msg)
+                errors.append(error_msg)
+
+    except Exception as e:
+        error_msg = f"Failed to list export directories: {str(e)}"
+        logger.error(error_msg)
+        errors.append(error_msg)
+
+    # Log summary
+    deleted_size_mb = deleted_size / (1024 * 1024)
+    logger.info(
+        f"Export cleanup complete: deleted {deleted_count} files "
+        f"({deleted_size_mb:.2f} MB), {len(errors)} errors"
+    )
+
+    return {
+        'deleted_count': deleted_count,
+        'deleted_size_bytes': deleted_size,
+        'deleted_size_mb': round(deleted_size_mb, 2),
+        'errors': errors
+    }
+
+
+@shared_task(bind=True, max_retries=3)
+def process_web_clip_task(self, document_id: int, content: str):
+    """
+    Process web clip content - generate embeddings from text content.
+
+    Args:
+        document_id: ID of the Document to process
+        content: Extracted text content from the webpage
+    """
+    from .embedding_utils import generate_embeddings_for_document
+
+    try:
+        document = Document.objects.get(id=document_id)
+        logger.info(f"Processing web clip: {document.title} (ID: {document_id})")
+
+        update_status(document, 'processing', 10)
+
+        # Store content as plain text (no PDF file for web clips)
+        # We'll just process the content directly into chunks
+
+        update_status(document, 'processing', 30)
+
+        # Generate embeddings from the content
+        if settings.ENABLE_EMBEDDINGS and content.strip():
+            try:
+                logger.info(f"Generating embeddings for web clip {document_id}")
+
+                # Split content into chunks and generate embeddings
+                from .embedding_utils import chunk_text, generate_embedding
+
+                chunks = chunk_text(content)
+                logger.info(f"Split content into {len(chunks)} chunks")
+
+                # Delete existing chunks (if any)
+                DocumentChunk.objects.filter(document=document).delete()
+
+                # Create chunks with embeddings
+                chunk_objects = []
+                for i, chunk_text in enumerate(chunks):
+                    embedding = generate_embedding(chunk_text)
+                    chunk_objects.append(
+                        DocumentChunk(
+                            document=document,
+                            chunk_index=i,
+                            page_number=1,  # Web clips don't have pages
+                            text=chunk_text,
+                            embedding=embedding
+                        )
+                    )
+
+                # Bulk create chunks
+                DocumentChunk.objects.bulk_create(chunk_objects)
+                document.has_embeddings = True
+                document.save(update_fields=['has_embeddings'])
+
+                logger.info(f"Created {len(chunk_objects)} chunks with embeddings")
+
+            except Exception as e:
+                logger.error(f"Failed to generate embeddings for web clip {document_id}: {e}")
+                # Continue anyway - document is still usable without embeddings
+
+        update_status(document, 'processing', 80)
+
+        # Extract metadata using AI (optional)
+        try:
+            metadata = extract_metadata_with_ai(content[:settings.METADATA_CHARS_LIMIT])
+            if metadata.get('title') and not document.title:
+                document.title = metadata['title']
+            if metadata.get('author'):
+                document.author = metadata['author']
+            if metadata.get('year'):
+                document.year = int(metadata['year'])
+            document.save(update_fields=['title', 'author', 'year'])
+        except Exception as e:
+            logger.warning(f"Failed to extract metadata for web clip {document_id}: {e}")
+
+        update_status(document, 'completed', 100)
+        logger.info(f"Web clip processing complete: {document.title}")
+
+        return {'status': 'completed', 'document_id': document_id}
+
+    except Document.DoesNotExist:
+        logger.error(f"Document {document_id} not found")
+        raise
+    except Exception as e:
+        logger.error(f"Failed to process web clip {document_id}: {e}")
+        try:
+            document = Document.objects.get(id=document_id)
+            update_status(document, 'failed', 0)
+        except:
+            pass
+        raise self.retry(exc=e, countdown=60)

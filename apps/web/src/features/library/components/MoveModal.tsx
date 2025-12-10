@@ -33,7 +33,7 @@ export default function MoveModal({
 }: MoveModalProps) {
   const [root, setRoot] = useState<Node>({
     id: null,
-    name: "Root",
+    name: "Home",
     parent: null,
     loaded: false,
     children: [],
@@ -55,12 +55,12 @@ export default function MoveModal({
     if (!open) return;
     // autofocus search
     setTimeout(() => inputRef.current?.focus(), 0);
-    // load top-level folders on open
-    loadChildren(null);
+    // load all folders recursively on open
+    loadChildren(null, true);
     setSelected(currentFolderId ?? null);
   }, [open, currentFolderId]);
 
-  const loadChildren = async (parentId: number | null) => {
+  const loadChildren = async (parentId: number | null, recursive = false) => {
     // avoid duplicate fetch if already loaded
     const key = parentId === null ? "root" : parentId;
     const isLoaded =
@@ -68,7 +68,7 @@ export default function MoveModal({
         ? root.loaded && (root.children?.length ?? 0) >= 0
         : !!findNode(parentId)?.loaded;
 
-    if (isLoaded) return;
+    if (isLoaded && !recursive) return;
 
     const items = await listFolders(parentId);
     const nodes: Node[] = items.map((f) => ({
@@ -92,6 +92,13 @@ export default function MoveModal({
     }
 
     setExpanded((e) => new Set(e).add(key as any));
+
+    // Recursively load children of all folders
+    if (recursive) {
+      for (const node of nodes) {
+        await loadChildren(node.id, true);
+      }
+    }
   };
 
   const updateNode = (
@@ -133,8 +140,8 @@ export default function MoveModal({
     const name = prompt("New folder name?");
     if (!name) return;
     const folder = await createFolder(name, parentId ?? null);
-    // ensure parent is loaded and append
-    await loadChildren(parentId);
+    // ensure parent is loaded and append (reload recursively to include any nested structure)
+    await loadChildren(parentId, true);
     // focus the newly created
     setSelected(folder.id);
     // expand parent for visibility
@@ -197,7 +204,7 @@ export default function MoveModal({
           }}
           onMouseEnter={() => setHoveredNode(isRoot ? null : n.id)}
           onMouseLeave={() => setHoveredNode("none")}
-          title={disabled ? "You can’t move into a selected folder" : ""}
+          title={disabled ? "You can't move into a selected folder" : ""}
         >
           {/* Chevron button */}
           <button
@@ -286,7 +293,8 @@ export default function MoveModal({
           </button>
         </div>
 
-        {isExpanded && (n.children ?? []).map((c) => renderNode(c, depth + 1))}
+        {/* Don't render children if this folder is disabled */}
+        {isExpanded && !disabled && (n.children ?? []).map((c) => renderNode(c, depth + 1))}
       </div>
     );
   };
@@ -391,7 +399,7 @@ export default function MoveModal({
               <span>Moving to: </span>
               <strong className="text-dark">
                 {selected === null
-                  ? "Root"
+                  ? "Home"
                   : findNode(selected)?.name || "Unknown"}
               </strong>
             </div>

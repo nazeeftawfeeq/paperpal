@@ -19,3 +19,26 @@ six==1.17.0
 sqlparse==0.5.3
 tzdata==2025.2
 urllib3==2.5.0
+
+# Task Queue
+celery==5.4.0
+redis==5.0.1
+django-celery-results==2.5.1
+
+# PDF Processing
+pypdf==4.0.1
+ocrmypdf==16.1.0
+pillow==11.0.0
+pikepdf==10.0.2
+reportlab==4.2.5
+
+# LLM Integration
+openai==2.8.0
+
+# Utilities
+tenacity==8.2.3
+
+# Semantic Search
+pgvector==0.3.6
+tiktoken==0.8.0
+numpy==2.2.1

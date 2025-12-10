@@ -1,12 +1,39 @@
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
-from .views import DocumentViewSet, AnnotationViewSet, FolderViewSet
+
+from .views import (
+    DocumentViewSet,
+    AnnotationViewSet,
+    FolderViewSet,
+    FolderShareViewSet,
+    DocumentShareViewSet,
+    ChatMessageViewSet,
+    AIConversationViewSet,
+    WebClipViewSet,
+    SharedWithMeView,
+    SharedByMeView,
+    ExportStatusView,
+    DeleteExportView,
+    CancelExportView,
+    GenerateWebCitationView,
+)
 
 router = DefaultRouter()
 router.register(r"documents", DocumentViewSet, basename="document")
 router.register(r"annotations", AnnotationViewSet, basename="annotation")
 router.register(r"folders", FolderViewSet, basename="folder")
+router.register(r"folder-shares", FolderShareViewSet, basename="folder-share")
+router.register(r"document-shares", DocumentShareViewSet, basename="document-share")
+router.register(r"chat-messages", ChatMessageViewSet, basename="chat-message")
+router.register(r"ai-conversations", AIConversationViewSet, basename="ai-conversation")
+router.register(r"web-clips", WebClipViewSet, basename="web-clip")
 
 urlpatterns = [
     path("", include(router.urls)),
+    path("shared/with-me/", SharedWithMeView.as_view(), name="shared-with-me"),
+    path("shared/by-me/", SharedByMeView.as_view(), name="shared-by-me"),
+    path("exports/<str:task_id>/", ExportStatusView.as_view(), name="export-status"),
+    path("exports/<str:task_id>/delete/", DeleteExportView.as_view(), name="delete-export"),
+    path("exports/<str:task_id>/cancel/", CancelExportView.as_view(), name="cancel-export"),
+    path("citations/generate-web/", GenerateWebCitationView.as_view(), name="generate-web-citation"),
 ]

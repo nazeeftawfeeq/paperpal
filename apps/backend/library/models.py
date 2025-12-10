@@ -1,4 +1,5 @@
 from django.db import models, transaction, IntegrityError
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from pathlib import Path
@@ -7,6 +8,8 @@ from django.db.models.signals import post_delete
 from django.dispatch import receiver
 import uuid
 import re
+from pgvector.django import VectorField
+from django.utils import timezone
 
 User = get_user_model()
 
@@ -23,6 +26,7 @@ class Folder(models.Model):
     )
     # Materialized path like "Research/AI/2025"
     path = models.CharField(max_length=1024, blank=True, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         unique_together = ("owner", "parent", "name")
@@ -88,6 +92,17 @@ def doc_upload_to(instance, filename: str):
 
 
 
+class ProcessingStatus(models.TextChoices):
+    PENDING = 'pending', 'Pending'
+    EXTRACTING_TEXT = 'extracting', 'Extracting Text'
+    RUNNING_OCR = 'ocr', 'Running OCR'
+    EXTRACTING_METADATA = 'metadata', 'Extracting Metadata'
+    SUMMARIZING = 'summarizing', 'Generating Summary'
+    GENERATING_EMBEDDINGS = 'embeddings', 'Generating Embeddings'
+    COMPLETED = 'completed', 'Completed'
+    FAILED = 'failed', 'Failed'
+
+
 class Document(models.Model):
     owner  = models.ForeignKey(User, on_delete=models.CASCADE, related_name="documents")
     folder = models.ForeignKey("Folder", null=True, blank=True,
@@ -99,6 +114,43 @@ class Document(models.Model):
     page_count = models.IntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    # Processing fields
+    processing_status = models.CharField(
+        max_length=20,
+        choices=ProcessingStatus.choices,
+        default=ProcessingStatus.PENDING
+    )
+    processing_progress = models.IntegerField(default=0)  # 0-100
+    processing_error = models.TextField(blank=True)
+    processed_at = models.DateTimeField(null=True, blank=True)
+    celery_task_id = models.CharField(max_length=255, blank=True, null=True)  # Track Celery task for cancellation
+
+    # Extracted content
+    full_text = models.TextField(blank=True)
+    summary = models.TextField(blank=True)
+
+    # Metadata
+    extracted_title = models.CharField(max_length=500, blank=True)
+    author = models.CharField(max_length=500, blank=True)
+    publication_year = models.IntegerField(null=True, blank=True)
+
+    # Citation metadata
+    doi = models.CharField(max_length=100, blank=True)
+    journal = models.CharField(max_length=300, blank=True)
+    volume = models.CharField(max_length=50, blank=True)
+    issue = models.CharField(max_length=50, blank=True)
+    pages = models.CharField(max_length=50, blank=True)
+    url = models.URLField(blank=True)
+    publisher = models.CharField(max_length=300, blank=True)
+
+    # OCR tracking
+    was_ocr_processed = models.BooleanField(default=False)
+
+    # Embedding tracking
+    has_embeddings = models.BooleanField(default=False)
+    embeddings_generated_at = models.DateTimeField(null=True, blank=True)
+    chunk_count = models.IntegerField(default=0)
 
     class Meta:
         indexes = [
@@ -190,6 +242,32 @@ class Document(models.Model):
         super().save(*args, **kwargs)
 
 
+class DocumentChunk(models.Model):
+    """
+    Stores text chunks with embeddings for semantic search.
+    Each document is split into multiple chunks with overlapping text.
+    """
+    document = models.ForeignKey(
+        Document,
+        on_delete=models.CASCADE,
+        related_name="chunks"
+    )
+    chunk_index = models.IntegerField(help_text="Order of chunk in document (0-based)")
+    page_number = models.IntegerField(default=0, help_text="Page number where chunk starts (0-based)")
+    text = models.TextField(help_text="Actual chunk text")
+    embedding = VectorField(dimensions=1536, help_text="OpenAI text-embedding-3-small vector")
+    token_count = models.IntegerField(help_text="Number of tokens in this chunk")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["document", "chunk_index"]
+        indexes = [
+            models.Index(fields=["document", "chunk_index"]),
+        ]
+        unique_together = ("document", "chunk_index")
+
+    def __str__(self) -> str:
+        return f"Chunk {self.chunk_index} of {self.document.title}"
 
 
 class Annotation(models.Model):
@@ -227,6 +305,9 @@ class Annotation(models.Model):
     # Color (hex code)
     color = models.CharField(max_length=7, default="#FFD700")
 
+    # Stroke width for drawing annotations
+    stroke_width = models.IntegerField(default=4, help_text="Stroke width in pixels for drawing annotations")
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -249,3 +330,246 @@ def delete_document_file_from_storage(sender, instance: Document, **kwargs):
     except Exception:
         # R2 hiccups shouldn't break delete, swallow silently
         pass
+
+
+class ShareRole(models.TextChoices):
+    VIEWER = "viewer", "Viewer"         # read-only
+    COMMENTER = "commenter", "Commenter" # add/delete own annotations
+
+class FolderShare(models.Model):
+    folder = models.ForeignKey("library.Folder", on_delete=models.CASCADE, related_name="shares")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="folder_shares")
+    role = models.CharField(max_length=16, choices=ShareRole.choices, default=ShareRole.VIEWER)
+    can_reshare = models.BooleanField(default=False)
+
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="folder_shares_created",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["folder", "user"], name="uniq_folder_user_share"),
+        ]
+        indexes = [
+            models.Index(fields=["user", "role"]),
+            models.Index(fields=["folder"]),
+        ]
+        ordering = ["folder_id", "user_id"]
+
+    def __str__(self):
+        return f"FolderShare(folder={self.folder_id}, user={self.user_id}, role={self.role})"
+
+
+class DocumentShare(models.Model):
+    document = models.ForeignKey("library.Document", on_delete=models.CASCADE, related_name="shares")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="document_shares")
+    role = models.CharField(max_length=16, choices=ShareRole.choices, default=ShareRole.VIEWER)
+    can_reshare = models.BooleanField(default=False)
+
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="document_shares_created",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["document", "user"], name="uniq_document_user_share"),
+        ]
+        indexes = [
+            models.Index(fields=["user", "role"]),
+            models.Index(fields=["document"]),
+        ]
+        ordering = ["document_id", "user_id"]
+
+    def __str__(self):
+        return f"DocumentShare(document={self.document_id}, user={self.user_id}, role={self.role})"
+
+
+class ChatMessage(models.Model):
+    """
+    Stores human-to-human chat messages for document collaboration.
+    AI conversations are now stored separately in AIConversation model.
+    """
+    document = models.ForeignKey(
+        Document,
+        on_delete=models.CASCADE,
+        related_name="chat_messages"
+    )
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="chat_messages"
+    )
+    message = models.TextField()
+    page_reference = models.IntegerField(
+        null=True,
+        blank=True,
+        help_text="Optional page number reference (1-based)"
+    )
+    cited_text = models.TextField(
+        blank=True,
+        help_text="Text quoted from the document"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    edited_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["created_at"]
+        indexes = [
+            models.Index(fields=["document", "created_at"]),
+        ]
+
+    def __str__(self) -> str:
+        preview = self.message[:50] + "..." if len(self.message) > 50 else self.message
+        return f"{self.user.username}: {preview}"
+
+
+class AIConversation(models.Model):
+    """
+    Stores user-private AI Q&A conversations for documents and web clips.
+    Each record represents a complete question-answer pair.
+    Privacy: Users can only see their own AI conversations.
+    """
+    document = models.ForeignKey(
+        Document,
+        on_delete=models.CASCADE,
+        related_name="ai_conversations",
+        null=True,
+        blank=True
+    )
+    web_clip = models.ForeignKey(
+        'WebClip',
+        on_delete=models.CASCADE,
+        related_name="ai_conversations",
+        null=True,
+        blank=True
+    )
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="ai_conversations",
+        help_text="User who asked the question"
+    )
+    user_question = models.TextField(
+        help_text="The question asked by the user"
+    )
+    ai_response = models.TextField(
+        help_text="The AI's response to the question"
+    )
+    page_reference = models.IntegerField(
+        null=True,
+        blank=True,
+        help_text="Optional page number reference (1-based, for documents only)"
+    )
+    cited_text = models.TextField(
+        blank=True,
+        help_text="Text quoted from the document/web clip"
+    )
+    related_documents = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="List of related documents found during this conversation"
+    )
+    ai_model = models.CharField(
+        max_length=50,
+        default="gpt-4o-mini",
+        help_text="AI model used (e.g., 'gpt-4o-mini')"
+    )
+    token_count = models.IntegerField(
+        null=True,
+        blank=True,
+        help_text="Token count for cost tracking"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["document", "user", "created_at"]),
+            models.Index(fields=["web_clip", "user", "created_at"]),
+            models.Index(fields=["user", "created_at"]),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                check=~models.Q(document__isnull=True, web_clip__isnull=True),
+                name="ai_conversation_requires_document_or_webclip"
+            )
+        ]
+
+    def __str__(self) -> str:
+        preview = self.user_question[:50] + "..." if len(self.user_question) > 50 else self.user_question
+        return f"{self.user.username}: {preview}"
+
+
+# ============================================================================
+# WEB CLIPS - For browser extension
+# ============================================================================
+
+class WebClip(models.Model):
+    """
+    Stores web articles clipped via browser extension.
+    Separate from Document to avoid polluting PDF library.
+    """
+    owner = models.ForeignKey(User, on_delete=models.CASCADE, related_name="web_clips")
+    url = models.URLField(max_length=2000, db_index=True)
+    title = models.CharField(max_length=500)
+    author = models.CharField(max_length=500, blank=True)
+    domain = models.CharField(max_length=200)
+
+    # Cached content (no re-extraction needed)
+    extracted_text = models.TextField(help_text="Full extracted text from page")
+    summary = models.TextField(blank=True, help_text="AI-generated summary")
+
+    # Timestamps
+    created_at = models.DateTimeField(auto_now_add=True)
+    last_accessed = models.DateTimeField(auto_now=True)
+    access_count = models.IntegerField(default=0, help_text="Number of times accessed")
+
+    # Search
+    has_embeddings = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["owner", "url"]),
+            models.Index(fields=["owner", "created_at"]),
+            models.Index(fields=["owner", "has_embeddings"]),
+        ]
+        # Prevent duplicate URLs per user
+        constraints = [
+            models.UniqueConstraint(fields=["owner", "url"], name="unique_webclip_per_user")
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.title} ({self.domain})"
+
+
+class WebClipChunk(models.Model):
+    """
+    Stores text chunks with embeddings for web clips (same as DocumentChunk but for web content).
+    """
+    web_clip = models.ForeignKey(
+        WebClip,
+        on_delete=models.CASCADE,
+        related_name="chunks"
+    )
+    chunk_index = models.IntegerField(help_text="Order of chunk in content (0-based)")
+    text = models.TextField(help_text="Actual chunk text")
+    embedding = VectorField(dimensions=1536, help_text="OpenAI text-embedding-3-small vector")
+    token_count = models.IntegerField(help_text="Number of tokens in this chunk")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["web_clip", "chunk_index"]
+        indexes = [
+            models.Index(fields=["web_clip", "chunk_index"]),
+        ]
+        unique_together = ("web_clip", "chunk_index")
+
+    def __str__(self) -> str:
+        return f"Chunk {self.chunk_index} of {self.web_clip.title}"
