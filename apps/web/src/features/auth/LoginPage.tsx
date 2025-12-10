@@ -1,9 +1,11 @@
 import { useState } from "react";
 import { login } from "../../lib/api";
 import { Link, useNavigate } from "react-router-dom";
+import { useUser } from "../../contexts/UserContext";
 
 export default function LoginPage() {
   const nav = useNavigate();
+  const { refetch } = useUser();
   const [username, setU] = useState("");
   const [password, setP] = useState("");
   const [err, setErr] = useState<string | null>(null);
@@ -15,6 +17,8 @@ export default function LoginPage() {
     setLoading(true);
     try {
       await login(username, password);
+      // Fetch user data before navigating
+      await refetch();
       nav("/library");
     } catch (e: any) {
       setErr(e?.response?.data?.detail || "Login failed");

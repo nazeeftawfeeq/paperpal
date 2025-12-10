@@ -1,49 +1,330 @@
-import axios, { type InternalAxiosRequestConfig } from "axios";
+import axios, { AxiosError, type InternalAxiosRequestConfig } from "axios";
 
-const API_BASE = import.meta.env.VITE_API_BASE ?? "http://127.0.0.1:8000/api/v1";
+const API_BASE =
+  import.meta.env.VITE_API_BASE ?? "http://127.0.0.1:8000/api/v1";
 
 export const api = axios.create({ baseURL: API_BASE });
 
-api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
-  const token = localStorage.getItem("access");
-  if (token) config.headers.Authorization = `Bearer ${token}`;
-  return config;
-});
+/* ---------------- Token helpers ---------------- */
 
+type Jwt = { exp?: number };
+
+const decode = (token: string): Jwt | null => {
+  try {
+    const [, payload] = token.split(".");
+    const json = atob(payload.replace(/-/g, "+").replace(/_/g, "/"));
+    return JSON.parse(json);
+  } catch {
+    return null;
+  }
+};
+
+const now = () => Math.floor(Date.now() / 1000);
+
+const isExpiringSoon = (token?: string | null, skewSec = 60) => {
+  if (!token) return true;
+  const d = decode(token);
+  if (!d?.exp) return true;
+  return d.exp - now() <= skewSec;
+};
+
+const getAccess = () => localStorage.getItem("access");
+const getRefresh = () => localStorage.getItem("refresh");
+
+const setTokens = (access: string, refresh?: string) => {
+  localStorage.setItem("access", access);
+  if (refresh) localStorage.setItem("refresh", refresh);
+};
+
+const hardLogout = () => {
+  localStorage.removeItem("access");
+  localStorage.removeItem("refresh");
+  // Hard redirect so in-memory state is cleared too
+  // Only redirect if not already on login page to prevent reload loops
+  if (!window.location.pathname.includes("/login") &&
+    !window.location.pathname.includes("/register")) {
+    window.location.replace("/login");
+  }
+};
+
+/* -------- single-flight refresh to avoid stampedes -------- */
+
+let refreshPromise: Promise<string> | null = null;
+
+const refreshAccessToken = async (): Promise<string> => {
+  if (refreshPromise) return refreshPromise;
+
+  const refresh = getRefresh();
+  if (!refresh) {
+    hardLogout();
+    throw new Error("No refresh token");
+  }
+
+  refreshPromise = (async () => {
+    try {
+      const r = await axios.post<{ access: string }>(
+        `${API_BASE}/accounts/token/refresh/`,
+        { refresh }
+      );
+      const newAccess = r.data.access;
+      if (!newAccess) throw new Error("No access in refresh response");
+      setTokens(newAccess);
+      return newAccess;
+    } catch (e) {
+      hardLogout(); // invalid refresh → force login
+      throw e;
+    } finally {
+      refreshPromise = null;
+    }
+  })();
+
+  return refreshPromise;
+};
+
+const ensureFreshAccess = async (): Promise<string | null> => {
+  const access = getAccess();
+  if (!access || isExpiringSoon(access)) {
+    return await refreshAccessToken();
+  }
+  return access;
+};
+
+/* ---------------- Axios interceptors ---------------- */
+
+// Attach (fresh) access token to every request except auth endpoints
+api.interceptors.request.use(
+  async (config: InternalAxiosRequestConfig) => {
+    const url = config.url ?? "";
+    const isAuth =
+      url.includes("/accounts/token/") ||
+      url.includes("/accounts/register/");
+
+    if (!isAuth) {
+      try {
+        const token = await ensureFreshAccess();
+        if (token) {
+          config.headers = config.headers ?? {};
+          (config.headers as any).Authorization = `Bearer ${token}`;
+        }
+      } catch {
+        // ensureFreshAccess already redirected on failure
+        throw new axios.Cancel("Auth refresh failed");
+      }
+    }
+    return config;
+  }
+);
+
+// Retry once on 401 after refreshing
+api.interceptors.response.use(
+  (res) => res,
+  async (error: AxiosError) => {
+    const original = error.config as (InternalAxiosRequestConfig & {
+      _retry?: boolean;
+    }) | undefined;
+
+    if (!original || original._retry) {
+      return Promise.reject(error);
+    }
+
+    if (error.response?.status === 401) {
+      original._retry = true;
+      try {
+        const newAccess = await refreshAccessToken();
+        original.headers = original.headers ?? {};
+        (original.headers as any).Authorization = `Bearer ${newAccess}`;
+        return api.request(original);
+      } catch {
+        // refreshAccessToken already forced logout
+        return Promise.reject(error);
+      }
+    }
+
+    return Promise.reject(error);
+  }
+);
+
+/* ---------------- Types ---------------- */
 
 export type User = {
-  id: number; username: string; email: string;
-  first_name?: string; last_name?: string; date_joined: string;
+  id: number;
+  username: string;
+  email: string;
+  first_name?: string;
+  last_name?: string;
+  date_joined: string;
 };
 
 export type Document = {
   id: number;
   title: string;
-  file: string;       // URL (since serializer returns absolute)
-  file_url: string;   // same as file (kept for clarity)
+  file: string;
+  file_url: string;
   mime: string;
   size_bytes: number;
   page_count: number;
   owner: string;
   created_at: string;
   updated_at: string;
+  folder?: number | null;
+  folder_path?: string;
+  // Sharing fields:
+  is_shared?: boolean;
+  share_count?: number;
+  my_role?: 'owner' | 'viewer' | 'commenter' | 'editor' | null;
+  is_in_shared_folder?: boolean;
+  share_info?: {
+    shared_by: string;
+    shared_by_email: string;
+    role: string;
+    shared_at: string;
+    message?: string;
+  };
+  // Processing fields:
+  processing_status?: 'pending' | 'extracting' | 'ocr' | 'metadata' | 'summarizing' | 'embeddings' | 'completed' | 'failed';
+  processing_progress?: number;
+  processing_error?: string;
+  processed_at?: string;
+  summary?: string;
+  extracted_title?: string;
+  author?: string;
+  publication_year?: number;
+  was_ocr_processed?: boolean;
+  // Citation fields:
+  doi?: string;
+  journal?: string;
+  volume?: string;
+  issue?: string;
+  pages?: string;
+  url?: string;
+  publisher?: string;
 };
 
+export type SearchResult = Document & {
+  similarity_score: number;
+  matching_chunks: Array<{ text: string; page_number: number }>;
+  best_page: number;
+};
+
+export type WebClip = {
+  id: number;
+  owner: string;
+  url: string;
+  title: string;
+  author: string;
+  domain: string;
+  extracted_text: string;
+  summary: string;
+  created_at: string;
+  last_accessed: string;
+  access_count: number;
+  has_embeddings: boolean;
+};
+
+export type WebClipSearchResult = {
+  web_clip: WebClip;
+  similarity_score: number;
+  matching_chunks: Array<{ text: string }>;
+};
+
+export type CombinedSearchResult = {
+  type: 'document' | 'web_clip';
+  id: number;
+  title: string;
+  url?: string;
+  domain?: string;
+  author?: string;
+  created_at: string;
+  similarity_score: number;
+  matching_chunks: Array<{ text: string; page_number?: number }>;
+  best_page?: number;
+  page_count?: number;
+  publication_year?: number;
+  folder_path?: string;
+  extracted_title?: string;
+};
+export type Annotation = {
+  id: string;
+  document: number;
+  document_title: string;
+  user: {
+    id: number;
+    username: string;
+    email: string;
+    first_name?: string;
+    last_name?: string;
+  };
+  type: "highlight" | "note" | "draw" | "append";
+  page_index: number;
+  text: string;
+  note?: string;
+  position: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    pageWidth: number;
+    pageHeight: number;
+    rects?: Array<{ x: number; y: number; width: number; height: number }>;
+  };
+  drawing_path?: { x: number; y: number }[];
+  color?: string;
+  stroke_width?: number;
+  created_at: string;
+  updated_at: string;
+};
+
+export type Folder = {
+  id: number;
+  name: string;
+  parent: number | null;
+  path: string;
+  children_count: number;
+  documents_count: number;
+  owner?: string;
+  created_at: string;
+  // NEW FIELDS:
+  is_shared?: boolean;
+  share_count?: number;
+  my_role?: 'owner' | 'viewer' | 'commenter' | 'editor' | null;
+  share_info?: {
+    shared_by: string;
+    shared_by_email: string;
+    role: string;
+    shared_at: string;
+    message?: string;
+  };
+};
+
+
+/* ---------------- Auth endpoints ---------------- */
+
+// Use bare axios so interceptors don't try to refresh here
 export async function login(username: string, password: string) {
-  const r = await api.post<{access:string; refresh:string}>("/accounts/token/", { username, password });
-  localStorage.setItem("access", r.data.access);
-  localStorage.setItem("refresh", r.data.refresh);
+  const r = await axios.post<{ access: string; refresh: string }>(
+    `${API_BASE}/accounts/token/`,
+    { username, password }
+  );
+  setTokens(r.data.access, r.data.refresh);
   return r.data;
 }
 
-export async function register(payload: {username:string; email?:string; password:string; first_name?:string; last_name?:string}) {
-  await api.post("/accounts/register/", payload);
+export async function register(payload: {
+  username: string;
+  email?: string;
+  password: string;
+  first_name?: string;
+  last_name?: string;
+}) {
+  await axios.post(`${API_BASE}/accounts/register/`, payload);
 }
 
 export async function me() {
   const r = await api.get<User>("/accounts/me/");
   return r.data;
 }
+
+/* ---------------- Documents ---------------- */
 
 export async function listDocuments() {
   const r = await api.get<Document[]>("/library/documents/");
@@ -60,11 +341,342 @@ export async function uploadDocument(title: string, file: File) {
   return r.data;
 }
 
+export async function uploadDocumentToFolder(
+  title: string,
+  file: File,
+  folderId: number | null
+) {
+  const form = new FormData();
+  form.append("title", title);
+  form.append("file", file);
+  // Only append folder field if folderId is not null
+  if (folderId !== null) {
+    form.append("folder", String(folderId));
+  }
+  const r = await api.post<Document>("/library/documents/", form, {
+    headers: { "Content-Type": "multipart/form-data" },
+  });
+  return r.data;
+}
+
 export async function getDocument(id: number) {
   const r = await api.get<Document>(`/library/documents/${id}/`);
   return r.data;
 }
 
+export async function getDocumentProcessingStatus(id: number, signal?: AbortSignal) {
+  const r = await api.get<{
+    status: string;
+    progress: number;
+    error: string;
+    completed: boolean;
+    processed_at: string | null;
+  }>(`/library/documents/${id}/processing_status/`, { signal });
+  return r.data;
+}
+
+export async function retryDocumentProcessing(id: number) {
+  const r = await api.post<{
+    status: string;
+    progress: number;
+    message: string;
+  }>(`/library/documents/${id}/retry_processing/`);
+  return r.data;
+}
+
+export async function cancelDocumentProcessing(id: number) {
+  const r = await api.post<{
+    message: string;
+  }>(`/library/documents/${id}/cancel_processing/`);
+  return r.data;
+}
+
 export async function deleteDocument(id: number) {
   await api.delete(`/library/documents/${id}/`);
+}
+
+export async function renameDocument(id: number, title: string) {
+  const r = await api.patch<Document>(`/library/documents/${id}/`, { title });
+  return r.data;
+}
+
+export async function moveDocument(
+  id: number,
+  destFolderId: number | null,
+  options?: { confirm_unshare?: boolean }
+) {
+  const params = options?.confirm_unshare ? { confirm_unshare: 'true' } : {};
+  const r = await api.patch<Document>(
+    `/library/documents/${id}/`,
+    { folder: destFolderId },
+    { params }
+  );
+  return r.data;
+}
+
+export async function semanticSearch(
+  query: string,
+  folderId?: number | null,
+  limit?: number
+) {
+  const r = await api.post<{
+    count: number;
+    documents: SearchResult[];
+    web_clips: WebClipSearchResult[];
+  }>(
+    '/library/documents/semantic_search/',
+    {
+      query,
+      folder_id: folderId,
+      limit: limit || 20,
+      include_web_clips: true,
+    }
+  );
+
+  // Transform the response into a combined array
+  const documentResults: CombinedSearchResult[] = r.data.documents.map(doc => ({
+    type: 'document' as const,
+    id: doc.id,
+    title: doc.title,
+    extracted_title: doc.extracted_title,
+    author: doc.author,
+    publication_year: doc.publication_year,
+    page_count: doc.page_count,
+    folder_path: doc.folder_path,
+    created_at: doc.created_at,
+    similarity_score: doc.similarity_score,
+    matching_chunks: doc.matching_chunks,
+    best_page: doc.best_page,
+  }));
+
+  const webClipResults: CombinedSearchResult[] = r.data.web_clips.map(item => ({
+    type: 'web_clip' as const,
+    id: item.web_clip.id,
+    title: item.web_clip.title,
+    url: item.web_clip.url,
+    domain: item.web_clip.domain,
+    author: item.web_clip.author,
+    created_at: item.web_clip.created_at,
+    similarity_score: item.similarity_score,
+    matching_chunks: item.matching_chunks,
+  }));
+
+  // Combine and sort by similarity
+  const combinedResults = [...documentResults, ...webClipResults]
+    .sort((a, b) => b.similarity_score - a.similarity_score);
+
+  return {
+    count: r.data.count,
+    results: combinedResults,
+  };
+}
+
+/* ---------------- Folders ---------------- */
+
+export async function listFolders(
+  parentId?: number | null,
+  viewMode?: "all" | "home" | "shared-by-me" | "shared-with-me" | "webclips"
+) {
+  const parent = parentId === null ? "null" : parentId?.toString() ?? undefined;
+  const params: any = parent ? { parent } : {};
+
+  // Only add the view param for shared-with-me (shared-by-me will be implemented later)
+  if (viewMode === "shared-with-me") {
+    params.view = "shared-with-me";
+  }
+
+  const r = await api.get<Folder[]>("/library/folders/", { params });
+  return r.data;
+}
+
+export async function createFolder(name: string, parent?: number | null) {
+  const r = await api.post<Folder>("/library/folders/", {
+    name,
+    parent: parent ?? null,
+  });
+  return r.data;
+}
+
+export async function renameFolder(id: number, name: string) {
+  const r = await api.patch<Folder>(`/library/folders/${id}/`, { name });
+  return r.data;
+}
+
+export async function deleteFolder(id: number) {
+  await api.delete(`/library/folders/${id}/`);
+}
+
+export async function moveFolder(id: number, parentId: number | null) {
+  const r = await api.patch<Folder>(`/library/folders/${id}/`, {
+    parent: parentId,
+  });
+  return r.data;
+}
+
+export async function getFolder(id: number) {
+  const r = await api.get<Folder>(`/library/folders/${id}/`);
+  return r.data;
+}
+
+export async function listDocumentsByFolder(
+  folderId?: number | null,
+  viewMode?: "all" | "home" | "shared-by-me" | "shared-with-me" | "webclips"
+) {
+  const folder = folderId === null ? "null" : folderId?.toString() ?? undefined;
+  const params: any = folder ? { folder } : {};
+
+  if (viewMode === "shared-with-me") {
+    params.view = "shared-with-me";
+  } else if (viewMode === "all") {
+    params.view = "all";
+  }
+
+  const r = await api.get<Document[]>("/library/documents/", { params });
+  return r.data;
+}
+
+/* ---------------- Bulk upload ---------------- */
+
+export async function bulkUpload(
+  files: File[],
+  paths: string[],
+  rootFolderId: number | null
+) {
+  const form = new FormData();
+  files.forEach((f) => form.append("files", f));
+  paths.forEach((p) => form.append("paths", p));
+  form.append(
+    "root_folder_id",
+    rootFolderId === null ? "null" : String(rootFolderId)
+  );
+  const r = await api.post<{ created: any[]; skipped: any[]; count: number }>(
+    "/library/documents/bulk_upload/",
+    form,
+    { headers: { "Content-Type": "multipart/form-data" } }
+  );
+  return r.data;
+}
+
+/* ---------------- Annotations ---------------- */
+
+export async function getAnnotations(documentId: number) {
+  // old: /library/documents/${documentId}/annotations/
+  const r = await api.get<Annotation[]>(
+    `/library/annotations/`,
+    { params: { document_id: documentId } }
+  );
+  return r.data;
+}
+
+
+export async function createAnnotation(
+  data: Omit<
+    Annotation,
+    "id" | "document_title" | "user" | "created_at" | "updated_at"
+  >
+) {
+  const r = await api.post<Annotation>("/library/annotations/", data);
+  return r.data;
+}
+
+export async function updateAnnotation(
+  id: string,
+  data: Partial<Annotation>
+) {
+  const r = await api.patch<Annotation>(`/library/annotations/${id}/`, data);
+  return r.data;
+}
+
+export async function deleteAnnotation(id: string) {
+  await api.delete(`/library/annotations/${id}/`);
+}
+
+export async function bulkDeleteAnnotations(ids: string[]) {
+  await api.post("/library/annotations/bulk_delete/", { ids });
+}
+
+
+
+export async function listSharedWithMe() {
+  const r = await api.get("/library/shared/with-me/");
+  return r.data;
+}
+export async function listSharedByMe() {
+  const r = await api.get("/library/shared/by-me/");
+  return r.data;
+}
+export async function listFolderShares(folderId: number) {
+  const r = await api.get(`/library/folder-shares/?folder=${folderId}`);
+  return r.data;
+}
+export async function listDocumentShares(docId: number) {
+  const r = await api.get(`/library/document-shares/?document=${docId}`);
+  return r.data;
+}
+export async function createFolderShare(payload: { folder: number; user_id: number; role: string; can_reshare?: boolean; }) {
+  const r = await api.post(`/library/folder-shares/`, payload);
+  return r.data;
+}
+export async function createDocumentShare(payload: { document: number; user_id: number; role: string; can_reshare?: boolean; }) {
+  const r = await api.post(`/library/document-shares/`, payload);
+  return r.data;
+}
+export async function updateShare(kind: "folder" | "document", id: number, patch: Partial<{ role: string; can_reshare: boolean; }>) {
+  const base = kind === "folder" ? "folder-shares" : "document-shares";
+  const r = await api.patch(`/library/${base}/${id}/`, patch);
+  return r.data;
+}
+export async function deleteShare(kind: "folder" | "document", id: number) {
+  const base = kind === "folder" ? "folder-shares" : "document-shares";
+  await api.delete(`/library/${base}/${id}/`);
+}
+
+export async function removeMyShareAccess(kind: "folder" | "document", itemId: number) {
+  // Use the dedicated backend endpoint to remove current user's own share
+  const base = kind === "folder" ? "folder-shares" : "document-shares";
+  const itemKey = kind === "folder" ? "folder" : "document";
+
+  await api.delete(`/library/${base}/${itemKey}/${itemId}/remove-my-access/`);
+}
+
+export async function searchUsers(q: string) {
+  const r = await api.get("/accounts/users/search/", { params: { q } });
+  return r.data as Array<{ id: number; username: string; email?: string; first_name?: string; last_name?: string }>;
+}
+
+/* ---------------- Export ---------------- */
+
+export async function deleteExport(taskId: string) {
+  await api.delete(`/library/exports/${taskId}/delete/`);
+}
+
+export async function cancelExport(taskId: string) {
+  await api.post(`/library/exports/${taskId}/cancel/`);
+}
+
+/* ---------------- Citations ---------------- */
+
+export type CitationStyle = 'apa' | 'mla' | 'chicago' | 'ieee' | 'harvard' | 'bibtex';
+
+export type CitationResponse = {
+  citation: string;
+  style: string;
+};
+
+export async function getCitation(docId: number, style: CitationStyle = 'apa'): Promise<CitationResponse> {
+  const r = await api.get<CitationResponse>(`/library/documents/${docId}/citation/`, {
+    params: { style }
+  });
+  return r.data;
+}
+
+/* ---------------- Web Clips ---------------- */
+
+export async function listWebClips() {
+  const r = await api.get<WebClip[]>('/library/web-clips/');
+  return r.data;
+}
+
+export async function deleteWebClip(id: number) {
+  await api.delete(`/library/web-clips/${id}/`);
 }
