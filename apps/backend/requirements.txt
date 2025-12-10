@@ -1,9 +1,44 @@
 asgiref==3.9.2
+boto3==1.40.56
+botocore==1.40.56
+dj-database-url==3.0.1
 Django==5.2.6
+django-cleanup==9.0.0
 django-cors-headers==4.9.0
 django-filter==25.1
+django-storages==1.14.6
 djangorestframework==3.16.1
 djangorestframework_simplejwt==5.5.1
+jmespath==1.0.1
+psycopg2-binary==2.9.11
 PyJWT==2.10.1
+python-dateutil==2.9.0.post0
+python-dotenv==1.1.1
+s3transfer==0.14.0
+six==1.17.0
 sqlparse==0.5.3
 tzdata==2025.2
+urllib3==2.5.0
+
+# Task Queue
+celery==5.4.0
+redis==5.0.1
+django-celery-results==2.5.1
+
+# PDF Processing
+pypdf==4.0.1
+ocrmypdf==16.1.0
+pillow==11.0.0
+pikepdf==10.0.2
+reportlab==4.2.5
+
+# LLM Integration
+openai==2.8.0
+
+# Utilities
+tenacity==8.2.3
+
+# Semantic Search
+pgvector==0.3.6
+tiktoken==0.8.0
+numpy==2.2.1
