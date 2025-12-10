@@ -16,6 +16,25 @@ export default function Popup() {
 
   useEffect(() => {
     checkAuthStatus();
+    checkClippingStatus();
+
+    // Listen for storage changes to update clipping status in real-time
+    const handleStorageChange = (changes: { [key: string]: chrome.storage.StorageChange }, areaName: string) => {
+      if (areaName === 'local') {
+        if (changes.clippingStatus) {
+          setClipStatus(changes.clippingStatus.newValue || 'idle');
+        }
+        if (changes.clippingMessage) {
+          setClipMessage(changes.clippingMessage.newValue || '');
+        }
+      }
+    };
+
+    chrome.storage.onChanged.addListener(handleStorageChange);
+
+    return () => {
+      chrome.storage.onChanged.removeListener(handleStorageChange);
+    };
   }, []);
 
   const checkAuthStatus = async () => {
@@ -29,6 +48,18 @@ export default function Popup() {
       console.error('Failed to check auth status:', err);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const checkClippingStatus = async () => {
+    try {
+      const result = await chrome.storage.local.get(['clippingStatus', 'clippingMessage']);
+      if (result.clippingStatus && result.clippingStatus !== 'idle') {
+        setClipStatus(result.clippingStatus);
+        setClipMessage(result.clippingMessage || '');
+      }
+    } catch (err) {
+      console.error('Failed to check clipping status:', err);
     }
   };
 
@@ -62,9 +93,9 @@ export default function Popup() {
   };
 
   const handleClipPage = async () => {
-    setClipStatus('loading');
-    setClipMessage('');
-    
+    // The background script will manage the status in chrome.storage
+    // which will be reflected here via the storage listener
+
     try {
       // Get current tab
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -90,27 +121,15 @@ export default function Popup() {
         throw new Error('Failed to extract page data');
       }
 
-      // Send to background to clip
-      const clipResponse = await chrome.runtime.sendMessage({
+      // Send to background to clip - it will handle status updates
+      await chrome.runtime.sendMessage({
         action: 'clipPage',
         data: response.data
       });
 
-      if (clipResponse.success) {
-        setClipStatus('success');
-        setClipMessage(clipResponse.data.is_duplicate
-          ? 'Page already in library'
-          : 'Page clipped successfully');
-        
-        // Reset status after 3 seconds
-        setTimeout(() => {
-          setClipStatus('idle');
-          setClipMessage('');
-        }, 3000);
-      } else {
-        throw new Error(clipResponse.error || 'Failed to clip page');
-      }
+      // Status will be updated via storage listener
     } catch (err: any) {
+      // Update status directly on error
       setClipStatus('error');
       setClipMessage(err.message || 'Error clipping page');
     }

@@ -1407,6 +1407,7 @@ export default function LibraryPage() {
       setCrumbs([]);
       setSelectedItems([]);
       setSelectionMode(false);
+      setFilterType("all"); // Reset filter when switching view modes
       // Reset navigation history on viewmode change
       setNavigationHistory([{ folderId: null, viewMode: mode }]);
       setHistoryIndex(0);
