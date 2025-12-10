@@ -75,11 +75,12 @@ SIMPLE_JWT = {
 }
 
 
-CORS_ALLOWED_ORIGINS = [
-    "http://localhost:5173",
-    "http://127.0.0.1:5173",
-    "http://192.168.0.188:5173",
-]
+# CORS Configuration - can be customized via CORS_ORIGINS env variable
+CORS_ORIGINS_ENV = os.getenv(
+    "CORS_ORIGINS",
+    "http://localhost:5173,http://127.0.0.1:5173,http://192.168.0.188:5173"
+)
+CORS_ALLOWED_ORIGINS = [origin.strip() for origin in CORS_ORIGINS_ENV.split(",") if origin.strip()]
 
 # Allow Chrome extension origins during development
 # In production, you would specify the exact extension ID
