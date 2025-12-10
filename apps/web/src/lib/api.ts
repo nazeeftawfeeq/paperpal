@@ -40,7 +40,11 @@ const hardLogout = () => {
   localStorage.removeItem("access");
   localStorage.removeItem("refresh");
   // Hard redirect so in-memory state is cleared too
-  window.location.replace("/login");
+  // Only redirect if not already on login page to prevent reload loops
+  if (!window.location.pathname.includes("/login") &&
+    !window.location.pathname.includes("/register")) {
+    window.location.replace("/login");
+  }
 };
 
 /* -------- single-flight refresh to avoid stampedes -------- */
@@ -154,7 +158,7 @@ export type User = {
 export type Document = {
   id: number;
   title: string;
-  file: string; // absolute URL
+  file: string;
   file_url: string;
   mime: string;
   size_bytes: number;
@@ -164,13 +168,92 @@ export type Document = {
   updated_at: string;
   folder?: number | null;
   folder_path?: string;
+  // Sharing fields:
+  is_shared?: boolean;
+  share_count?: number;
+  my_role?: 'owner' | 'viewer' | 'commenter' | 'editor' | null;
+  is_in_shared_folder?: boolean;
+  share_info?: {
+    shared_by: string;
+    shared_by_email: string;
+    role: string;
+    shared_at: string;
+    message?: string;
+  };
+  // Processing fields:
+  processing_status?: 'pending' | 'extracting' | 'ocr' | 'metadata' | 'summarizing' | 'embeddings' | 'completed' | 'failed';
+  processing_progress?: number;
+  processing_error?: string;
+  processed_at?: string;
+  summary?: string;
+  extracted_title?: string;
+  author?: string;
+  publication_year?: number;
+  was_ocr_processed?: boolean;
+  // Citation fields:
+  doi?: string;
+  journal?: string;
+  volume?: string;
+  issue?: string;
+  pages?: string;
+  url?: string;
+  publisher?: string;
 };
 
+export type SearchResult = Document & {
+  similarity_score: number;
+  matching_chunks: Array<{ text: string; page_number: number }>;
+  best_page: number;
+};
+
+export type WebClip = {
+  id: number;
+  owner: string;
+  url: string;
+  title: string;
+  author: string;
+  domain: string;
+  extracted_text: string;
+  summary: string;
+  created_at: string;
+  last_accessed: string;
+  access_count: number;
+  has_embeddings: boolean;
+};
+
+export type WebClipSearchResult = {
+  web_clip: WebClip;
+  similarity_score: number;
+  matching_chunks: Array<{ text: string }>;
+};
+
+export type CombinedSearchResult = {
+  type: 'document' | 'web_clip';
+  id: number;
+  title: string;
+  url?: string;
+  domain?: string;
+  author?: string;
+  created_at: string;
+  similarity_score: number;
+  matching_chunks: Array<{ text: string; page_number?: number }>;
+  best_page?: number;
+  page_count?: number;
+  publication_year?: number;
+  folder_path?: string;
+  extracted_title?: string;
+};
 export type Annotation = {
   id: string;
   document: number;
   document_title: string;
-  user: string;
+  user: {
+    id: number;
+    username: string;
+    email: string;
+    first_name?: string;
+    last_name?: string;
+  };
   type: "highlight" | "note" | "draw" | "append";
   page_index: number;
   text: string;
@@ -182,9 +265,11 @@ export type Annotation = {
     height: number;
     pageWidth: number;
     pageHeight: number;
+    rects?: Array<{ x: number; y: number; width: number; height: number }>;
   };
   drawing_path?: { x: number; y: number }[];
   color?: string;
+  stroke_width?: number;
   created_at: string;
   updated_at: string;
 };
@@ -196,7 +281,21 @@ export type Folder = {
   path: string;
   children_count: number;
   documents_count: number;
+  owner?: string;
+  created_at: string;
+  // NEW FIELDS:
+  is_shared?: boolean;
+  share_count?: number;
+  my_role?: 'owner' | 'viewer' | 'commenter' | 'editor' | null;
+  share_info?: {
+    shared_by: string;
+    shared_by_email: string;
+    role: string;
+    shared_at: string;
+    message?: string;
+  };
 };
+
 
 /* ---------------- Auth endpoints ---------------- */
 
@@ -250,7 +349,10 @@ export async function uploadDocumentToFolder(
   const form = new FormData();
   form.append("title", title);
   form.append("file", file);
-  form.append("folder", folderId === null ? "" : String(folderId));
+  // Only append folder field if folderId is not null
+  if (folderId !== null) {
+    form.append("folder", String(folderId));
+  }
   const r = await api.post<Document>("/library/documents/", form, {
     headers: { "Content-Type": "multipart/form-data" },
   });
@@ -259,6 +361,33 @@ export async function uploadDocumentToFolder(
 
 export async function getDocument(id: number) {
   const r = await api.get<Document>(`/library/documents/${id}/`);
+  return r.data;
+}
+
+export async function getDocumentProcessingStatus(id: number, signal?: AbortSignal) {
+  const r = await api.get<{
+    status: string;
+    progress: number;
+    error: string;
+    completed: boolean;
+    processed_at: string | null;
+  }>(`/library/documents/${id}/processing_status/`, { signal });
+  return r.data;
+}
+
+export async function retryDocumentProcessing(id: number) {
+  const r = await api.post<{
+    status: string;
+    progress: number;
+    message: string;
+  }>(`/library/documents/${id}/retry_processing/`);
+  return r.data;
+}
+
+export async function cancelDocumentProcessing(id: number) {
+  const r = await api.post<{
+    message: string;
+  }>(`/library/documents/${id}/cancel_processing/`);
   return r.data;
 }
 
@@ -271,20 +400,92 @@ export async function renameDocument(id: number, title: string) {
   return r.data;
 }
 
-export async function moveDocument(id: number, destFolderId: number | null) {
-  const r = await api.patch<Document>(`/library/documents/${id}/`, {
-    folder: destFolderId,
-  });
+export async function moveDocument(
+  id: number,
+  destFolderId: number | null,
+  options?: { confirm_unshare?: boolean }
+) {
+  const params = options?.confirm_unshare ? { confirm_unshare: 'true' } : {};
+  const r = await api.patch<Document>(
+    `/library/documents/${id}/`,
+    { folder: destFolderId },
+    { params }
+  );
   return r.data;
+}
+
+export async function semanticSearch(
+  query: string,
+  folderId?: number | null,
+  limit?: number
+) {
+  const r = await api.post<{
+    count: number;
+    documents: SearchResult[];
+    web_clips: WebClipSearchResult[];
+  }>(
+    '/library/documents/semantic_search/',
+    {
+      query,
+      folder_id: folderId,
+      limit: limit || 20,
+      include_web_clips: true,
+    }
+  );
+
+  // Transform the response into a combined array
+  const documentResults: CombinedSearchResult[] = r.data.documents.map(doc => ({
+    type: 'document' as const,
+    id: doc.id,
+    title: doc.title,
+    extracted_title: doc.extracted_title,
+    author: doc.author,
+    publication_year: doc.publication_year,
+    page_count: doc.page_count,
+    folder_path: doc.folder_path,
+    created_at: doc.created_at,
+    similarity_score: doc.similarity_score,
+    matching_chunks: doc.matching_chunks,
+    best_page: doc.best_page,
+  }));
+
+  const webClipResults: CombinedSearchResult[] = r.data.web_clips.map(item => ({
+    type: 'web_clip' as const,
+    id: item.web_clip.id,
+    title: item.web_clip.title,
+    url: item.web_clip.url,
+    domain: item.web_clip.domain,
+    author: item.web_clip.author,
+    created_at: item.web_clip.created_at,
+    similarity_score: item.similarity_score,
+    matching_chunks: item.matching_chunks,
+  }));
+
+  // Combine and sort by similarity
+  const combinedResults = [...documentResults, ...webClipResults]
+    .sort((a, b) => b.similarity_score - a.similarity_score);
+
+  return {
+    count: r.data.count,
+    results: combinedResults,
+  };
 }
 
 /* ---------------- Folders ---------------- */
 
-export async function listFolders(parentId?: number | null) {
+export async function listFolders(
+  parentId?: number | null,
+  viewMode?: "all" | "home" | "shared-by-me" | "shared-with-me" | "webclips"
+) {
   const parent = parentId === null ? "null" : parentId?.toString() ?? undefined;
-  const r = await api.get<Folder[]>("/library/folders/", {
-    params: parent ? { parent } : {},
-  });
+  const params: any = parent ? { parent } : {};
+
+  // Only add the view param for shared-with-me (shared-by-me will be implemented later)
+  if (viewMode === "shared-with-me") {
+    params.view = "shared-with-me";
+  }
+
+  const r = await api.get<Folder[]>("/library/folders/", { params });
   return r.data;
 }
 
@@ -317,11 +518,20 @@ export async function getFolder(id: number) {
   return r.data;
 }
 
-export async function listDocumentsByFolder(folderId?: number | null) {
+export async function listDocumentsByFolder(
+  folderId?: number | null,
+  viewMode?: "all" | "home" | "shared-by-me" | "shared-with-me" | "webclips"
+) {
   const folder = folderId === null ? "null" : folderId?.toString() ?? undefined;
-  const r = await api.get<Document[]>("/library/documents/", {
-    params: folder ? { folder } : {},
-  });
+  const params: any = folder ? { folder } : {};
+
+  if (viewMode === "shared-with-me") {
+    params.view = "shared-with-me";
+  } else if (viewMode === "all") {
+    params.view = "all";
+  }
+
+  const r = await api.get<Document[]>("/library/documents/", { params });
   return r.data;
 }
 
@@ -383,4 +593,90 @@ export async function deleteAnnotation(id: string) {
 
 export async function bulkDeleteAnnotations(ids: string[]) {
   await api.post("/library/annotations/bulk_delete/", { ids });
+}
+
+
+
+export async function listSharedWithMe() {
+  const r = await api.get("/library/shared/with-me/");
+  return r.data;
+}
+export async function listSharedByMe() {
+  const r = await api.get("/library/shared/by-me/");
+  return r.data;
+}
+export async function listFolderShares(folderId: number) {
+  const r = await api.get(`/library/folder-shares/?folder=${folderId}`);
+  return r.data;
+}
+export async function listDocumentShares(docId: number) {
+  const r = await api.get(`/library/document-shares/?document=${docId}`);
+  return r.data;
+}
+export async function createFolderShare(payload: { folder: number; user_id: number; role: string; can_reshare?: boolean; }) {
+  const r = await api.post(`/library/folder-shares/`, payload);
+  return r.data;
+}
+export async function createDocumentShare(payload: { document: number; user_id: number; role: string; can_reshare?: boolean; }) {
+  const r = await api.post(`/library/document-shares/`, payload);
+  return r.data;
+}
+export async function updateShare(kind: "folder" | "document", id: number, patch: Partial<{ role: string; can_reshare: boolean; }>) {
+  const base = kind === "folder" ? "folder-shares" : "document-shares";
+  const r = await api.patch(`/library/${base}/${id}/`, patch);
+  return r.data;
+}
+export async function deleteShare(kind: "folder" | "document", id: number) {
+  const base = kind === "folder" ? "folder-shares" : "document-shares";
+  await api.delete(`/library/${base}/${id}/`);
+}
+
+export async function removeMyShareAccess(kind: "folder" | "document", itemId: number) {
+  // Use the dedicated backend endpoint to remove current user's own share
+  const base = kind === "folder" ? "folder-shares" : "document-shares";
+  const itemKey = kind === "folder" ? "folder" : "document";
+
+  await api.delete(`/library/${base}/${itemKey}/${itemId}/remove-my-access/`);
+}
+
+export async function searchUsers(q: string) {
+  const r = await api.get("/accounts/users/search/", { params: { q } });
+  return r.data as Array<{ id: number; username: string; email?: string; first_name?: string; last_name?: string }>;
+}
+
+/* ---------------- Export ---------------- */
+
+export async function deleteExport(taskId: string) {
+  await api.delete(`/library/exports/${taskId}/delete/`);
+}
+
+export async function cancelExport(taskId: string) {
+  await api.post(`/library/exports/${taskId}/cancel/`);
+}
+
+/* ---------------- Citations ---------------- */
+
+export type CitationStyle = 'apa' | 'mla' | 'chicago' | 'ieee' | 'harvard' | 'bibtex';
+
+export type CitationResponse = {
+  citation: string;
+  style: string;
+};
+
+export async function getCitation(docId: number, style: CitationStyle = 'apa'): Promise<CitationResponse> {
+  const r = await api.get<CitationResponse>(`/library/documents/${docId}/citation/`, {
+    params: { style }
+  });
+  return r.data;
+}
+
+/* ---------------- Web Clips ---------------- */
+
+export async function listWebClips() {
+  const r = await api.get<WebClip[]>('/library/web-clips/');
+  return r.data;
+}
+
+export async function deleteWebClip(id: number) {
+  await api.delete(`/library/web-clips/${id}/`);
 }

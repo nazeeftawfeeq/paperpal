@@ -1,15 +1,18 @@
 import { useState, useEffect } from "react";
 import { MessageSquare, Bookmark, X } from "lucide-react";
-import type { Annotation } from "../types/annotations";
+import type { Annotation, ToolType } from "../types/annotations";
 
 interface AnnotationLayerProps {
   annotations: Annotation[];
   onDeleteAnnotation: (id: string) => void;
+  // Pass selected tool from parent (useAnnotations requires a documentId)
+  selectedTool?: ToolType | null;
 }
 
 export function AnnotationLayer({
   annotations,
   onDeleteAnnotation,
+  selectedTool,
 }: AnnotationLayerProps) {
   const [activeNote, setActiveNote] = useState<Annotation | null>(null);
   const [, forceUpdate] = useState({});
@@ -17,18 +20,36 @@ export function AnnotationLayer({
   // Force re-render on scroll/zoom to update annotation positions
   useEffect(() => {
     const handleUpdate = () => forceUpdate({});
+    const viewerContainer =
+      (document.querySelector(".rpv-core__inner-pages") as HTMLElement) ||
+      (document.querySelector(".rpv-core__viewer") as HTMLElement);
 
-    const viewerContainer = document.querySelector(".rpv-core__viewer");
     if (viewerContainer) {
       viewerContainer.addEventListener("scroll", handleUpdate);
       window.addEventListener("resize", handleUpdate);
-
       return () => {
         viewerContainer.removeEventListener("scroll", handleUpdate);
         window.removeEventListener("resize", handleUpdate);
       };
     }
   }, []);
+
+  // Apply page-wide classes during draw/erase to prevent text-selection flash
+  // and to keep pointer events off underlying PDF text.
+  useEffect(() => {
+    const viewerRoot =
+      (document.querySelector(".rpv-core__inner-pages") as HTMLElement) ||
+      (document.querySelector(".rpv-core__viewer") as HTMLElement);
+    if (!viewerRoot) return;
+
+    viewerRoot.classList.remove("sk-no-select", "sk-erasing", "sk-drawing");
+
+    if (selectedTool === "eraser") {
+      viewerRoot.classList.add("sk-no-select", "sk-erasing");
+    } else if (selectedTool === "draw") {
+      viewerRoot.classList.add("sk-no-select", "sk-drawing");
+    }
+  }, [selectedTool]);
 
   return (
     <>
@@ -39,17 +60,13 @@ export function AnnotationLayer({
           `[data-testid="core__page-layer-${annotation.page_index}"]`
         );
 
-        if (!pageElement) {
-          return null;
-        }
+        if (!pageElement) return null;
 
         // Find the text layer within this page to position relative to it
         const textLayer = pageElement.querySelector(
           ".rpv-core__text-layer"
         ) as HTMLElement;
-        if (!textLayer) {
-          return null;
-        }
+        if (!textLayer) return null;
 
         // Calculate scaled position
         const pageRect = textLayer.getBoundingClientRect();
@@ -67,6 +84,8 @@ export function AnnotationLayer({
         return (
           <div
             key={annotation.id}
+            // Base overlay container sits on the "highlight" layer (z:20).
+            // Drawing overlays (if you render them here) should use z:30, and UI pills/buttons z:40.
             style={{
               position: "absolute",
               left: `${left}px`,
@@ -74,7 +93,7 @@ export function AnnotationLayer({
               width: `${width}px`,
               height: `${height}px`,
               pointerEvents: "none",
-              zIndex: 1,
+              zIndex: 20, // highlight/note layer
             }}
           >
             {/* Highlight overlay */}
@@ -86,6 +105,7 @@ export function AnnotationLayer({
                   backgroundColor: annotation.color || "#FFEB3B",
                   opacity: 0.4,
                   pointerEvents: "none",
+                  borderRadius: 2,
                 }}
               />
             )}
@@ -100,11 +120,13 @@ export function AnnotationLayer({
                     backgroundColor: annotation.color || "#2196F3",
                     opacity: 0.3,
                     pointerEvents: "none",
+                    borderRadius: 2,
                   }}
                 />
                 <button
                   onClick={() => setActiveNote(annotation)}
-                  className="btn btn-primary btn-sm rounded-circle p-1 shadow"
+                  className="btn btn-primary btn-sm rounded-circle p-1 shadow sk-tip" // sk-tip = tiny tooltip style
+                  data-tooltip="View note"
                   style={{
                     position: "absolute",
                     right: "-32px",
@@ -115,8 +137,9 @@ export function AnnotationLayer({
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
+                    zIndex: 40, // UI layer above overlays
                   }}
-                  title="View note"
+                  title="" // use our custom tooltip instead of native title
                 >
                   <MessageSquare size={14} />
                 </button>
@@ -133,16 +156,20 @@ export function AnnotationLayer({
                     backgroundColor: annotation.color || "#4CAF50",
                     opacity: 0.3,
                     pointerEvents: "none",
+                    borderRadius: 2,
                   }}
                 />
                 <div
-                  className="badge bg-success shadow"
+                  className="badge bg-success shadow sk-tip"
+                  data-tooltip="Append marker"
                   style={{
                     position: "absolute",
                     right: "-36px",
                     top: "0",
                     pointerEvents: "auto",
+                    zIndex: 40, // UI layer
                   }}
+                  title=""
                 >
                   <Bookmark size={12} />
                 </div>

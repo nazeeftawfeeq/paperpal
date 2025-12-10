@@ -1,16 +1,40 @@
-import {
-  Highlighter,
-  MessageSquare,
-  Bookmark,
-  Pencil,
-  Eraser,
-} from "lucide-react";
+import { Highlighter, MessageSquare, Pencil, Eraser } from "lucide-react";
 import type { ToolType } from "../types/annotations";
 
 interface AnnotationToolbarProps {
   selectedTool: ToolType;
   onToolSelect: (tool: ToolType) => void;
 }
+
+const tools = [
+  // ... (Your existing tools array structure)
+  {
+    id: "highlight" as const,
+    icon: Highlighter,
+    label: "Highlight",
+    hint: "Select text to highlight",
+  },
+  {
+    id: "note" as const,
+    icon: MessageSquare,
+    label: "Note",
+    hint: "Select text to add a note",
+  },
+  {
+    id: "draw" as const,
+    icon: Pencil,
+    label: "Draw",
+    hint: "Click and drag to draw",
+  },
+  {
+    id: "eraser" as const,
+    icon: Eraser,
+    label: "Eraser",
+    hint: "Click annotations to remove",
+  },
+];
+
+export const AnnotationTools = tools;
 
 export function AnnotationToolbar({
   selectedTool,
@@ -21,88 +45,61 @@ export function AnnotationToolbar({
       id: "highlight" as const,
       icon: Highlighter,
       label: "Highlight",
-      color: "yellow",
-      disabled: false,
+      hint: "Select text to highlight",
     },
     {
       id: "note" as const,
       icon: MessageSquare,
       label: "Note",
-      color: "blue",
-      disabled: false,
+      hint: "Select text to add a note",
     },
     {
       id: "draw" as const,
       icon: Pencil,
       label: "Draw",
-      color: "purple",
-      disabled: false,
+      hint: "Click and drag to draw",
     },
     {
       id: "eraser" as const,
       icon: Eraser,
       label: "Eraser",
-      color: "danger",
-      disabled: false,
-    },
-    {
-      id: "append" as const,
-      icon: Bookmark,
-      label: "Append",
-      color: "green",
-      disabled: true,
+      hint: "Click annotations to remove",
     },
   ];
 
   const handleToolClick = (toolId: (typeof tools)[number]["id"]) => {
-    if (toolId === "append") return; // Disabled
     onToolSelect(selectedTool === toolId ? null : toolId);
   };
 
   return (
-    <div className="d-flex gap-2 p-2 border-bottom bg-white">
-      {tools.map(({ id, icon: Icon, label, color, disabled }) => (
-        <button
-          key={id}
-          onClick={() => handleToolClick(id)}
-          disabled={disabled}
-          className={`btn btn-sm d-flex align-items-center gap-2 ${
-            disabled
-              ? "btn-outline-secondary opacity-50"
-              : selectedTool === id
-              ? `btn-${
-                  color === "yellow"
-                    ? "warning"
-                    : color === "blue"
-                    ? "primary"
-                    : color === "purple"
-                    ? "info"
-                    : color === "danger"
-                    ? "danger"
-                    : "success"
-                }`
-              : "btn-outline-secondary"
-          }`}
-          style={{
-            borderWidth: selectedTool === id ? "2px" : "1px",
-            cursor: disabled ? "not-allowed" : "pointer",
-          }}
-        >
-          <Icon size={16} />
-          <span>{label}</span>
-        </button>
-      ))}
-      {selectedTool && selectedTool !== "eraser" && (
-        <span className="ms-3 text-muted small align-self-center">
-          {selectedTool === "draw"
-            ? "Click and drag to draw"
-            : `Select text to ${selectedTool}`}
-        </span>
-      )}
-      {selectedTool === "eraser" && (
-        <span className="ms-3 text-muted small align-self-center">
-          Click on annotations to remove them
-        </span>
+    <div className="d-none d-md-flex align-items-center gap-2 px-2 py-1 border-bottom bg-light">
+      <div className="d-flex align-items-center gap-1">
+        {tools.map(({ id, icon: Icon, label, hint }) => (
+          <button
+            key={id}
+            onClick={() => handleToolClick(id)}
+            className={`btn btn-sm d-flex align-items-center gap-1 ${
+              selectedTool === id ? "btn-primary" : "btn-light border"
+            }`}
+            title={hint}
+            style={{
+              transition: "all 0.15s ease",
+              padding: "0.25rem 0.5rem",
+              fontSize: "0.8rem",
+            }}
+          >
+            <Icon size={14} />
+            <span>{label}</span>
+          </button>
+        ))}
+      </div>
+      {selectedTool && (
+        <>
+          <div style={{ width: 1, height: 20, backgroundColor: "#dee2e6" }} />
+          <span className="text-muted" style={{ fontSize: "0.75rem" }}>
+            {tools.find((t) => t.id === selectedTool)?.hint}
+          </span>
+        </>
       )}
     </div>
   );

@@ -26,7 +26,7 @@ load_dotenv(BASE_DIR / ".env")
 # SECURITY WARNING: keep the secret key used in production secret!
 SECRET_KEY = os.getenv("SECRET_KEY", "dev-insecure")  # fallback only for local
 DEBUG = os.getenv("DEBUG", "True") == "True"
-ALLOWED_HOSTS = os.getenv("ALLOWED_HOSTS", "").split(",") if not DEBUG else []
+ALLOWED_HOSTS = os.getenv("ALLOWED_HOSTS", "").split(",") if not DEBUG else ["192.168.0.188", "localhost", "127.0.0.1"]
 
 
 # Application definition
@@ -39,9 +39,10 @@ INSTALLED_APPS = [
     'django.contrib.messages',
     'django.contrib.staticfiles',
     'django_cleanup.apps.CleanupConfig',
-    'rest_framework', 
+    'rest_framework',
     'corsheaders',
-    'accounts', 
+    'django_celery_results',
+    'accounts',
     'library'
 ]
 
@@ -74,10 +75,23 @@ SIMPLE_JWT = {
 }
 
 
-CORS_ALLOWED_ORIGINS = [
-    "http://localhost:5173",
-    "http://127.0.0.1:5173",
-]
+# CORS Configuration - can be customized via CORS_ORIGINS env variable
+CORS_ORIGINS_ENV = os.getenv(
+    "CORS_ORIGINS",
+    "http://localhost:5173,http://127.0.0.1:5173,http://192.168.0.188:5173"
+)
+CORS_ALLOWED_ORIGINS = [origin.strip() for origin in CORS_ORIGINS_ENV.split(",") if origin.strip()]
+
+# Allow Chrome extension origins during development
+# In production, you would specify the exact extension ID
+if DEBUG:
+    CORS_ALLOW_ALL_ORIGINS = False
+    # Chrome extensions use chrome-extension:// protocol
+    # We need to use CORS_ALLOWED_ORIGIN_REGEXES for extension support
+    import re
+    CORS_ALLOWED_ORIGIN_REGEXES = [
+        r"^chrome-extension://[a-z]+$",  # Chrome extension IDs are lowercase letters
+    ]
 
 
 
@@ -192,3 +206,76 @@ if USE_R2:
     else:
         MEDIA_URL = f"{AWS_S3_ENDPOINT_URL}/{AWS_STORAGE_BUCKET_NAME}/"
     MEDIA_ROOT = ""   # not used with R2
+
+
+# ============================================================================
+# CELERY CONFIGURATION
+# ============================================================================
+
+CELERY_BROKER_URL = os.getenv('REDIS_URL', 'redis://localhost:6379/0')
+CELERY_RESULT_BACKEND = 'django-db'
+CELERY_CACHE_BACKEND = 'django-cache'
+
+# Task execution settings
+CELERY_TASK_TRACK_STARTED = True
+CELERY_TASK_TIME_LIMIT = 30 * 60  # 30 minutes max per task
+CELERY_TASK_SOFT_TIME_LIMIT = 25 * 60  # Soft limit at 25 minutes
+
+# Result backend settings
+CELERY_RESULT_EXTENDED = True
+CELERY_RESULT_EXPIRES = 24 * 60 * 60  # Results expire after 24 hours
+
+# Task serialization
+CELERY_ACCEPT_CONTENT = ['json']
+CELERY_TASK_SERIALIZER = 'json'
+CELERY_RESULT_SERIALIZER = 'json'
+
+# Timezone
+CELERY_TIMEZONE = TIME_ZONE
+CELERY_ENABLE_UTC = True
+
+
+# ============================================================================
+# OPENAI CONFIGURATION
+# ============================================================================
+
+OPENAI_API_KEY = os.getenv('OPENAI_API_KEY', '')
+
+
+# ============================================================================
+# DOCUMENT PROCESSING CONFIGURATION
+# ============================================================================
+
+# Enable/disable OCR processing
+ENABLE_OCR = os.getenv('ENABLE_OCR', '1') == '1'
+
+# OCR strategy: 'smart' (default), 'always', 'never'
+# - 'smart': Run OCR only when text extraction yields insufficient content
+# - 'always': Always run OCR on all PDFs
+# - 'never': Never run OCR (skip OCR step entirely)
+OCR_STRATEGY = os.getenv('OCR_STRATEGY', 'smart')
+
+# Minimum characters per page threshold for OCR decision
+# If extracted text has fewer chars/page than this, OCR will be triggered
+# Recommended values: 50 (aggressive), 100 (balanced), 200 (conservative)
+OCR_MIN_CHARS_PER_PAGE = int(os.getenv('OCR_MIN_CHARS_PER_PAGE', '100'))
+
+# Maximum characters to use for metadata extraction (title, author, year)
+METADATA_CHARS_LIMIT = int(os.getenv('METADATA_CHARS_LIMIT', '3000'))
+
+# Maximum characters to use for summary generation
+SUMMARY_CHARS_LIMIT = int(os.getenv('SUMMARY_CHARS_LIMIT', '30000'))
+
+# Embedding configuration for semantic search
+ENABLE_EMBEDDINGS = os.getenv('ENABLE_EMBEDDINGS', '1') == '1'
+EMBEDDING_MODEL = os.getenv('EMBEDDING_MODEL', 'text-embedding-3-small')
+
+# Text chunking parameters for embedding generation
+CHUNK_SIZE = int(os.getenv('CHUNK_SIZE', '500'))  # tokens per chunk
+CHUNK_OVERLAP = int(os.getenv('CHUNK_OVERLAP', '50'))  # token overlap between chunks
+
+# Maximum number of search results to return
+MAX_SEARCH_RESULTS = int(os.getenv('MAX_SEARCH_RESULTS', '20'))
+
+# Tesseract path (for Windows, may need to set explicitly)
+# TESSERACT_CMD = r'C:\Program Files\Tesseract-OCR\tesseract.exe'

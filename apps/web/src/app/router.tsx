@@ -15,7 +15,6 @@ function RequireAuth() {
     let alive = true;
     (async () => {
       try {
-        // If tokens are valid or refreshable, /me will succeed (api.ts handles refresh)
         await me();
         if (alive) setState("ok");
       } catch {
