@@ -84,6 +84,12 @@ async function handleLogout(): Promise<MessageResponse> {
 // Handle clip page
 async function handleClipPage(pageData: any): Promise<MessageResponse> {
   try {
+    // Set clipping status to loading
+    await chrome.storage.local.set({
+      clippingStatus: 'loading',
+      clippingMessage: ''
+    });
+
     const result = await libraryApi.clipFromWeb(pageData);
 
     // Store in recent clips
@@ -92,10 +98,27 @@ async function handleClipPage(pageData: any): Promise<MessageResponse> {
       { ...result, clipped_at: new Date().toISOString() },
       ...recentClips.slice(0, 9) // Keep last 10
     ];
-    await chrome.storage.local.set({ recentClips: newClips });
+    await chrome.storage.local.set({
+      recentClips: newClips,
+      clippingStatus: 'success',
+      clippingMessage: result.is_duplicate ? 'Page already in library' : 'Page clipped successfully'
+    });
+
+    // Clear status after 3 seconds
+    setTimeout(async () => {
+      await chrome.storage.local.set({
+        clippingStatus: 'idle',
+        clippingMessage: ''
+      });
+    }, 3000);
 
     return { success: true, data: result };
   } catch (error) {
+    await chrome.storage.local.set({
+      clippingStatus: 'error',
+      clippingMessage: error instanceof Error ? error.message : 'Failed to clip page'
+    });
+
     return {
       success: false,
       error: error instanceof Error ? error.message : 'Failed to clip page'
