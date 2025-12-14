@@ -26,7 +26,7 @@ load_dotenv(BASE_DIR / ".env")
 # SECURITY WARNING: keep the secret key used in production secret!
 SECRET_KEY = os.getenv("SECRET_KEY", "dev-insecure")  # fallback only for local
 DEBUG = os.getenv("DEBUG", "True") == "True"
-ALLOWED_HOSTS = os.getenv("ALLOWED_HOSTS", "").split(",") if not DEBUG else ["192.168.0.188", "localhost", "127.0.0.1"]
+ALLOWED_HOSTS = os.getenv("ALLOWED_HOSTS", "localhost,127.0.0.1").split(",")
 
 
 # Application definition
@@ -78,19 +78,23 @@ SIMPLE_JWT = {
 # CORS Configuration - can be customized via CORS_ORIGINS env variable
 CORS_ORIGINS_ENV = os.getenv(
     "CORS_ORIGINS",
-    "http://localhost:5173,http://127.0.0.1:5173,http://192.168.0.188:5173"
+    "http://localhost:5173,http://127.0.0.1:5173"
 )
 CORS_ALLOWED_ORIGINS = [origin.strip() for origin in CORS_ORIGINS_ENV.split(",") if origin.strip()]
 
 # Allow Chrome extension origins during development
 # In production, you would specify the exact extension ID
-if DEBUG:
+CHROME_EXTENSION_REGEX = os.getenv(
+    "CHROME_EXTENSION_REGEX",
+    r"^chrome-extension://[a-z]+$"  # Chrome extension IDs are lowercase letters
+)
+if CHROME_EXTENSION_REGEX:
     CORS_ALLOW_ALL_ORIGINS = False
     # Chrome extensions use chrome-extension:// protocol
     # We need to use CORS_ALLOWED_ORIGIN_REGEXES for extension support
     import re
     CORS_ALLOWED_ORIGIN_REGEXES = [
-        r"^chrome-extension://[a-z]+$",  # Chrome extension IDs are lowercase letters
+        CHROME_EXTENSION_REGEX,
     ]
 
 
