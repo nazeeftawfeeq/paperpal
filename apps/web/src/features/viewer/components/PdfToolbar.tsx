@@ -291,12 +291,12 @@ export function PdfToolbar({
       <div
         className="d-none d-md-flex align-items-center gap-1"
         style={{
-          position: window.innerWidth >= 1280 ? "absolute" : "relative",
-          left: window.innerWidth >= 1280 ? "50%" : "auto",
-          transform: window.innerWidth >= 1280 ? "translateX(-50%)" : "none",
-          top: window.innerWidth >= 1280 ? 0 : "auto",
-          bottom: window.innerWidth >= 1280 ? 0 : "auto",
-          marginLeft: window.innerWidth >= 1280 ? 0 : "16px",
+          position: window.innerWidth >= 1536 ? "absolute" : "relative",
+          left: window.innerWidth >= 1536 ? "50%" : "auto",
+          transform: window.innerWidth >= 1536 ? "translateX(-50%)" : "none",
+          top: window.innerWidth >= 1536 ? 0 : "auto",
+          bottom: window.innerWidth >= 1536 ? 0 : "auto",
+          marginLeft: window.innerWidth >= 1536 ? 0 : "16px",
         }}
       >
         <div style={{ padding: "0px 2px" }}>
