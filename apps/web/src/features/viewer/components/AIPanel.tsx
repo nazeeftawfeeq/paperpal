@@ -24,7 +24,19 @@ export function AIPanel({
   onQuerySet,
 }: AIPanelProps) {
   const { isMobile } = useMobile();
-  const [conversations, setConversations] = useState<AIConversationData[]>([]);
+
+  // Load cached conversations from localStorage on mount
+  const [conversations, setConversations] = useState<AIConversationData[]>(() => {
+    try {
+      const cacheKey = `ai_conversations_${documentId}`;
+      const cached = localStorage.getItem(cacheKey);
+      return cached ? JSON.parse(cached) : [];
+    } catch (error) {
+      console.error('Failed to load cached AI conversations:', error);
+      return [];
+    }
+  });
+
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(false);
   const [asking, setAsking] = useState(false);
@@ -32,6 +44,16 @@ export function AIPanel({
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  // Save conversations to localStorage whenever they change
+  useEffect(() => {
+    try {
+      const cacheKey = `ai_conversations_${documentId}`;
+      localStorage.setItem(cacheKey, JSON.stringify(conversations));
+    } catch (error) {
+      console.error('Failed to cache AI conversations:', error);
+    }
+  }, [conversations, documentId]);
 
   // Auto-resize textarea
   useEffect(() => {
@@ -160,6 +182,15 @@ export function AIPanel({
       );
 
       setConversations([]);
+
+      // Clear localStorage cache
+      try {
+        const cacheKey = `ai_conversations_${documentId}`;
+        localStorage.removeItem(cacheKey);
+      } catch (error) {
+        console.error('Failed to clear AI conversation cache:', error);
+      }
+
       setError(null);
     } catch (err) {
       console.error('Failed to clear conversation:', err);
