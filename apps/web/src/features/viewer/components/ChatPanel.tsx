@@ -31,7 +31,19 @@ export function ChatPanel({
   isOwner = false,
 }: ChatPanelProps) {
   const { isMobile } = useMobile();
-  const [messages, setMessages] = useState<ChatMessageData[]>([]);
+
+  // Load cached messages from localStorage on mount
+  const [messages, setMessages] = useState<ChatMessageData[]>(() => {
+    try {
+      const cacheKey = `chat_messages_${documentId}`;
+      const cached = localStorage.getItem(cacheKey);
+      return cached ? JSON.parse(cached) : [];
+    } catch (error) {
+      console.error('Failed to load cached chat messages:', error);
+      return [];
+    }
+  });
+
   const [loading, setLoading] = useState(false);
   const [sending, setSending] = useState(false);
   const { currentUser } = useUser();
@@ -40,6 +52,16 @@ export function ChatPanel({
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const pollIntervalRef = useRef<number | null>(null);
   const lastFetchTimeRef = useRef<string | null>(null);
+
+  // Save messages to localStorage whenever they change
+  useEffect(() => {
+    try {
+      const cacheKey = `chat_messages_${documentId}`;
+      localStorage.setItem(cacheKey, JSON.stringify(messages));
+    } catch (error) {
+      console.error('Failed to cache chat messages:', error);
+    }
+  }, [messages, documentId]);
 
   // Scroll to bottom when new messages arrive
   const scrollToBottom = () => {
@@ -150,6 +172,15 @@ export function ChatPanel({
       );
 
       setMessages([]);
+
+      // Clear localStorage cache
+      try {
+        const cacheKey = `chat_messages_${documentId}`;
+        localStorage.removeItem(cacheKey);
+      } catch (error) {
+        console.error('Failed to clear chat message cache:', error);
+      }
+
       setError(null);
     } catch (err) {
       console.error('Failed to clear conversation:', err);
