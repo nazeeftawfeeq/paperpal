@@ -37,7 +37,14 @@ export function ChatPanel({
     try {
       const cacheKey = `chat_messages_${documentId}`;
       const cached = localStorage.getItem(cacheKey);
-      return cached ? JSON.parse(cached) : [];
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        // Sort by created_at timestamp (oldest to newest)
+        return [...parsed].sort((a, b) =>
+          new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+        );
+      }
+      return [];
     } catch (error) {
       console.error('Failed to load cached chat messages:', error);
       return [];
@@ -85,14 +92,23 @@ export function ChatPanel({
       const response = await api.get('/library/chat-messages/', { params });
 
       if (isPolling && lastFetchTimeRef.current) {
-        // Append new messages
+        // Append new messages (already sorted by API, but ensure consistency)
         if (response.data.length > 0) {
-          setMessages((prev) => [...prev, ...response.data]);
+          setMessages((prev) => {
+            const combined = [...prev, ...response.data];
+            // Sort by created_at timestamp (oldest to newest)
+            return combined.sort((a, b) =>
+              new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+            );
+          });
           lastFetchTimeRef.current = new Date().toISOString();
         }
       } else {
-        // Initial load
-        setMessages(response.data);
+        // Initial load - sort by created_at timestamp (oldest to newest)
+        const sortedMessages = [...response.data].sort((a, b) =>
+          new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+        );
+        setMessages(sortedMessages);
         lastFetchTimeRef.current = new Date().toISOString();
       }
 

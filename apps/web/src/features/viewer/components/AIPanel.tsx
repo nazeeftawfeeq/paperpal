@@ -30,7 +30,14 @@ export function AIPanel({
     try {
       const cacheKey = `ai_conversations_${documentId}`;
       const cached = localStorage.getItem(cacheKey);
-      return cached ? JSON.parse(cached) : [];
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        // Sort by created_at timestamp (oldest to newest)
+        return [...parsed].sort((a, b) =>
+          new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+        );
+      }
+      return [];
     } catch (error) {
       console.error('Failed to load cached AI conversations:', error);
       return [];
@@ -95,7 +102,21 @@ export function AIPanel({
         params: { document: documentId }
       });
 
-      setConversations(response.data);
+      // Sort by created_at timestamp (oldest to newest)
+      const sortedConversations = [...response.data].sort((a, b) =>
+        new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+      );
+
+      // Preserve any pending "Thinking..." message
+      setConversations((prev) => {
+        const pendingConversation = prev.find(c => c.id === -1);
+        if (pendingConversation) {
+          // Keep the pending message if it exists
+          return [...sortedConversations, pendingConversation];
+        }
+        return sortedConversations;
+      });
+
       setError(null);
     } catch (err) {
       console.error('Failed to load AI history:', err);
