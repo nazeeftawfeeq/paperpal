@@ -1594,13 +1594,28 @@ class ChatMessageViewSet(viewsets.ModelViewSet):
                     history_parts.append(f"{sender}: {msg.message}")
                 chat_history = "\n".join(history_parts)
 
-        # Step 5: Build prompt for GPT
+        # Step 5: Get technical terms for terminology accuracy
+        technical_terms_section = ""
+        if document.technical_terms:
+            if "all" in document.technical_terms:
+                terms = document.technical_terms["all"][:30]  # Top 30 terms
+            else:
+                # Legacy format - flatten
+                terms = []
+                for page_terms in document.technical_terms.values():
+                    terms.extend(page_terms)
+                terms = list(set(terms))[:30]
+            
+            if terms:
+                technical_terms_section = f"\nKey terminology from this document: {', '.join(terms)}\nPlease use these exact terms when they appear in the document (e.g., use 'SLIDESPEECH' not 'slide speech').\n"
+
+        # Step 6: Build prompt for GPT
         system_prompt = f"""You are an AI assistant helping users understand a research document.
 
 Document: "{document.title}"
 {f"Author: {document.author}" if document.author else ""}
 {f"Year: {document.publication_year}" if document.publication_year else ""}
-
+{technical_terms_section}
 Your role is to answer questions based on the provided excerpts from this document.
 
 Guidelines:
@@ -1608,7 +1623,8 @@ Guidelines:
 - Cite page numbers when referencing specific information (e.g., "According to page 5...")
 - If the answer cannot be found in the excerpts, say so clearly
 - Be concise but thorough
-- Use a helpful, academic tone"""
+- Use a helpful, academic tone
+- Use the exact terminology from the document (don't paraphrase technical terms)"""
 
         user_prompt = f"""Relevant excerpts from the document:
 
@@ -1829,13 +1845,28 @@ class AIConversationViewSet(viewsets.ModelViewSet):
                     history_parts.append(f"AI: {conv.ai_response}")
                 conversation_history = "\n".join(history_parts)
 
-        # Step 5: Build prompt for GPT
+        # Step 5: Get technical terms for terminology accuracy
+        technical_terms_section = ""
+        if document.technical_terms:
+            if "all" in document.technical_terms:
+                terms = document.technical_terms["all"][:30]  # Top 30 terms
+            else:
+                # Legacy format - flatten
+                terms = []
+                for page_terms in document.technical_terms.values():
+                    terms.extend(page_terms)
+                terms = list(set(terms))[:30]
+            
+            if terms:
+                technical_terms_section = f"\nKey terminology from this document: {', '.join(terms)}\nPlease use these exact terms when they appear in the document (e.g., use 'SLIDESPEECH' not 'slide speech').\n"
+
+        # Step 6: Build prompt for GPT
         system_prompt = f"""You are an AI assistant helping users understand a research document.
 
 Document: "{document.title}"
 {f"Author: {document.author}" if document.author else ""}
 {f"Year: {document.publication_year}" if document.publication_year else ""}
-
+{technical_terms_section}
 Your role is to answer questions based on the provided excerpts from this document.
 
 Guidelines:
@@ -1843,7 +1874,8 @@ Guidelines:
 - Cite page numbers when referencing specific information (e.g., "According to page 5...")
 - If the answer cannot be found in the excerpts, say so clearly
 - Be concise but thorough
-- Use a helpful, academic tone"""
+- Use a helpful, academic tone
+- Use the exact terminology from the document (don't paraphrase technical terms)"""
 
         user_prompt = f"""Relevant excerpts from the document:
 
