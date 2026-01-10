@@ -214,6 +214,7 @@ export default function ViewerPage() {
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [isAIOpen, setIsAIOpen] = useState(false);
   const [aiInitialQuery, setAiInitialQuery] = useState<string | undefined>(undefined);
+  const [currentPage, setCurrentPage] = useState(1); // For voice transcription context
 
   // Text selection menu state
   const [selectionMenuPosition, setSelectionMenuPosition] = useState<{ x: number; y: number } | null>(null);
@@ -2414,10 +2415,12 @@ export default function ViewerPage() {
           {doc && (
             <AIPanel
               documentId={Number(id)}
+              currentPage={currentPage}
               isOpen={isAIOpen}
               onClose={() => setIsAIOpen(false)}
               onPageClick={(pageNumber) => {
                 console.log('Navigate to page:', pageNumber);
+                setCurrentPage(pageNumber);
               }}
               initialQuery={aiInitialQuery}
               onQuerySet={() => setAiInitialQuery(undefined)}
