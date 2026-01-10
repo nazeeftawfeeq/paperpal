@@ -2,19 +2,118 @@
 Voice transcription service with VAD and domain-aware ASR.
 
 This module provides:
-1. Technical term extraction using regex patterns
+1. Technical term extraction using LLM (GPT-4o-mini)
 2. Voice Activity Detection (VAD) to trim silence using Silero VAD
 3. Audio transcription using OpenAI Whisper API with context prompts
 """
 
 import re
 import io
+import json
 import logging
 from typing import Optional
 
 from django.conf import settings
 
 logger = logging.getLogger(__name__)
+
+
+def extract_terms_with_llm(text: str, max_terms: int = 50) -> list[str]:
+    """
+    Extract technical terms from text using GPT-4o-mini.
+    
+    This provides much more accurate extraction than regex by understanding
+    context - distinguishing author names from section headers, recognizing
+    dataset names like SLIDESPEECH, etc.
+    
+    Args:
+        text: Source text to extract terms from (can be multiple pages)
+        max_terms: Maximum number of terms to return
+        
+    Returns:
+        List of unique technical terms, author names, and acronyms
+    """
+    if not text or not text.strip():
+        return []
+    
+    # Limit text to avoid token limits (~4000 chars ≈ 1000 tokens)
+    text_sample = text[:8000] if len(text) > 8000 else text
+    
+    try:
+        from openai import OpenAI
+        
+        client = OpenAI(api_key=settings.OPENAI_API_KEY)
+        
+        response = client.chat.completions.create(
+            model="gpt-4o-mini",
+            messages=[
+                {
+                    "role": "system",
+                    "content": """Extract technical terms from academic text for speech recognition.
+
+Return a JSON array of strings containing:
+- Author names (e.g., "Jan Niehues", "Supriti Sinhamahapatra")
+- Dataset/model names (e.g., "SLIDESPEECH", "SALMONN", "BERT")
+- Acronyms (e.g., "ASR", "NLP", "WER")
+- Technical terms (e.g., "transformer", "self-attention", "fine-tuning")
+- Organization names (e.g., "Karlsruhe Institute of Technology")
+
+Do NOT include:
+- Common words (the, this, however)
+- Section headers (Abstract, Introduction, Methods)
+- Generic phrases (this paper, our approach)
+
+Return ONLY the JSON array, no explanation."""
+                },
+                {
+                    "role": "user", 
+                    "content": f"Extract technical terms from this text:\n\n{text_sample}"
+                }
+            ],
+            temperature=0.0,
+            max_tokens=1000
+        )
+        
+        content = response.choices[0].message.content.strip()
+        
+        # Parse JSON response
+        # Handle markdown code blocks if present
+        if content.startswith("```"):
+            content = content.split("```")[1]
+            if content.startswith("json"):
+                content = content[4:]
+        
+        terms = json.loads(content)
+        
+        if not isinstance(terms, list):
+            logger.warning(f"LLM returned non-list: {type(terms)}")
+            return []
+        
+        # Deduplicate (case-insensitive) and clean
+        seen_lower = set()
+        clean_terms = []
+        for term in terms:
+            if not isinstance(term, str):
+                continue
+            term = term.strip()
+            if not term or len(term) < 2:
+                continue
+            term_lower = term.lower()
+            if term_lower not in seen_lower:
+                seen_lower.add(term_lower)
+                clean_terms.append(term)
+        
+        logger.info(f"LLM extracted {len(clean_terms)} terms from {len(text_sample)} chars")
+        return clean_terms[:max_terms]
+        
+    except json.JSONDecodeError as e:
+        logger.error(f"Failed to parse LLM response as JSON: {e}")
+        # Fall back to regex extraction
+        return extract_terms_regex(text)[:max_terms]
+    except Exception as e:
+        logger.error(f"LLM term extraction failed: {e}")
+        # Fall back to regex extraction
+        return extract_terms_regex(text)[:max_terms]
 
 
 def extract_terms_regex(text: str) -> list[str]:
@@ -48,9 +147,13 @@ def extract_terms_regex(text: str) -> list[str]:
     mixed_acronyms = re.findall(r'\b[a-z]+[A-Z]{2,}[a-z]*\b', text)
     terms.update(mixed_acronyms)
     
-    # 3. Capitalized multi-word phrases: "Neural Network", "Machine Learning"
-    cap_phrases = re.findall(r'\b[A-Z][a-z]+(?:\s+[A-Z][a-z]+)+\b', text)
-    terms.update(cap_phrases)
+    # 3. Capitalized 2-word phrases (author names, proper nouns): "Jan Niehues", "Machine Learning"
+    cap_phrases_2 = re.findall(r'\b[A-Z][a-z]+\s+[A-Z][a-z]+\b', text)
+    terms.update(cap_phrases_2)
+    
+    # 4. Capitalized 3-word phrases: "Natural Language Processing"
+    cap_phrases_3 = re.findall(r'\b[A-Z][a-z]+\s+[A-Z][a-z]+\s+[A-Z][a-z]+\b', text)
+    terms.update(cap_phrases_3)
     
     # 4. Hyphenated compounds: CRISPR-Cas9, self-attention, cross-entropy
     hyphenated = re.findall(r'\b[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+\b', text)
@@ -89,6 +192,8 @@ def extract_terms_regex(text: str) -> list[str]:
     
     # Filter and clean terms
     filtered = []
+    seen_lower = set()  # For case-insensitive deduplication
+    
     for term in terms:
         # Skip if it's a common word
         if term in common_words:
@@ -99,6 +204,18 @@ def extract_terms_regex(text: str) -> list[str]:
         # Skip very long terms (likely not real terms)
         if len(term) > 50:
             continue
+        # Skip terms with newlines or tabs (garbage from PDF extraction)
+        if '\n' in term or '\t' in term:
+            continue
+        # Skip terms that are just spaces or punctuation
+        if not re.search(r'[a-zA-Z]', term):
+            continue
+        # Case-insensitive deduplication
+        term_lower = term.lower()
+        if term_lower in seen_lower:
+            continue
+        seen_lower.add(term_lower)
+        
         filtered.append(term)
     
     # Sort by length (longer terms first, more specific) then alphabetically
@@ -107,17 +224,20 @@ def extract_terms_regex(text: str) -> list[str]:
     return filtered
 
 
-def get_terms_for_page_range(document_id: int, center_page: int, radius: int = 2) -> list[str]:
+def get_terms_for_page_range(document_id: int, center_page: int = 0, radius: int = 2) -> list[str]:
     """
-    Get cached technical terms for a page range from Document.technical_terms.
+    Get cached technical terms for a document.
+    
+    Now simplified since LLM extraction stores all terms under "all" key.
+    Falls back to combining per-page terms for legacy data.
     
     Args:
         document_id: ID of the document
-        center_page: Center page number (0-indexed)
-        radius: Number of pages on each side to include
+        center_page: Kept for API compatibility (now ignored)
+        radius: Kept for API compatibility (now ignored)
         
     Returns:
-        Combined list of unique terms from the page range
+        List of technical terms for the document
     """
     from library.models import Document
     
@@ -131,30 +251,50 @@ def get_terms_for_page_range(document_id: int, center_page: int, radius: int = 2
         logger.debug(f"Document {document_id} has no cached technical terms")
         return []
     
-    # Collect terms from pages in range
+    # New format: terms stored under "all" key (from LLM extraction)
+    if "all" in document.technical_terms:
+        terms = document.technical_terms["all"]
+        logger.debug(f"Document {document_id}: returning {len(terms)} LLM-extracted terms")
+        return terms[:60]
+    
+    # Legacy format: per-page terms (from regex extraction)
+    # Combine all pages and deduplicate
     all_terms = set()
-    start_page = max(0, center_page - radius)
-    end_page = center_page + radius
+    seen_lower = set()
     
-    for page_num in range(start_page, end_page + 1):
-        page_key = str(page_num)
-        if page_key in document.technical_terms:
-            all_terms.update(document.technical_terms[page_key])
+    for page_key, page_terms in document.technical_terms.items():
+        for term in page_terms:
+            if '\n' in term or '\t' in term:
+                continue
+            term_lower = term.lower()
+            if term_lower not in seen_lower:
+                seen_lower.add(term_lower)
+                all_terms.add(term)
     
-    # Sort and limit
-    sorted_terms = sorted(all_terms, key=lambda x: (-len(x), x.lower()))
-    return sorted_terms[:40]  # Limit for Whisper prompt
+    # Sort by quality for legacy data
+    def term_sort_key(term):
+        is_all_caps = term.isupper() and len(term) >= 3
+        is_single_word = ' ' not in term
+        if is_all_caps:
+            return (0, -len(term), term.lower())
+        elif is_single_word:
+            return (1, -len(term), term.lower())
+        return (2, -len(term), term.lower())
+    
+    sorted_terms = sorted(all_terms, key=term_sort_key)
+    return sorted_terms[:60]
 
 
-def build_whisper_prompt(terms: list[str], max_terms: int = 25) -> str:
+def build_whisper_prompt(terms: list[str], max_terms: int = 50) -> str:
     """
     Build a prompt string for Whisper with technical terms.
     
     The prompt helps Whisper recognize domain-specific vocabulary.
+    Whisper uses this as "previous context" to bias recognition.
     
     Args:
         terms: List of technical terms
-        max_terms: Maximum number of terms to include
+        max_terms: Maximum number of terms to include (default: 50)
         
     Returns:
         Prompt string for Whisper API
