@@ -16,6 +16,7 @@ from .views import (
     DeleteExportView,
     CancelExportView,
     GenerateWebCitationView,
+    VoiceQueryView,
 )
 
 router = DefaultRouter()
@@ -36,4 +37,5 @@ urlpatterns = [
     path("exports/<str:task_id>/delete/", DeleteExportView.as_view(), name="delete-export"),
     path("exports/<str:task_id>/cancel/", CancelExportView.as_view(), name="cancel-export"),
     path("citations/generate-web/", GenerateWebCitationView.as_view(), name="generate-web-citation"),
+    path("voice-query/", VoiceQueryView.as_view(), name="voice-query"),
 ]
