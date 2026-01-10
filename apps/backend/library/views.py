@@ -2587,7 +2587,9 @@ class VoiceQueryView(APIView):
         terms = get_terms_for_page_range(document_id, page_index, radius=2)
         
         # Build Whisper prompt with terms and document title
-        prompt = build_whisper_prompt(terms, title=document.title) if terms else None
+        # Prefer extracted_title (from PDF content) over title (from filename)
+        doc_title = document.extracted_title or document.title
+        prompt = build_whisper_prompt(terms, title=doc_title) if terms else None
         
         try:
             # Read audio bytes
