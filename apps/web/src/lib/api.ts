@@ -680,3 +680,30 @@ export async function listWebClips() {
 export async function deleteWebClip(id: number) {
   await api.delete(`/library/web-clips/${id}/`);
 }
+
+/* ---------------- Voice Query (ASR) ---------------- */
+
+export type VoiceQueryResponse = {
+  transcript: string;
+  context_terms: string[];
+  duration: number | null;
+  language: string | null;
+};
+
+/**
+ * Send audio to backend for transcription with document context.
+ * Uses cached technical terms from current page ± 2 for improved accuracy.
+ */
+export async function voiceQuery(
+  audio: Blob,
+  documentId: number,
+  currentPage: number
+): Promise<VoiceQueryResponse> {
+  const form = new FormData();
+  form.append('audio', audio, 'recording.webm');
+  form.append('document_id', String(documentId));
+  form.append('current_page', String(currentPage));
+
+  const r = await api.post<VoiceQueryResponse>('/library/voice-query/', form);
+  return r.data;
+}

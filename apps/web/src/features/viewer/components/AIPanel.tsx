@@ -5,9 +5,11 @@ import { api } from '../../../lib/api';
 import { type AIConversationData } from './ChatMessage';
 import { formatDistanceToNow } from 'date-fns';
 import { useMobile } from '../../../hooks/useMobile';
+import { VoiceButton } from './VoiceButton';
 
 interface AIPanelProps {
   documentId: number;
+  currentPage: number;  // 1-indexed page number for voice context
   isOpen: boolean;
   onClose: () => void;
   onPageClick?: (pageNumber: number) => void;
@@ -17,6 +19,7 @@ interface AIPanelProps {
 
 export function AIPanel({
   documentId,
+  currentPage,
   isOpen,
   onClose,
   onPageClick,
@@ -500,6 +503,14 @@ export function AIPanel({
               }}
             />
           </div>
+
+          {/* Voice Input Button */}
+          <VoiceButton
+            documentId={documentId}
+            currentPage={currentPage}
+            onTranscript={(text) => setQuery((prev) => prev ? `${prev} ${text}` : text)}
+            disabled={asking}
+          />
 
           <Button
             variant="primary"

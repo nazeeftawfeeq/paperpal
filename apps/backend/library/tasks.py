@@ -484,7 +484,13 @@ def process_document_task(self, document_id: int):
 
             url = metadata.get('url')
             if url:
-                document.url = str(url)[:200]
+                url_str = str(url).strip()
+                # Add https:// if URL doesn't have a scheme
+                if url_str and not url_str.startswith(('http://', 'https://')):
+                    url_str = 'https://' + url_str
+                # Basic validation - only save if it looks like a URL
+                if url_str.startswith('https://') and '.' in url_str:
+                    document.url = url_str[:200]
 
             publisher = metadata.get('publisher')
             if publisher:
