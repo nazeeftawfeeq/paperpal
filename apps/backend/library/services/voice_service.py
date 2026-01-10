@@ -285,15 +285,16 @@ def get_terms_for_page_range(document_id: int, center_page: int = 0, radius: int
     return sorted_terms[:60]
 
 
-def build_whisper_prompt(terms: list[str], max_terms: int = 50) -> str:
+def build_whisper_prompt(terms: list[str], title: str = "", max_terms: int = 50) -> str:
     """
     Build a prompt string for Whisper with technical terms.
     
-    The prompt helps Whisper recognize domain-specific vocabulary.
-    Whisper uses this as "previous context" to bias recognition.
+    Uses natural language format following OpenAI's recommendation:
+    the prompt should look like a previous transcript segment.
     
     Args:
         terms: List of technical terms
+        title: Document title (optional, for context)
         max_terms: Maximum number of terms to include (default: 50)
         
     Returns:
@@ -304,9 +305,13 @@ def build_whisper_prompt(terms: list[str], max_terms: int = 50) -> str:
     
     # Take top terms (already sorted by importance)
     selected = terms[:max_terms]
+    terms_str = ", ".join(selected)
     
-    # Build prompt - Whisper uses this as context
-    return f"Technical terms: {', '.join(selected)}."
+    # Natural language format - mimics a previous transcript segment
+    if title:
+        return f"The following is a question about a research paper titled '{title}' discussing: {terms_str}."
+    else:
+        return f"This is a question about a research paper discussing: {terms_str}."
 
 
 # ---------------------------------------------------------------------------
