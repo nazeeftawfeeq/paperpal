@@ -2472,3 +2472,120 @@ class GenerateWebCitationView(APIView):
                 {'error': f'Citation generation failed: {str(e)}'},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
+
+
+# ---------------------------------------------------------------------------
+# Voice Query API - Domain-Aware Speech Recognition
+# ---------------------------------------------------------------------------
+
+class VoiceQueryView(APIView):
+    """
+    Transcribe voice queries with document context for improved accuracy.
+    
+    POST /api/v1/library/voice-query/
+    
+    Request (multipart/form-data):
+        - audio: Audio file (webm, mp3, wav, m4a, ogg)
+        - document_id: ID of the document being viewed
+        - current_page: Current page number (1-indexed)
+    
+    Response:
+        - transcript: Transcribed text
+        - context_terms: Technical terms used for context
+        - duration: Audio duration in seconds
+    """
+    parser_classes = [MultiPartParser, FormParser]
+    permission_classes = [permissions.IsAuthenticated]
+    
+    def post(self, request):
+        import io
+        from .services.voice_service import (
+            get_terms_for_page_range,
+            build_whisper_prompt,
+            trim_silence_vad,
+            transcribe_audio
+        )
+        
+        # Validate required fields
+        audio = request.FILES.get('audio')
+        document_id = request.data.get('document_id')
+        current_page = request.data.get('current_page', 1)
+        
+        if not audio:
+            return Response(
+                {'error': 'Audio file is required'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        if not document_id:
+            return Response(
+                {'error': 'document_id is required'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        try:
+            document_id = int(document_id)
+            current_page = int(current_page)
+        except (ValueError, TypeError):
+            return Response(
+                {'error': 'Invalid document_id or current_page'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        # Validate document access
+        try:
+            document = Document.objects.get(id=document_id)
+        except Document.DoesNotExist:
+            return Response(
+                {'error': 'Document not found'},
+                status=status.HTTP_404_NOT_FOUND
+            )
+        
+        # Check permission
+        if document.owner != request.user:
+            role = effective_role_for_document(request.user, document)
+            if not role:
+                return Response(
+                    {'error': 'Access denied'},
+                    status=status.HTTP_403_FORBIDDEN
+                )
+        
+        # Get cached technical terms for page range (current page ± 2)
+        page_index = current_page - 1  # Convert to 0-indexed
+        terms = get_terms_for_page_range(document_id, page_index, radius=2)
+        
+        # Build Whisper prompt with terms
+        prompt = build_whisper_prompt(terms) if terms else None
+        
+        try:
+            # Read audio bytes
+            audio_bytes = audio.read()
+            
+            # Apply VAD to trim silence (optional optimization)
+            try:
+                trimmed_audio = trim_silence_vad(audio_bytes)
+                logger.info(f"VAD trimmed audio from {len(audio_bytes)} to {len(trimmed_audio)} bytes")
+            except Exception as vad_error:
+                logger.warning(f"VAD failed, using original audio: {vad_error}")
+                trimmed_audio = audio_bytes
+            
+            # Create file-like object for Whisper API
+            audio_file = io.BytesIO(trimmed_audio)
+            audio_file.name = audio.name or 'recording.webm'
+            
+            # Transcribe with OpenAI Whisper
+            result = transcribe_audio(audio_file, prompt=prompt)
+            
+            return Response({
+                'transcript': result['text'],
+                'context_terms': terms,
+                'duration': result.get('duration'),
+                'language': result.get('language')
+            })
+            
+        except Exception as e:
+            logger.error(f"Voice transcription failed: {e}")
+            return Response(
+                {'error': f'Transcription failed: {str(e)}'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
