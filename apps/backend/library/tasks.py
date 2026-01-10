@@ -512,6 +512,25 @@ def process_document_task(self, document_id: int):
             # Log but don't fail the entire task if embeddings fail
             logger.error(f"Document {document.id}: Embedding generation failed but continuing: {e}")
 
+        # Step 5.5: Extract technical terms for voice transcription (95%)
+        try:
+            from .services.voice_service import extract_terms_regex
+            
+            page_terms = {}
+            for i, page_text in enumerate(page_texts):
+                if page_text and page_text.strip():
+                    terms = extract_terms_regex(page_text)
+                    if terms:
+                        page_terms[str(i)] = terms[:30]  # Limit per page
+            
+            if page_terms:
+                document.technical_terms = page_terms
+                document.save(update_fields=['technical_terms'])
+                logger.info(f"Document {document.id}: Extracted technical terms for {len(page_terms)} pages")
+        except Exception as e:
+            # Don't fail processing if term extraction fails
+            logger.warning(f"Document {document.id}: Technical term extraction failed: {e}")
+
         # Step 6: Mark as completed
         update_status(document, ProcessingStatus.COMPLETED, 100)
         document.processed_at = timezone.now()
