@@ -152,6 +152,13 @@ class Document(models.Model):
     embeddings_generated_at = models.DateTimeField(null=True, blank=True)
     chunk_count = models.IntegerField(default=0)
 
+    # Voice ASR support - technical terms per page for context-aware transcription
+    technical_terms = models.JSONField(
+        null=True,
+        blank=True,
+        help_text="Technical terms by page: {'0': ['term1', ...], '1': [...]}. Used for voice transcription context."
+    )
+
     class Meta:
         indexes = [
             models.Index(fields=["owner", "folder", "title"]),
