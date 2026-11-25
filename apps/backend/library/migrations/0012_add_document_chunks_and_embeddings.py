@@ -3,7 +3,7 @@
 import django.db.models.deletion
 import pgvector.django.vector
 from django.db import migrations, models
-from pgvector.django import IvfflatIndex
+from pgvector.django import IvfflatIndex, VectorExtension
 
 
 class Migration(migrations.Migration):
@@ -13,6 +13,10 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
+        # Enable pgvector first. CREATE EXTENSION IF NOT EXISTS is a no-op on DBs
+        # that already have it, and fresh/test DBs get the `vector` type before
+        # the embedding columns below use it.
+        VectorExtension(),
         migrations.AddField(
             model_name='document',
             name='chunk_count',
