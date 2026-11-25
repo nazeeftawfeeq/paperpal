@@ -385,9 +385,11 @@ class WebClipSerializer(serializers.ModelSerializer):
         fields = [
             "id", "owner", "url", "title", "author", "domain",
             "extracted_text", "summary", "created_at", "last_accessed",
-            "access_count", "has_embeddings"
+            "access_count", "has_embeddings", "processing_status"
         ]
-        read_only_fields = ["owner", "created_at", "last_accessed", "access_count", "has_embeddings"]
+        read_only_fields = [
+            "owner", "created_at", "last_accessed", "access_count", "has_embeddings", "processing_status"
+        ]
 
 
 class WebClipSearchResultSerializer(serializers.Serializer):

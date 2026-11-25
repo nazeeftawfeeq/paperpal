@@ -540,6 +540,11 @@ class WebClip(models.Model):
     # Search
     has_embeddings = models.BooleanField(default=False)
 
+    # Summary + embeddings run in process_web_clip_task (pending -> completed/failed)
+    processing_status = models.CharField(
+        max_length=20, choices=ProcessingStatus.choices, default=ProcessingStatus.PENDING
+    )
+
     class Meta:
         ordering = ["-created_at"]
         indexes = [

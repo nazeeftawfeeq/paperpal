@@ -80,4 +80,9 @@ export interface WebClip {
   last_accessed: string;
   access_count: number;
   has_embeddings: boolean;
+  /** Summary + embeddings run in a background worker after the clip is saved. */
+  processing_status: 'pending' | 'summarizing' | 'embeddings' | 'completed' | 'failed';
 }
+
+export const isWebClipProcessing = (clip: WebClip) =>
+  clip.processing_status !== 'completed' && clip.processing_status !== 'failed';
