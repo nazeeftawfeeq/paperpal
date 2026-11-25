@@ -796,3 +796,80 @@ class BulkUploadTestCase(TestCase):
         self.assertEqual([(c["title"], c["index"]) for c in r.data["created"]], [("a", 1), ("b", 2)])
         self.assertEqual(r.data["skipped"], [{"name": "notes.txt", "reason": "Not a PDF"}])
         self.assertNotEqual(r.data["created"][0]["folder"], r.data["created"][1]["folder"])
+
+
+def _pdf_bytes(text=None):
+    """A one-page PDF: blank (like a scan with no text layer) or with ``text``."""
+    import io as _io
+    from reportlab.pdfgen import canvas
+    buf = _io.BytesIO()
+    c = canvas.Canvas(buf)
+    if text:
+        c.drawString(72, 720, text)
+    c.showPage()
+    c.save()
+    return buf.getvalue()
+
+
+@override_settings(OPENAI_API_KEY="test-key", ENABLE_OCR=True, OCR_STRATEGY="smart", OCR_MIN_CHARS_PER_PAGE=10)
+class ProcessDocumentOCRTestCase(TestCase):
+    """process_document_task on an image-only PDF runs OCR (mocked) and reads the OCR'd text."""
+
+    OCR_TEXT = "Recognised text from the scanned page, long enough to pass."
+
+    def setUp(self):
+        self.user = User.objects.create_user(username="scanner", password="testpass123")
+        self.doc = Document.objects.create(
+            owner=self.user, title="scan",
+            file=SimpleUploadedFile("scan.pdf", _pdf_bytes(), content_type="application/pdf"),
+        )
+        self.original_name = self.doc.file.name
+
+        def fake_ocr(input_path, output_path, **kwargs):
+            with open(output_path, "wb") as out:
+                out.write(_pdf_bytes(self.OCR_TEXT))
+
+        for target, kwargs in [
+            ("library.tasks.ocrmypdf.ocr", {"side_effect": fake_ocr}),
+            (LLM_CLIENT, {"return_value": _openai_returning('{"title": "Scanned paper"}')}),
+            ("library.tasks.generate_embeddings_for_document", {"return_value": 0}),
+            ("library.services.voice_service.extract_terms_with_llm", {"return_value": []}),
+        ]:
+            patcher = mock.patch(target, **kwargs)
+            setattr(self, target.rsplit(".", 1)[1], patcher.start())
+            self.addCleanup(patcher.stop)
+
+    def test_scanned_pdf_is_ocrd_and_old_file_removed(self):
+        from .tasks import process_document_task
+        process_document_task(self.doc.id)
+        self.doc.refresh_from_db()
+
+        self.assertEqual(self.doc.processing_status, "completed")
+        self.assertTrue(self.doc.was_ocr_processed)
+        self.assertIn("Recognised text", self.doc.full_text)
+        self.ocr.assert_called_once()
+        self.assertTrue(self.ocr.call_args.kwargs.get("redo_ocr"))
+
+        # Stored under a fresh key with the original filename; the pre-OCR object is gone.
+        self.assertNotEqual(self.doc.file.name, self.original_name)
+        self.assertTrue(self.doc.file.name.endswith("__scan.pdf"))
+        self.assertEqual(self.doc.file.name.count("__"), 1)
+        self.assertFalse(self.doc.file.storage.exists(self.original_name))
+        self.doc.file.storage.delete(self.doc.file.name)
+
+    def test_falls_back_to_force_ocr(self):
+        from .tasks import process_document_task
+        fake = self.ocr.side_effect
+
+        def redo_fails(input_path, output_path, **kwargs):
+            if kwargs.get("redo_ocr"):
+                raise RuntimeError("redo_ocr not possible")
+            fake(input_path, output_path, **kwargs)
+        self.ocr.side_effect = redo_fails
+
+        process_document_task(self.doc.id)
+        self.doc.refresh_from_db()
+        self.assertEqual(self.doc.processing_status, "completed")
+        self.assertEqual(self.ocr.call_count, 2)
+        self.assertTrue(self.ocr.call_args.kwargs.get("force_ocr"))
+        self.doc.file.storage.delete(self.doc.file.name)
