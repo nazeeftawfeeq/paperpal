@@ -1,0 +1,75 @@
+# AGENTS.md — PaperPal (personal-research-assistant)
+
+## Project Overview
+PaperPal is a research library: users upload PDFs, which are OCR'd, summarised and embedded for semantic search. A PDF viewer offers annotations, RAG chat with citations, voice questions (Whisper), sharing and annotated exports. A Chrome extension clips web pages into the library. This file describes the code **as it is today**. Update it whenever that changes.
+
+Planning docs live in `specs/`, which is private and may be absent in your checkout. If `specs/` exists, read `specs/AGENTS.private.md` and `specs/ROADMAP.md` before starting.
+
+## Tech Stack
+- **Backend** (`apps/backend`): Python 3.13, Django 5.2.6, DRF 3.16.1, simplejwt 5.5.1, Celery 5.4 + Redis (broker), django-celery-results (DB result backend), pgvector 0.3.6 on PostgreSQL, pypdf, ocrmypdf (needs Tesseract + Ghostscript on PATH), reportlab/pikepdf for exports, openai 2.8.0, tiktoken, torch/torchaudio (Silero VAD), django-storages + boto3 (Cloudflare R2).
+- **Web** (`apps/web`): React 19, Vite 7, TypeScript ~5.8 (strict), react-router-dom 7, axios, Bootstrap 5 + react-bootstrap, @react-pdf-viewer 3 / pdfjs-dist 3, lucide-react, date-fns. `@tanstack/react-query` is installed but unused.
+- **Extension** (`apps/extension`): Chrome MV3 via @crxjs/vite-plugin, React 19, axios.
+- **AI**: `gpt-4o-mini` (hardcoded) for metadata, summaries, terms and answers; `settings.EMBEDDING_MODEL` (default `text-embedding-3-small`, 1536-dim); `whisper-1`.
+
+## Commands
+Backend: run from `apps/backend` with the venv active (`.venv\Scripts\activate` on Windows).
+- Dev server: `python manage.py runserver` (port 8000)
+- Worker: `celery -A config worker -l info --pool=solo` (`--pool=solo` is required on Windows)
+- Scheduler: `celery -A config beat -l info` (runs hourly `cleanup_expired_exports`)
+- Migrations: `python manage.py makemigrations library` / `python manage.py migrate`
+- Tests: `python manage.py test`
+- Single test: `python manage.py test library.tests.AnnotationAPITestCase.test_create_annotation`
+- Orphan cleanup: `python manage.py cleanup_orphaned_documents --dry-run [--user-id N]`
+
+Web: run from `apps/web`.
+- `npm run dev` (port 5173) · `npm run build` (runs `tsc -b`, which is the typecheck) · `npm run lint` · `npm run preview`
+
+Extension: run from `apps/extension`.
+- `npm run build` (`tsc && vite build`), then load `apps/extension/dist` unpacked in Chrome. It has no lint script.
+
+## Architecture Map
+- `apps/backend/config/`: `settings.py` (all env config), `urls.py` (`/api/v1/accounts/`, `/api/v1/library/`), `celery.py` (app + beat schedule).
+- `apps/backend/accounts/`: register, JWT token/refresh, `me`, user search. No custom user model.
+- `apps/backend/library/models.py`: Folder (materialised `path`), Document (+ `processing_status`, `technical_terms`), DocumentChunk (pgvector), Annotation, Folder/DocumentShare, ChatMessage, AIConversation, WebClip(+Chunk).
+- `apps/backend/library/views.py`: every library endpoint (ViewSets + APIViews, ~2.6k lines). Routes are in `library/urls.py`.
+- `apps/backend/library/tasks.py`: Celery pipeline `process_document_task` (extract → OCR → LLM metadata/summary → terms → embeddings), plus exports and cleanup.
+- `apps/backend/library/permissions.py`: share roles (`viewer`, `commenter`) and `effective_role_for_document/folder`.
+- `apps/backend/library/embedding_utils.py`, `library/services/`: chunking/embeddings, voice (terms, VAD, Whisper), PDF export, watermark, citations.
+- `apps/web/src/main.tsx` → `app/router.tsx` (`RequireAuth` guard) → `features/{auth,library,viewer}` pages.
+- `apps/web/src/lib/api.ts`: the single axios client and all typed API functions.
+- `apps/extension/src/{background,content,popup,sidepanel}`: extension entry points. `shared/api/client.ts` is its API client.
+
+## Code Conventions & Patterns
+- **Auth**: DRF defaults to `JWTAuthentication` + `IsAuthenticated`. Public views set `AllowAny` explicitly. The web app keeps `access`/`refresh` in localStorage, and `api.ts` interceptors refresh tokens single-flight and hard-logout on failure.
+- **Authorisation**: check access with `effective_role_for_document(...)` / `role_at_least(...)` from `permissions.py`. Never filter by `owner` alone, because shared docs must work.
+- **API shape**: DRF `ModelViewSet` + `@action(detail=..., url_path=...)` for custom endpoints. Errors return `{"detail": ...}` or `{"error": ...}`, and the frontend reads both.
+- **Long work goes to Celery**: views save the model and call `task.delay(...)`. The UI polls status endpoints (`processing_status/`, `exports/<task_id>/`).
+- **OpenAI**: today each call site builds `OpenAI(api_key=settings.OPENAI_API_KEY)`. Don't add new direct clients.
+- **Config**: every tunable is read in `settings.py` via `os.getenv` with a default. Add new ones there and to `apps/backend/.env.example`.
+- **Logging**: `logger = logging.getLogger(__name__)` per module. Don't use `print`.
+- **Frontend data**: components call `api.ts` functions inside `useEffect`/handlers with local `useState` for loading and error state, plus React Context (`UserContext`, `UploadProgressContext`) for shared state. Feature-local `components/`, `hooks/`, `types/` folders.
+- **UI**: Bootstrap utility classes and react-bootstrap components, lucide-react icons. There are separate mobile components (`Mobile*.tsx`, `useMobile`).
+- **Tests**: Django `TestCase` + DRF `APIClient` with `force_authenticate`. Mock OpenAI in any new test; never hit the real API.
+
+## Workflow & Verification
+- If `specs/` exists, follow the active spec and tick its checkboxes as you go. Steps tagged **[OWNER]** are for the human; don't attempt them.
+- Before finishing backend work, run `python manage.py test`, plus `python manage.py makemigrations --check --dry-run` if you touched models.
+- Before finishing web work, run `npm run lint` and `npm run build` in `apps/web`. For extension work, run `npm run build` in `apps/extension`.
+- Keep changes scoped to the task. Update `.env.example` and README when you add config or commands.
+- Ask before installing, removing or upgrading packages, before running destructive git commands (reset, force-push, history rewrites, branch deletes), and before destructive DB operations (dropping or flushing data, deleting migrations, `--yes` cleanups).
+- Never commit `.env*` files, user uploads (`media/`, `documents/`) or API keys.
+
+## Gotchas & Non-Obvious Constraints
+- Postgres must have pgvector enabled (`CREATE EXTENSION vector;`). No migration creates it. The SQLite fallback in `settings.py` cannot run the vector migrations.
+- The DB columns `DocumentChunk.embedding` and `WebClipChunk.embedding` are fixed at 1536 dimensions. Changing `EMBEDDING_MODEL` to a model with a different size breaks storage.
+- Processing needs Redis **and** a running worker. Otherwise docs sit in `processing` forever.
+- `TESSERACT_CMD` is documented but not read by any code, so ocrmypdf uses PATH.
+- `METADATA_CHARS_LIMIT` / `SUMMARY_CHARS_LIMIT` are partly bypassed by hardcoded slices in `tasks.py`.
+- `process_web_clip_task` is dead and broken (it calls the undefined `extract_metadata_with_ai`). Clip processing actually runs inline in `DocumentViewSet.clip_from_web`.
+- There are three RAG implementations (`ChatMessageViewSet.ask_ai`, which is unused by any client, `AIConversationViewSet.ask_ai`, and `chat_with_content`). Fix bugs in all of them until they are consolidated.
+- Silero VAD downloads through `torch.hub` on first use, so the first voice request needs network access and is slow.
+- `DocumentSerializer.get_file_url` returns relative URLs for localhost hosts and absolute ones elsewhere.
+- The extension hardcodes `http://127.0.0.1:8000/api/v1` and `http://localhost:5173`.
+- Every AI endpoint spends real money. Mock AI calls in tests and avoid needless calls in dev.
+- Never weaken pdf.js security options (e.g. `isEvalSupported`) in the viewer.
+- On Windows the venv is `apps/backend/.venv/Scripts/python.exe` (configured in `.vscode/settings.json`).
