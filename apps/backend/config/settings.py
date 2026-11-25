@@ -245,6 +245,10 @@ CELERY_ENABLE_UTC = True
 
 OPENAI_API_KEY = os.getenv('OPENAI_API_KEY', '')
 
+# Models used by library/services/llm.py (every AI call goes through it)
+LLM_CHAT_MODEL = os.getenv('LLM_CHAT_MODEL', 'gpt-4o-mini')  # answers, summaries, metadata, terms
+STT_MODEL = os.getenv('STT_MODEL', 'whisper-1')  # voice questions
+
 # Size limits for user-supplied text sent to AI models (characters).
 # Requests over a limit are rejected with HTTP 400. See specs/ai-cost-limits.md.
 MAX_QUERY_CHARS = int(os.getenv('MAX_QUERY_CHARS', '1000'))  # chat_with_content question

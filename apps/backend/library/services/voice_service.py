@@ -40,12 +40,10 @@ def extract_terms_with_llm(text: str, max_terms: int = 50) -> list[str]:
     text_sample = text[:settings.TERMS_CHARS_LIMIT]
     
     try:
-        from openai import OpenAI
-        
-        client = OpenAI(api_key=settings.OPENAI_API_KEY)
-        
-        response = client.chat.completions.create(
-            model="gpt-4o-mini",
+        from . import llm
+
+        response = llm.chat(
+            purpose="terms",
             messages=[
                 {
                     "role": "system",
@@ -74,7 +72,7 @@ Return ONLY the JSON array, no explanation."""
             max_tokens=1000
         )
         
-        content = response.choices[0].message.content.strip()
+        content = response.text.strip()
         
         # Parse JSON response
         # Handle markdown code blocks if present
@@ -359,49 +357,35 @@ def trim_silence_vad(audio_bytes: bytes, sample_rate: int = 16000) -> bytes:
 def transcribe_audio(
     audio_file,
     prompt: Optional[str] = None,
-    language: Optional[str] = None
+    language: Optional[str] = None,
+    user=None,
 ) -> dict:
     """
-    Transcribe audio using OpenAI Whisper API.
-    
+    Transcribe audio with the configured speech-to-text model (llm.transcribe).
+
     Args:
         audio_file: File-like object with audio data
         prompt: Optional prompt with context (e.g., technical terms)
         language: Optional language code (e.g., 'en', 'es')
-        
+        user: Who the usage is attributed to
+
     Returns:
         dict with keys: text, language, duration
-        
+
     Raises:
         Exception if transcription fails
     """
-    from openai import OpenAI
-    
-    client = OpenAI(api_key=settings.OPENAI_API_KEY)
-    
-    # Build request kwargs
-    kwargs = {
-        "model": "whisper-1",
-        "file": audio_file,
-        "response_format": "verbose_json"
-    }
-    
-    if prompt:
-        kwargs["prompt"] = prompt
-    
-    if language:
-        kwargs["language"] = language
-    
+    from . import llm
+
     logger.info(f"Transcribing audio with prompt: {prompt[:100] if prompt else 'None'}...")
-    
-    response = client.audio.transcriptions.create(**kwargs)
-    
+
+    transcript = llm.transcribe(audio_file, prompt=prompt, language=language, user=user)
     result = {
-        "text": response.text,
-        "language": getattr(response, "language", None),
-        "duration": getattr(response, "duration", None)
+        "text": transcript.text,
+        "language": transcript.language,
+        "duration": transcript.duration,
     }
-    
+
     logger.info(f"Transcription complete: {len(result['text'])} chars, {result['duration']}s")
-    
+
     return result

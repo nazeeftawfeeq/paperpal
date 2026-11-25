@@ -5,8 +5,8 @@ import logging
 import time
 from typing import List, Tuple
 import tiktoken
-from openai import OpenAI
-from django.conf import settings
+
+from .services import llm
 
 logger = logging.getLogger(__name__)
 
@@ -151,7 +151,7 @@ def chunk_text_with_pages(
     return chunks_with_pages
 
 
-def generate_embedding(text: str) -> List[float]:
+def generate_embedding(text: str, *, purpose: str = "query_embedding", user=None) -> List[float]:
     """
     Generate an embedding vector for the given text using OpenAI API.
 
@@ -167,19 +167,11 @@ def generate_embedding(text: str) -> List[float]:
     if not text or not text.strip():
         raise ValueError("Cannot generate embedding for empty text")
 
-    client = OpenAI(api_key=settings.OPENAI_API_KEY)
-
     # Retry logic with exponential backoff
     max_retries = 3
     for attempt in range(max_retries):
         try:
-            response = client.embeddings.create(
-                model=settings.EMBEDDING_MODEL,
-                input=text.strip(),
-                encoding_format="float"
-            )
-
-            embedding = response.data[0].embedding
+            embedding = llm.embed([text.strip()], purpose=purpose, user=user)[0]
             logger.debug(f"Generated embedding with {len(embedding)} dimensions")
             return embedding
 
@@ -193,7 +185,7 @@ def generate_embedding(text: str) -> List[float]:
             time.sleep(wait_time)
 
 
-def generate_embeddings_batch(texts: List[str]) -> List[List[float]]:
+def generate_embeddings_batch(texts: List[str], *, purpose: str = "document_embeddings", user=None) -> List[List[float]]:
     """
     Generate embeddings for multiple texts in a single API call.
     More efficient than calling generate_embedding() multiple times.
@@ -225,20 +217,11 @@ def generate_embeddings_batch(texts: List[str]) -> List[List[float]]:
             f"Consider splitting into multiple batches."
         )
 
-    client = OpenAI(api_key=settings.OPENAI_API_KEY)
-
     # Retry logic with exponential backoff
     max_retries = 3
     for attempt in range(max_retries):
         try:
-            response = client.embeddings.create(
-                model=settings.EMBEDDING_MODEL,
-                input=valid_texts,
-                encoding_format="float"
-            )
-
-            # Extract embeddings in order
-            embeddings = [item.embedding for item in response.data]
+            embeddings = llm.embed(valid_texts, purpose=purpose, user=user)
             logger.info(f"Generated {len(embeddings)} embeddings in batch")
             return embeddings
 

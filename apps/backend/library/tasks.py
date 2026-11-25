@@ -16,7 +16,7 @@ from tenacity import retry, stop_after_attempt, wait_exponential
 
 import pypdf
 import ocrmypdf
-from openai import OpenAI
+from .services import llm
 
 from .models import Document, DocumentChunk, ProcessingStatus, Annotation, WebClip, WebClipChunk
 
@@ -181,15 +181,13 @@ def extract_metadata_with_llm(text: str) -> Dict[str, Any]:
         logger.warning("OPENAI_API_KEY not set, skipping metadata extraction")
         return {}
 
-    client = OpenAI(api_key=settings.OPENAI_API_KEY)
-
     # The start of a paper usually holds the title, authors and abstract
     prompt_text = text[:settings.METADATA_CHARS_LIMIT]
 
     for attempt in range(3):
         try:
-            response = client.chat.completions.create(
-                model="gpt-4o-mini",
+            response = llm.chat(
+                purpose="metadata",
                 messages=[
                     {
                         "role": "system",
@@ -218,7 +216,7 @@ def extract_metadata_with_llm(text: str) -> Dict[str, Any]:
                 max_tokens=500
             )
 
-            result = json.loads(response.choices[0].message.content)
+            result = json.loads(response.text)
             logger.info(f"Metadata extracted: {result}")
             return result
         except Exception as e:
@@ -237,15 +235,13 @@ def generate_summary_with_llm(text: str) -> str:
         logger.warning("OPENAI_API_KEY not set, skipping summarization")
         return ""
 
-    client = OpenAI(api_key=settings.OPENAI_API_KEY)
-
     # Keep the prompt bounded (SUMMARY_CHARS_LIMIT, default 30k chars ≈ 8k tokens)
     truncated = text[:settings.SUMMARY_CHARS_LIMIT]
 
     for attempt in range(3):
         try:
-            response = client.chat.completions.create(
-                model="gpt-4o-mini",
+            response = llm.chat(
+                purpose="summary",
                 messages=[
                     {
                         "role": "system",
@@ -264,7 +260,7 @@ def generate_summary_with_llm(text: str) -> str:
                 max_tokens=300
             )
 
-            summary = response.choices[0].message.content.strip()
+            summary = response.text.strip()
             logger.info(f"Summary generated: {len(summary)} characters")
             return summary
         except Exception as e:
@@ -843,17 +839,17 @@ def process_web_clip_task(self, web_clip_id: int):
     clip.save(update_fields=['processing_status'])
 
     try:
-        if content and settings.OPENAI_API_KEY and not clip.summary:
-            client = OpenAI(api_key=settings.OPENAI_API_KEY)
-            response = client.chat.completions.create(
-                model="gpt-4o-mini",
+        if content and llm.is_configured() and not clip.summary:
+            response = llm.chat(
+                purpose="web_clip_summary",
+                user=clip.owner_id,
                 messages=[
                     {"role": "system", "content": "Summarize the following article in 2-3 sentences."},
                     {"role": "user", "content": content[:5000]},
                 ],
                 max_tokens=200,
             )
-            clip.summary = response.choices[0].message.content or ""
+            clip.summary = response.text
             clip.save(update_fields=['summary'])
 
         if content and settings.ENABLE_EMBEDDINGS:
@@ -864,7 +860,9 @@ def process_web_clip_task(self, web_clip_id: int):
             chunk_objects = []
             for start in range(0, len(chunks), WEB_CLIP_EMBED_BATCH):
                 batch = chunks[start:start + WEB_CLIP_EMBED_BATCH]
-                embeddings = generate_embeddings_batch([text for text, _ in batch])
+                embeddings = generate_embeddings_batch(
+                    [text for text, _ in batch], purpose="web_clip_embeddings", user=clip.owner_id
+                )
                 for offset, ((text, tokens), embedding) in enumerate(zip(batch, embeddings)):
                     chunk_objects.append(WebClipChunk(
                         web_clip=clip,
