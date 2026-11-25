@@ -34,7 +34,7 @@ Extension: run from `apps/extension`.
 - `apps/backend/library/views.py`: every library endpoint (ViewSets + APIViews, ~2.6k lines). Routes are in `library/urls.py`.
 - `apps/backend/library/tasks.py`: Celery pipeline `process_document_task` (extract → OCR → LLM metadata/summary → terms → embeddings), `process_web_clip_task` (clip summary + `WebClipChunk` embeddings, tracked in `WebClip.processing_status`), plus exports and cleanup.
 - `apps/backend/library/permissions.py`: share roles (`viewer`, `commenter`) and `effective_role_for_document/folder`.
-- `apps/backend/library/services/llm.py`: the only place that talks to the AI provider (`chat()`, `embed()`, `transcribe()`, usage hooks).
+- `apps/backend/library/services/llm.py`: the only place that talks to the AI provider (`chat()`, `embed()`, `transcribe()`, usage hooks). `library/services/rag.py`: retrieval and prompts for document Q&A and page chat.
 - `apps/backend/library/embedding_utils.py`, `library/services/`: chunking/embeddings, voice (terms, VAD, Whisper), PDF export, watermark, citations.
 - `apps/web/src/main.tsx` → `app/router.tsx` (`RequireAuth` guard) → `features/{auth,library,viewer}` pages.
 - `apps/web/src/lib/api.ts`: the single axios client and all typed API functions.
@@ -66,7 +66,7 @@ Extension: run from `apps/extension`.
 - Processing needs Redis **and** a running worker. Otherwise docs sit in `processing` forever.
 - `TESSERACT_CMD` is documented but not read by any code, so ocrmypdf uses PATH.
 - Web clips are summarised and embedded by `process_web_clip_task` after `clip_from_web` / `chat_with_content` save them, so a new clip has no summary or chunks until the worker finishes. The extension side panel polls `WebClip.processing_status`.
-- There are two RAG implementations (`AIConversationViewSet.ask_ai` and `chat_with_content`). Fix bugs in both until they are consolidated.
+- RAG lives in `library/services/rag.py` (`retrieve_chunks`, `build_document_messages` / `build_page_messages`, `answer`), used by `AIConversationViewSet.ask_ai` and `chat_with_content`. `semantic_search` still has its own retrieval query, which also covers documents in shared folders; `rag.library_chunks` covers only owned and directly shared documents.
 - Silero VAD downloads through `torch.hub` on first use, so the first voice request needs network access and is slow.
 - `DocumentSerializer.get_file_url` returns relative URLs for localhost hosts and absolute ones elsewhere.
 - The extension hardcodes `http://127.0.0.1:8000/api/v1` and `http://localhost:5173`.
