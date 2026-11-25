@@ -6,8 +6,10 @@ from pathlib import Path
 from typing import Optional, Dict, Any
 from datetime import datetime, timedelta
 
+import openai
 from celery import shared_task
 from django.conf import settings
+from django.db import transaction
 from django.utils import timezone
 from django.core.files.base import ContentFile
 from tenacity import retry, stop_after_attempt, wait_exponential
@@ -16,7 +18,7 @@ import pypdf
 import ocrmypdf
 from openai import OpenAI
 
-from .models import Document, DocumentChunk, ProcessingStatus, Annotation
+from .models import Document, DocumentChunk, ProcessingStatus, Annotation, WebClip, WebClipChunk
 
 logger = logging.getLogger(__name__)
 
@@ -809,95 +811,89 @@ def cleanup_expired_exports():
     }
 
 
-@shared_task(bind=True, max_retries=3)
-def process_web_clip_task(self, document_id: int, content: str):
-    """
-    Process web clip content - generate embeddings from text content.
+# AI provider errors worth retrying: network problems, timeouts, rate limits and 5xx.
+# Anything else (bad input, auth, our own bugs) fails the same way on every retry.
+TRANSIENT_AI_ERRORS = (
+    openai.APIConnectionError,  # includes APITimeoutError
+    openai.RateLimitError,
+    openai.InternalServerError,
+)
 
-    Args:
-        document_id: ID of the Document to process
-        content: Extracted text content from the webpage
+WEB_CLIP_EMBED_BATCH = 100
+
+
+@shared_task(bind=True, max_retries=3)
+def process_web_clip_task(self, web_clip_id: int):
     """
-    from .embedding_utils import generate_embeddings_for_document
+    Summarise a web clip and embed its text into WebClipChunks.
+
+    Queued by clip_from_web / chat_with_content after the clip is saved, so the
+    request returns without waiting on the LLM. Safe to retry: a summary that
+    already exists is kept and chunks are rebuilt from scratch.
+    """
+    from .embedding_utils import chunk_text, generate_embeddings_batch
 
     try:
-        document = Document.objects.get(id=document_id)
-        logger.info(f"Processing web clip: {document.title} (ID: {document_id})")
+        clip = WebClip.objects.get(id=web_clip_id)
+    except WebClip.DoesNotExist:
+        logger.warning(f"Web clip {web_clip_id} no longer exists; skipping processing")
+        return {'status': 'missing', 'web_clip_id': web_clip_id}
 
-        update_status(document, 'processing', 10)
+    content = (clip.extracted_text or "").strip()
+    clip.processing_status = ProcessingStatus.SUMMARIZING
+    clip.save(update_fields=['processing_status'])
 
-        # Store content as plain text (no PDF file for web clips)
-        # We'll just process the content directly into chunks
+    try:
+        if content and settings.OPENAI_API_KEY and not clip.summary:
+            client = OpenAI(api_key=settings.OPENAI_API_KEY)
+            response = client.chat.completions.create(
+                model="gpt-4o-mini",
+                messages=[
+                    {"role": "system", "content": "Summarize the following article in 2-3 sentences."},
+                    {"role": "user", "content": content[:5000]},
+                ],
+                max_tokens=200,
+            )
+            clip.summary = response.choices[0].message.content or ""
+            clip.save(update_fields=['summary'])
 
-        update_status(document, 'processing', 30)
+        if content and settings.ENABLE_EMBEDDINGS:
+            clip.processing_status = ProcessingStatus.GENERATING_EMBEDDINGS
+            clip.save(update_fields=['processing_status'])
 
-        # Generate embeddings from the content
-        if settings.ENABLE_EMBEDDINGS and content.strip():
-            try:
-                logger.info(f"Generating embeddings for web clip {document_id}")
+            chunks = [(text.strip(), tokens) for text, tokens in chunk_text(content) if text and text.strip()]
+            chunk_objects = []
+            for start in range(0, len(chunks), WEB_CLIP_EMBED_BATCH):
+                batch = chunks[start:start + WEB_CLIP_EMBED_BATCH]
+                embeddings = generate_embeddings_batch([text for text, _ in batch])
+                for offset, ((text, tokens), embedding) in enumerate(zip(batch, embeddings)):
+                    chunk_objects.append(WebClipChunk(
+                        web_clip=clip,
+                        chunk_index=start + offset,
+                        text=text,
+                        embedding=embedding,
+                        token_count=tokens,
+                    ))
 
-                # Split content into chunks and generate embeddings
-                from .embedding_utils import chunk_text, generate_embedding
+            with transaction.atomic():
+                WebClipChunk.objects.filter(web_clip=clip).delete()
+                WebClipChunk.objects.bulk_create(chunk_objects)
+                clip.has_embeddings = bool(chunk_objects)
+                clip.save(update_fields=['has_embeddings'])
+            logger.info(f"Web clip {web_clip_id}: created {len(chunk_objects)} chunks")
 
-                chunks = chunk_text(content)
-                logger.info(f"Split content into {len(chunks)} chunks")
+        clip.processing_status = ProcessingStatus.COMPLETED
+        clip.save(update_fields=['processing_status'])
+        return {'status': 'completed', 'web_clip_id': web_clip_id}
 
-                # Delete existing chunks (if any)
-                DocumentChunk.objects.filter(document=document).delete()
+    except TRANSIENT_AI_ERRORS as e:
+        if self.request.retries < self.max_retries:
+            logger.warning(f"Web clip {web_clip_id}: transient AI error, retrying: {e}")
+            raise self.retry(exc=e, countdown=60)
+        logger.exception(f"Web clip {web_clip_id}: processing failed after retries")
+    except Exception:
+        logger.exception(f"Web clip {web_clip_id}: processing failed")
 
-                # Create chunks with embeddings
-                chunk_objects = []
-                for i, chunk_text in enumerate(chunks):
-                    embedding = generate_embedding(chunk_text)
-                    chunk_objects.append(
-                        DocumentChunk(
-                            document=document,
-                            chunk_index=i,
-                            page_number=1,  # Web clips don't have pages
-                            text=chunk_text,
-                            embedding=embedding
-                        )
-                    )
-
-                # Bulk create chunks
-                DocumentChunk.objects.bulk_create(chunk_objects)
-                document.has_embeddings = True
-                document.save(update_fields=['has_embeddings'])
-
-                logger.info(f"Created {len(chunk_objects)} chunks with embeddings")
-
-            except Exception as e:
-                logger.error(f"Failed to generate embeddings for web clip {document_id}: {e}")
-                # Continue anyway - document is still usable without embeddings
-
-        update_status(document, 'processing', 80)
-
-        # Extract metadata using AI (optional)
-        try:
-            metadata = extract_metadata_with_ai(content[:settings.METADATA_CHARS_LIMIT])
-            if metadata.get('title') and not document.title:
-                document.title = metadata['title']
-            if metadata.get('author'):
-                document.author = metadata['author']
-            if metadata.get('year'):
-                document.year = int(metadata['year'])
-            document.save(update_fields=['title', 'author', 'year'])
-        except Exception as e:
-            logger.warning(f"Failed to extract metadata for web clip {document_id}: {e}")
-
-        update_status(document, 'completed', 100)
-        logger.info(f"Web clip processing complete: {document.title}")
-
-        return {'status': 'completed', 'document_id': document_id}
-
-    except Document.DoesNotExist:
-        logger.error(f"Document {document_id} not found")
-        raise
-    except Exception as e:
-        logger.error(f"Failed to process web clip {document_id}: {e}")
-        try:
-            document = Document.objects.get(id=document_id)
-            update_status(document, 'failed', 0)
-        except:
-            pass
-        raise self.retry(exc=e, countdown=60)
+    clip.processing_status = ProcessingStatus.FAILED
+    clip.save(update_fields=['processing_status'])
+    return {'status': 'failed', 'web_clip_id': web_clip_id}

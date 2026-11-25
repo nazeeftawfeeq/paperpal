@@ -32,7 +32,7 @@ Extension: run from `apps/extension`.
 - `apps/backend/accounts/`: register, JWT token/refresh, `me`, user search. No custom user model.
 - `apps/backend/library/models.py`: Folder (materialised `path`), Document (+ `processing_status`, `technical_terms`), DocumentChunk (pgvector), Annotation, Folder/DocumentShare, ChatMessage, AIConversation, WebClip(+Chunk).
 - `apps/backend/library/views.py`: every library endpoint (ViewSets + APIViews, ~2.6k lines). Routes are in `library/urls.py`.
-- `apps/backend/library/tasks.py`: Celery pipeline `process_document_task` (extract → OCR → LLM metadata/summary → terms → embeddings), plus exports and cleanup.
+- `apps/backend/library/tasks.py`: Celery pipeline `process_document_task` (extract → OCR → LLM metadata/summary → terms → embeddings), `process_web_clip_task` (clip summary + `WebClipChunk` embeddings, tracked in `WebClip.processing_status`), plus exports and cleanup.
 - `apps/backend/library/permissions.py`: share roles (`viewer`, `commenter`) and `effective_role_for_document/folder`.
 - `apps/backend/library/embedding_utils.py`, `library/services/`: chunking/embeddings, voice (terms, VAD, Whisper), PDF export, watermark, citations.
 - `apps/web/src/main.tsx` → `app/router.tsx` (`RequireAuth` guard) → `features/{auth,library,viewer}` pages.
@@ -65,7 +65,7 @@ Extension: run from `apps/extension`.
 - Processing needs Redis **and** a running worker. Otherwise docs sit in `processing` forever.
 - `TESSERACT_CMD` is documented but not read by any code, so ocrmypdf uses PATH.
 - `METADATA_CHARS_LIMIT` / `SUMMARY_CHARS_LIMIT` are partly bypassed by hardcoded slices in `tasks.py`.
-- `process_web_clip_task` is dead and broken (it calls the undefined `extract_metadata_with_ai`). Clip processing actually runs inline in `DocumentViewSet.clip_from_web`.
+- Web clips are summarised and embedded by `process_web_clip_task` after `clip_from_web` / `chat_with_content` save them, so a new clip has no summary or chunks until the worker finishes. The extension side panel polls `WebClip.processing_status`.
 - There are three RAG implementations (`ChatMessageViewSet.ask_ai`, which is unused by any client, `AIConversationViewSet.ask_ai`, and `chat_with_content`). Fix bugs in all of them until they are consolidated.
 - Silero VAD downloads through `torch.hub` on first use, so the first voice request needs network access and is slow.
 - `DocumentSerializer.get_file_url` returns relative URLs for localhost hosts and absolute ones elsewhere.

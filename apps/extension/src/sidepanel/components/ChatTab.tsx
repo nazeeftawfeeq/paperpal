@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { PageMetadata, MessageResponse } from '../../shared/types/messages';
-import { RelatedDocument, ChatWithContentResponse, AIConversation, WebClip } from '../../shared/types/api';
+import { RelatedDocument, ChatWithContentResponse, AIConversation, WebClip, isWebClipProcessing } from '../../shared/types/api';
 import { libraryApi } from '../../shared/api/client';
 import { Send, Loader2, AlertCircle, FileText, ChevronDown, ChevronUp, X } from 'lucide-react';
 
@@ -27,6 +27,27 @@ export default function ChatTab() {
   const [hasInitialized, setHasInitialized] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const currentSessionRef = useRef<HTMLDivElement>(null);
+
+  // The summary is generated in the background after a clip is saved: poll until it's done.
+  const pollingClipId = webClip && isWebClipProcessing(webClip) ? webClip.id : null;
+  useEffect(() => {
+    if (pollingClipId === null) return;
+    let attempts = 0;
+    const timer = setInterval(async () => {
+      attempts += 1;
+      try {
+        const latest: WebClip = await libraryApi.getWebClip(pollingClipId);
+        if (!isWebClipProcessing(latest) || attempts >= 40) {
+          setWebClip(latest);
+          clearInterval(timer);
+        }
+      } catch (err) {
+        console.error('Failed to refresh web clip:', err);
+        if (attempts >= 40) clearInterval(timer);
+      }
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [pollingClipId]);
 
   useEffect(() => {
     // Only initialize once
@@ -268,6 +289,10 @@ export default function ChatTab() {
                 >
                   <FileText size={14} style={{ marginRight: '6px' }} /> Summary
                 </button>
+              ) : !isWebClipProcessing(webClip) ? (
+                <div style={{ padding: '6px 10px', fontSize: '12px', color: '#6b7280' }}>
+                  No summary
+                </div>
               ) : (
                 <div style={{ padding: '6px 10px', backgroundColor: '#f9fafb', border: '1px solid #e5e7eb', borderRadius: '6px', fontSize: '12px', color: '#6b7280', display: 'flex', alignItems: 'center', gap: '6px' }}>
                   <Loader2 size={12} className="animate-spin" />

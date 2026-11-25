@@ -129,6 +129,17 @@ def _should_unshare_folder(folder: Folder, user):
 # ViewSets
 # ---------------------------------------------------------------------------
 
+def _queue_web_clip_processing(web_clip):
+    """Queue summary + embeddings for a new web clip. A broker outage must not fail the clip."""
+    from .tasks import process_web_clip_task
+    try:
+        process_web_clip_task.delay(web_clip.id)
+    except Exception:
+        logger.exception("Failed to queue processing for web clip %s", web_clip.id)
+        web_clip.processing_status = ProcessingStatus.FAILED
+        web_clip.save(update_fields=['processing_status'])
+
+
 class DocumentViewSet(viewsets.ModelViewSet):
     serializer_class = DocumentSerializer
     permission_classes = [permissions.IsAuthenticated, DocumentPermission]
@@ -794,7 +805,6 @@ class DocumentViewSet(viewsets.ModelViewSet):
             }
         }
         """
-        from .models import WebClip, WebClipChunk
 
         input_serializer = ClipFromWebSerializer(data=request.data)
         if not input_serializer.is_valid():
@@ -833,60 +843,8 @@ class DocumentViewSet(viewsets.ModelViewSet):
                 extracted_text=content
             )
 
-            # Process content and generate embeddings
-            try:
-                if settings.ENABLE_EMBEDDINGS and content.strip():
-                    from .embedding_utils import chunk_text, generate_embedding
-
-                    # Split content into chunks and generate embeddings
-                    chunks = chunk_text(content)
-                    logger.info(f"Split web clip into {len(chunks)} chunks")
-
-                    # Create chunks with embeddings
-                    chunk_objects = []
-                    for i, (chunk_text_str, token_count) in enumerate(chunks):
-                        embedding = generate_embedding(chunk_text_str)
-                        chunk_objects.append(
-                            WebClipChunk(
-                                web_clip=web_clip,
-                                chunk_index=i,
-                                text=chunk_text_str,
-                                embedding=embedding,
-                                token_count=token_count
-                            )
-                        )
-
-                    # Bulk create chunks
-                    WebClipChunk.objects.bulk_create(chunk_objects)
-                    web_clip.has_embeddings = True
-
-                    logger.info(f"Created {len(chunk_objects)} chunks with embeddings")
-
-                # Generate AI summary
-                if settings.OPENAI_API_KEY and content.strip():
-                    from openai import OpenAI
-                    client = OpenAI(api_key=settings.OPENAI_API_KEY)
-
-                    try:
-                        response = client.chat.completions.create(
-                            model="gpt-4o-mini",
-                            messages=[
-                                {"role": "system", "content": "Summarize the following article in 2-3 sentences."},
-                                {"role": "user", "content": content[:5000]}
-                            ],
-                            max_tokens=200
-                        )
-                        web_clip.summary = response.choices[0].message.content
-                        logger.info("Generated AI summary for web clip")
-                    except Exception as e:
-                        logger.error(f"Failed to generate summary: {e}")
-
-                web_clip.save(update_fields=['has_embeddings', 'summary'])
-
-            except Exception as e:
-                logger.error(f"Failed to process web clip content: {e}")
-                # Don't fail the whole request if processing fails
-                pass
+            # Summary + embeddings run in the worker; the client polls processing_status.
+            _queue_web_clip_processing(web_clip)
 
             from .serializers import WebClipSerializer
             serializer = WebClipSerializer(web_clip, context={'request': request})
@@ -1955,7 +1913,7 @@ Please provide a helpful answer based on the excerpts above."""
         }
         """
         from openai import OpenAI
-        from .embedding_utils import generate_embedding, chunk_text
+        from .embedding_utils import generate_embedding
 
         # Extract parameters
         input_serializer = ChatWithContentSerializer(data=request.data)
@@ -1982,43 +1940,8 @@ Please provide a helpful answer based on the excerpts above."""
             )
 
             if is_new:
-                # Process new web clip: generate embeddings and summary
-                try:
-                    if settings.ENABLE_EMBEDDINGS:
-                        chunks = chunk_text(content)
-                        chunk_objects = []
-                        for i, (chunk_text_str, token_count) in enumerate(chunks):
-                            embedding = generate_embedding(chunk_text_str)
-                            chunk_objects.append(
-                                WebClipChunk(
-                                    web_clip=web_clip,
-                                    chunk_index=i,
-                                    text=chunk_text_str,
-                                    embedding=embedding,
-                                    token_count=token_count
-                                )
-                            )
-                        WebClipChunk.objects.bulk_create(chunk_objects)
-                        web_clip.has_embeddings = True
-                        logger.info(f"Created {len(chunk_objects)} chunks for new web clip")
-
-                    # Generate summary
-                    if settings.OPENAI_API_KEY:
-                        client = OpenAI(api_key=settings.OPENAI_API_KEY)
-                        summary_response = client.chat.completions.create(
-                            model="gpt-4o-mini",
-                            messages=[
-                                {"role": "system", "content": "Summarize the following article in 2-3 sentences."},
-                                {"role": "user", "content": content[:5000]}
-                            ],
-                            max_tokens=200
-                        )
-                        web_clip.summary = summary_response.choices[0].message.content
-
-                    web_clip.save(update_fields=['has_embeddings', 'summary'])
-
-                except Exception as e:
-                    logger.error(f"Failed to process new web clip: {e}")
+                # Summary + embeddings run in the worker; this answer uses `content` directly.
+                _queue_web_clip_processing(web_clip)
             else:
                 # Update access tracking
                 web_clip.access_count += 1

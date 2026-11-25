@@ -309,6 +309,9 @@ class AIInputLimitsTestCase(TestCase):
         patcher = mock.patch("openai.OpenAI", return_value=_fake_openai_client())
         self.openai_cls = patcher.start()
         self.addCleanup(patcher.stop)
+        delay_patcher = mock.patch("library.tasks.process_web_clip_task.delay")
+        self.delay = delay_patcher.start()
+        self.addCleanup(delay_patcher.stop)
 
     def page(self, **overrides):
         data = {
@@ -335,7 +338,10 @@ class AIInputLimitsTestCase(TestCase):
         clip = WebClip.objects.get()
         self.assertEqual(clip.author, "Ann")
         self.assertEqual(clip.domain, "example.com")
-        self.assertEqual(clip.summary, "fake answer")
+        # Summary and embeddings are left to the worker; the request makes no AI call.
+        self.assertEqual(r.data["processing_status"], "pending")
+        self.delay.assert_called_once_with(clip.id)
+        self.openai_cls.assert_not_called()
 
     def test_clip_allows_missing_content_and_metadata(self):
         r = self.client.post(CLIP_URL, {"url": "https://example.com/b", "title": "B"}, format="json")
@@ -387,6 +393,7 @@ class AIInputLimitsTestCase(TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.data["ai_response"], "fake answer")
         self.assertTrue(r.data["is_new_clip"])
+        self.delay.assert_called_once_with(r.data["web_clip_id"])
 
 
 SECRET = "sk-proj-SECRET internal detail /srv/path"
@@ -407,6 +414,9 @@ class NoExceptionTextLeakTestCase(TestCase):
         patcher = mock.patch("library.embedding_utils.generate_embedding", side_effect=RuntimeError(SECRET))
         patcher.start()
         self.addCleanup(patcher.stop)
+        delay_patcher = mock.patch("library.tasks.process_web_clip_task.delay")
+        delay_patcher.start()
+        self.addCleanup(delay_patcher.stop)
 
     def assert_generic_500(self, response):
         self.assertEqual(response.status_code, 500)
@@ -465,3 +475,76 @@ class ExportStatusOwnershipTestCase(TestCase):
         r = self.get_status(self.other)
         self.assertEqual(r.status_code, 404)
         self.assertNotIn("download_url", r.data)
+
+
+@override_settings(ENABLE_EMBEDDINGS=True, OPENAI_API_KEY="test-key")
+class ProcessWebClipTaskTestCase(TestCase):
+    def setUp(self):
+        from .tasks import process_web_clip_task
+        self.task = process_web_clip_task
+        self.user = User.objects.create_user(username="clipowner", password="testpass123")
+        self.clip = WebClip.objects.create(
+            owner=self.user, url="https://e.com/x", title="X", domain="e.com",
+            extracted_text="some article text",
+        )
+        self.client_mock = _fake_openai_client()
+        for target, kwargs in [
+            ("library.tasks.OpenAI", {"return_value": self.client_mock}),
+            ("library.embedding_utils.chunk_text", {"return_value": [("chunk one", 2), ("chunk two", 2)]}),
+            ("library.embedding_utils.generate_embeddings_batch",
+             {"side_effect": lambda texts: [[0.1] * 1536 for _ in texts]}),
+        ]:
+            patcher = mock.patch(target, **kwargs)
+            setattr(self, target.rsplit(".", 1)[1], patcher.start())
+            self.addCleanup(patcher.stop)
+
+    def test_summarises_and_embeds(self):
+        result = self.task(self.clip.id)
+        self.clip.refresh_from_db()
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(self.clip.processing_status, "completed")
+        self.assertEqual(self.clip.summary, "fake answer")
+        self.assertTrue(self.clip.has_embeddings)
+        self.assertEqual(
+            list(self.clip.chunks.order_by("chunk_index").values_list("text", flat=True)),
+            ["chunk one", "chunk two"],
+        )
+
+    def test_rerun_keeps_summary_and_rebuilds_chunks(self):
+        self.task(self.clip.id)
+        self.task(self.clip.id)
+        self.assertEqual(self.client_mock.chat.completions.create.call_count, 1)
+        self.assertEqual(self.clip.chunks.count(), 2)
+
+    def test_non_transient_error_marks_failed_without_retry(self):
+        self.generate_embeddings_batch.side_effect = ValueError("boom")
+        with mock.patch.object(self.task, "retry") as retry, self.assertLogs("library.tasks", level="ERROR"):
+            result = self.task(self.clip.id)
+        retry.assert_not_called()
+        self.clip.refresh_from_db()
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(self.clip.processing_status, "failed")
+        self.assertEqual(self.clip.summary, "fake answer")  # the step that worked is kept
+
+    def test_transient_error_retries(self):
+        import httpx
+        import openai
+        from celery.exceptions import Retry
+        self.generate_embeddings_batch.side_effect = openai.APIConnectionError(
+            request=httpx.Request("POST", "https://api.openai.com/v1/embeddings")
+        )
+        with mock.patch.object(self.task, "retry", side_effect=Retry()) as retry:
+            with self.assertRaises(Retry):
+                self.task(self.clip.id)
+        retry.assert_called_once()
+
+    def test_missing_clip_is_skipped(self):
+        self.assertEqual(self.task(999999)["status"], "missing")
+
+    @override_settings(ENABLE_EMBEDDINGS=False, OPENAI_API_KEY="")
+    def test_no_ai_configured_completes_without_calls(self):
+        self.task(self.clip.id)
+        self.clip.refresh_from_db()
+        self.assertEqual(self.clip.processing_status, "completed")
+        self.OpenAI.assert_not_called()
+        self.generate_embeddings_batch.assert_not_called()
