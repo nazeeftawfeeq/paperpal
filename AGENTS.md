@@ -56,6 +56,11 @@ Extension: run from `apps/extension`.
 - If `specs/` exists, follow the active spec and tick its checkboxes as you go. Steps tagged **[OWNER]** are for the human; don't attempt them.
 - Before finishing backend work, run `python manage.py test`, plus `python manage.py makemigrations --check --dry-run` if you touched models.
 - Before finishing web work, run `npm run lint` and `npm run build` in `apps/web`. For extension work, run `npm run build` in `apps/extension`.
+- **Browser checks:** after lint/build, confirm UI-visible changes in the running app (`http://localhost:5173`, with the API, worker and Redis up) using the browser MCP servers when they're available:
+  - **Playwright MCP** (`mcp__playwright__*`) to drive flows: log in, click through, upload files (`browser_file_upload`), read the page with `browser_snapshot`.
+  - **Chrome DevTools MCP** (`mcp__chrome-devtools__*`) to inspect: console errors (`list_console_messages`), network requests and responses (`list_network_requests`, `get_network_request`), screenshots, performance traces.
+  - Use a throwaway local test account, never a real one. Each upload, chat or voice request spends real AI money, so use tiny test files and as few AI actions as the check needs.
+  - The extension can't be loaded this way; check it by hand.
 - Keep changes scoped to the task. Update `.env.example` and README when you add config or commands.
 - Ask before installing, removing or upgrading packages, before running destructive git commands (reset, force-push, history rewrites, branch deletes), and before destructive DB operations (dropping or flushing data, deleting migrations, `--yes` cleanups).
 - Never commit `.env*` files, user uploads (`media/`, `documents/`) or API keys.
