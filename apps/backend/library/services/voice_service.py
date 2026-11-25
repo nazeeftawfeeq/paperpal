@@ -224,65 +224,14 @@ def extract_terms_regex(text: str) -> list[str]:
     return filtered
 
 
-def get_terms_for_page_range(document_id: int, center_page: int = 0, radius: int = 2) -> list[str]:
+def get_document_terms(document) -> list[str]:
     """
-    Get cached technical terms for a document.
-    
-    Now simplified since LLM extraction stores all terms under "all" key.
-    Falls back to combining per-page terms for legacy data.
-    
-    Args:
-        document_id: ID of the document
-        center_page: Kept for API compatibility (now ignored)
-        radius: Kept for API compatibility (now ignored)
-        
-    Returns:
-        List of technical terms for the document
+    Return the cached technical terms for a document (at most 60).
+
+    process_document_task stores them as {"all": [...]} from a single LLM call.
     """
-    from library.models import Document
-    
-    try:
-        document = Document.objects.get(id=document_id)
-    except Document.DoesNotExist:
-        logger.warning(f"Document {document_id} not found")
-        return []
-    
-    if not document.technical_terms:
-        logger.debug(f"Document {document_id} has no cached technical terms")
-        return []
-    
-    # New format: terms stored under "all" key (from LLM extraction)
-    if "all" in document.technical_terms:
-        terms = document.technical_terms["all"]
-        logger.debug(f"Document {document_id}: returning {len(terms)} LLM-extracted terms")
-        return terms[:60]
-    
-    # Legacy format: per-page terms (from regex extraction)
-    # Combine all pages and deduplicate
-    all_terms = set()
-    seen_lower = set()
-    
-    for page_key, page_terms in document.technical_terms.items():
-        for term in page_terms:
-            if '\n' in term or '\t' in term:
-                continue
-            term_lower = term.lower()
-            if term_lower not in seen_lower:
-                seen_lower.add(term_lower)
-                all_terms.add(term)
-    
-    # Sort by quality for legacy data
-    def term_sort_key(term):
-        is_all_caps = term.isupper() and len(term) >= 3
-        is_single_word = ' ' not in term
-        if is_all_caps:
-            return (0, -len(term), term.lower())
-        elif is_single_word:
-            return (1, -len(term), term.lower())
-        return (2, -len(term), term.lower())
-    
-    sorted_terms = sorted(all_terms, key=term_sort_key)
-    return sorted_terms[:60]
+    terms = (document.technical_terms or {}).get("all") or []
+    return terms[:60]
 
 
 def build_whisper_prompt(terms: list[str], title: str = "", max_terms: int = 50) -> str:
