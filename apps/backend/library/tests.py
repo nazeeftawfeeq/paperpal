@@ -873,3 +873,74 @@ class ProcessDocumentOCRTestCase(TestCase):
         self.assertEqual(self.ocr.call_count, 2)
         self.assertTrue(self.ocr.call_args.kwargs.get("force_ocr"))
         self.doc.file.storage.delete(self.doc.file.name)
+
+
+class RetryProcessingTestCase(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.user = User.objects.create_user(username="retrier", password="testpass123")
+        self.client.force_authenticate(user=self.user)
+        self.doc = Document.objects.create(
+            owner=self.user, title="bad",
+            file=SimpleUploadedFile("bad.pdf", _pdf_bytes(), content_type="application/pdf"),
+            processing_status="failed", processing_error="Processing failed.", celery_task_id="old-task",
+        )
+        self.addCleanup(lambda: self.doc.file.storage.delete(self.doc.file.name))
+
+    def url(self):
+        return f"/api/v1/library/documents/{self.doc.id}/retry_processing/"
+
+    def test_retry_resets_doc_revokes_old_task_and_queues_new_one(self):
+        with mock.patch("celery.current_app.control.revoke") as revoke, \
+                mock.patch("library.tasks.process_document_task.delay", return_value=mock.MagicMock(id="new-task")) as delay:
+            r = self.client.post(self.url())
+        self.assertEqual(r.status_code, 200)
+        revoke.assert_called_once_with("old-task")
+        delay.assert_called_once_with(self.doc.id)
+        self.doc.refresh_from_db()
+        self.assertEqual(
+            (self.doc.processing_status, self.doc.processing_error, self.doc.celery_task_id),
+            ("pending", "", "new-task"),
+        )
+
+    def test_retry_refused_unless_failed(self):
+        self.doc.processing_status = "pending"
+        self.doc.save()
+        with mock.patch("library.tasks.process_document_task.delay") as delay:
+            r = self.client.post(self.url())
+        self.assertEqual(r.status_code, 400)
+        delay.assert_not_called()
+
+
+@override_settings(OPENAI_API_KEY="", ENABLE_OCR=False)
+class ProcessDocumentRetryPolicyTestCase(TestCase):
+    """process_document_task auto-retries only transient errors."""
+
+    def setUp(self):
+        from .tasks import process_document_task
+        self.task = process_document_task
+        self.user = User.objects.create_user(username="policy", password="testpass123")
+        self.doc = Document.objects.create(
+            owner=self.user, title="blank",
+            file=SimpleUploadedFile("blank.pdf", _pdf_bytes(), content_type="application/pdf"),
+        )
+        self.addCleanup(lambda: self.doc.file.storage.delete(self.doc.file.name))
+
+    def test_deterministic_failure_is_not_retried(self):
+        # A blank PDF with OCR off has no text: same result on every attempt.
+        with mock.patch.object(self.task, "retry") as retry, self.assertLogs("library.tasks", level="ERROR"):
+            with self.assertRaises(Exception):
+                self.task(self.doc.id)
+        retry.assert_not_called()
+        self.doc.refresh_from_db()
+        self.assertEqual(self.doc.processing_status, "failed")
+
+    def test_transient_failure_is_retried_and_doc_stays_pending(self):
+        from celery.exceptions import Retry
+        with mock.patch("library.tasks.extract_text_with_page_count", side_effect=ConnectionError("R2 down")), \
+                mock.patch.object(self.task, "retry", side_effect=Retry()) as retry:
+            with self.assertRaises(Retry):
+                self.task(self.doc.id)
+        retry.assert_called_once()
+        self.doc.refresh_from_db()
+        self.assertEqual(self.doc.processing_status, "pending")

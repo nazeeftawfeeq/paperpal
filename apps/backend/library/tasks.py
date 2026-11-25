@@ -6,6 +6,8 @@ from pathlib import Path
 from typing import Optional, Dict, Any
 from datetime import datetime, timedelta
 
+import botocore.exceptions
+import django.db
 import openai
 from celery import shared_task
 from django.conf import settings
@@ -26,6 +28,25 @@ logger = logging.getLogger(__name__)
 # ============================================================================
 # HELPER FUNCTIONS
 # ============================================================================
+
+# AI provider errors worth retrying: network problems, timeouts, rate limits and 5xx.
+# Anything else (bad input, auth, our own bugs) fails the same way on every retry.
+TRANSIENT_AI_ERRORS = (
+    openai.APIConnectionError,  # includes APITimeoutError
+    openai.RateLimitError,
+    openai.InternalServerError,
+)
+
+# Errors that may succeed on a later attempt: the above, plus network trouble reaching
+# storage (R2) or the database. Tasks retry only these, so a deterministic failure
+# doesn't re-run (and re-pay for) the AI steps.
+TRANSIENT_ERRORS = TRANSIENT_AI_ERRORS + (
+    ConnectionError,
+    TimeoutError,
+    botocore.exceptions.ConnectionError,  # includes EndpointConnectionError, timeouts
+    django.db.OperationalError,
+)
+
 
 def update_status(document: Document, status: str, progress: int):
     """Update document processing status and progress."""
@@ -560,23 +581,31 @@ def process_document_task(self, document_id: int):
         raise
 
     except Exception as e:
-        logger.exception(f"Document {document_id}: Processing failed: {e}")
+        will_retry = isinstance(e, TRANSIENT_ERRORS) and self.request.retries < self.max_retries
+        if will_retry:
+            logger.warning(f"Document {document_id}: transient error, retrying in 60s: {e}")
+        else:
+            logger.exception(f"Document {document_id}: Processing failed: {e}")
 
         try:
             document = Document.objects.get(id=document_id)
-            document.processing_status = ProcessingStatus.FAILED
-            # Shown to the owner and to anyone the document is shared with, so no raw
-            # exception text here. The full traceback is in the worker log.
-            document.processing_error = "Processing failed."
-            document.save(update_fields=['processing_status', 'processing_error'])
-        except:
-            pass
+            if will_retry:
+                # Not FAILED yet: the UI only offers Retry for failed docs, so this also
+                # stops a manual retry from starting a second pipeline alongside ours.
+                document.processing_status = ProcessingStatus.PENDING
+                document.save(update_fields=['processing_status'])
+            else:
+                document.processing_status = ProcessingStatus.FAILED
+                # Shown to the owner and to anyone the document is shared with, so no raw
+                # exception text here. The full traceback is in the worker log.
+                document.processing_error = "Processing failed."
+                document.save(update_fields=['processing_status', 'processing_error'])
+        except Exception:
+            logger.exception(f"Document {document_id}: could not record the failure")
 
-        # Retry the task if retries remaining
-        if self.request.retries < self.max_retries:
-            raise self.retry(exc=e, countdown=60)  # Retry after 60 seconds
-        else:
-            raise
+        if will_retry:
+            raise self.retry(exc=e, countdown=60)
+        raise
 
 
 # ============================================================================
@@ -823,14 +852,6 @@ def cleanup_expired_exports():
     }
 
 
-# AI provider errors worth retrying: network problems, timeouts, rate limits and 5xx.
-# Anything else (bad input, auth, our own bugs) fails the same way on every retry.
-TRANSIENT_AI_ERRORS = (
-    openai.APIConnectionError,  # includes APITimeoutError
-    openai.RateLimitError,
-    openai.InternalServerError,
-)
-
 WEB_CLIP_EMBED_BATCH = 100
 
 
@@ -900,9 +921,9 @@ def process_web_clip_task(self, web_clip_id: int):
         clip.save(update_fields=['processing_status'])
         return {'status': 'completed', 'web_clip_id': web_clip_id}
 
-    except TRANSIENT_AI_ERRORS as e:
+    except TRANSIENT_ERRORS as e:
         if self.request.retries < self.max_retries:
-            logger.warning(f"Web clip {web_clip_id}: transient AI error, retrying: {e}")
+            logger.warning(f"Web clip {web_clip_id}: transient error, retrying: {e}")
             raise self.retry(exc=e, countdown=60)
         logger.exception(f"Web clip {web_clip_id}: processing failed after retries")
     except Exception:
