@@ -572,8 +572,9 @@ class DocumentViewSet(viewsets.ModelViewSet):
                     "folder": parent.id if parent else None,
                 })
 
-            except Exception as e:
-                skipped.append({"name": f.name, "reason": str(e)})
+            except Exception:
+                logger.exception("bulk_upload: failed to save %r for user %s", f.name, request.user.id)
+                skipped.append({"name": f.name, "reason": "Upload failed"})
 
         if not created and skipped:
             return Response(
@@ -768,12 +769,10 @@ class DocumentViewSet(viewsets.ModelViewSet):
                 'web_clips': web_clip_serializer.data
             })
 
-        except Exception as e:
-            import logging
-            logger = logging.getLogger(__name__)
-            logger.error(f"Semantic search failed: {e}")
+        except Exception:
+            logger.exception("Semantic search failed")
             return Response(
-                {'detail': f'Search failed: {str(e)}'},
+                {'detail': 'Search failed. Please try again.'},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
@@ -897,10 +896,10 @@ class DocumentViewSet(viewsets.ModelViewSet):
                 'is_duplicate': False
             }, status=status.HTTP_201_CREATED)
 
-        except Exception as e:
-            logger.error(f"Failed to clip from web: {e}")
+        except Exception:
+            logger.exception("clip_from_web failed")
             return Response(
-                {'detail': f'Failed to clip page: {str(e)}'},
+                {'detail': 'Failed to clip page. Please try again.'},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
@@ -1537,9 +1536,10 @@ class ChatMessageViewSet(viewsets.ModelViewSet):
         # Step 1: Generate query embedding
         try:
             query_embedding = generate_embedding(query)
-        except Exception as e:
+        except Exception:
+            logger.exception("ask_ai: failed to embed query for document %s", document_id)
             return Response(
-                {'error': f'Failed to generate query embedding: {str(e)}'},
+                {'error': 'Failed to process your question. Please try again.'},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
@@ -1561,9 +1561,10 @@ class ChatMessageViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
-        except Exception as e:
+        except Exception:
+            logger.exception("ask_ai: chunk search failed for document %s", document_id)
             return Response(
-                {'error': f'Failed to search document chunks: {str(e)}'},
+                {'error': 'Failed to search the document. Please try again.'},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
@@ -1653,9 +1654,10 @@ Please provide a helpful answer based on the excerpts above."""
             ai_message = response.choices[0].message.content
             token_usage = response.usage.total_tokens
 
-        except Exception as e:
+        except Exception:
+            logger.exception("ask_ai: LLM call failed for document %s", document_id)
             return Response(
-                {'error': f'Failed to get AI response: {str(e)}'},
+                {'error': 'Failed to get an AI response. Please try again.'},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
@@ -1789,9 +1791,10 @@ class AIConversationViewSet(viewsets.ModelViewSet):
         # Step 1: Generate query embedding
         try:
             query_embedding = generate_embedding(query)
-        except Exception as e:
+        except Exception:
+            logger.exception("ask_ai: failed to embed query for document %s", document_id)
             return Response(
-                {'error': f'Failed to generate query embedding: {str(e)}'},
+                {'error': 'Failed to process your question. Please try again.'},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
@@ -1813,9 +1816,10 @@ class AIConversationViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
-        except Exception as e:
+        except Exception:
+            logger.exception("ask_ai: chunk search failed for document %s", document_id)
             return Response(
-                {'error': f'Failed to search document chunks: {str(e)}'},
+                {'error': 'Failed to search the document. Please try again.'},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
@@ -1904,9 +1908,10 @@ Please provide a helpful answer based on the excerpts above."""
             ai_message = response.choices[0].message.content
             token_usage = response.usage.total_tokens
 
-        except Exception as e:
+        except Exception:
+            logger.exception("ask_ai: LLM call failed for document %s", document_id)
             return Response(
-                {'error': f'Failed to get AI response: {str(e)}'},
+                {'error': 'Failed to get an AI response. Please try again.'},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
@@ -2098,10 +2103,10 @@ Please provide a helpful answer based on the excerpts above."""
                 'is_new_clip': is_new
             })
 
-        except Exception as e:
-            logger.error(f"chat_with_content failed: {e}")
+        except Exception:
+            logger.exception("chat_with_content failed")
             return Response(
-                {'error': f'Chat failed: {str(e)}'},
+                {'error': 'Chat failed. Please try again.'},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
@@ -2207,7 +2212,8 @@ class ExportStatusView(APIView):
             response = {
                 'task_id': task_id,
                 'status': 'failed',
-                'error': str(task.info) if task.info else 'Export failed'
+                # task.info holds the raw exception; don't send it to the client.
+                'error': 'Export failed'
             }
         else:
             response = {
@@ -2490,10 +2496,10 @@ class GenerateWebCitationView(APIView):
                 'style': style
             })
 
-        except Exception as e:
-            logger.error(f"Citation generation failed: {e}")
+        except Exception:
+            logger.exception("Web citation generation failed")
             return Response(
-                {'error': f'Citation generation failed: {str(e)}'},
+                {'error': 'Citation generation failed. Please try again.'},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
@@ -2609,9 +2615,9 @@ class VoiceQueryView(APIView):
                 'language': result.get('language')
             })
             
-        except Exception as e:
-            logger.error(f"Voice transcription failed: {e}")
+        except Exception:
+            logger.exception("Voice transcription failed")
             return Response(
-                {'error': f'Transcription failed: {str(e)}'},
+                {'error': 'Transcription failed. Please try again.'},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
