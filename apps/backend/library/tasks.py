@@ -213,7 +213,7 @@ def run_ocr_and_overwrite(document: Document, force: bool = False):
             os.remove(tmp_out_path)
 
 
-def extract_metadata_with_llm(text: str) -> Dict[str, Any]:
+def extract_metadata_with_llm(text: str, user=None) -> Dict[str, Any]:
     """Extract title, author, publication year, and citation metadata using GPT-4o-mini."""
     if not settings.OPENAI_API_KEY:
         logger.warning("OPENAI_API_KEY not set, skipping metadata extraction")
@@ -226,6 +226,7 @@ def extract_metadata_with_llm(text: str) -> Dict[str, Any]:
         try:
             response = llm.chat(
                 purpose="metadata",
+                user=user,
                 messages=[
                     {
                         "role": "system",
@@ -267,7 +268,7 @@ def extract_metadata_with_llm(text: str) -> Dict[str, Any]:
     return {}
 
 
-def generate_summary_with_llm(text: str) -> str:
+def generate_summary_with_llm(text: str, user=None) -> str:
     """Generate a short summary using GPT-4o-mini."""
     if not settings.OPENAI_API_KEY:
         logger.warning("OPENAI_API_KEY not set, skipping summarization")
@@ -280,6 +281,7 @@ def generate_summary_with_llm(text: str) -> str:
         try:
             response = llm.chat(
                 purpose="summary",
+                user=user,
                 messages=[
                     {
                         "role": "system",
@@ -374,7 +376,7 @@ def generate_embeddings_for_document(document: Document, full_text: str, page_te
         chunk_texts = [text for text, _, _ in chunks]
         logger.info(f"Document {document.id}: Generating embeddings for {len(chunk_texts)} chunks")
 
-        embeddings = generate_embeddings_batch(chunk_texts)
+        embeddings = generate_embeddings_batch(chunk_texts, user=document.owner_id)
 
         # Step 3: Delete existing chunks (if any) and create new ones
         logger.info(f"Document {document.id}: Deleting old chunks and creating new ones")
@@ -472,7 +474,7 @@ def process_document_task(self, document_id: int):
 
         # Step 3: Metadata Extraction (60%)
         update_status(document, ProcessingStatus.EXTRACTING_METADATA, 60)
-        metadata = extract_metadata_with_llm(extracted_text)
+        metadata = extract_metadata_with_llm(extracted_text, user=document.owner_id)
 
         if metadata:
             # Handle title
@@ -538,7 +540,7 @@ def process_document_task(self, document_id: int):
 
         # Step 4: Summarization (75%)
         update_status(document, ProcessingStatus.SUMMARIZING, 75)
-        summary = generate_summary_with_llm(extracted_text)
+        summary = generate_summary_with_llm(extracted_text, user=document.owner_id)
 
         if summary:
             document.summary = summary
@@ -558,7 +560,7 @@ def process_document_task(self, document_id: int):
             from .services.voice_service import extract_terms_with_llm
             
             # Use full text for better context (LLM understands author names vs headers)
-            terms = extract_terms_with_llm(extracted_text, max_terms=75)
+            terms = extract_terms_with_llm(extracted_text, max_terms=75, user=document.owner_id)
             
             if terms:
                 # Store as single list under key "all" (no longer per-page)

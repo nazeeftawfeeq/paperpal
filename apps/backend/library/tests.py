@@ -840,9 +840,17 @@ class ProcessDocumentOCRTestCase(TestCase):
             self.addCleanup(patcher.stop)
 
     def test_scanned_pdf_is_ocrd_and_old_file_removed(self):
+        from .services import llm
         from .tasks import process_document_task
+        usages = []
+        llm.register_usage_hook(usages.append)
+        self.addCleanup(llm.unregister_usage_hook, usages.append)
         process_document_task(self.doc.id)
         self.doc.refresh_from_db()
+
+        # AI usage is attributed to the document's owner
+        self.assertEqual({(u.purpose, u.user_id) for u in usages},
+                         {("metadata", self.user.id), ("summary", self.user.id)})
 
         self.assertEqual(self.doc.processing_status, "completed")
         self.assertTrue(self.doc.was_ocr_processed)

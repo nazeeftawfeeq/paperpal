@@ -18,7 +18,7 @@ from django.conf import settings
 logger = logging.getLogger(__name__)
 
 
-def extract_terms_with_llm(text: str, max_terms: int = 50) -> list[str]:
+def extract_terms_with_llm(text: str, max_terms: int = 50, user=None) -> list[str]:
     """
     Extract technical terms from text using GPT-4o-mini.
     
@@ -44,6 +44,7 @@ def extract_terms_with_llm(text: str, max_terms: int = 50) -> list[str]:
 
         response = llm.chat(
             purpose="terms",
+            user=user,
             messages=[
                 {
                     "role": "system",
