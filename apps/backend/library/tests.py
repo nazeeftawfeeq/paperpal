@@ -608,3 +608,12 @@ class LLMInputLimitsTestCase(TestCase):
         with mock.patch("openai.OpenAI", return_value=client):
             self.assertEqual(extract_terms_with_llm(self.text), ["BERT", "ASR"])
         self.assertTrue(self.sent_text(client).endswith("\n\n" + self.text[:30]))
+
+
+class DocumentTermsTestCase(TestCase):
+    def test_get_document_terms(self):
+        from .services.voice_service import get_document_terms
+        doc = Document(technical_terms={"all": [f"t{i}" for i in range(100)]})
+        self.assertEqual(get_document_terms(doc), [f"t{i}" for i in range(60)])
+        self.assertEqual(get_document_terms(Document(technical_terms={})), [])
+        self.assertEqual(get_document_terms(Document(technical_terms=None)), [])

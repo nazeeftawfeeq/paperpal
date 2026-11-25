@@ -36,6 +36,7 @@ from .permissions import (
     effective_role_for_folder,
     ShareRole,
 )
+from .services.voice_service import get_document_terms
 
 logger = logging.getLogger(__name__)
 
@@ -1614,18 +1615,9 @@ class AIConversationViewSet(viewsets.ModelViewSet):
 
         # Step 5: Get technical terms for terminology accuracy
         technical_terms_section = ""
-        if document.technical_terms:
-            if "all" in document.technical_terms:
-                terms = document.technical_terms["all"][:30]  # Top 30 terms
-            else:
-                # Legacy format - flatten
-                terms = []
-                for page_terms in document.technical_terms.values():
-                    terms.extend(page_terms)
-                terms = list(set(terms))[:30]
-            
-            if terms:
-                technical_terms_section = f"\nKey terminology from this document: {', '.join(terms)}\nPlease use these exact terms when they appear in the document (e.g., use 'SLIDESPEECH' not 'slide speech').\n"
+        terms = get_document_terms(document)[:30]
+        if terms:
+            technical_terms_section = f"\nKey terminology from this document: {', '.join(terms)}\nPlease use these exact terms when they appear in the document (e.g., use 'SLIDESPEECH' not 'slide speech').\n"
 
         # Step 6: Build prompt for GPT
         system_prompt = f"""You are an AI assistant helping users understand a research document.
@@ -2250,7 +2242,7 @@ class VoiceQueryView(APIView):
     Request (multipart/form-data):
         - audio: Audio file (webm, mp3, wav, m4a, ogg)
         - document_id: ID of the document being viewed
-        - current_page: Current page number (1-indexed)
+        - current_page: ignored (terms are cached per document; the web app still sends it)
     
     Response:
         - transcript: Transcribed text
@@ -2263,7 +2255,6 @@ class VoiceQueryView(APIView):
     def post(self, request):
         import io
         from .services.voice_service import (
-            get_terms_for_page_range,
             build_whisper_prompt,
             trim_silence_vad,
             transcribe_audio
@@ -2272,7 +2263,6 @@ class VoiceQueryView(APIView):
         # Validate required fields
         audio = request.FILES.get('audio')
         document_id = request.data.get('document_id')
-        current_page = request.data.get('current_page', 1)
         
         if not audio:
             return Response(
@@ -2288,10 +2278,9 @@ class VoiceQueryView(APIView):
         
         try:
             document_id = int(document_id)
-            current_page = int(current_page)
         except (ValueError, TypeError):
             return Response(
-                {'error': 'Invalid document_id or current_page'},
+                {'error': 'Invalid document_id'},
                 status=status.HTTP_400_BAD_REQUEST
             )
         
@@ -2313,9 +2302,8 @@ class VoiceQueryView(APIView):
                     status=status.HTTP_403_FORBIDDEN
                 )
         
-        # Get cached technical terms for page range (current page ± 2)
-        page_index = current_page - 1  # Convert to 0-indexed
-        terms = get_terms_for_page_range(document_id, page_index, radius=2)
+        # Cached technical terms for the whole document (extracted at processing time)
+        terms = get_document_terms(document)
         
         # Build Whisper prompt with terms and document title
         # Prefer extracted_title (from PDF content) over title (from filename)
