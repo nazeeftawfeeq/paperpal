@@ -1,4 +1,4 @@
-# AGENTS.md — PaperPal (personal-research-assistant)
+# AGENTS.md — PaperPal (paperpal)
 
 ## Project Overview
 PaperPal is a research library: users upload PDFs, which are OCR'd, summarised and embedded for semantic search. A PDF viewer offers annotations, RAG chat with citations, voice questions (Whisper), sharing and annotated exports. A Chrome extension clips web pages into the library. This file describes the code **as it is today**. Update it whenever that changes.

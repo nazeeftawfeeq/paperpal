@@ -49,7 +49,7 @@
 ## 🏗️ Architecture
 
 ```
-personal-research-assistant/
+paperpal/
 ├── apps/
 │   ├── backend/          # Django REST API
 │   ├── web/              # React SPA
