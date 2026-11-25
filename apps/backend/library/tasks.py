@@ -11,7 +11,7 @@ from celery import shared_task
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
-from django.core.files.base import ContentFile
+from django.core.files.base import ContentFile, File
 from tenacity import retry, stop_after_attempt, wait_exponential
 
 import pypdf
@@ -100,9 +100,19 @@ def should_run_ocr(extracted_text: str, page_count: int) -> tuple[bool, str]:
     return False, f"sufficient_text_{chars_per_page:.1f}_cpp"
 
 
+def _original_filename(stored_name: str) -> str:
+    """'documents/user_1/<uuid>__paper.pdf' -> 'paper.pdf' (see models.doc_upload_to)."""
+    base = Path(stored_name).name
+    prefix, sep, rest = base.partition("__")
+    return rest if sep and len(prefix) == 36 else base
+
+
 def run_ocr_and_overwrite(document: Document, force: bool = False):
     """
-    Run OCRmyPDF on the document and overwrite the original file in R2.
+    Run OCRmyPDF on the document and replace its stored file with the OCR'd PDF.
+
+    The new file is saved under a fresh key (doc_upload_to adds a new uuid) with the
+    original filename, and the old object is deleted so it isn't orphaned in storage.
 
     Args:
         document: Document to process
@@ -111,10 +121,11 @@ def run_ocr_and_overwrite(document: Document, force: bool = False):
     mode = "force_ocr" if force else "redo_ocr"
     logger.info(f"Document {document.id}: Starting OCR processing (mode={mode})")
 
-    # Download from R2 to temp file
+    # Copy from storage (local or R2) to a temp file. Open the file afresh: an earlier
+    # `with document.file.open()` (text extraction) leaves the FieldFile closed.
     with tempfile.NamedTemporaryFile(suffix='.pdf', delete=False) as tmp_in:
-        document.file.seek(0)
-        tmp_in.write(document.file.read())
+        with document.file.open('rb') as src:
+            tmp_in.write(src.read())
         tmp_in_path = tmp_in.name
 
     # Create output path
@@ -147,9 +158,15 @@ def run_ocr_and_overwrite(document: Document, force: bool = False):
                 tesseract_timeout=300,
             )
 
-        # Upload back to R2 (overwrite original)
+        # Store the OCR'd PDF, then remove the original object
+        old_name = document.file.name
         with open(tmp_out_path, 'rb') as f:
-            document.file.save(document.file.name, f, save=True)
+            document.file.save(_original_filename(old_name), File(f), save=True)
+        if old_name and old_name != document.file.name:
+            try:
+                document.file.storage.delete(old_name)
+            except Exception:
+                logger.warning(f"Document {document.id}: could not delete pre-OCR file {old_name}", exc_info=True)
 
         logger.info(f"Document {document.id}: OCR completed (mode={mode})")
 
