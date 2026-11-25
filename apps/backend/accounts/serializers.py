@@ -26,6 +26,8 @@ class RegisterSerializer(serializers.ModelSerializer):
         return user
 
 class PublicUserSerializer(serializers.ModelSerializer):
+    """What other users may see about someone. Never include the email."""
+
     class Meta:
         model = User
-        fields = ["id", "username", "email", "first_name", "last_name"]
+        fields = ["id", "username", "first_name", "last_name"]

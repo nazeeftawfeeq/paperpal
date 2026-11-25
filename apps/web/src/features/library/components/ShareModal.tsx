@@ -317,7 +317,7 @@ export default function ShareModal({
                   />
                   <input
                     className="form-control ps-5"
-                    placeholder="Add people by name or email..."
+                    placeholder="Add people by their exact email address"
                     value={q}
                     onChange={(e) => {
                       setQ(e.target.value);
@@ -578,7 +578,7 @@ export default function ShareModal({
                 />
                 <input
                   className="form-control ps-5"
-                  placeholder="Add people by name or email..."
+                  placeholder="Add people by their exact email address"
                   value={q}
                   onChange={(e) => {
                     setQ(e.target.value);

@@ -347,7 +347,7 @@ python manage.py test
 ```
 
 > [!NOTE]
-> The test suite currently covers only the annotation API (`library/tests.py`). Uploads, processing, sharing, AI chat, voice and exports have no automated tests yet.
+> The test suite currently covers only the annotation API (`library/tests.py`) and user-search privacy (`accounts/tests.py`). Uploads, processing, sharing, AI chat, voice and exports have no automated tests yet.
 
 **Web App** (there are no web unit tests; lint and the type-checking build are the checks):
 ```bash

@@ -639,9 +639,10 @@ export async function removeMyShareAccess(kind: "folder" | "document", itemId: n
   await api.delete(`/library/${base}/${itemKey}/${itemId}/remove-my-access/`);
 }
 
+/** Finds users by exact email address (case-insensitive). Emails are never returned. */
 export async function searchUsers(q: string) {
   const r = await api.get("/accounts/users/search/", { params: { q } });
-  return r.data as Array<{ id: number; username: string; email?: string; first_name?: string; last_name?: string }>;
+  return r.data as Array<{ id: number; username: string; first_name?: string; last_name?: string }>;
 }
 
 /* ---------------- Export ---------------- */
