@@ -61,6 +61,7 @@ Extension: run from `apps/extension`.
   - **Chrome DevTools MCP** (`mcp__chrome-devtools__*`) to inspect: console errors (`list_console_messages`), network requests and responses (`list_network_requests`, `get_network_request`), screenshots, performance traces.
   - Use a throwaway local test account, never a real one. Each upload, chat or voice request spends real AI money, so use tiny test files and as few AI actions as the check needs.
   - The extension can't be loaded this way; check it by hand.
+  - Playwright output and test files go in `.playwright-mcp/` (gitignored). `browser_file_upload` only accepts files under the repo. Folder uploads (`webkitdirectory`) hang there, so build `File` objects in the page (set `webkitRelativePath`), assign them to the input through a `DataTransfer` and dispatch `change`. The upload inputs only exist while the "Add New" menu is open.
 - Keep changes scoped to the task. Update `.env.example` and README when you add config or commands.
 - Ask before installing, removing or upgrading packages, before running destructive git commands (reset, force-push, history rewrites, branch deletes), and before destructive DB operations (dropping or flushing data, deleting migrations, `--yes` cleanups).
 - Never commit `.env*` files, user uploads (`media/`, `documents/`) or API keys.
