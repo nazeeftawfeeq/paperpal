@@ -6,6 +6,9 @@ import { Worker, Viewer, SpecialZoomLevel } from "@react-pdf-viewer/core";
 import { defaultLayoutPlugin } from "@react-pdf-viewer/default-layout";
 import "@react-pdf-viewer/core/lib/styles/index.css";
 import "@react-pdf-viewer/default-layout/lib/styles/index.css";
+// Bundle the pdf.js worker with the app instead of loading it from a CDN.
+// Its version must match the pdfjs-dist that @react-pdf-viewer resolves.
+import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.js?url";
 
 import { useAnnotations } from "./hooks/useAnnotations";
 import { NoteDialog } from "./components/NoteDialog";
@@ -2360,9 +2363,14 @@ export default function ViewerPage() {
                 cursor: "default",
               }}
             >
-              <Worker workerUrl="https://unpkg.com/pdfjs-dist@3.11.174/build/pdf.worker.min.js">
+              <Worker workerUrl={pdfWorkerUrl}>
                 <Viewer
                   fileUrl={doc.file}
+                  // CVE-2024-4367: pdfjs-dist 3.x can run JS from a crafted PDF font
+                  // when eval is enabled. Never remove this or set it back to true.
+                  transformGetDocumentParams={(options) =>
+                    Object.assign(options, { isEvalSupported: false })
+                  }
                   plugins={[layoutPluginInstance]}
                   defaultScale={
                     window.innerWidth < 768
