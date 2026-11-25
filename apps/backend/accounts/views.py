@@ -27,25 +27,23 @@ class MeView(APIView):
         return Response(UserSerializer(request.user).data)
 
 class SearchUsersView(APIView):
+    """
+    GET /api/v1/accounts/users/search/?q=<email>
+
+    Finds users to share with by their exact email address (case-insensitive).
+    Partial matches are not supported, and emails are never returned, so the
+    endpoint can't be used to list or discover other users' accounts.
+    """
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
         q = (request.query_params.get("q") or "").strip()
-        if not q:
+        if not q or "@" not in q:
             return Response([])
 
-        qs = User.objects.all()
-        # very simple match on username/email/name
-        qs = qs.filter(
-            username__icontains=q
-        ) | qs.filter(
-            email__icontains=q
-        ) | qs.filter(
-            first_name__icontains=q
-        ) | qs.filter(
-            last_name__icontains=q
+        qs = (
+            User.objects.filter(email__iexact=q, is_active=True)
+            .exclude(id=request.user.id)
+            .order_by("id")[:5]
         )
-
-        # Don’t list me
-        qs = qs.exclude(id=request.user.id)[:20]
         return Response(PublicUserSerializer(qs, many=True).data)
