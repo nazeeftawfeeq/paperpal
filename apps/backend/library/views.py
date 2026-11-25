@@ -583,6 +583,7 @@ class DocumentViewSet(viewsets.ModelViewSet):
                     "id": doc.id,
                     "title": doc.title,
                     "folder": parent.id if parent else None,
+                    "index": i,  # position in the request's files list
                 })
 
             except Exception:

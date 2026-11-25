@@ -549,7 +549,12 @@ export async function bulkUpload(
     "root_folder_id",
     rootFolderId === null ? "null" : String(rootFolderId)
   );
-  const r = await api.post<{ created: any[]; skipped: any[]; count: number }>(
+  const r = await api.post<{
+    /** `index` is the position of the file in `files`. */
+    created: Array<{ id: number; title: string; folder: number | null; index: number }>;
+    skipped: Array<{ name: string; reason: string }>;
+    count: number;
+  }>(
     "/library/documents/bulk_upload/",
     form,
     { headers: { "Content-Type": "multipart/form-data" } }
