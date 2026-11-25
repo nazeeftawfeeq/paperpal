@@ -7,7 +7,7 @@ Planning docs live in `specs/`, which is private and may be absent in your check
 
 ## Tech Stack
 - **Backend** (`apps/backend`): Python 3.13, Django 5.2.6, DRF 3.16.1, simplejwt 5.5.1, Celery 5.4 + Redis (broker), django-celery-results (DB result backend), pgvector 0.3.6 on PostgreSQL, pypdf, ocrmypdf (needs Tesseract + Ghostscript on PATH), reportlab/pikepdf for exports, openai 2.8.0, tiktoken, torch/torchaudio (Silero VAD), django-storages + boto3 (Cloudflare R2).
-- **Web** (`apps/web`): React 19, Vite 7, TypeScript ~5.8 (strict), react-router-dom 7, axios, Bootstrap 5 + react-bootstrap, @react-pdf-viewer 3 / pdfjs-dist 3, lucide-react, date-fns. `@tanstack/react-query` is installed but unused.
+- **Web** (`apps/web`): React 19, Vite 7, TypeScript ~5.8 (strict), react-router-dom 7, axios, Bootstrap 5 + react-bootstrap, @react-pdf-viewer 3 / pdfjs-dist 3, lucide-react, date-fns.
 - **Extension** (`apps/extension`): Chrome MV3 via @crxjs/vite-plugin, React 19, axios.
 - **AI** (all via OpenAI today): `settings.LLM_CHAT_MODEL` (default `gpt-4o-mini`) for metadata, summaries, terms and answers; `settings.EMBEDDING_MODEL` (default `text-embedding-3-small`, 1536-dim); `settings.STT_MODEL` (default `whisper-1`).
 
