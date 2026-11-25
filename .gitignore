@@ -59,3 +59,6 @@ Thumbs.db
 # 🔹 Local configuration
 # ============================================
 .local/
+
+# Playwright MCP output (snapshots, screenshots, test files)
+.playwright-mcp/
