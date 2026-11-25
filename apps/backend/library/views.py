@@ -360,10 +360,19 @@ class DocumentViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
+        # Make sure the previous task can't run again alongside the new one
+        # (e.g. a Celery retry still scheduled). Revoking a finished task is a no-op.
+        if document.celery_task_id:
+            try:
+                from celery import current_app
+                current_app.control.revoke(document.celery_task_id)
+            except Exception:
+                logger.warning("retry_processing: could not revoke task %s", document.celery_task_id, exc_info=True)
+
         # Reset processing status
         document.processing_status = ProcessingStatus.PENDING
         document.processing_progress = 0
-        document.processing_error = None
+        document.processing_error = ""
         document.save(update_fields=['processing_status', 'processing_progress', 'processing_error'])
 
         # Queue processing task
