@@ -12,6 +12,16 @@ venv/
 # Django static/media
 staticfiles/
 media/
+# Local uploads, diagnostics and editor backups: never commit (see specs/repo-reset.md)
+apps/backend/documents/
+apps/backend/diagnostics/
+*.pdf
+*.bak
+*.backup
+.vite/
+
+# Private planning docs: specs/ is its own git repo with a private remote
+specs/
 
 # ============================================
 # 🔹 Node / React (frontend)
