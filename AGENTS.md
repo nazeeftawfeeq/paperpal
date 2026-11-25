@@ -72,6 +72,6 @@ Extension: run from `apps/extension`.
 - The extension hardcodes `http://127.0.0.1:8000/api/v1` and `http://localhost:5173`.
 - Every AI endpoint spends real money. Mock AI calls in tests and avoid needless calls in dev.
 - Never weaken pdf.js security options in the viewer. `ViewerPage.tsx` passes `isEvalSupported: false` and bundles the worker via `pdfjs-dist/build/pdf.worker.min.js?url`, whose version must match the `pdfjs-dist` that `@react-pdf-viewer` resolves.
-- `npm run lint` in `apps/web` currently fails with 52 pre-existing errors and 11 warnings. Make sure your change adds none (compare the totals before and after).
+- `npm run lint` in `apps/web` currently fails with 50 pre-existing errors and 11 warnings. Make sure your change adds none (compare the totals before and after).
 - On Windows, `vite build` fails with `No matching HTML proxy module found` when the shell's cwd has a lowercase drive letter (`e:\...`). Run it from `E:\...`.
 - On Windows the venv is `apps/backend/.venv/Scripts/python.exe` (configured in `.vscode/settings.json`).
