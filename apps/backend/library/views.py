@@ -36,7 +36,7 @@ from .permissions import (
     effective_role_for_folder,
     ShareRole,
 )
-from .services import llm
+from .services import rag
 from .services.voice_service import get_document_terms
 
 logger = logging.getLogger(__name__)
@@ -1561,106 +1561,41 @@ class AIConversationViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
-        # Step 2: Search for relevant chunks using existing embeddings
+        # Step 2: Retrieve the most relevant chunks of this document
         try:
-            relevant_chunks = (
-                DocumentChunk.objects
-                .filter(document_id=document_id)
-                .annotate(
-                    similarity=1 - CosineDistance('embedding', query_embedding)
-                )
-                .order_by('-similarity')
-                [:5]  # Top 5 most relevant chunks
-            )
-
-            if not relevant_chunks:
-                return Response(
-                    {'error': 'Document has no embeddings. Please wait for processing to complete.'},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-
+            relevant_chunks = rag.retrieve_chunks(query_embedding, rag.document_chunks(document), limit=5)
         except Exception:
             logger.exception("ask_ai: chunk search failed for document %s", document_id)
             return Response(
                 {'error': 'Failed to search the document. Please try again.'},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
+        if not relevant_chunks:
+            return Response(
+                {'error': 'Document has no embeddings. Please wait for processing to complete.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
 
-        # Step 3: Build context from chunks
-        context_parts = []
-        page_references = set()
-        for chunk in relevant_chunks:
-            page_num = chunk.page_number + 1  # Convert to 1-based
-            context_parts.append(f"[Page {page_num}]: {chunk.text}")
-            page_references.add(page_num)
-
-        context = "\n\n".join(context_parts)
-
-        # Step 4: Get user's own AI conversation history (PRIVACY: only their own)
-        conversation_history = ""
+        # Step 3: The user's own AI conversation history (PRIVACY: never other users' or human chat)
+        history = ""
         if include_history:
             recent_conversations = (
                 AIConversation.objects
-                .filter(document_id=document_id, user=request.user)  # CRITICAL: Filter by user
+                .filter(document_id=document.id, user=request.user)
                 .order_by('-created_at')
                 [:history_limit]
             )
+            history = rag.format_history(reversed(list(recent_conversations)))
 
-            if recent_conversations:
-                history_parts = []
-                for conv in reversed(list(recent_conversations)):  # Reverse to get chronological order
-                    history_parts.append(f"User: {conv.user_question}")
-                    history_parts.append(f"AI: {conv.ai_response}")
-                conversation_history = "\n".join(history_parts)
-
-        # Step 5: Get technical terms for terminology accuracy
-        technical_terms_section = ""
-        terms = get_document_terms(document)[:30]
-        if terms:
-            technical_terms_section = f"\nKey terminology from this document: {', '.join(terms)}\nPlease use these exact terms when they appear in the document (e.g., use 'SLIDESPEECH' not 'slide speech').\n"
-
-        # Step 6: Build prompt for GPT
-        system_prompt = f"""You are an AI assistant helping users understand a research document.
-
-Document: "{document.title}"
-{f"Author: {document.author}" if document.author else ""}
-{f"Year: {document.publication_year}" if document.publication_year else ""}
-{technical_terms_section}
-Your role is to answer questions based on the provided excerpts from this document.
-
-Guidelines:
-- Answer based ONLY on the information in the provided excerpts
-- Cite page numbers when referencing specific information (e.g., "According to page 5...")
-- If the answer cannot be found in the excerpts, say so clearly
-- Be concise but thorough
-- Use a helpful, academic tone
-- Use the exact terminology from the document (don't paraphrase technical terms)"""
-
-        user_prompt = f"""Relevant excerpts from the document:
-
-{context}
-
-{f"Previous conversation with this user:\n{conversation_history}\n" if conversation_history else ""}
-Current question: {query}
-
-Please provide a helpful answer based on the excerpts above."""
-
-        # Step 6: Call the LLM
+        # Step 4: Build the prompt and call the LLM
+        messages = rag.build_document_messages(
+            document, relevant_chunks, query,
+            history=history, terms=get_document_terms(document)[:30],
+        )
         try:
-            response = llm.chat(
-                purpose="rag",
-                user=request.user,
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt}
-                ],
-                temperature=0.7,
-                max_tokens=500
-            )
-
+            response = rag.answer(messages, purpose="rag", user=request.user, max_tokens=500)
             ai_message = response.text
             token_usage = response.total_tokens
-
         except Exception:
             logger.exception("ask_ai: LLM call failed for document %s", document_id)
             return Response(
@@ -1668,7 +1603,7 @@ Please provide a helpful answer based on the excerpts above."""
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
-        # Step 7: Save as AIConversation (single record with Q&A pair)
+        # Step 5: Save as AIConversation (single record with Q&A pair)
         ai_conversation = AIConversation.objects.create(
             document=document,
             user=request.user,
@@ -1678,7 +1613,7 @@ Please provide a helpful answer based on the excerpts above."""
             token_count=token_usage
         )
 
-        # Step 8: Return the conversation
+        # Step 6: Return the conversation
         serializer = self.get_serializer(ai_conversation)
         return Response(serializer.data, status=status.HTTP_201_CREATED)
 
@@ -1741,63 +1676,33 @@ Please provide a helpful answer based on the excerpts above."""
                 web_clip.access_count += 1
                 web_clip.save(update_fields=['access_count', 'last_accessed'])
 
-            # Step 2: Search library for related content
-            related_documents = []
+            # Step 2: Search the user's library for related documents
+            related_chunks = []
             if include_library and settings.ENABLE_EMBEDDINGS:
                 try:
                     query_embedding = generate_embedding(query, user=request.user)
+                    related_chunks = rag.best_chunk_per_document(
+                        rag.retrieve_chunks(query_embedding, rag.library_chunks(request.user), limit=5)
+                    )
+                except Exception:
+                    logger.warning("chat_with_content: library search failed", exc_info=True)
+            related_documents = [
+                {
+                    'id': chunk.document_id,
+                    'title': chunk.document_title,
+                    'extracted_title': chunk.document_extracted_title,
+                    'type': 'document',
+                    'similarity_score': chunk.similarity,
+                    'excerpt': chunk.text[:rag.EXCERPT_CHARS],
+                }
+                for chunk in related_chunks
+            ]
 
-                    # Search documents
-                    owned = Q(document__owner=request.user)
-                    shared_doc_ids = _shared_document_ids_for(request.user)
-                    directly_shared = Q(document_id__in=shared_doc_ids) if shared_doc_ids else Q(pk__in=[])
-
-                    similar_chunks = DocumentChunk.objects.filter(
-                        owned | directly_shared
-                    ).annotate(
-                        distance=CosineDistance('embedding', query_embedding)
-                    ).filter(
-                        document__has_embeddings=True
-                    ).order_by('distance').select_related('document')[:5]
-
-                    seen_doc_ids = set()
-                    for chunk in similar_chunks:
-                        if chunk.document_id not in seen_doc_ids:
-                            seen_doc_ids.add(chunk.document_id)
-                            similarity = 1 - chunk.distance
-                            related_documents.append({
-                                'id': chunk.document.id,
-                                'title': chunk.document.title,
-                                'extracted_title': chunk.document.extracted_title,
-                                'type': 'document',
-                                'similarity_score': float(similarity),
-                                'excerpt': chunk.text[:200]
-                            })
-
-                except Exception as e:
-                    logger.warning(f"Library search failed: {e}")
-
-            # Step 3: Build context and call the LLM
-            system_message = "You are a helpful research assistant. Answer the user's question based on the provided content."
-
-            context_parts = [f"Content from {title} ({url}):\n{content[:5000]}"]
-
-            if related_documents:
-                context_parts.append("\n\nRelated documents from user's library:")
-                for doc in related_documents:
-                    context_parts.append(f"- {doc['title']}: {doc['excerpt']}")
-
-            response = llm.chat(
-                purpose="web_chat",
-                user=request.user,
-                messages=[
-                    {"role": "system", "content": system_message},
-                    {"role": "user", "content": f"{''.join(context_parts)}\n\nQuestion: {query}"}
-                ],
-                temperature=0.7,
-                max_tokens=1000
+            # Step 3: Build the prompt and call the LLM
+            messages = rag.build_page_messages(
+                title=title, url=url, content=content, question=query, related=related_chunks,
             )
-
+            response = rag.answer(messages, purpose="web_chat", user=request.user, max_tokens=1000)
             ai_response = response.text
             token_usage = response.total_tokens
 

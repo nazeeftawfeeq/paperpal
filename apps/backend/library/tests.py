@@ -300,7 +300,7 @@ from unittest import mock
 
 from django.test import override_settings
 
-from .models import WebClip
+from .models import AIConversation, WebClip
 
 CLIP_URL = "/api/v1/library/documents/clip_from_web/"
 CHAT_URL = "/api/v1/library/ai-conversations/chat_with_content/"
@@ -683,3 +683,95 @@ class LLMServiceTestCase(TestCase):
         if not hasattr(self, "_user"):
             self._user = User.objects.create_user(username="llmuser", password="testpass123")
         return self._user
+
+
+def _vec(*head):
+    """A 1536-dim vector starting with ``head`` (rest zeros)."""
+    return list(head) + [0.0] * (1536 - len(head))
+
+
+@override_settings(OPENAI_API_KEY="test-key", ENABLE_EMBEDDINGS=True)
+class RAGTestCase(TestCase):
+    def setUp(self):
+        from .models import DocumentChunk, DocumentShare
+        self.client = APIClient()
+        self.user = User.objects.create_user(username="reader", password="testpass123")
+        self.stranger = User.objects.create_user(username="stranger", password="testpass123")
+        self.client.force_authenticate(user=self.user)
+
+        def doc(owner, title):
+            return Document.objects.create(
+                owner=owner, title=title, has_embeddings=True,
+                file=SimpleUploadedFile(f"{title}.pdf", b"%PDF fake", content_type="application/pdf"),
+            )
+        self.doc = doc(self.user, "Mine")
+        self.shared = doc(self.stranger, "SharedWithMe")
+        self.private = doc(self.stranger, "NotMine")
+        DocumentShare.objects.create(document=self.shared, user=self.user, role="viewer", created_by=self.stranger)
+        for d, page, text, v in [
+            (self.doc, 0, "close chunk", _vec(1.0, 0.0)),
+            (self.doc, 3, "far chunk", _vec(0.0, 1.0)),
+            (self.shared, 0, "shared chunk", _vec(0.9, 0.1)),
+            (self.private, 0, "private chunk", _vec(1.0, 0.0)),
+        ]:
+            DocumentChunk.objects.create(
+                document=d, chunk_index=page, page_number=page, text=text, embedding=v, token_count=2
+            )
+
+        self.llm_client = _fake_openai_client()
+        for target, kwargs in [
+            (LLM_CLIENT, {"return_value": self.llm_client}),
+            ("library.embedding_utils.generate_embedding", {"return_value": _vec(1.0, 0.0)}),
+            ("library.tasks.process_web_clip_task.delay", {}),
+        ]:
+            patcher = mock.patch(target, **kwargs)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def sent_messages(self):
+        return self.llm_client.chat.completions.create.call_args.kwargs["messages"]
+
+    def test_retrieve_chunks_orders_by_similarity(self):
+        from .services import rag
+        chunks = rag.retrieve_chunks(_vec(1.0, 0.0), rag.document_chunks(self.doc), limit=5)
+        self.assertEqual([c.text for c in chunks], ["close chunk", "far chunk"])
+        self.assertEqual([c.page_number for c in chunks], [1, 4])
+        self.assertAlmostEqual(chunks[0].similarity, 1.0)
+
+    def test_library_chunks_only_include_accessible_documents(self):
+        from .services import rag
+        chunks = rag.retrieve_chunks(_vec(1.0, 0.0), rag.library_chunks(self.user), limit=10)
+        self.assertEqual({c.document_title for c in chunks}, {"Mine", "SharedWithMe"})
+
+    def test_ask_ai_cites_pages_and_uses_own_history_and_terms(self):
+        self.doc.technical_terms = {"all": ["SLIDESPEECH"]}
+        self.doc.save()
+        AIConversation.objects.create(document=self.doc, user=self.user, user_question="q0", ai_response="a0")
+        AIConversation.objects.create(document=self.doc, user=self.stranger, user_question="secret q", ai_response="x")
+
+        r = self.client.post(
+            "/api/v1/library/ai-conversations/ask_ai/", {"document_id": self.doc.id, "query": "What?"}, format="json"
+        )
+        self.assertEqual(r.status_code, 201)
+        self.assertEqual(r.data["ai_response"], "fake answer")
+        system, user = (m["content"] for m in self.sent_messages())
+        self.assertIn('Document: "Mine"', system)
+        self.assertIn("SLIDESPEECH", system)
+        self.assertIn("[Page 1]: close chunk", user)
+        self.assertIn("User: q0\nAI: a0", user)
+        self.assertNotIn("secret q", user)
+        self.assertTrue(user.rstrip().endswith("Please provide a helpful answer based on the excerpts above."))
+        conv = AIConversation.objects.get(user=self.user, user_question="What?")
+        self.assertEqual((conv.ai_model, conv.token_count), ("gpt-4o-mini", 42))
+
+    def test_chat_with_content_adds_related_library_documents(self):
+        r = self.client.post(CHAT_URL, {
+            "url": "https://e.com/p", "title": "Page", "content": "page text", "query": "Why?",
+        }, format="json")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual([d["title"] for d in r.data["related_documents"]], ["Mine", "SharedWithMe"])
+        user = self.sent_messages()[1]["content"]
+        self.assertIn("Content from Page (https://e.com/p):\npage text", user)
+        self.assertIn("Related documents from user's library:\n- Mine: close chunk\n- SharedWithMe: shared chunk", user)
+        self.assertNotIn("private chunk", user)
+        self.assertTrue(user.endswith("\n\nQuestion: Why?"))
