@@ -387,3 +387,51 @@ class AIInputLimitsTestCase(TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.data["ai_response"], "fake answer")
         self.assertTrue(r.data["is_new_clip"])
+
+
+SECRET = "sk-proj-SECRET internal detail /srv/path"
+
+
+@override_settings(ENABLE_EMBEDDINGS=True, OPENAI_API_KEY="test-key")
+class NoExceptionTextLeakTestCase(TestCase):
+    """Server errors return a generic message; the exception text only goes to the log."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.user = User.objects.create_user(username="leaky", password="testpass123")
+        self.client.force_authenticate(user=self.user)
+        self.document = Document.objects.create(
+            owner=self.user, title="Doc",
+            file=SimpleUploadedFile("doc.pdf", b"fake pdf content", content_type="application/pdf"),
+        )
+        patcher = mock.patch("library.embedding_utils.generate_embedding", side_effect=RuntimeError(SECRET))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def assert_generic_500(self, response):
+        self.assertEqual(response.status_code, 500)
+        self.assertNotIn("SECRET", str(response.data))
+
+    def test_semantic_search(self):
+        with self.assertLogs("library.views", level="ERROR"):
+            r = self.client.post("/api/v1/library/documents/semantic_search/", {"query": "q"}, format="json")
+        self.assert_generic_500(r)
+
+    def test_ask_ai(self):
+        with self.assertLogs("library.views", level="ERROR"):
+            r = self.client.post(
+                "/api/v1/library/ai-conversations/ask_ai/",
+                {"document_id": self.document.id, "query": "q"}, format="json",
+            )
+        self.assert_generic_500(r)
+
+    def test_chat_with_content(self):
+        with mock.patch("openai.OpenAI", side_effect=RuntimeError(SECRET)), \
+                self.assertLogs("library.views", level="ERROR"):
+            r = self.client.post(
+                CHAT_URL,
+                {"url": "https://e.com", "title": "T", "content": "text", "query": "q",
+                 "include_library": False},
+                format="json",
+            )
+        self.assert_generic_500(r)

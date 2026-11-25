@@ -546,12 +546,14 @@ def process_document_task(self, document_id: int):
         raise
 
     except Exception as e:
-        logger.error(f"Document {document_id}: Processing failed: {e}")
+        logger.exception(f"Document {document_id}: Processing failed: {e}")
 
         try:
             document = Document.objects.get(id=document_id)
             document.processing_status = ProcessingStatus.FAILED
-            document.processing_error = str(e)[:500]
+            # Shown to the owner and to anyone the document is shared with, so no raw
+            # exception text here. The full traceback is in the worker log.
+            document.processing_error = "Processing failed."
             document.save(update_fields=['processing_status', 'processing_error'])
         except:
             pass
@@ -720,9 +722,10 @@ def export_pdf_with_annotations_task(self, document_id: int, user_id: int, optio
         if self.request.retries < self.max_retries:
             raise self.retry(exc=e, countdown=30)  # Retry after 30 seconds
 
+        # The status endpoint returns this to the client, so keep it generic (details are logged above).
         return {
             'success': False,
-            'error': str(e)
+            'error': 'Export failed'
         }
 
 
