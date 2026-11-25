@@ -2190,6 +2190,12 @@ class ExportStatusView(APIView):
             }
         elif task.state == 'SUCCESS':
             result = task.result
+            # Exports are stored under exports/<user_id>/. Only that user may see the
+            # result (and its download URL); everyone else gets a 404 for this task ID.
+            if result and result.get('success') and not str(result.get('file_path', '')).startswith(
+                f'exports/{request.user.id}/'
+            ):
+                return Response({'detail': 'Export not found.'}, status=status.HTTP_404_NOT_FOUND)
             if result and result.get('success'):
                 response = {
                     'task_id': task_id,

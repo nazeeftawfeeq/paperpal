@@ -435,3 +435,33 @@ class NoExceptionTextLeakTestCase(TestCase):
                 format="json",
             )
         self.assert_generic_500(r)
+
+
+class ExportStatusOwnershipTestCase(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.owner = User.objects.create_user(username="exporter", password="testpass123")
+        self.other = User.objects.create_user(username="snoop", password="testpass123")
+        result = mock.MagicMock(state="SUCCESS", result={
+            "success": True,
+            "file_path": f"exports/{self.owner.id}/doc_annotated.pdf",
+            "download_url": "https://files.example/exports/doc_annotated.pdf",
+        })
+        patcher = mock.patch("celery.result.AsyncResult", return_value=result)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def get_status(self, user):
+        self.client.force_authenticate(user=user)
+        return self.client.get("/api/v1/library/exports/some-task-id/")
+
+    def test_owner_sees_download_url(self):
+        r = self.get_status(self.owner)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.data["status"], "completed")
+        self.assertIn("download_url", r.data)
+
+    def test_other_user_gets_404(self):
+        r = self.get_status(self.other)
+        self.assertEqual(r.status_code, 404)
+        self.assertNotIn("download_url", r.data)
