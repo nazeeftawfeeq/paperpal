@@ -73,8 +73,9 @@ paperpal/
 | React 19 | UI framework |
 | Vite 7 | Build tool & dev server |
 | TypeScript 5.8 | Type safety |
-| TanStack Query | Server state management |
-| react-pdf-viewer | PDF rendering |
+| React Router 7 | Routing |
+| Axios | API client |
+| react-pdf-viewer / pdf.js | PDF rendering |
 | Lucide React | Icon library |
 | Bootstrap 5 | CSS framework |
 
@@ -91,12 +92,15 @@ paperpal/
 
 ### Prerequisites
 
-- **Python 3.11+**
+- **Python 3.13**
 - **Node.js 20+**
-- **PostgreSQL 15+** with pgvector extension
-- **Redis** (for Celery task queue)
-- **Tesseract OCR** (optional, for scanned PDFs)
+- **PostgreSQL 15+** with the [pgvector](https://github.com/pgvector/pgvector) extension installed on the server (see the note below)
+- **Redis** (for the Celery task queue)
+- **Tesseract OCR** and **Ghostscript** on your `PATH` (optional, needed by ocrmypdf to OCR scanned PDFs)
 - **OpenAI API Key** (required for AI features)
+
+> [!NOTE]
+> You don't need to run `CREATE EXTENSION vector` yourself. Migration `library/0012` runs `CREATE EXTENSION IF NOT EXISTS vector`, so the pgvector package must be installed on the Postgres server and the database role used by Django must be allowed to create extensions (Neon's owner role is). The SQLite fallback cannot run the vector migrations.
 
 > [!IMPORTANT]
 > An **OpenAI API key** is required for the following features to work:
@@ -151,6 +155,11 @@ paperpal/
 
    # Windows (requires --pool=solo)
    celery -A config worker --loglevel=info --pool=solo
+   ```
+
+8. **Start Celery beat** (in another terminal). It runs the scheduled jobs, currently the hourly `cleanup_expired_exports` task that deletes expired PDF exports:
+   ```bash
+   celery -A config beat --loglevel=info
    ```
 
 ### Web App Setup
@@ -329,7 +338,7 @@ apps/web/src/
 
 ## 🛠️ Development
 
-### Running Tests
+### Running Tests and Checks
 
 **Backend:**
 ```bash
@@ -337,10 +346,20 @@ cd apps/backend
 python manage.py test
 ```
 
-**Web App:**
+> [!NOTE]
+> The test suite currently covers only the annotation API (`library/tests.py`). Uploads, processing, sharing, AI chat, voice and exports have no automated tests yet.
+
+**Web App** (there are no web unit tests; lint and the type-checking build are the checks):
 ```bash
 cd apps/web
 npm run lint
+npm run build   # runs tsc -b (type check), then vite build
+```
+
+**Extension:**
+```bash
+cd apps/extension
+npm run build   # runs tsc, then vite build
 ```
 
 ### Building for Production
@@ -371,7 +390,7 @@ Document processing (text extraction, OCR, metadata, summarization, embeddings) 
 2. **Ensure Celery worker is running:**
    ```bash
    cd apps/backend
-   celery -A config worker -l info
+   celery -A config worker -l info   # add --pool=solo on Windows
    ```
 
 3. **Check Celery logs** for any errors related to OpenAI API, OCR, or database connections.
@@ -384,28 +403,33 @@ Document processing (text extraction, OCR, metadata, summarization, embeddings) 
 
 ### OCR not working
 
-- Ensure Tesseract is installed and accessible in your PATH
-- On Windows, set `TESSERACT_CMD` in `.env` to the full path (e.g., `C:\Program Files\Tesseract-OCR\tesseract.exe`)
+- Ensure Tesseract and Ghostscript are installed and on your `PATH` (ocrmypdf finds them there)
+- `TESSERACT_CMD` appears in `.env.example` but is not read by any code yet, so setting it has no effect. On Windows, add the Tesseract install folder (e.g. `C:\Program Files\Tesseract-OCR`) to `PATH` instead
 
 ---
 
 ## 📄 API Overview
 
-The backend exposes a REST API with the following main endpoints:
+The backend exposes a REST API under `/api/v1/`. The main endpoints are:
 
 | Endpoint | Description |
 |----------|-------------|
-| `POST /api/accounts/register/` | User registration |
-| `POST /api/accounts/login/` | JWT authentication |
-| `GET /api/library/folders/` | List user folders |
-| `POST /api/library/folders/` | Create folder |
-| `GET /api/library/documents/` | List documents |
-| `POST /api/library/documents/` | Upload document |
-| `GET /api/library/documents/{id}/` | Get document details |
-| `GET /api/library/annotations/` | List annotations |
-| `POST /api/library/annotations/` | Create annotation |
-| `POST /api/library/search/` | Semantic search |
-| `POST /api/library/chat/` | AI chat with document |
+| `POST /api/v1/accounts/register/` | User registration |
+| `POST /api/v1/accounts/token/` | JWT login (returns `access` and `refresh`) |
+| `POST /api/v1/accounts/token/refresh/` | Refresh the access token |
+| `GET /api/v1/accounts/me/` | Current user |
+| `GET/POST /api/v1/library/folders/` | List or create folders |
+| `GET/POST /api/v1/library/documents/` | List documents or upload one |
+| `POST /api/v1/library/documents/bulk_upload/` | Upload many PDFs at once |
+| `GET /api/v1/library/documents/{id}/` | Document details |
+| `GET /api/v1/library/documents/{id}/processing_status/` | Processing progress |
+| `POST /api/v1/library/documents/semantic_search/` | Semantic search |
+| `GET/POST /api/v1/library/annotations/` | List or create annotations |
+| `POST /api/v1/library/ai-conversations/ask_ai/` | AI chat (RAG) with a document |
+| `POST /api/v1/library/voice-query/` | Voice question (Whisper) |
+| `GET /api/v1/library/exports/{task_id}/` | Export status |
+
+See `apps/backend/library/urls.py` for the full list.
 
 ---
 
