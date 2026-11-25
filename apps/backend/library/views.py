@@ -927,6 +927,8 @@ class AnnotationViewSet(viewsets.ModelViewSet):
         ids = request.data.get('ids', [])
         if not ids:
             return Response({"error": "No annotation IDs provided"}, status=status.HTTP_400_BAD_REQUEST)
+        if not isinstance(ids, list) or not all(isinstance(i, int) and not isinstance(i, bool) for i in ids):
+            return Response({"error": "ids must be a list of annotation IDs"}, status=status.HTTP_400_BAD_REQUEST)
 
         deleted_count, _ = Annotation.objects.filter(
             id__in=ids, user=request.user

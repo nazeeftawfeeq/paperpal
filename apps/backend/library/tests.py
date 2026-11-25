@@ -229,6 +229,27 @@ class AnnotationAPITestCase(TestCase):
         self.assertEqual(response.data['deleted_count'], 2)
         self.assertEqual(Annotation.objects.count(), 0)
 
+    def test_bulk_delete_only_deletes_own_annotations(self):
+        other = User.objects.create_user(username='other', password='testpass123')
+        theirs = Annotation.objects.create(
+            document=self.document, user=other, type="highlight", page_index=0, text="Theirs",
+            position={"x": 0, "y": 0, "width": 1, "height": 1, "pageWidth": 800, "pageHeight": 1000},
+        )
+        response = self.client.post(
+            '/api/v1/library/annotations/bulk_delete/', {"ids": [theirs.id]}, format='json'
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['deleted_count'], 0)
+        self.assertTrue(Annotation.objects.filter(id=theirs.id).exists())
+
+    def test_bulk_delete_rejects_bad_ids(self):
+        for ids in ["1,2", [1, "x"], {"a": 1}]:
+            with self.subTest(ids=ids):
+                response = self.client.post(
+                    '/api/v1/library/annotations/bulk_delete/', {"ids": ids}, format='json'
+                )
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
     def test_document_annotations_endpoint(self):
         """Test getting annotations for a specific document"""
         Annotation.objects.create(

@@ -168,6 +168,11 @@ class AnnotationPermission(permissions.BasePermission):
         if request.method in permissions.SAFE_METHODS:
             return request.user.is_authenticated
 
+        if getattr(view, "action", None) == "bulk_delete":
+            # POST with {"ids": [...]}, no document. The view only deletes the
+            # caller's own annotations (filters user=request.user).
+            return request.user.is_authenticated
+
         if request.method == "POST":
             # Need document id in payload to evaluate role
             doc_id = request.data.get("document")
