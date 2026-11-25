@@ -9,7 +9,7 @@ Planning docs live in `specs/`, which is private and may be absent in your check
 - **Backend** (`apps/backend`): Python 3.13, Django 5.2.6, DRF 3.16.1, simplejwt 5.5.1, Celery 5.4 + Redis (broker), django-celery-results (DB result backend), pgvector 0.3.6 on PostgreSQL, pypdf, ocrmypdf (needs Tesseract + Ghostscript on PATH), reportlab/pikepdf for exports, openai 2.8.0, tiktoken, torch/torchaudio (Silero VAD), django-storages + boto3 (Cloudflare R2).
 - **Web** (`apps/web`): React 19, Vite 7, TypeScript ~5.8 (strict), react-router-dom 7, axios, Bootstrap 5 + react-bootstrap, @react-pdf-viewer 3 / pdfjs-dist 3, lucide-react, date-fns. `@tanstack/react-query` is installed but unused.
 - **Extension** (`apps/extension`): Chrome MV3 via @crxjs/vite-plugin, React 19, axios.
-- **AI**: `gpt-4o-mini` (hardcoded) for metadata, summaries, terms and answers; `settings.EMBEDDING_MODEL` (default `text-embedding-3-small`, 1536-dim); `whisper-1`.
+- **AI** (all via OpenAI today): `settings.LLM_CHAT_MODEL` (default `gpt-4o-mini`) for metadata, summaries, terms and answers; `settings.EMBEDDING_MODEL` (default `text-embedding-3-small`, 1536-dim); `settings.STT_MODEL` (default `whisper-1`).
 
 ## Commands
 Backend: run from `apps/backend` with the venv active (`.venv\Scripts\activate` on Windows).
@@ -34,6 +34,7 @@ Extension: run from `apps/extension`.
 - `apps/backend/library/views.py`: every library endpoint (ViewSets + APIViews, ~2.6k lines). Routes are in `library/urls.py`.
 - `apps/backend/library/tasks.py`: Celery pipeline `process_document_task` (extract → OCR → LLM metadata/summary → terms → embeddings), `process_web_clip_task` (clip summary + `WebClipChunk` embeddings, tracked in `WebClip.processing_status`), plus exports and cleanup.
 - `apps/backend/library/permissions.py`: share roles (`viewer`, `commenter`) and `effective_role_for_document/folder`.
+- `apps/backend/library/services/llm.py`: the only place that talks to the AI provider (`chat()`, `embed()`, `transcribe()`, usage hooks).
 - `apps/backend/library/embedding_utils.py`, `library/services/`: chunking/embeddings, voice (terms, VAD, Whisper), PDF export, watermark, citations.
 - `apps/web/src/main.tsx` → `app/router.tsx` (`RequireAuth` guard) → `features/{auth,library,viewer}` pages.
 - `apps/web/src/lib/api.ts`: the single axios client and all typed API functions.
@@ -44,7 +45,7 @@ Extension: run from `apps/extension`.
 - **Authorisation**: check access with `effective_role_for_document(...)` / `role_at_least(...)` from `permissions.py`. Never filter by `owner` alone, because shared docs must work.
 - **API shape**: DRF `ModelViewSet` + `@action(detail=..., url_path=...)` for custom endpoints. Errors return `{"detail": ...}` or `{"error": ...}`, and the frontend reads both.
 - **Long work goes to Celery**: views save the model and call `task.delay(...)`. The UI polls status endpoints (`processing_status/`, `exports/<task_id>/`).
-- **OpenAI**: today each call site builds `OpenAI(api_key=settings.OPENAI_API_KEY)`. Don't add new direct clients.
+- **AI calls**: go through `library/services/llm.py` (`llm.chat(messages, purpose=..., user=...)`, `llm.embed(...)`, `llm.transcribe(...)`). It holds the one cached client and reports every call's model, tokens and audio seconds to `register_usage_hook` hooks. Never build an `OpenAI(...)` client anywhere else, and pass `user=` so usage can be attributed. In tests, patch `library.services.llm.get_client` (or the wrappers).
 - **Config**: every tunable is read in `settings.py` via `os.getenv` with a default. Add new ones there and to `apps/backend/.env.example`.
 - **Logging**: `logger = logging.getLogger(__name__)` per module. Don't use `print`.
 - **Frontend data**: components call `api.ts` functions inside `useEffect`/handlers with local `useState` for loading and error state, plus React Context (`UserContext`, `UploadProgressContext`) for shared state. Feature-local `components/`, `hooks/`, `types/` folders.

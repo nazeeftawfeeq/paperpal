@@ -306,12 +306,17 @@ CLIP_URL = "/api/v1/library/documents/clip_from_web/"
 CHAT_URL = "/api/v1/library/ai-conversations/chat_with_content/"
 
 
+LLM_CLIENT = "library.services.llm.get_client"
+
+
 def _fake_openai_client():
-    """A stand-in for openai.OpenAI(...) whose chat completion returns a fixed answer."""
+    """A stand-in for the OpenAI client (patch LLM_CLIENT) whose chat completion returns a fixed answer."""
     client = mock.MagicMock()
     completion = mock.MagicMock()
+    completion.model = "gpt-4o-mini"
     completion.choices = [mock.MagicMock(message=mock.MagicMock(content="fake answer"))]
-    completion.usage.total_tokens = 42
+    completion.usage.prompt_tokens = 30
+    completion.usage.completion_tokens = 12
     client.chat.completions.create.return_value = completion
     return client
 
@@ -327,7 +332,7 @@ class AIInputLimitsTestCase(TestCase):
         self.client = APIClient()
         self.user = User.objects.create_user(username="clipper", password="testpass123")
         self.client.force_authenticate(user=self.user)
-        patcher = mock.patch("openai.OpenAI", return_value=_fake_openai_client())
+        patcher = mock.patch(LLM_CLIENT, return_value=_fake_openai_client())
         self.openai_cls = patcher.start()
         self.addCleanup(patcher.stop)
         delay_patcher = mock.patch("library.tasks.process_web_clip_task.delay")
@@ -457,7 +462,7 @@ class NoExceptionTextLeakTestCase(TestCase):
         self.assert_generic_500(r)
 
     def test_chat_with_content(self):
-        with mock.patch("openai.OpenAI", side_effect=RuntimeError(SECRET)), \
+        with mock.patch(LLM_CLIENT, side_effect=RuntimeError(SECRET)), \
                 self.assertLogs("library.views", level="ERROR"):
             r = self.client.post(
                 CHAT_URL,
@@ -510,10 +515,10 @@ class ProcessWebClipTaskTestCase(TestCase):
         )
         self.client_mock = _fake_openai_client()
         for target, kwargs in [
-            ("library.tasks.OpenAI", {"return_value": self.client_mock}),
+            (LLM_CLIENT, {"return_value": self.client_mock}),
             ("library.embedding_utils.chunk_text", {"return_value": [("chunk one", 2), ("chunk two", 2)]}),
             ("library.embedding_utils.generate_embeddings_batch",
-             {"side_effect": lambda texts: [[0.1] * 1536 for _ in texts]}),
+             {"side_effect": lambda texts, **kwargs: [[0.1] * 1536 for _ in texts]}),
         ]:
             patcher = mock.patch(target, **kwargs)
             setattr(self, target.rsplit(".", 1)[1], patcher.start())
@@ -567,7 +572,7 @@ class ProcessWebClipTaskTestCase(TestCase):
         self.task(self.clip.id)
         self.clip.refresh_from_db()
         self.assertEqual(self.clip.processing_status, "completed")
-        self.OpenAI.assert_not_called()
+        self.get_client.assert_not_called()
         self.generate_embeddings_batch.assert_not_called()
 
 
@@ -591,21 +596,21 @@ class LLMInputLimitsTestCase(TestCase):
     def test_metadata_uses_metadata_chars_limit(self):
         from .tasks import extract_metadata_with_llm
         client = _openai_returning('{"title": "T"}')
-        with mock.patch("library.tasks.OpenAI", return_value=client):
+        with mock.patch(LLM_CLIENT, return_value=client):
             self.assertEqual(extract_metadata_with_llm(self.text), {"title": "T"})
         self.assertEqual(self.sent_text(client), self.text[:10])
 
     def test_summary_uses_summary_chars_limit(self):
         from .tasks import generate_summary_with_llm
         client = _openai_returning("A summary.")
-        with mock.patch("library.tasks.OpenAI", return_value=client):
+        with mock.patch(LLM_CLIENT, return_value=client):
             self.assertEqual(generate_summary_with_llm(self.text), "A summary.")
         self.assertEqual(self.sent_text(client), self.text[:20])
 
     def test_terms_use_terms_chars_limit(self):
         from .services.voice_service import extract_terms_with_llm
         client = _openai_returning('["BERT", "ASR"]')
-        with mock.patch("openai.OpenAI", return_value=client):
+        with mock.patch(LLM_CLIENT, return_value=client):
             self.assertEqual(extract_terms_with_llm(self.text), ["BERT", "ASR"])
         self.assertTrue(self.sent_text(client).endswith("\n\n" + self.text[:30]))
 
@@ -617,3 +622,64 @@ class DocumentTermsTestCase(TestCase):
         self.assertEqual(get_document_terms(doc), [f"t{i}" for i in range(60)])
         self.assertEqual(get_document_terms(Document(technical_terms={})), [])
         self.assertEqual(get_document_terms(Document(technical_terms=None)), [])
+
+
+@override_settings(OPENAI_API_KEY="test-key", LLM_CHAT_MODEL="chat-model", EMBEDDING_MODEL="embed-model", STT_MODEL="stt-model")
+class LLMServiceTestCase(TestCase):
+    """library.services.llm wraps the provider client and reports usage to hooks."""
+
+    def setUp(self):
+        from .services import llm
+        self.llm = llm
+        self.usages = []
+        llm.register_usage_hook(self.usages.append)
+        self.addCleanup(llm.unregister_usage_hook, self.usages.append)
+        self.client = _fake_openai_client()
+        patcher = mock.patch(LLM_CLIENT, return_value=self.client)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_chat_returns_text_and_reports_usage(self):
+        result = self.llm.chat([{"role": "user", "content": "hi"}], purpose="rag", user=self.user(), max_tokens=5)
+        self.assertEqual((result.text, result.total_tokens), ("fake answer", 42))
+        kwargs = self.client.chat.completions.create.call_args.kwargs
+        self.assertEqual((kwargs["model"], kwargs["max_tokens"]), ("chat-model", 5))
+        [usage] = self.usages
+        self.assertEqual(
+            (usage.kind, usage.purpose, usage.input_tokens, usage.output_tokens, usage.user_id),
+            ("chat", "rag", 30, 12, self.user().id),
+        )
+
+    def test_embed_keeps_input_order_and_reports_usage(self):
+        response = mock.MagicMock()
+        response.data = [mock.MagicMock(index=1, embedding=[2.0]), mock.MagicMock(index=0, embedding=[1.0])]
+        response.usage.prompt_tokens = 7
+        self.client.embeddings.create.return_value = response
+        self.assertEqual(self.llm.embed(["a", "b"], purpose="query_embedding"), [[1.0], [2.0]])
+        self.assertEqual(self.client.embeddings.create.call_args.kwargs["model"], "embed-model")
+        [usage] = self.usages
+        self.assertEqual((usage.kind, usage.input_tokens, usage.items), ("embed", 7, 2))
+
+    def test_transcribe_reports_audio_seconds(self):
+        self.client.audio.transcriptions.create.return_value = mock.MagicMock(
+            text="hello", language="english", duration=3.5
+        )
+        result = self.llm.transcribe(mock.MagicMock(), prompt="BERT")
+        self.assertEqual((result.text, result.duration), ("hello", 3.5))
+        kwargs = self.client.audio.transcriptions.create.call_args.kwargs
+        self.assertEqual((kwargs["model"], kwargs["prompt"]), ("stt-model", "BERT"))
+        self.assertEqual(self.usages[0].audio_seconds, 3.5)
+
+    def test_broken_hook_does_not_break_the_call(self):
+        def broken(_usage):
+            raise RuntimeError("hook bug")
+        self.llm.register_usage_hook(broken)
+        self.addCleanup(self.llm.unregister_usage_hook, broken)
+        with self.assertLogs("library.services.llm", level="ERROR"):
+            result = self.llm.chat([{"role": "user", "content": "hi"}], purpose="rag")
+        self.assertEqual(result.text, "fake answer")
+
+    def user(self):
+        if not hasattr(self, "_user"):
+            self._user = User.objects.create_user(username="llmuser", password="testpass123")
+        return self._user

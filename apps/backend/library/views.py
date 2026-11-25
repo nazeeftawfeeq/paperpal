@@ -36,6 +36,7 @@ from .permissions import (
     effective_role_for_folder,
     ShareRole,
 )
+from .services import llm
 from .services.voice_service import get_document_terms
 
 logger = logging.getLogger(__name__)
@@ -637,7 +638,7 @@ class DocumentViewSet(viewsets.ModelViewSet):
 
         try:
             # Step 1: Generate embedding for the query
-            query_embedding = generate_embedding(query)
+            query_embedding = generate_embedding(query, user=request.user)
 
             # Step 2: Search documents
             user = request.user
@@ -1519,7 +1520,6 @@ class AIConversationViewSet(viewsets.ModelViewSet):
         Returns:
             AIConversation object with question and answer
         """
-        from openai import OpenAI
         from .embedding_utils import generate_embedding
 
         document_id = request.data.get('document_id')
@@ -1553,7 +1553,7 @@ class AIConversationViewSet(viewsets.ModelViewSet):
 
         # Step 1: Generate query embedding
         try:
-            query_embedding = generate_embedding(query)
+            query_embedding = generate_embedding(query, user=request.user)
         except Exception:
             logger.exception("ask_ai: failed to embed query for document %s", document_id)
             return Response(
@@ -1645,12 +1645,11 @@ Current question: {query}
 
 Please provide a helpful answer based on the excerpts above."""
 
-        # Step 6: Call OpenAI API
+        # Step 6: Call the LLM
         try:
-            client = OpenAI(api_key=settings.OPENAI_API_KEY)
-
-            response = client.chat.completions.create(
-                model="gpt-4o-mini",  # Cost-effective model
+            response = llm.chat(
+                purpose="rag",
+                user=request.user,
                 messages=[
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt}
@@ -1659,8 +1658,8 @@ Please provide a helpful answer based on the excerpts above."""
                 max_tokens=500
             )
 
-            ai_message = response.choices[0].message.content
-            token_usage = response.usage.total_tokens
+            ai_message = response.text
+            token_usage = response.total_tokens
 
         except Exception:
             logger.exception("ask_ai: LLM call failed for document %s", document_id)
@@ -1675,7 +1674,7 @@ Please provide a helpful answer based on the excerpts above."""
             user=request.user,
             user_question=query,
             ai_response=ai_message,
-            ai_model="gpt-4o-mini",
+            ai_model=response.model[:50],
             token_count=token_usage
         )
 
@@ -1708,7 +1707,6 @@ Please provide a helpful answer based on the excerpts above."""
             "is_new_clip": true/false
         }
         """
-        from openai import OpenAI
         from .embedding_utils import generate_embedding
 
         # Extract parameters
@@ -1747,7 +1745,7 @@ Please provide a helpful answer based on the excerpts above."""
             related_documents = []
             if include_library and settings.ENABLE_EMBEDDINGS:
                 try:
-                    query_embedding = generate_embedding(query)
+                    query_embedding = generate_embedding(query, user=request.user)
 
                     # Search documents
                     owned = Q(document__owner=request.user)
@@ -1779,7 +1777,7 @@ Please provide a helpful answer based on the excerpts above."""
                 except Exception as e:
                     logger.warning(f"Library search failed: {e}")
 
-            # Step 3: Build context and call OpenAI
+            # Step 3: Build context and call the LLM
             system_message = "You are a helpful research assistant. Answer the user's question based on the provided content."
 
             context_parts = [f"Content from {title} ({url}):\n{content[:5000]}"]
@@ -1789,9 +1787,9 @@ Please provide a helpful answer based on the excerpts above."""
                 for doc in related_documents:
                     context_parts.append(f"- {doc['title']}: {doc['excerpt']}")
 
-            client = OpenAI(api_key=settings.OPENAI_API_KEY)
-            response = client.chat.completions.create(
-                model="gpt-4o-mini",
+            response = llm.chat(
+                purpose="web_chat",
+                user=request.user,
                 messages=[
                     {"role": "system", "content": system_message},
                     {"role": "user", "content": f"{''.join(context_parts)}\n\nQuestion: {query}"}
@@ -1800,8 +1798,8 @@ Please provide a helpful answer based on the excerpts above."""
                 max_tokens=1000
             )
 
-            ai_response = response.choices[0].message.content
-            token_usage = response.usage.total_tokens
+            ai_response = response.text
+            token_usage = response.total_tokens
 
             # Step 4: Save conversation history with related documents
             conversation = AIConversation.objects.create(
@@ -1810,7 +1808,7 @@ Please provide a helpful answer based on the excerpts above."""
                 user_question=query,
                 ai_response=ai_response,
                 related_documents=related_documents,
-                ai_model="gpt-4o-mini",
+                ai_model=response.model[:50],
                 token_count=token_usage
             )
 
@@ -2327,7 +2325,7 @@ class VoiceQueryView(APIView):
             audio_file.name = audio.name or 'recording.webm'
             
             # Transcribe with OpenAI Whisper
-            result = transcribe_audio(audio_file, prompt=prompt)
+            result = transcribe_audio(audio_file, prompt=prompt, user=request.user)
             
             return Response({
                 'transcript': result['text'],
