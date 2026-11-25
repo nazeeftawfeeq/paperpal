@@ -569,3 +569,42 @@ class ProcessWebClipTaskTestCase(TestCase):
         self.assertEqual(self.clip.processing_status, "completed")
         self.OpenAI.assert_not_called()
         self.generate_embeddings_batch.assert_not_called()
+
+
+def _openai_returning(content):
+    client = _fake_openai_client()
+    client.chat.completions.create.return_value.choices[0].message.content = content
+    return client
+
+
+@override_settings(
+    OPENAI_API_KEY="test-key", METADATA_CHARS_LIMIT=10, SUMMARY_CHARS_LIMIT=20, TERMS_CHARS_LIMIT=30,
+)
+class LLMInputLimitsTestCase(TestCase):
+    """Pipeline LLM calls truncate their input to the *_CHARS_LIMIT settings."""
+
+    text = "abcdefghij" * 10  # 100 chars
+
+    def sent_text(self, client):
+        return client.chat.completions.create.call_args.kwargs["messages"][-1]["content"]
+
+    def test_metadata_uses_metadata_chars_limit(self):
+        from .tasks import extract_metadata_with_llm
+        client = _openai_returning('{"title": "T"}')
+        with mock.patch("library.tasks.OpenAI", return_value=client):
+            self.assertEqual(extract_metadata_with_llm(self.text), {"title": "T"})
+        self.assertEqual(self.sent_text(client), self.text[:10])
+
+    def test_summary_uses_summary_chars_limit(self):
+        from .tasks import generate_summary_with_llm
+        client = _openai_returning("A summary.")
+        with mock.patch("library.tasks.OpenAI", return_value=client):
+            self.assertEqual(generate_summary_with_llm(self.text), "A summary.")
+        self.assertEqual(self.sent_text(client), self.text[:20])
+
+    def test_terms_use_terms_chars_limit(self):
+        from .services.voice_service import extract_terms_with_llm
+        client = _openai_returning('["BERT", "ASR"]')
+        with mock.patch("openai.OpenAI", return_value=client):
+            self.assertEqual(extract_terms_with_llm(self.text), ["BERT", "ASR"])
+        self.assertTrue(self.sent_text(client).endswith("\n\n" + self.text[:30]))

@@ -183,8 +183,8 @@ def extract_metadata_with_llm(text: str) -> Dict[str, Any]:
 
     client = OpenAI(api_key=settings.OPENAI_API_KEY)
 
-    # Use first 3000 characters (usually contains title/author/abstract)
-    prompt_text = text[:3000]
+    # The start of a paper usually holds the title, authors and abstract
+    prompt_text = text[:settings.METADATA_CHARS_LIMIT]
 
     for attempt in range(3):
         try:
@@ -239,9 +239,8 @@ def generate_summary_with_llm(text: str) -> str:
 
     client = OpenAI(api_key=settings.OPENAI_API_KEY)
 
-    # Truncate to ~8000 tokens worth of text (GPT-4o-mini has 128k context but we keep it reasonable)
-    max_chars = 30000
-    truncated = text[:max_chars]
+    # Keep the prompt bounded (SUMMARY_CHARS_LIMIT, default 30k chars ≈ 8k tokens)
+    truncated = text[:settings.SUMMARY_CHARS_LIMIT]
 
     for attempt in range(3):
         try:

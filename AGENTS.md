@@ -64,7 +64,6 @@ Extension: run from `apps/extension`.
 - The DB columns `DocumentChunk.embedding` and `WebClipChunk.embedding` are fixed at 1536 dimensions. Changing `EMBEDDING_MODEL` to a model with a different size breaks storage.
 - Processing needs Redis **and** a running worker. Otherwise docs sit in `processing` forever.
 - `TESSERACT_CMD` is documented but not read by any code, so ocrmypdf uses PATH.
-- `METADATA_CHARS_LIMIT` / `SUMMARY_CHARS_LIMIT` are partly bypassed by hardcoded slices in `tasks.py`.
 - Web clips are summarised and embedded by `process_web_clip_task` after `clip_from_web` / `chat_with_content` save them, so a new clip has no summary or chunks until the worker finishes. The extension side panel polls `WebClip.processing_status`.
 - There are two RAG implementations (`AIConversationViewSet.ask_ai` and `chat_with_content`). Fix bugs in both until they are consolidated.
 - Silero VAD downloads through `torch.hub` on first use, so the first voice request needs network access and is slow.
