@@ -66,7 +66,7 @@ Extension: run from `apps/extension`.
 - `TESSERACT_CMD` is documented but not read by any code, so ocrmypdf uses PATH.
 - `METADATA_CHARS_LIMIT` / `SUMMARY_CHARS_LIMIT` are partly bypassed by hardcoded slices in `tasks.py`.
 - Web clips are summarised and embedded by `process_web_clip_task` after `clip_from_web` / `chat_with_content` save them, so a new clip has no summary or chunks until the worker finishes. The extension side panel polls `WebClip.processing_status`.
-- There are three RAG implementations (`ChatMessageViewSet.ask_ai`, which is unused by any client, `AIConversationViewSet.ask_ai`, and `chat_with_content`). Fix bugs in all of them until they are consolidated.
+- There are two RAG implementations (`AIConversationViewSet.ask_ai` and `chat_with_content`). Fix bugs in both until they are consolidated.
 - Silero VAD downloads through `torch.hub` on first use, so the first voice request needs network access and is slow.
 - `DocumentSerializer.get_file_url` returns relative URLs for localhost hosts and absolute ones elsewhere.
 - The extension hardcodes `http://127.0.0.1:8000/api/v1` and `http://localhost:5173`.
