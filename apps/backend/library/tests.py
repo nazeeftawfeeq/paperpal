@@ -775,3 +775,24 @@ class RAGTestCase(TestCase):
         self.assertIn("Related documents from user's library:\n- Mine: close chunk\n- SharedWithMe: shared chunk", user)
         self.assertNotIn("private chunk", user)
         self.assertTrue(user.endswith("\n\nQuestion: Why?"))
+
+
+class BulkUploadTestCase(TestCase):
+    def test_created_entries_carry_the_file_index(self):
+        client = APIClient()
+        client.force_authenticate(user=User.objects.create_user(username="bulk", password="testpass123"))
+        files = [
+            SimpleUploadedFile("notes.txt", b"not a pdf", content_type="text/plain"),
+            SimpleUploadedFile("a.pdf", b"%PDF a", content_type="application/pdf"),
+            SimpleUploadedFile("b.pdf", b"%PDF b", content_type="application/pdf"),
+        ]
+        with mock.patch("library.tasks.process_document_task.delay", return_value=mock.MagicMock(id="task")):
+            r = client.post(
+                "/api/v1/library/documents/bulk_upload/",
+                {"files": files, "paths": ["notes.txt", "Papers/a.pdf", "Papers/Sub/b.pdf"], "root_folder_id": "null"},
+                format="multipart",
+            )
+        self.assertEqual(r.status_code, 201)
+        self.assertEqual([(c["title"], c["index"]) for c in r.data["created"]], [("a", 1), ("b", 2)])
+        self.assertEqual(r.data["skipped"], [{"name": "notes.txt", "reason": "Not a PDF"}])
+        self.assertNotEqual(r.data["created"][0]["folder"], r.data["created"][1]["folder"])

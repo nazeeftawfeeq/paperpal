@@ -891,11 +891,25 @@ export default function LibraryPage() {
     setUploading(true);
     setUploadComplete(false);
     try {
-      await bulkUpload(
+      const { created } = await bulkUpload(
         pdfs as File[],
         paths,
         viewMode === "shared-with-me" ? null : currentFolderId
       );
+      // Track each new document in the upload progress panel, like single-file uploads.
+      // The library only lists completed documents, so without this the folder looks empty.
+      for (const doc of created) {
+        const file = pdfs[doc.index];
+        addUpload({
+          id: doc.id,
+          filename: file?.name ?? doc.title,
+          status: "pending",
+          progress: 0,
+          startedAt: new Date(),
+          fileSize: file?.size ?? 0,
+          folderId: doc.folder,
+        });
+      }
       await load();
       setUploadComplete(true);
       setTimeout(() => setUploadComplete(false), 1500);
