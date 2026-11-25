@@ -274,3 +274,116 @@ class AnnotationAPITestCase(TestCase):
         
         response = self.client.post('/api/v1/library/annotations/', data, format='json')
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+from unittest import mock
+
+from django.test import override_settings
+
+from .models import WebClip
+
+CLIP_URL = "/api/v1/library/documents/clip_from_web/"
+CHAT_URL = "/api/v1/library/ai-conversations/chat_with_content/"
+
+
+def _fake_openai_client():
+    """A stand-in for openai.OpenAI(...) whose chat completion returns a fixed answer."""
+    client = mock.MagicMock()
+    completion = mock.MagicMock()
+    completion.choices = [mock.MagicMock(message=mock.MagicMock(content="fake answer"))]
+    completion.usage.total_tokens = 42
+    client.chat.completions.create.return_value = completion
+    return client
+
+
+@override_settings(
+    MAX_QUERY_CHARS=20, MAX_CHAT_CONTENT_CHARS=100, MAX_CLIP_CHARS=200,
+    ENABLE_EMBEDDINGS=False, OPENAI_API_KEY="test-key",
+)
+class AIInputLimitsTestCase(TestCase):
+    """clip_from_web and chat_with_content reject oversized input before any AI call."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.user = User.objects.create_user(username="clipper", password="testpass123")
+        self.client.force_authenticate(user=self.user)
+        patcher = mock.patch("openai.OpenAI", return_value=_fake_openai_client())
+        self.openai_cls = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def page(self, **overrides):
+        data = {
+            "url": "https://example.com/a",
+            "title": "A page",
+            "content": "some text",
+            "metadata": {"author": "Ann", "domain": "example.com", "description": "d"},
+        }
+        data.update(overrides)
+        return data
+
+    # clip_from_web
+    def test_clip_rejects_content_over_limit(self):
+        r = self.client.post(CLIP_URL, self.page(content="x" * 201), format="json")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("content", r.data["errors"])
+        self.assertIn("limit is 200", r.data["detail"])
+        self.assertFalse(WebClip.objects.exists())
+        self.openai_cls.assert_not_called()
+
+    def test_clip_accepts_content_at_limit(self):
+        r = self.client.post(CLIP_URL, self.page(content="x" * 200), format="json")
+        self.assertEqual(r.status_code, 201)
+        clip = WebClip.objects.get()
+        self.assertEqual(clip.author, "Ann")
+        self.assertEqual(clip.domain, "example.com")
+        self.assertEqual(clip.summary, "fake answer")
+
+    def test_clip_allows_missing_content_and_metadata(self):
+        r = self.client.post(CLIP_URL, {"url": "https://example.com/b", "title": "B"}, format="json")
+        self.assertEqual(r.status_code, 201)
+        self.assertEqual(WebClip.objects.get().extracted_text, "")
+        self.openai_cls.assert_not_called()
+
+    def test_clip_requires_url_and_title(self):
+        r = self.client.post(CLIP_URL, {"content": "text"}, format="json")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("url", r.data["errors"])
+        self.assertIn("title", r.data["errors"])
+
+    def test_clip_rejects_non_string_content(self):
+        r = self.client.post(CLIP_URL, self.page(content={"a": 1}), format="json")
+        self.assertEqual(r.status_code, 400)
+        self.assertFalse(WebClip.objects.exists())
+
+    def test_clip_truncates_long_title_to_column_size(self):
+        r = self.client.post(CLIP_URL, self.page(title="t" * 600, metadata=None), format="json")
+        self.assertEqual(r.status_code, 201)
+        clip = WebClip.objects.get()
+        self.assertEqual(len(clip.title), 500)
+        self.assertEqual(clip.author, "")
+
+    # chat_with_content
+    def test_chat_rejects_content_over_limit(self):
+        r = self.client.post(CHAT_URL, self.page(content="x" * 101, query="why?"), format="json")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("content", r.data["errors"])
+        self.assertIn("limit is 100", r.data["error"])
+        self.assertFalse(WebClip.objects.exists())
+        self.openai_cls.assert_not_called()
+
+    def test_chat_rejects_query_over_limit(self):
+        r = self.client.post(CHAT_URL, self.page(query="q" * 21), format="json")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("query", r.data["errors"])
+        self.openai_cls.assert_not_called()
+
+    def test_chat_requires_content_and_query(self):
+        r = self.client.post(CHAT_URL, self.page(content="", query=""), format="json")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("content", r.data["errors"])
+        self.assertIn("query", r.data["errors"])
+
+    def test_chat_within_limits_answers(self):
+        r = self.client.post(CHAT_URL, self.page(content="x" * 100, query="q" * 20), format="json")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.data["ai_response"], "fake answer")
+        self.assertTrue(r.data["is_new_clip"])

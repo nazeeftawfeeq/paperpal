@@ -245,6 +245,12 @@ CELERY_ENABLE_UTC = True
 
 OPENAI_API_KEY = os.getenv('OPENAI_API_KEY', '')
 
+# Size limits for user-supplied text sent to AI models (characters).
+# Requests over a limit are rejected with HTTP 400. See specs/ai-cost-limits.md.
+MAX_QUERY_CHARS = int(os.getenv('MAX_QUERY_CHARS', '1000'))  # chat_with_content question
+MAX_CHAT_CONTENT_CHARS = int(os.getenv('MAX_CHAT_CONTENT_CHARS', '50000'))  # chat_with_content page text
+MAX_CLIP_CHARS = int(os.getenv('MAX_CLIP_CHARS', '200000'))  # clip_from_web page text
+
 
 # ============================================================================
 # DOCUMENT PROCESSING CONFIGURATION
