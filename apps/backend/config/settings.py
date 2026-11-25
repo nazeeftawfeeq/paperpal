@@ -276,6 +276,9 @@ METADATA_CHARS_LIMIT = int(os.getenv('METADATA_CHARS_LIMIT', '3000'))
 # Maximum characters to use for summary generation
 SUMMARY_CHARS_LIMIT = int(os.getenv('SUMMARY_CHARS_LIMIT', '30000'))
 
+# Maximum characters to use for technical term extraction (voice prompts, RAG)
+TERMS_CHARS_LIMIT = int(os.getenv('TERMS_CHARS_LIMIT', '8000'))
+
 # Embedding configuration for semantic search
 ENABLE_EMBEDDINGS = os.getenv('ENABLE_EMBEDDINGS', '1') == '1'
 EMBEDDING_MODEL = os.getenv('EMBEDDING_MODEL', 'text-embedding-3-small')

@@ -36,8 +36,8 @@ def extract_terms_with_llm(text: str, max_terms: int = 50) -> list[str]:
     if not text or not text.strip():
         return []
     
-    # Limit text to avoid token limits (~4000 chars ≈ 1000 tokens)
-    text_sample = text[:8000] if len(text) > 8000 else text
+    # Keep the prompt bounded (TERMS_CHARS_LIMIT, default 8000 chars ≈ 2k tokens)
+    text_sample = text[:settings.TERMS_CHARS_LIMIT]
     
     try:
         from openai import OpenAI
