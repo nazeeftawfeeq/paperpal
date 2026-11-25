@@ -60,7 +60,7 @@ Extension: run from `apps/extension`.
 - Never commit `.env*` files, user uploads (`media/`, `documents/`) or API keys.
 
 ## Gotchas & Non-Obvious Constraints
-- Postgres must have pgvector enabled (`CREATE EXTENSION vector;`). No migration creates it. The SQLite fallback in `settings.py` cannot run the vector migrations.
+- Postgres needs the pgvector extension available on the server. Migration `library/0012` runs `CREATE EXTENSION IF NOT EXISTS vector`, which needs a role allowed to create extensions (Neon's owner role is). The SQLite fallback in `settings.py` cannot run the vector migrations.
 - The DB columns `DocumentChunk.embedding` and `WebClipChunk.embedding` are fixed at 1536 dimensions. Changing `EMBEDDING_MODEL` to a model with a different size breaks storage.
 - Processing needs Redis **and** a running worker. Otherwise docs sit in `processing` forever.
 - `TESSERACT_CMD` is documented but not read by any code, so ocrmypdf uses PATH.
