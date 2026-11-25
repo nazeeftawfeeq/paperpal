@@ -24,6 +24,9 @@ from .serializers import (
     ChatMessageSerializer,
     AIConversationSerializer,
     WebClipSerializer,
+    ClipFromWebSerializer,
+    ChatWithContentSerializer,
+    first_error_message,
 )
 from .permissions import (
     DocumentPermission,
@@ -794,16 +797,14 @@ class DocumentViewSet(viewsets.ModelViewSet):
         """
         from .models import WebClip, WebClipChunk
 
-        url = request.data.get('url', '').strip()
-        title = request.data.get('title', '').strip()
-        content = request.data.get('content', '').strip()
-        metadata = request.data.get('metadata', {})
-
-        if not url or not title:
+        input_serializer = ClipFromWebSerializer(data=request.data)
+        if not input_serializer.is_valid():
             return Response(
-                {'detail': 'url and title are required'},
+                {'detail': first_error_message(input_serializer.errors), 'errors': input_serializer.errors},
                 status=status.HTTP_400_BAD_REQUEST
             )
+        data = input_serializer.validated_data
+        url, title, content = data['url'], data['title'], data['content']
 
         try:
             # Check if this URL was already clipped by this user
@@ -828,8 +829,8 @@ class DocumentViewSet(viewsets.ModelViewSet):
                 owner=request.user,
                 url=url,
                 title=title,
-                author=metadata.get('author', ''),
-                domain=metadata.get('domain', ''),
+                author=data['author'],
+                domain=data['domain'],
                 extracted_text=content
             )
 
@@ -1952,24 +1953,15 @@ Please provide a helpful answer based on the excerpts above."""
         from .embedding_utils import generate_embedding, chunk_text
 
         # Extract parameters
-        url = request.data.get('url', '').strip()
-        title = request.data.get('title', '').strip()
-        content = request.data.get('content', '').strip()
-        query = request.data.get('query', '').strip()
-        metadata = request.data.get('metadata', {})
-        include_library = request.data.get('include_library', True)
-
-        if not url or not title or not content:
+        input_serializer = ChatWithContentSerializer(data=request.data)
+        if not input_serializer.is_valid():
             return Response(
-                {'error': 'url, title, and content are required'},
+                {'error': first_error_message(input_serializer.errors), 'errors': input_serializer.errors},
                 status=status.HTTP_400_BAD_REQUEST
             )
-
-        if not query:
-            return Response(
-                {'error': 'query is required'},
-                status=status.HTTP_400_BAD_REQUEST
-            )
+        data = input_serializer.validated_data
+        url, title, content, query = data['url'], data['title'], data['content'], data['query']
+        include_library = data['include_library']
 
         try:
             # Step 1: Create or retrieve WebClip (duplicate detection)
@@ -1978,8 +1970,8 @@ Please provide a helpful answer based on the excerpts above."""
                 url=url,
                 defaults={
                     'title': title,
-                    'author': metadata.get('author', ''),
-                    'domain': metadata.get('domain', ''),
+                    'author': data['author'],
+                    'domain': data['domain'],
                     'extracted_text': content
                 }
             )

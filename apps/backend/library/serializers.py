@@ -1,4 +1,5 @@
 from rest_framework import serializers
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from .models import (
     Document, Annotation, Folder, FolderShare, DocumentShare, ShareRole,
@@ -397,3 +398,67 @@ class WebClipSearchResultSerializer(serializers.Serializer):
         child=serializers.DictField(),
         required=False
     )
+
+# ---------------------------------------------------------------------------
+# Request validation for endpoints that send user-supplied text to AI models.
+# Limits are read from settings at validation time (see config/settings.py).
+# ---------------------------------------------------------------------------
+
+def max_chars_validator(setting_name: str, label: str):
+    """Reject strings longer than settings.<setting_name> characters."""
+    def validate(value: str) -> None:
+        limit = getattr(settings, setting_name)
+        if len(value) > limit:
+            raise serializers.ValidationError(
+                f"{label} is too long ({len(value):,} characters). The limit is {limit:,}."
+            )
+    return validate
+
+
+def first_error_message(errors) -> str:
+    """Flatten DRF serializer errors into one readable message for {"detail"/"error"}."""
+    if isinstance(errors, dict):
+        for field, value in errors.items():
+            message = first_error_message(value)
+            return message if field == "non_field_errors" else f"{field}: {message}"
+    if isinstance(errors, list) and errors:
+        return first_error_message(errors[0])
+    return str(errors)
+
+
+class WebPageMetadataSerializer(serializers.Serializer):
+    author = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    domain = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    description = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+
+
+class WebPageInputSerializer(serializers.Serializer):
+    """Common fields the extension sends for a web page."""
+    url = serializers.CharField(max_length=WebClip._meta.get_field("url").max_length)
+    title = serializers.CharField()
+    metadata = WebPageMetadataSerializer(required=False, allow_null=True)
+
+    def validate(self, attrs):
+        # Truncate display fields to the model's column sizes instead of failing the request.
+        metadata = attrs.get("metadata") or {}
+        attrs["title"] = attrs["title"][:WebClip._meta.get_field("title").max_length]
+        attrs["author"] = (metadata.get("author") or "")[:WebClip._meta.get_field("author").max_length]
+        attrs["domain"] = (metadata.get("domain") or "")[:WebClip._meta.get_field("domain").max_length]
+        return attrs
+
+
+class ClipFromWebSerializer(WebPageInputSerializer):
+    content = serializers.CharField(
+        required=False, allow_blank=True, default="",
+        validators=[max_chars_validator("MAX_CLIP_CHARS", "Page content")],
+    )
+
+
+class ChatWithContentSerializer(WebPageInputSerializer):
+    content = serializers.CharField(
+        validators=[max_chars_validator("MAX_CHAT_CONTENT_CHARS", "Page content")],
+    )
+    query = serializers.CharField(
+        validators=[max_chars_validator("MAX_QUERY_CHARS", "Question")],
+    )
+    include_library = serializers.BooleanField(required=False, default=True)
