@@ -12,7 +12,7 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 
 from pathlib import Path
 from dotenv import load_dotenv  
-import os, dj_database_url
+import os, sys, dj_database_url
 from datetime import timedelta
 
 
@@ -176,6 +176,42 @@ STATIC_URL = 'static/'
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+
+
+# Logging: everything goes to the console (stderr). LOG_LEVEL sets the level for app and
+# library loggers; DJANGO_LOG_LEVEL the level for Django's own (request errors etc.).
+# The Celery worker installs its own root handler, so this mostly shapes the web process.
+# `manage.py test` defaults to quieter levels so expected 4xx responses don't flood the output.
+TESTING = sys.argv[1:2] == ["test"]
+LOG_LEVEL = os.getenv("LOG_LEVEL", "WARNING" if TESTING else "INFO").upper()
+DJANGO_LOG_LEVEL = os.getenv("DJANGO_LOG_LEVEL", "ERROR" if TESTING else "INFO").upper()
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {
+        "console": {
+            "format": "{asctime} {levelname} {name}: {message}",
+            "style": "{",
+        },
+    },
+    "handlers": {
+        "console": {
+            "class": "logging.StreamHandler",
+            "formatter": "console",
+        },
+    },
+    "root": {
+        "handlers": ["console"],
+        "level": LOG_LEVEL,
+    },
+    "loggers": {
+        "django": {
+            "handlers": ["console"],
+            "level": DJANGO_LOG_LEVEL,
+            "propagate": False,
+        },
+    },
+}
 
 
 USE_R2 = os.getenv("USE_R2", "0") == "1"
