@@ -37,6 +37,7 @@ from .permissions import (
     ShareRole,
 )
 from .services import rag
+from .sharing import inherit_shares_for_document, inherit_shares_for_folder_tree
 from .services.voice_service import get_document_terms
 
 logger = logging.getLogger(__name__)
@@ -224,6 +225,7 @@ class DocumentViewSet(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         document = serializer.save(owner=self.request.user)
+        inherit_shares_for_document(document)
 
         # Trigger async processing task
         from .tasks import process_document_task
@@ -236,11 +238,11 @@ class DocumentViewSet(viewsets.ModelViewSet):
         Check if moving document breaks share visibility.
         If so, require confirmation and unshare.
         """
-        instance = self.get_object()
+        instance = self.get_object()  # a separate copy: keeps the old folder_id after saving
 
         # Only check if user is the owner
         if instance.owner_id != self.request.user.id:
-            serializer.save()
+            self._save_and_inherit_shares(serializer, instance.folder_id)
             return
 
         old_folder_id = instance.folder_id
@@ -249,12 +251,12 @@ class DocumentViewSet(viewsets.ModelViewSet):
         # Check if folder is actually changing
         if new_folder_id is None and old_folder_id is None:
             # Both None, no change
-            serializer.save()
+            self._save_and_inherit_shares(serializer, instance.folder_id)
             return
 
         if new_folder_id and old_folder_id and new_folder_id.id == old_folder_id:
             # Same folder, no change
-            serializer.save()
+            self._save_and_inherit_shares(serializer, instance.folder_id)
             return
 
         # Folder is changing - check if document has shares
@@ -262,7 +264,7 @@ class DocumentViewSet(viewsets.ModelViewSet):
 
         if not shares.exists():
             # No shares, proceed normally
-            serializer.save()
+            self._save_and_inherit_shares(serializer, instance.folder_id)
             return
 
         # Check if this move breaks share visibility
@@ -292,7 +294,14 @@ class DocumentViewSet(viewsets.ModelViewSet):
             # Confirmed - delete shares
             shares.delete()
 
-        serializer.save()
+        self._save_and_inherit_shares(serializer, instance.folder_id)
+
+    def _save_and_inherit_shares(self, serializer, old_folder_id):
+        document = serializer.save()
+        if document.folder_id and document.folder_id != old_folder_id:
+            # Moved into a folder: people that folder is shared with get access too
+            inherit_shares_for_document(document)
+        return document
 
     def _should_unshare_on_move(self, old_folder_id, new_folder_id):
         """
@@ -575,12 +584,14 @@ class DocumentViewSet(viewsets.ModelViewSet):
                     parent_obj = Folder.objects.filter(owner=request.user, name=d, parent=parent).first()
                     if not parent_obj:
                         parent_obj = Folder.objects.create(owner=request.user, name=d, parent=parent)
+                        inherit_shares_for_folder_tree(parent_obj)
                     parent = parent_obj
 
                 with transaction.atomic():
                     doc = Document(owner=request.user, folder=parent, title=Path(filename).stem)
                     doc.file.save(filename, f)
                     doc.save()
+                    inherit_shares_for_document(doc)
 
                 # Trigger processing
                 from .tasks import process_document_task
@@ -1005,7 +1016,15 @@ class FolderViewSet(viewsets.ModelViewSet):
         return qs
 
     def perform_create(self, serializer):
-        serializer.save(owner=self.request.user)
+        folder = serializer.save(owner=self.request.user)
+        inherit_shares_for_folder_tree(folder)
+
+    def perform_update(self, serializer):
+        old_parent_id = serializer.instance.parent_id
+        folder = serializer.save()
+        if folder.parent_id and folder.parent_id != old_parent_id:
+            # Moved into another folder: its shares now cover this whole subtree
+            inherit_shares_for_folder_tree(folder)
 
 
 # ---------------------------------------------------------------------------

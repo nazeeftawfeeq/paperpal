@@ -952,3 +952,134 @@ class ProcessDocumentRetryPolicyTestCase(TestCase):
         retry.assert_called_once()
         self.doc.refresh_from_db()
         self.assertEqual(self.doc.processing_status, "pending")
+
+
+
+class FolderShareInheritanceTestCase(TestCase):
+    """
+    Sharing a folder gives access to everything below it, at any depth, including
+    things added or moved in after it was shared. Shares are stored per item: sharing
+    a folder copies the share onto every subfolder and document (FolderShareViewSet).
+    """
+
+    def setUp(self):
+        from .models import Folder
+        self.Folder = Folder
+        self.owner = User.objects.create_user(username="sharer", password="testpass123")
+        self.friend = User.objects.create_user(username="friend", password="testpass123")
+        self.stranger = User.objects.create_user(username="nobody", password="testpass123")
+        self.shared = Folder.objects.create(owner=self.owner, name="Shared")
+        self.sub = Folder.objects.create(owner=self.owner, name="Sub", parent=self.shared)
+        self.deep = Folder.objects.create(owner=self.owner, name="Deep", parent=self.sub)
+        self.elsewhere = Folder.objects.create(owner=self.owner, name="Elsewhere")
+        self.docs = {"top": self.doc(self.shared, "top"), "sub": self.doc(self.sub, "sub"), "deep": self.doc(self.deep, "deep")}
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.owner)
+        r = self.client.post("/api/v1/library/folder-shares/", {
+            "folder": self.shared.id, "user_id": self.friend.id, "role": "commenter",
+        }, format="json")
+        self.assertEqual(r.status_code, 201, r.data)
+        delay = mock.patch("library.tasks.process_document_task.delay", return_value=mock.MagicMock(id="task"))
+        delay.start()
+        self.addCleanup(delay.stop)
+
+    def doc(self, folder, title):
+        return Document.objects.create(
+            owner=self.owner, folder=folder, title=title, processing_status="completed",
+            file=SimpleUploadedFile(f"{title}.pdf", b"%PDF fake", content_type="application/pdf"),
+        )
+
+    def assert_friend_has(self, *, docs=(), folders=()):
+        from .permissions import effective_role_for_document, effective_role_for_folder
+        self.client.force_authenticate(user=self.friend)
+        for d in docs:
+            with self.subTest(doc=d.title):
+                self.assertEqual(effective_role_for_document(self.friend, d), "commenter")
+                self.assertEqual(self.client.get(f"/api/v1/library/documents/{d.id}/").status_code, 200)
+        for f in folders:
+            with self.subTest(folder=f.name):
+                self.assertEqual(effective_role_for_folder(self.friend, f), "commenter")
+                self.assertEqual(self.client.get(f"/api/v1/library/folders/{f.id}/").status_code, 200)
+
+    def test_existing_items_at_every_depth(self):
+        self.assert_friend_has(docs=self.docs.values(), folders=[self.shared, self.sub, self.deep])
+
+    def test_stranger_has_no_access(self):
+        self.client.force_authenticate(user=self.stranger)
+        for d in self.docs.values():
+            self.assertEqual(self.client.get(f"/api/v1/library/documents/{d.id}/").status_code, 404)
+
+    def test_friend_can_comment_at_every_depth(self):
+        self.client.force_authenticate(user=self.friend)
+        for name, d in self.docs.items():
+            with self.subTest(doc=name):
+                r = self.client.post("/api/v1/library/annotations/", {
+                    "document": d.id, "type": "highlight", "page_index": 0, "text": "x",
+                    "position": {"x": 0, "y": 0, "width": 1, "height": 1, "pageWidth": 800, "pageHeight": 1000},
+                }, format="json")
+                self.assertEqual(r.status_code, 201, r.data)
+
+    def test_document_uploaded_later(self):
+        r = self.client.post("/api/v1/library/documents/", {
+            "title": "later", "folder": self.deep.id,
+            "file": SimpleUploadedFile("later.pdf", b"%PDF later", content_type="application/pdf"),
+        }, format="multipart")
+        self.assertEqual(r.status_code, 201, r.data)
+        self.assert_friend_has(docs=[Document.objects.get(id=r.data["id"])])
+
+    def test_bulk_upload_later(self):
+        r = self.client.post("/api/v1/library/documents/bulk_upload/", {
+            "files": [SimpleUploadedFile("b.pdf", b"%PDF b", content_type="application/pdf")],
+            "paths": ["NewDir/b.pdf"], "root_folder_id": str(self.sub.id),
+        }, format="multipart")
+        self.assertEqual(r.status_code, 201, r.data)
+        created = r.data["created"][0]
+        self.assert_friend_has(
+            docs=[Document.objects.get(id=created["id"])], folders=[self.Folder.objects.get(id=created["folder"])]
+        )
+
+    def test_subfolder_created_later(self):
+        r = self.client.post("/api/v1/library/folders/", {"name": "New", "parent": self.deep.id}, format="json")
+        self.assertEqual(r.status_code, 201, r.data)
+        self.assert_friend_has(folders=[self.Folder.objects.get(id=r.data["id"])])
+
+    def test_document_moved_in_later(self):
+        d = self.doc(self.elsewhere, "moved")
+        r = self.client.patch(f"/api/v1/library/documents/{d.id}/", {"folder": self.sub.id}, format="json")
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assert_friend_has(docs=[d])
+
+    def test_folder_tree_moved_in_later(self):
+        inner = self.Folder.objects.create(owner=self.owner, name="Inner", parent=self.elsewhere)
+        d = self.doc(inner, "inner-doc")
+        r = self.client.patch(f"/api/v1/library/folders/{self.elsewhere.id}/", {"parent": self.sub.id}, format="json")
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assert_friend_has(docs=[d], folders=[self.elsewhere, inner])
+
+
+class FolderParentOwnershipTestCase(TestCase):
+    """Folders can only be created in, or moved into, folders you own."""
+
+    def setUp(self):
+        from .models import Folder
+        self.alice = User.objects.create_user(username="alice2", password="testpass123")
+        self.mallory = User.objects.create_user(username="mallory", password="testpass123")
+        self.alices = Folder.objects.create(owner=self.alice, name="Private")
+        self.mine = Folder.objects.create(owner=self.mallory, name="Mine")
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.mallory)
+
+    def test_cannot_create_inside_someone_elses_folder(self):
+        r = self.client.post("/api/v1/library/folders/", {"name": "Sneaky", "parent": self.alices.id}, format="json")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("parent", r.data)
+
+    def test_cannot_move_into_someone_elses_folder(self):
+        r = self.client.patch(f"/api/v1/library/folders/{self.mine.id}/", {"parent": self.alices.id}, format="json")
+        self.assertEqual(r.status_code, 400)
+        self.mine.refresh_from_db()
+        self.assertIsNone(self.mine.parent_id)
+
+    def test_can_still_nest_own_folders(self):
+        r = self.client.post("/api/v1/library/folders/", {"name": "Child", "parent": self.mine.id}, format="json")
+        self.assertEqual(r.status_code, 201)
