@@ -33,7 +33,7 @@ Extension: run from `apps/extension`.
 - `apps/backend/library/models.py`: Folder (materialised `path`), Document (+ `processing_status`, `technical_terms`), DocumentChunk (pgvector), Annotation, Folder/DocumentShare, ChatMessage, AIConversation, WebClip(+Chunk).
 - `apps/backend/library/views.py`: every library endpoint (ViewSets + APIViews, ~2.6k lines). Routes are in `library/urls.py`.
 - `apps/backend/library/tasks.py`: Celery pipeline `process_document_task` (extract → OCR → LLM metadata/summary → terms → embeddings), `process_web_clip_task` (clip summary + `WebClipChunk` embeddings, tracked in `WebClip.processing_status`), plus exports and cleanup.
-- `apps/backend/library/permissions.py`: share roles (`viewer`, `commenter`) and `effective_role_for_document/folder`.
+- `apps/backend/library/permissions.py`: share roles (`viewer`, `commenter`) and `effective_role_for_document/folder`. `library/sharing.py`: copies folder shares onto items added to a shared folder.
 - `apps/backend/library/services/llm.py`: the only place that talks to the AI provider (`chat()`, `embed()`, `transcribe()`, usage hooks). `library/services/rag.py`: retrieval and prompts for document Q&A and page chat.
 - `apps/backend/library/embedding_utils.py`, `library/services/`: chunking/embeddings, voice (terms, VAD, Whisper), PDF export, watermark, citations.
 - `apps/web/src/main.tsx` → `app/router.tsx` (`RequireAuth` guard) → `features/{auth,library,viewer}` pages.
@@ -43,6 +43,7 @@ Extension: run from `apps/extension`.
 ## Code Conventions & Patterns
 - **Auth**: DRF defaults to `JWTAuthentication` + `IsAuthenticated`. Public views set `AllowAny` explicitly. The web app keeps `access`/`refresh` in localStorage, and `api.ts` interceptors refresh tokens single-flight and hard-logout on failure.
 - **Authorisation**: check access with `effective_role_for_document(...)` / `role_at_least(...)` from `permissions.py`. Never filter by `owner` alone, because shared docs must work.
+- **Sharing model**: shares are stored per item. Sharing a folder writes a `FolderShare` for it and each subfolder and a `DocumentShare` for each document below it. A role is the owner check plus that item's own share record; nothing walks up the folder tree. Whenever a document or folder is created in, or moved into, a folder, call `inherit_shares_for_document` / `inherit_shares_for_folder_tree` from `library/sharing.py`, or the people that folder is shared with won't see it.
 - **API shape**: DRF `ModelViewSet` + `@action(detail=..., url_path=...)` for custom endpoints. Errors return `{"detail": ...}` or `{"error": ...}`, and the frontend reads both.
 - **Long work goes to Celery**: views save the model and call `task.delay(...)`. The UI polls status endpoints (`processing_status/`, `exports/<task_id>/`).
 - **AI calls**: go through `library/services/llm.py` (`llm.chat(messages, purpose=..., user=...)`, `llm.embed(...)`, `llm.transcribe(...)`). It holds the one cached client and reports every call's model, tokens and audio seconds to `register_usage_hook` hooks. Never build an `OpenAI(...)` client anywhere else, and pass `user=` so usage can be attributed. In tests, patch `library.services.llm.get_client` (or the wrappers).
@@ -62,6 +63,7 @@ Extension: run from `apps/extension`.
   - Use a throwaway local test account, never a real one. Each upload, chat or voice request spends real AI money, so use tiny test files and as few AI actions as the check needs.
   - The extension can't be loaded this way; check it by hand.
   - Playwright output and test files go in `.playwright-mcp/` (gitignored). `browser_file_upload` only accepts files under the repo. Folder uploads (`webkitdirectory`) hang there, so build `File` objects in the page (set `webkitRelativePath`), assign them to the input through a `DataTransfer` and dispatch `change`. The upload inputs only exist while the "Add New" menu is open.
+- **Library docs:** before using or changing a library API, look it up with the **Context7 MCP** (`resolve-library-id`, then `query-docs`) instead of relying on memory. This matters most for fast-moving or new dependencies (django-allauth headless, OpenRouter, Groq, pgvector, Celery, react-pdf/pdf.js, Vite, @crxjs). Check the pinned versions in `requirements.txt` / `package.json` and ask for docs that match them.
 - Keep changes scoped to the task. Update `.env.example` and README when you add config or commands.
 - Ask before installing, removing or upgrading packages, before running destructive git commands (reset, force-push, history rewrites, branch deletes), and before destructive DB operations (dropping or flushing data, deleting migrations, `--yes` cleanups).
 - Never commit `.env*` files, user uploads (`media/`, `documents/`) or API keys.
@@ -72,7 +74,7 @@ Extension: run from `apps/extension`.
 - Processing needs Redis **and** a running worker. Otherwise docs sit in `processing` forever.
 - `TESSERACT_CMD` is documented but not read by any code, so ocrmypdf uses PATH.
 - Web clips are summarised and embedded by `process_web_clip_task` after `clip_from_web` / `chat_with_content` save them, so a new clip has no summary or chunks until the worker finishes. The extension side panel polls `WebClip.processing_status`.
-- RAG lives in `library/services/rag.py` (`retrieve_chunks`, `build_document_messages` / `build_page_messages`, `answer`), used by `AIConversationViewSet.ask_ai` and `chat_with_content`. `semantic_search` still has its own retrieval query, which also covers documents in shared folders; `rag.library_chunks` covers only owned and directly shared documents.
+- RAG lives in `library/services/rag.py` (`retrieve_chunks`, `build_document_messages` / `build_page_messages`, `answer`), used by `AIConversationViewSet.ask_ai` and `chat_with_content`. `semantic_search` still has its own retrieval query. Both see owned documents plus those with a `DocumentShare`, which includes everything in shared folders (see Sharing model).
 - Silero VAD downloads through `torch.hub` on first use, so the first voice request needs network access and is slow.
 - `DocumentSerializer.get_file_url` returns relative URLs for localhost hosts and absolute ones elsewhere.
 - The extension hardcodes `http://127.0.0.1:8000/api/v1` and `http://localhost:5173`.
