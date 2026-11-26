@@ -26,6 +26,9 @@ from .serializers import (
     WebClipSerializer,
     ClipFromWebSerializer,
     ChatWithContentSerializer,
+    AskAISerializer,
+    SemanticSearchSerializer,
+    VoiceQuerySerializer,
     first_error_message,
 )
 from .permissions import (
@@ -601,16 +604,15 @@ class DocumentViewSet(viewsets.ModelViewSet):
         from .embedding_utils import generate_embedding
         from .serializers import WebClipSearchResultSerializer
 
-        query = request.data.get('query', '').strip()
-        folder_id = request.data.get('folder_id')
-        limit = request.data.get('limit', settings.MAX_SEARCH_RESULTS)
-        include_web_clips = request.data.get('include_web_clips', True)
-
-        if not query:
+        input_serializer = SemanticSearchSerializer(data=request.data)
+        if not input_serializer.is_valid():
             return Response(
-                {'detail': 'Query parameter is required'},
+                {'detail': first_error_message(input_serializer.errors), 'errors': input_serializer.errors},
                 status=status.HTTP_400_BAD_REQUEST
             )
+        data = input_serializer.validated_data
+        query, folder_id = data['query'], data['folder_id']
+        limit, include_web_clips = data['limit'], data['include_web_clips']
 
         if not settings.ENABLE_EMBEDDINGS:
             return Response(
@@ -618,15 +620,29 @@ class DocumentViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_503_SERVICE_UNAVAILABLE
             )
 
+        user = request.user
+        shared_folder_ids = _shared_folder_ids_for(user)
+
+        # Check the folder filter before paying for the query embedding.
+        if folder_id is not None:
+            folder = Folder.objects.filter(id=folder_id).first()
+            if folder is None:
+                return Response(
+                    {'detail': 'Invalid folder_id'},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            if folder.owner_id != user.id and folder_id not in shared_folder_ids:
+                return Response(
+                    {'detail': 'You do not have access to this folder'},
+                    status=status.HTTP_403_FORBIDDEN
+                )
+
         try:
             # Step 1: Generate embedding for the query
-            query_embedding = generate_embedding(query, user=request.user)
+            query_embedding = generate_embedding(query, user=user)
 
             # Step 2: Search documents
-            user = request.user
             owned = Q(document__owner=user)
-
-            shared_folder_ids = _shared_folder_ids_for(user)
             shared_doc_ids = _shared_document_ids_for(user)
 
             in_shared_folder = Q(document__folder_id__in=shared_folder_ids) if shared_folder_ids else Q(pk__in=[])
@@ -634,22 +650,8 @@ class DocumentViewSet(viewsets.ModelViewSet):
 
             accessible_chunks = DocumentChunk.objects.filter(owned | in_shared_folder | directly_shared)
 
-            # Filter by folder if specified
-            if folder_id and folder_id != 'null':
-                try:
-                    folder_id = int(folder_id)
-                    folder = Folder.objects.get(id=folder_id)
-                    if folder.owner_id != user.id and folder_id not in shared_folder_ids:
-                        return Response(
-                            {'detail': 'You do not have access to this folder'},
-                            status=status.HTTP_403_FORBIDDEN
-                        )
-                    accessible_chunks = accessible_chunks.filter(document__folder_id=folder_id)
-                except (ValueError, Folder.DoesNotExist):
-                    return Response(
-                        {'detail': 'Invalid folder_id'},
-                        status=status.HTTP_400_BAD_REQUEST
-                    )
+            if folder_id is not None:
+                accessible_chunks = accessible_chunks.filter(document__folder_id=folder_id)
 
             # Search document chunks
             similar_doc_chunks = accessible_chunks.annotate(
@@ -1535,22 +1537,15 @@ class AIConversationViewSet(viewsets.ModelViewSet):
         """
         from .embedding_utils import generate_embedding
 
-        document_id = request.data.get('document_id')
-        query = request.data.get('query', '').strip()
-        include_history = request.data.get('include_history', True)
-        history_limit = min(int(request.data.get('history_limit', 5)), 10)  # Max 10 for cost control
-
-        if not document_id:
+        input_serializer = AskAISerializer(data=request.data)
+        if not input_serializer.is_valid():
             return Response(
-                {'error': 'document_id is required'},
+                {'error': first_error_message(input_serializer.errors), 'errors': input_serializer.errors},
                 status=status.HTTP_400_BAD_REQUEST
             )
-
-        if not query:
-            return Response(
-                {'error': 'query is required'},
-                status=status.HTTP_400_BAD_REQUEST
-            )
+        data = input_serializer.validated_data
+        document_id, query = data['document_id'], data['query']
+        include_history, history_limit = data['include_history'], data['history_limit']
 
         # Check user has access to document
         try:
@@ -2176,29 +2171,14 @@ class VoiceQueryView(APIView):
             transcribe_audio
         )
         
-        # Validate required fields
-        audio = request.FILES.get('audio')
-        document_id = request.data.get('document_id')
-        
-        if not audio:
+        input_serializer = VoiceQuerySerializer(data=request.data)
+        if not input_serializer.is_valid():
             return Response(
-                {'error': 'Audio file is required'},
+                {'error': first_error_message(input_serializer.errors), 'errors': input_serializer.errors},
                 status=status.HTTP_400_BAD_REQUEST
             )
-        
-        if not document_id:
-            return Response(
-                {'error': 'document_id is required'},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-        
-        try:
-            document_id = int(document_id)
-        except (ValueError, TypeError):
-            return Response(
-                {'error': 'Invalid document_id'},
-                status=status.HTTP_400_BAD_REQUEST
-            )
+        audio = input_serializer.validated_data['audio']
+        document_id = input_serializer.validated_data['document_id']
         
         # Validate document access
         try:

@@ -1154,3 +1154,151 @@ class FolderMoveUnshareTestCase(FolderShareInheritanceTestCase):
         r = self.client.patch(f"/api/v1/library/documents/{self.docs['deep'].id}/", {"folder": None}, format="json")
         self.assertEqual(r.status_code, 403)
         self.assertTrue(r.data["requires_confirmation"])
+
+
+ASK_AI_URL = "/api/v1/library/ai-conversations/ask_ai/"
+SEARCH_URL = "/api/v1/library/documents/semantic_search/"
+VOICE_URL = "/api/v1/library/voice-query/"
+
+
+@override_settings(MAX_QUERY_CHARS=20, ENABLE_EMBEDDINGS=True, OPENAI_API_KEY="test-key", MAX_SEARCH_RESULTS=20)
+class AIRequestValidationTestCase(TestCase):
+    """ask_ai, semantic_search and voice-query validate their bodies (400) before any AI call."""
+
+    def setUp(self):
+        from .models import Folder
+        self.client = APIClient()
+        self.user = User.objects.create_user(username="asker", password="testpass123")
+        self.stranger = User.objects.create_user(username="other", password="testpass123")
+        self.client.force_authenticate(user=self.user)
+        self.doc = Document.objects.create(
+            owner=self.user, title="Doc", has_embeddings=True,
+            file=SimpleUploadedFile("doc.pdf", b"%PDF fake", content_type="application/pdf"),
+        )
+        self.my_folder = Folder.objects.create(owner=self.user, name="Mine")
+        self.their_folder = Folder.objects.create(owner=self.stranger, name="Theirs")
+        client_patcher = mock.patch(LLM_CLIENT, return_value=_fake_openai_client())
+        self.get_client = client_patcher.start()
+        self.addCleanup(client_patcher.stop)
+        embed_patcher = mock.patch("library.embedding_utils.generate_embedding", return_value=_vec(1.0))
+        self.embed = embed_patcher.start()
+        self.addCleanup(embed_patcher.stop)
+
+    def assert_rejected(self, r, field, key="error"):
+        self.assertEqual(r.status_code, 400, r.data)
+        self.assertIn(field, r.data["errors"])
+        self.assertTrue(r.data[key].startswith(f"{field}: "), r.data[key])
+        self.embed.assert_not_called()
+        self.get_client.assert_not_called()
+
+    # ask_ai
+    def ask(self, **overrides):
+        body = {"document_id": self.doc.id, "query": "why?"}
+        body.update(overrides)
+        return self.client.post(ASK_AI_URL, body, format="json")
+
+    def test_ask_rejects_non_integer_history_limit(self):
+        # Used to be an unguarded int() and a 500
+        self.assert_rejected(self.ask(history_limit="lots"), "history_limit")
+
+    def test_ask_rejects_negative_history_limit(self):
+        self.assert_rejected(self.ask(history_limit=-1), "history_limit")
+
+    def test_ask_rejects_bad_document_id(self):
+        self.assert_rejected(self.ask(document_id="abc"), "document_id")
+        r = self.client.post(ASK_AI_URL, {"query": "why?"}, format="json")
+        self.assert_rejected(r, "document_id")
+
+    def test_ask_rejects_blank_or_long_query(self):
+        self.assert_rejected(self.ask(query="   "), "query")
+        r = self.ask(query="q" * 21)
+        self.assert_rejected(r, "query")
+        self.assertIn("limit is 20", r.data["error"])
+
+    def test_ask_rejects_non_boolean_include_history(self):
+        self.assert_rejected(self.ask(include_history="maybe"), "include_history")
+
+    def test_ask_caps_history_limit(self):
+        from .serializers import AskAISerializer
+        s = AskAISerializer(data={"document_id": 1, "query": "q", "history_limit": 50})
+        self.assertTrue(s.is_valid(), s.errors)
+        self.assertEqual(s.validated_data["history_limit"], 10)
+        s = AskAISerializer(data={"document_id": 1, "query": " q "})
+        self.assertTrue(s.is_valid(), s.errors)
+        self.assertEqual(
+            dict(s.validated_data),
+            {"document_id": 1, "query": "q", "include_history": True, "history_limit": 5},
+        )
+
+    def test_ask_valid_request_reaches_the_document_check(self):
+        r = self.ask(document_id=999999)
+        self.assertEqual(r.status_code, 404)
+        self.embed.assert_not_called()
+
+    # semantic_search
+    def search(self, **overrides):
+        body = {"query": "neural nets"}
+        body.update(overrides)
+        return self.client.post(SEARCH_URL, body, format="json")
+
+    def test_search_rejects_missing_or_long_query(self):
+        self.assert_rejected(self.client.post(SEARCH_URL, {}, format="json"), "query", key="detail")
+        self.assert_rejected(self.search(query="q" * 21), "query", key="detail")
+
+    def test_search_rejects_bad_limit(self):
+        # A string limit used to reach `limit * 3` (string repetition) and fail
+        self.assert_rejected(self.search(limit="ten"), "limit", key="detail")
+        self.assert_rejected(self.search(limit=0), "limit", key="detail")
+
+    def test_search_caps_limit(self):
+        from .serializers import SemanticSearchSerializer
+        s = SemanticSearchSerializer(data={"query": "q", "limit": 1000})
+        self.assertTrue(s.is_valid(), s.errors)
+        self.assertEqual(s.validated_data["limit"], 20)
+        s = SemanticSearchSerializer(data={"query": "q"})
+        self.assertTrue(s.is_valid(), s.errors)
+        self.assertEqual(
+            dict(s.validated_data),
+            {"query": "q", "folder_id": None, "limit": 20, "include_web_clips": True},
+        )
+
+    def test_search_rejects_bad_folder_id(self):
+        self.assert_rejected(self.search(folder_id="abc"), "folder_id", key="detail")
+
+    def test_search_checks_folder_before_embedding(self):
+        r = self.search(folder_id=999999)
+        self.assertEqual(r.status_code, 400)
+        r = self.search(folder_id=self.their_folder.id)
+        self.assertEqual(r.status_code, 403)
+        self.embed.assert_not_called()
+
+    def test_search_valid_request_runs(self):
+        for folder_id in (None, self.my_folder.id):
+            r = self.search(folder_id=folder_id, limit=5, include_web_clips=False)
+            self.assertEqual(r.status_code, 200, r.data)
+            self.assertEqual(r.data["count"], 0)
+        self.assertEqual(self.embed.call_count, 2)
+
+    # voice-query
+    def voice(self, **fields):
+        return self.client.post(VOICE_URL, fields, format="multipart")
+
+    def audio(self, content=b"fake webm bytes"):
+        return SimpleUploadedFile("recording.webm", content, content_type="audio/webm")
+
+    def test_voice_requires_audio(self):
+        self.assert_rejected(self.voice(document_id=self.doc.id), "audio")
+        self.assert_rejected(self.voice(document_id=self.doc.id, audio=self.audio(b"")), "audio")
+
+    def test_voice_rejects_bad_document_id(self):
+        self.assert_rejected(self.voice(audio=self.audio()), "document_id")
+        self.assert_rejected(self.voice(audio=self.audio(), document_id="abc"), "document_id")
+
+    def test_voice_valid_request_transcribes(self):
+        transcript = {"text": "hello", "duration": 1.0, "language": "en"}
+        with mock.patch("library.services.voice_service.trim_silence_vad", side_effect=lambda b: b), \
+                mock.patch("library.services.voice_service.transcribe_audio", return_value=transcript) as transcribe:
+            r = self.voice(audio=self.audio(), document_id=self.doc.id, current_page=3)
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertEqual(r.data["transcript"], "hello")
+        transcribe.assert_called_once()
