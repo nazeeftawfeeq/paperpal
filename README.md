@@ -245,6 +245,8 @@ The backend requires the following environment variables (see `apps/backend/.env
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `DEBUG` | Enable debug mode | `True` |
+| `LOG_LEVEL` | Console log level for the app and libraries | `INFO` |
+| `DJANGO_LOG_LEVEL` | Console log level for Django's own loggers | `INFO` |
 | `CORS_ORIGINS` | Comma-separated list of allowed frontend origins | `http://localhost:5173,http://127.0.0.1:5173` |
 | `ALLOWED_HOSTS` | Comma-separated list of allowed hosts (for production) | (empty, uses DEBUG defaults) |
 | `ENABLE_OCR` | Enable OCR processing | `1` |

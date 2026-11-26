@@ -49,7 +49,7 @@ Extension: run from `apps/extension`.
 - **Long work goes to Celery**: views save the model and call `task.delay(...)`. The UI polls status endpoints (`processing_status/`, `exports/<task_id>/`).
 - **AI calls**: go through `library/services/llm.py` (`llm.chat(messages, purpose=..., user=...)`, `llm.embed(...)`, `llm.transcribe(...)`). It holds the one cached client and reports every call's model, tokens and audio seconds to `register_usage_hook` hooks. Never build an `OpenAI(...)` client anywhere else, and pass `user=` so usage can be attributed. In tests, patch `library.services.llm.get_client` (or the wrappers).
 - **Config**: every tunable is read in `settings.py` via `os.getenv` with a default. Add new ones there and to `apps/backend/.env.example`.
-- **Logging**: `logger = logging.getLogger(__name__)` per module. Don't use `print`.
+- **Logging**: `logger = logging.getLogger(__name__)` per module. Don't use `print`. `settings.LOGGING` sends everything to the console at `LOG_LEVEL` / `DJANGO_LOG_LEVEL` (quieter under `manage.py test`).
 - **Frontend data**: components call `api.ts` functions inside `useEffect`/handlers with local `useState` for loading and error state, plus React Context (`UserContext`, `UploadProgressContext`) for shared state. Feature-local `components/`, `hooks/`, `types/` folders.
 - **UI**: Bootstrap utility classes and react-bootstrap components, lucide-react icons. There are separate mobile components (`Mobile*.tsx`, `useMobile`).
 - **Tests**: Django `TestCase` + DRF `APIClient` with `force_authenticate`. Mock OpenAI in any new test; never hit the real API.
