@@ -29,6 +29,7 @@ from .serializers import (
     AskAISerializer,
     SemanticSearchSerializer,
     VoiceQuerySerializer,
+    ExportOptionsSerializer,
     first_error_message,
 )
 from .permissions import (
@@ -305,7 +306,7 @@ class DocumentViewSet(viewsets.ModelViewSet):
         if not role:
             return Response({"detail": "Not permitted"}, status=status.HTTP_403_FORBIDDEN)
 
-        anns = Annotation.objects.filter(document=document).order_by('page_index', 'created_at')
+        anns = Annotation.objects.filter(document=document).select_related('user').order_by('sort_key', 'created_at')
         serializer = AnnotationSerializer(anns, many=True, context={'request': request})
         return Response(serializer.data)
 
@@ -396,27 +397,9 @@ class DocumentViewSet(viewsets.ModelViewSet):
         """
         Export PDF with annotations and watermark.
 
-        Request body:
-        {
-            "include_annotations": true,
-            "annotation_filters": {
-                "types": ["highlight", "note", "draw"],
-                "include_own": true,
-                "include_others": false
-            },
-            "note_render_mode": "popup",  // "popup" | "textbox" | "none"
-            "include_selected_text_in_popup": true,
-            "show_author_names": true,
-            "watermark": {
-                "enabled": true,
-                "type": "text",
-                "text": "DRAFT - {user.name} - {date}",
-                "position": "diagonal",  // "diagonal" | "header" | "footer" | "corner"
-                "opacity": 30,
-                "color": "#888888",
-                "font_size": 60
-            }
-        }
+        Body: `ExportOptionsSerializer` (annotation filters by kind and author,
+        page range, author names, watermark). Annotations are written as real
+        PDF annotations (services/pdf_export.py).
         """
         document = self.get_object()
 
@@ -428,24 +411,13 @@ class DocumentViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_403_FORBIDDEN
             )
 
-        # Get export options from request
-        options = request.data
-
-        # Set defaults if not provided
-        if 'include_annotations' not in options:
-            options['include_annotations'] = True
-        if 'annotation_filters' not in options:
-            options['annotation_filters'] = {
-                'types': ['highlight', 'note', 'draw'],
-                'include_own': True,
-                'include_others': False
-            }
-        if 'note_render_mode' not in options:
-            options['note_render_mode'] = 'popup'
-        if 'include_selected_text_in_popup' not in options:
-            options['include_selected_text_in_popup'] = True
-        if 'show_author_names' not in options:
-            options['show_author_names'] = True
+        serializer = ExportOptionsSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(
+                {"detail": first_error_message(serializer.errors), "errors": serializer.errors},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        options = serializer.data
 
         # Trigger async export task
         from .tasks import export_pdf_with_annotations_task
@@ -874,7 +846,7 @@ class AnnotationViewSet(viewsets.ModelViewSet):
                 else:
                     # No access - return empty queryset
                     queryset = Annotation.objects.none()
-            except Document.DoesNotExist:
+            except (Document.DoesNotExist, ValueError):
                 queryset = Annotation.objects.none()
         else:
             # No document_id filter - return annotations for all accessible documents
@@ -889,15 +861,18 @@ class AnnotationViewSet(viewsets.ModelViewSet):
             queryset = Annotation.objects.filter(document_id__in=accessible_doc_ids)
 
         # Apply additional filters
-        annotation_type = self.request.query_params.get('type', None)
-        if annotation_type:
-            queryset = queryset.filter(type=annotation_type)
+        kind = self.request.query_params.get('kind', None)
+        if kind:
+            queryset = queryset.filter(kind=kind)
 
         page_index = self.request.query_params.get('page_index', None)
         if page_index is not None:
-            queryset = queryset.filter(page_index=int(page_index))
+            try:
+                queryset = queryset.filter(page_index=int(page_index))
+            except ValueError:
+                queryset = queryset.none()
 
-        return queryset.select_related('user').order_by('page_index', 'created_at')
+        return queryset.select_related('user').order_by('sort_key', 'created_at')
 
     def perform_create(self, serializer):
         document = serializer.validated_data['document']

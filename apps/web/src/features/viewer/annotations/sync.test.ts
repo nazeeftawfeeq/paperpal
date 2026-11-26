@@ -1,0 +1,215 @@
+import { describe, expect, it } from "vitest";
+import type { Annotation as EngineAnnotation } from "@embedpdf/react/annotation";
+
+import {
+  canDeleteRow,
+  canEditRow,
+  changedFields,
+  createFromEngine,
+  diffRows,
+  draftFromRow,
+  kindOfSubtype,
+  newClientId,
+  patchFromEngine,
+  quadToRect,
+  rectToQuad,
+  type AnnotationRow,
+} from "./sync";
+
+const page = { kind: "objectNumber", objectNumber: 5 } as const;
+const ref = { kind: "objectNumber", page, objectNumber: 14 } as const;
+
+// Only the fields sync.ts reads; the engine's records carry many more.
+function engine(fields: Record<string, unknown>): EngineAnnotation {
+  return { ref, page, nm: "nm-1", contents: null, color: "#ffd54f", ...fields } as unknown as EngineAnnotation;
+}
+
+const highlight = engine({
+  subtype: "highlight",
+  rect: { x: 54, y: 117.66, width: 211.86, height: 22.71 },
+  quadPoints: [
+    rectToQuad([54, 117.66, 265.86, 128.37]),
+    rectToQuad([54, 129.664, 239.481, 140.37]),
+  ],
+});
+
+const ink = engine({
+  subtype: "ink",
+  rect: { x: 385.5, y: 129, width: 81, height: 36 },
+  inkList: [[{ x: 390.123, y: 130 }, { x: 420, y: 160 }]],
+  strokeWidth: 3,
+  color: "#E03131",
+});
+
+const note = engine({ subtype: "text", rect: { x: 566, y: 47, width: 20, height: 20 }, contents: "See §2" });
+
+function row(fields: Partial<AnnotationRow> = {}): AnnotationRow {
+  return {
+    id: 1,
+    client_id: "c-1",
+    document: 7,
+    user: { id: 10, username: "alice", first_name: "Alice", last_name: "Smith" },
+    kind: "highlight",
+    page_index: 0,
+    rects: [[54, 117.66, 265.86, 128.37]],
+    ink: [],
+    text: "quoted",
+    comment: "",
+    color: "#FFD54F",
+    sort_key: "",
+    created_at: "2026-11-26T00:00:00Z",
+    updated_at: "2026-11-26T00:00:00Z",
+    ...fields,
+  };
+}
+
+describe("kinds", () => {
+  it("maps the Phase 1 subtypes and ignores the rest", () => {
+    expect(kindOfSubtype("highlight")).toBe("highlight");
+    expect(kindOfSubtype("ink")).toBe("ink");
+    expect(kindOfSubtype("text")).toBe("note");
+    expect(kindOfSubtype("link")).toBeNull();
+    expect(kindOfSubtype("popup")).toBeNull();
+    expect(kindOfSubtype("underline")).toBeNull(); // Phase 3
+  });
+});
+
+describe("geometry", () => {
+  it("round-trips a rect through a quad", () => {
+    expect(quadToRect(rectToQuad([1, 2, 3, 4]))).toEqual([1, 2, 3, 4]);
+  });
+  it("takes the upright box around a skewed quad and rounds to 0.01 pt", () => {
+    const quad = {
+      upperLeft: { x: 10.004, y: 5 },
+      upperRight: { x: 30, y: 4 },
+      lowerLeft: { x: 11, y: 15 },
+      lowerRight: { x: 31.006, y: 16 },
+    };
+    expect(quadToRect(quad)).toEqual([10, 4, 31.01, 16]);
+  });
+});
+
+describe("createFromEngine", () => {
+  it("makes a highlight body with one rect per line and the quote", () => {
+    const body = createFromEngine(highlight, { documentId: 7, pageIndex: 0, clientId: "nm-1", quote: "hello" });
+    expect(body).toEqual({
+      client_id: "nm-1",
+      document: 7,
+      kind: "highlight",
+      page_index: 0,
+      text: "hello",
+      rects: [
+        [54, 117.66, 265.86, 128.37],
+        [54, 129.66, 239.48, 140.37],
+      ],
+      ink: [],
+      comment: "",
+      color: "#FFD54F",
+    });
+  });
+  it("makes an ink body with strokes and its bounding box", () => {
+    const body = createFromEngine(ink, { documentId: 7, pageIndex: 2, clientId: "nm-2" });
+    expect(body?.kind).toBe("ink");
+    expect(body?.rects).toEqual([[385.5, 129, 466.5, 165]]);
+    expect(body?.ink).toEqual([{ points: [[390.12, 130], [420, 160]], width: 3 }]);
+    expect(body?.color).toBe("#E03131");
+    expect(body?.text).toBe("");
+  });
+  it("makes a note body with its comment", () => {
+    const body = createFromEngine(note, { documentId: 7, pageIndex: 0, clientId: "nm-3", quote: "ignored" });
+    expect(body).toMatchObject({ kind: "note", rects: [[566, 47, 586, 67]], comment: "See §2", text: "" });
+  });
+  it("skips kinds we don't store and pages that aren't found", () => {
+    expect(createFromEngine(engine({ subtype: "link" }), { documentId: 7, pageIndex: 0, clientId: "x" })).toBeNull();
+    expect(createFromEngine(highlight, { documentId: 7, pageIndex: -1, clientId: "x" })).toBeNull();
+  });
+  it("falls back to the default colour for a missing one", () => {
+    expect(patchFromEngine(engine({ subtype: "text", rect: { x: 0, y: 0, width: 1, height: 1 }, color: null }))?.color).toBe(
+      "#FFD54F",
+    );
+  });
+});
+
+describe("changedFields", () => {
+  it("is null when nothing changed, colour case aside", () => {
+    expect(changedFields(row({ color: "#ffd54f" }), patchFromEngine(highlight)!)).toEqual({
+      rects: [
+        [54, 117.66, 265.86, 128.37],
+        [54, 129.66, 239.48, 140.37],
+      ],
+    });
+    const same = patchFromEngine(highlight)!;
+    expect(changedFields(row({ rects: same.rects }), same)).toBeNull();
+  });
+  it("lists only what changed", () => {
+    const patch = { ...patchFromEngine(highlight)!, comment: "new", color: "#4DABF7" };
+    expect(changedFields(row({ rects: patch.rects }), patch)).toEqual({ comment: "new", color: "#4DABF7" });
+  });
+});
+
+describe("draftFromRow", () => {
+  it("rebuilds a highlight, locked when it isn't ours to edit", () => {
+    const draft = draftFromRow(row({ comment: "c" }), { editable: false }) as Record<string, unknown>;
+    expect(draft).toMatchObject({
+      subtype: "highlight",
+      nm: "c-1",
+      author: "Alice Smith",
+      contents: "c",
+      locked: true,
+      color: "#FFD54F",
+    });
+    expect(draft.quadPoints).toEqual([rectToQuad([54, 117.66, 265.86, 128.37])]);
+  });
+  it("rebuilds ink and notes", () => {
+    const inkDraft = draftFromRow(
+      row({ kind: "ink", ink: [{ points: [[1, 2], [3, 4]], width: 2 }], rects: [[1, 2, 3, 4]] }),
+      { editable: true },
+    ) as Record<string, unknown>;
+    expect(inkDraft).toMatchObject({ subtype: "ink", strokeWidth: 2, locked: false, inkList: [[{ x: 1, y: 2 }, { x: 3, y: 4 }]] });
+    const noteDraft = draftFromRow(row({ kind: "note", rects: [[566, 47, 586, 67]], comment: "" }), { editable: true });
+    expect(noteDraft).toMatchObject({ subtype: "text", rect: { x: 566, y: 47, width: 20, height: 20 }, contents: null });
+  });
+  it("refuses rows it can't draw", () => {
+    expect(draftFromRow(row({ kind: "ink", ink: [] }), { editable: true })).toBeNull();
+    expect(draftFromRow(row({ kind: "area" }), { editable: true })).toBeNull();
+  });
+});
+
+describe("diffRows", () => {
+  it("finds added, changed and removed rows", () => {
+    const known = new Map([
+      ["a", row({ client_id: "a" })],
+      ["b", row({ client_id: "b" })],
+      ["c", row({ client_id: "c" })],
+    ]);
+    const fresh = [
+      row({ client_id: "a" }),
+      row({ client_id: "b", updated_at: "2026-11-27T00:00:00Z" }),
+      row({ client_id: "d" }),
+    ];
+    const diff = diffRows(known, fresh);
+    expect(diff.added.map((r) => r.client_id)).toEqual(["d"]);
+    expect(diff.changed.map((r) => r.client_id)).toEqual(["b"]);
+    expect(diff.removed).toEqual(["c"]);
+  });
+});
+
+describe("permissions", () => {
+  const mine = row();
+  it("lets authors edit while they may comment", () => {
+    expect(canEditRow(mine, 10, "commenter")).toBe(true);
+    expect(canEditRow(mine, 10, "owner")).toBe(true);
+    expect(canEditRow(mine, 10, "viewer")).toBe(false);
+    expect(canEditRow(mine, 11, "owner")).toBe(false);
+  });
+  it("lets the document owner delete anyone's", () => {
+    expect(canDeleteRow(mine, 11, "owner")).toBe(true);
+    expect(canDeleteRow(mine, 11, "commenter")).toBe(false);
+  });
+});
+
+describe("newClientId", () => {
+  it("is a v4 UUID", () => {
+    expect(newClientId()).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  });
+});

@@ -243,36 +243,41 @@ export type CombinedSearchResult = {
   folder_path?: string;
   extracted_title?: string;
 };
-export type Annotation = {
-  id: string;
+/**
+ * An annotation (`/library/annotations/`). Geometry is in page space: unscaled PDF points
+ * from the top-left of the page as displayed, y down (see backend `library.models.Annotation`).
+ */
+export type AnnotationKind = "highlight" | "underline" | "strikeout" | "squiggly" | "area" | "ink" | "note" | "freetext";
+export type Rect = [number, number, number, number];
+export type Point = [number, number];
+export type InkStroke = { points: Point[]; width: number };
+export interface AnnotationAuthor {
+  id: number;
+  username: string;
+  first_name?: string;
+  last_name?: string;
+}
+export interface Annotation {
+  id: number;
+  /** The engine's annotation name (`nm`); stable across reloads. */
+  client_id: string;
   document: number;
-  document_title: string;
-  user: {
-    id: number;
-    username: string;
-    email: string;
-    first_name?: string;
-    last_name?: string;
-  };
-  type: "highlight" | "note" | "draw" | "append";
+  user: AnnotationAuthor;
+  kind: AnnotationKind;
   page_index: number;
+  rects: Rect[];
+  ink: InkStroke[];
+  /** The quoted text under a text markup annotation. */
   text: string;
-  note?: string;
-  position: {
-    x: number;
-    y: number;
-    width: number;
-    height: number;
-    pageWidth: number;
-    pageHeight: number;
-    rects?: Array<{ x: number; y: number; width: number; height: number }>;
-  };
-  drawing_path?: { x: number; y: number }[];
-  color?: string;
-  stroke_width?: number;
+  comment: string;
+  color: string;
+  sort_key: string;
   created_at: string;
   updated_at: string;
-};
+}
+export type AnnotationCreate = Pick<Annotation, "client_id" | "document" | "kind" | "page_index" | "rects" | "ink" | "text" | "comment" | "color">;
+/** What a PATCH may change; the identity fields are fixed. */
+export type AnnotationPatch = Pick<Annotation, "rects" | "ink" | "comment" | "color">;
 
 export type Folder = {
   id: number;
@@ -573,39 +578,26 @@ export async function bulkUpload(
 
 /* ---------------- Annotations ---------------- */
 
-export async function getAnnotations(documentId: number) {
-  // old: /library/documents/${documentId}/annotations/
-  const r = await api.get<Annotation[]>(
-    `/library/annotations/`,
-    { params: { document_id: documentId } }
-  );
+export async function listAnnotations(documentId: number) {
+  const r = await api.get<Annotation[]>("/library/annotations/", { params: { document_id: documentId } });
   return r.data;
 }
 
-
-export async function createAnnotation(
-  data: Omit<
-    Annotation,
-    "id" | "document_title" | "user" | "created_at" | "updated_at"
-  >
-) {
+export async function createAnnotation(data: AnnotationCreate) {
   const r = await api.post<Annotation>("/library/annotations/", data);
   return r.data;
 }
 
-export async function updateAnnotation(
-  id: string,
-  data: Partial<Annotation>
-) {
+export async function updateAnnotation(id: number, data: Partial<AnnotationPatch>) {
   const r = await api.patch<Annotation>(`/library/annotations/${id}/`, data);
   return r.data;
 }
 
-export async function deleteAnnotation(id: string) {
+export async function deleteAnnotation(id: number) {
   await api.delete(`/library/annotations/${id}/`);
 }
 
-export async function bulkDeleteAnnotations(ids: string[]) {
+export async function bulkDeleteAnnotations(ids: number[]) {
   await api.post("/library/annotations/bulk_delete/", { ids });
 }
 

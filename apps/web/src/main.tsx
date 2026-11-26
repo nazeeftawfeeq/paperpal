@@ -5,6 +5,8 @@ import router from "./app/router";
 import { UserProvider } from "./contexts/UserContext";
 import "bootstrap/dist/css/bootstrap.min.css";
 import "./index.css";
+// Tailwind (tw: prefix, no Preflight) and the design tokens for the new UI: the viewer, export, toasts.
+import "./styles/viewer.css";
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

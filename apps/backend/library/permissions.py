@@ -118,9 +118,8 @@ class AnnotationPermission(permissions.BasePermission):
     Annotations are attached to a document.
     SAFE: viewer+
     POST: commenter+
-    DELETE/PATCH/PUT:
-       - if user is author => commenter+
-       - else => editor+
+    PATCH/PUT: the author, while commenter+
+    DELETE: the author while commenter+, or the document owner
     """
 
     def has_permission(self, request, view) -> bool:
@@ -155,11 +154,11 @@ class AnnotationPermission(permissions.BasePermission):
             return role_at_least(role, ShareRole.VIEWER)
 
         if request.method in ("PATCH", "PUT", "DELETE"):
-            # Author can modify/delete their own annotations with commenter+
+            # Authors edit and delete their own annotations while they are commenter+
             if obj.user_id == request.user.id:
                 return role_at_least(role, ShareRole.COMMENTER)
-            # Others can only delete if they are the document owner
-            return obj.document.owner_id == request.user.id
+            # The document owner may delete anyone's, but not edit them
+            return request.method == "DELETE" and obj.document.owner_id == request.user.id
 
         if request.method == "POST":
             # handled in has_permission

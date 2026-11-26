@@ -17,8 +17,6 @@ import {
   retryDocumentProcessing,
   cancelDocumentProcessing,
   semanticSearch,
-  deleteExport,
-  cancelExport,
   listWebClips,
   deleteWebClip,
 } from "../../lib/api";
@@ -31,12 +29,10 @@ import ShareModal from "./components/ShareModal";
 import { UploadProgressModal } from "./components/UploadProgressModal";
 import SearchResultsModal from "./components/SearchResultsModal";
 import { useUploadProgressContext } from "../../contexts/UploadProgressContext";
-import { CitationsModal } from "../viewer/components/CitationsModal";
-import { ExportOptionsModal } from "./components/ExportOptionsModal";
-import { ExportProgressPanel } from "./components/ExportProgressPanel";
-import { useExportDocument } from "./hooks/useExportDocument";
-import type { ExportItem } from "./types/export";
-import type { ExportOptions } from "../viewer/hooks/useExportDocument";
+import { CitationsModal } from "../citations/CitationsModal";
+import { ExportDialog } from "../export/ExportDialog";
+import { ExportList } from "../export/ExportList";
+import { useExports, type ExportOptions } from "../export/useExports";
 import { MobileDetailSheet } from "./components/MobileDetailSheet";
 
 import {
@@ -200,23 +196,8 @@ export default function LibraryPage() {
   const [exportingDocument, setExportingDocument] = useState<Document | null>(null);
   const [showExportPanel, setShowExportPanel] = useState(false);
   const exportButtonRef = useRef<HTMLButtonElement>(null);
-  const [exports, setExports] = useState<ExportItem[]>(() => {
-    // Load from localStorage on mount
-    try {
-      const stored = localStorage.getItem('library-exports');
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        return parsed.map((e: { startedAt: string | number | Date }) => ({
-          ...e,
-          startedAt: new Date(e.startedAt),
-        }));
-      }
-    } catch (error) {
-      console.error('Failed to load exports from localStorage:', error);
-    }
-    return [];
-  });
-  const { exportDocument, checkExportStatus, downloadExport } = useExportDocument();
+  // Annotated-PDF exports, shared with the viewer (features/export).
+  const { exports, start: startExport, remove: removeExport, cancel: cancelExportItem, download: downloadExport } = useExports();
 
   // Mobile detection
   const { isMobile } = useMobile();
@@ -338,66 +319,6 @@ export default function LibraryPage() {
     return () => window.removeEventListener("closeContextMenus", closeAll);
   }, []);
 
-  // Save exports to localStorage whenever they change
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      try {
-        localStorage.setItem('library-exports', JSON.stringify(exports));
-      } catch (error) {
-        console.error('Failed to save exports to localStorage:', error);
-      }
-    }, 500); // Debounce by 500ms
-    return () => clearTimeout(timer);
-  }, [exports]);
-
-  // Poll export statuses
-  useEffect(() => {
-    const activeExports = exports.filter(e =>
-      e.status !== 'completed' && e.status !== 'failed'
-    );
-    if (activeExports.length === 0) return;
-
-    const pollInterval = setInterval(async () => {
-      const statusPromises = activeExports.map(exportItem =>
-        checkExportStatus(exportItem.id)
-          .then(status => ({ exportId: exportItem.id, status }))
-          .catch(error => {
-            console.error(`Failed to check export status for ${exportItem.id}:`, error);
-            return null;
-          })
-      );
-
-      const results = await Promise.all(statusPromises);
-      // Single state update for all exports
-      setExports(prev => {
-        let updated = prev;
-        results.forEach(result => {
-          if (result) {
-            updated = updated.map(e =>
-              e.id === result.exportId
-                ? {
-                    ...e,
-                    status: result.status.status,
-                    progress: result.status.progress,
-                    current_step: result.status.current_step,
-                    download_url: result.status.download_url,
-                    file_path: result.status.file_path,
-                    file_size: result.status.file_size,
-                    filename: result.status.filename,
-                    expires_at: result.status.expires_at,
-                    annotation_count: result.status.annotation_count,
-                    error: result.status.error,
-                  }
-                : e
-            );
-          }
-        });
-        return updated;
-      });
-    }, 3000); // Poll every 3 seconds
-
-    return () => clearInterval(pollInterval);
-  }, [exports, checkExportStatus]);
 
   // Close all row menus when requested
   useEffect(() => {
@@ -973,52 +894,8 @@ export default function LibraryPage() {
 
   const handleExport = async (options: ExportOptions) => {
     if (!exportingDocument) return;
-
-    try {
-      const taskId = await exportDocument(exportingDocument.id, options);
-
-      const newExport: ExportItem = {
-        id: taskId,
-        documentTitle: exportingDocument.extracted_title || exportingDocument.title,
-        status: 'pending',
-        progress: 0,
-        startedAt: new Date(),
-      };
-
-      setExports(prev => [newExport, ...prev]);
-      setShowExportModal(false);
-      setExportingDocument(null);
-    } catch (error) {
-      console.error('Failed to start export:', error);
-      alert('Failed to start export. Please try again.');
-    }
-  };
-
-  const handleRemoveExport = async (id: string) => {
-    // Remove from UI
-    setExports(prev => prev.filter(e => e.id !== id));
-
-    // Delete file from storage
-    try {
-      await deleteExport(id);
-    } catch (error) {
-      console.error('Failed to delete export:', error);
-    }
-  };
-
-  const handleCancelExport = async (id: string) => {
-    try {
-      await cancelExport(id);
-
-      // Update status to cancelled/failed
-      setExports(prev => prev.map(e =>
-        e.id === id
-          ? { ...e, status: 'failed' as const, error: 'Cancelled by user' }
-          : e
-      ));
-    } catch (error) {
-      console.error('Failed to cancel export:', error);
-    }
+    await startExport(exportingDocument.id, exportingDocument.extracted_title || exportingDocument.title, options);
+    setShowExportPanel(true);
   };
 
   const onCreateFolder = async () => {
@@ -3823,14 +3700,15 @@ export default function LibraryPage() {
         />
       )}
 
-      {showExportModal && exportingDocument && (
-        <ExportOptionsModal
-          documentTitle={exportingDocument.extracted_title || exportingDocument.title}
-          annotationCount={0}
-          onClose={() => {
-            setShowExportModal(false);
-            setExportingDocument(null);
+      {exportingDocument && (
+        <ExportDialog
+          open={showExportModal}
+          onOpenChange={(open) => {
+            setShowExportModal(open);
+            if (!open) setExportingDocument(null);
           }}
+          documentTitle={exportingDocument.extracted_title || exportingDocument.title}
+          pageCount={exportingDocument.page_count || undefined}
           onExport={handleExport}
         />
       )}
@@ -4281,14 +4159,29 @@ export default function LibraryPage() {
 
       {/* Export Progress Panel */}
       {showExportPanel && exports.length > 0 && (
-        <ExportProgressPanel
-          exports={exports}
-          onRemove={handleRemoveExport}
-          onCancel={handleCancelExport}
-          onDownload={downloadExport}
-          onClose={() => setShowExportPanel(false)}
-          anchorRef={exportButtonRef}
-        />
+        <div
+          className="pp-ui tw:fixed tw:right-4 tw:bottom-4 tw:z-[1050] tw:w-80 tw:max-w-[calc(100vw-2rem)] tw:rounded-xl tw:border tw:border-border tw:bg-popover tw:p-2 tw:text-popover-foreground tw:shadow-xl"
+          role="dialog"
+          aria-label="Exports"
+        >
+          <div className="tw:flex tw:items-center tw:justify-between tw:px-2 tw:pb-1">
+            <span className="tw:text-xs tw:font-medium tw:text-muted-foreground">Exports</span>
+            <button
+              type="button"
+              className="tw:rounded tw:px-1 tw:text-muted-foreground tw:hover:bg-accent"
+              aria-label="Close exports"
+              onClick={() => setShowExportPanel(false)}
+            >
+              ×
+            </button>
+          </div>
+          <ExportList
+            exports={exports}
+            onDownload={downloadExport}
+            onCancel={(id) => void cancelExportItem(id)}
+            onRemove={(id) => void removeExport(id)}
+          />
+        </div>
       )}
     </div>
   );
