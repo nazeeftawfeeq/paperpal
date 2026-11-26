@@ -254,7 +254,7 @@ The backend requires the following environment variables (see `apps/backend/.env
 | `METADATA_CHARS_LIMIT` | Characters of a PDF's text sent for metadata extraction | `3000` |
 | `SUMMARY_CHARS_LIMIT` | Characters of a PDF's text sent for summarisation | `30000` |
 | `TERMS_CHARS_LIMIT` | Characters of a PDF's text sent for technical term extraction | `8000` |
-| `MAX_QUERY_CHARS` | Max question length for the extension's page chat | `1000` |
+| `MAX_QUERY_CHARS` | Max question length for AI chat, page chat and semantic search | `1000` |
 | `MAX_CHAT_CONTENT_CHARS` | Max page text for the extension's page chat | `50000` |
 | `MAX_CLIP_CHARS` | Max page text for a web clip | `200000` |
 

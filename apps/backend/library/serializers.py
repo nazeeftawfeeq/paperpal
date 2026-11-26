@@ -468,3 +468,44 @@ class ChatWithContentSerializer(WebPageInputSerializer):
         validators=[max_chars_validator("MAX_QUERY_CHARS", "Question")],
     )
     include_library = serializers.BooleanField(required=False, default=True)
+
+
+# Most AI conversation history ask_ai may put in a prompt (cost control).
+MAX_HISTORY_LIMIT = 10
+
+
+class AskAISerializer(serializers.Serializer):
+    """Body of POST ai-conversations/ask_ai/ (JSON)."""
+    document_id = serializers.IntegerField(min_value=1)
+    query = serializers.CharField(
+        validators=[max_chars_validator("MAX_QUERY_CHARS", "Question")],
+    )
+    include_history = serializers.BooleanField(required=False, default=True)
+    history_limit = serializers.IntegerField(required=False, default=5, min_value=0)
+
+    def validate_history_limit(self, value: int) -> int:
+        # Larger values are capped rather than rejected, as before.
+        return min(value, MAX_HISTORY_LIMIT)
+
+
+class SemanticSearchSerializer(serializers.Serializer):
+    """Body of POST documents/semantic_search/ (JSON)."""
+    query = serializers.CharField(
+        validators=[max_chars_validator("MAX_QUERY_CHARS", "Query")],
+    )
+    folder_id = serializers.IntegerField(required=False, allow_null=True, default=None, min_value=1)
+    limit = serializers.IntegerField(required=False, min_value=1)
+    include_web_clips = serializers.BooleanField(required=False, default=True)
+
+    def validate_limit(self, value: int) -> int:
+        return min(value, settings.MAX_SEARCH_RESULTS)
+
+    def validate(self, attrs):
+        attrs.setdefault("limit", settings.MAX_SEARCH_RESULTS)
+        return attrs
+
+
+class VoiceQuerySerializer(serializers.Serializer):
+    """Body of POST voice-query/ (multipart). `current_page` is still sent by the web app and ignored."""
+    audio = serializers.FileField()
+    document_id = serializers.IntegerField(min_value=1)
