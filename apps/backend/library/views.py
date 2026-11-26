@@ -37,7 +37,13 @@ from .permissions import (
     ShareRole,
 )
 from .services import rag
-from .sharing import inherit_shares_for_document, inherit_shares_for_folder_tree
+from .sharing import (
+    folder_subtree,
+    inherit_shares_for_document,
+    inherit_shares_for_folder_tree,
+    move_breaks_sharing,
+    UnshareConfirmationRequired,
+)
 from .services.voice_service import get_document_terms
 
 logger = logging.getLogger(__name__)
@@ -268,28 +274,14 @@ class DocumentViewSet(viewsets.ModelViewSet):
             return
 
         # Check if this move breaks share visibility
-        should_unshare = self._should_unshare_on_move(old_folder_id, new_folder_id)
+        should_unshare = move_breaks_sharing(old_folder_id, new_folder_id.id if new_folder_id else None)
 
         if should_unshare:
             # Require explicit confirmation
             confirmed = self.request.query_params.get('confirm_unshare') == 'true'
 
             if not confirmed:
-                # Return conflict status with information
-                shared_users = [
-                    {
-                        'id': s.user.id,
-                        'username': s.user.username,
-                        'email': s.user.email
-                    }
-                    for s in shares
-                ]
-                raise PermissionDenied({
-                    'requires_confirmation': True,
-                    'share_count': len(shared_users),
-                    'shared_users': shared_users,
-                    'message': 'Moving this document will unshare it. Add ?confirm_unshare=true to proceed.'
-                })
+                raise UnshareConfirmationRequired(shares)
 
             # Confirmed - delete shares
             shares.delete()
@@ -302,37 +294,6 @@ class DocumentViewSet(viewsets.ModelViewSet):
             # Moved into a folder: people that folder is shared with get access too
             inherit_shares_for_document(document)
         return document
-
-    def _should_unshare_on_move(self, old_folder_id, new_folder_id):
-        """
-        Determine if moving from old_folder to new_folder breaks share visibility.
-
-        Rules:
-        1. Moving FROM a shared folder → Unshare (leaving shared context)
-        2. Moving TO an unshared folder (from anywhere) → Unshare (becomes invisible)
-        3. Moving TO root from shared folder → Unshare
-        4. Moving within same context → Keep shares
-        """
-        # Check if old folder was shared
-        old_folder_is_shared = False
-        if old_folder_id:
-            old_folder_is_shared = FolderShare.objects.filter(folder_id=old_folder_id).exists()
-
-        # Check if new folder is shared (or root)
-        new_folder_is_shared = False
-        if new_folder_id:
-            new_folder_is_shared = FolderShare.objects.filter(folder_id=new_folder_id.id).exists()
-
-        # Rule 1: Moving FROM shared folder → unshare
-        if old_folder_is_shared:
-            return True
-
-        # Rule 2: Moving TO unshared folder (and new folder exists) → unshare
-        if new_folder_id and not new_folder_is_shared:
-            return True
-
-        # Otherwise, keep shares
-        return False
 
     @action(detail=True, methods=['get'])
     def annotations(self, request, pk=None):
@@ -1019,10 +980,33 @@ class FolderViewSet(viewsets.ModelViewSet):
         folder = serializer.save(owner=self.request.user)
         inherit_shares_for_folder_tree(folder)
 
+    @transaction.atomic
     def perform_update(self, serializer):
-        old_parent_id = serializer.instance.parent_id
+        """
+        Moving a folder follows the same unshare rules as moving a document
+        (sharing.move_breaks_sharing): if the move takes a shared folder tree out of
+        its shared context, the client must confirm with ?confirm_unshare=true, and
+        then every share on the folder, its subfolders and their documents is removed.
+        """
+        folder = serializer.instance
+        old_parent_id = folder.parent_id
+        moving = "parent" in serializer.validated_data
+        new_parent = serializer.validated_data.get("parent")
+        new_parent_id = new_parent.id if new_parent else None
+
+        if moving and new_parent_id != old_parent_id:
+            folders, documents = folder_subtree(folder)
+            folder_shares = FolderShare.objects.filter(folder__in=folders).select_related("user")
+            document_shares = DocumentShare.objects.filter(document__in=documents).select_related("user")
+            has_shares = folder_shares.exists() or document_shares.exists()
+            if has_shares and move_breaks_sharing(old_parent_id, new_parent_id):
+                if self.request.query_params.get("confirm_unshare") != "true":
+                    raise UnshareConfirmationRequired([*folder_shares, *document_shares])
+                folder_shares.delete()
+                document_shares.delete()
+
         folder = serializer.save()
-        if folder.parent_id and folder.parent_id != old_parent_id:
+        if moving and folder.parent_id and folder.parent_id != old_parent_id:
             # Moved into another folder: its shares now cover this whole subtree
             inherit_shares_for_folder_tree(folder)
 

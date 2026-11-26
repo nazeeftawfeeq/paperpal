@@ -506,10 +506,19 @@ export async function deleteFolder(id: number) {
   await api.delete(`/library/folders/${id}/`);
 }
 
-export async function moveFolder(id: number, parentId: number | null) {
-  const r = await api.patch<Folder>(`/library/folders/${id}/`, {
-    parent: parentId,
-  });
+/** Like moveDocument: a move that would unshare the folder tree fails with 403
+ *  `requires_confirmation` until it is repeated with `confirm_unshare`. */
+export async function moveFolder(
+  id: number,
+  parentId: number | null,
+  options?: { confirm_unshare?: boolean }
+) {
+  const params = options?.confirm_unshare ? { confirm_unshare: "true" } : {};
+  const r = await api.patch<Folder>(
+    `/library/folders/${id}/`,
+    { parent: parentId },
+    { params }
+  );
   return r.data;
 }
 

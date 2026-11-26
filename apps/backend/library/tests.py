@@ -1083,3 +1083,74 @@ class FolderParentOwnershipTestCase(TestCase):
     def test_can_still_nest_own_folders(self):
         r = self.client.post("/api/v1/library/folders/", {"name": "Child", "parent": self.mine.id}, format="json")
         self.assertEqual(r.status_code, 201)
+
+
+class FolderMoveUnshareTestCase(FolderShareInheritanceTestCase):
+    """Moving a folder follows the same unshare rules as moving a document."""
+
+    # Don't re-run the parent class's tests here
+    test_existing_items_at_every_depth = test_stranger_has_no_access = None
+    test_friend_can_comment_at_every_depth = test_document_uploaded_later = None
+    test_bulk_upload_later = test_subfolder_created_later = None
+    test_document_moved_in_later = test_folder_tree_moved_in_later = None
+
+    def move(self, folder, parent, confirm=False):
+        self.client.force_authenticate(user=self.owner)
+        url = f"/api/v1/library/folders/{folder.id}/" + ("?confirm_unshare=true" if confirm else "")
+        return self.client.patch(url, {"parent": parent.id if parent else None}, format="json")
+
+    def friend_role(self, obj):
+        from .permissions import effective_role_for_document, effective_role_for_folder
+        if isinstance(obj, Document):
+            return effective_role_for_document(self.friend, obj)
+        return effective_role_for_folder(self.friend, obj)
+
+    def test_moving_out_of_shared_folder_asks_first(self):
+        r = self.move(self.sub, None)
+        self.assertEqual(r.status_code, 403)
+        self.assertTrue(r.data["requires_confirmation"])
+        self.assertEqual([u["username"] for u in r.data["shared_users"]], ["friend"])
+        self.assertEqual(r.data["share_count"], 1)
+        self.sub.refresh_from_db()
+        self.assertEqual(self.sub.parent_id, self.shared.id)
+        self.assertEqual(self.friend_role(self.docs["deep"]), "commenter")
+
+    def test_confirmed_move_out_unshares_the_whole_subtree(self):
+        r = self.move(self.sub, None, confirm=True)
+        self.assertEqual(r.status_code, 200, r.data)
+        for obj in (self.sub, self.deep, self.docs["sub"], self.docs["deep"]):
+            self.assertIsNone(self.friend_role(obj))
+        # The folder it left is still shared
+        self.assertEqual(self.friend_role(self.docs["top"]), "commenter")
+
+    def test_moving_into_unshared_folder_asks_and_unshares(self):
+        self.assertEqual(self.move(self.sub, self.elsewhere).status_code, 403)
+        self.assertEqual(self.move(self.sub, self.elsewhere, confirm=True).status_code, 200)
+        self.assertIsNone(self.friend_role(self.docs["deep"]))
+
+    def test_moving_within_shared_tree_keeps_access_after_confirming(self):
+        # Like documents: leaving a shared folder always asks, then the new parent's shares apply.
+        self.assertEqual(self.move(self.deep, self.shared).status_code, 403)
+        self.assertEqual(self.move(self.deep, self.shared, confirm=True).status_code, 200)
+        self.assertEqual(self.friend_role(self.deep), "commenter")
+        self.assertEqual(self.friend_role(self.docs["deep"]), "commenter")
+
+    def test_directly_shared_folder_moved_to_root_keeps_shares(self):
+        from .models import FolderShare
+        loose = self.Folder.objects.create(owner=self.owner, name="Loose", parent=self.elsewhere)
+        FolderShare.objects.create(folder=loose, user=self.friend, role="viewer", created_by=self.owner)
+        r = self.move(loose, None)
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertEqual(self.friend_role(loose), "viewer")
+
+    def test_rename_does_not_ask(self):
+        self.client.force_authenticate(user=self.owner)
+        r = self.client.patch(f"/api/v1/library/folders/{self.sub.id}/", {"name": "Renamed"}, format="json")
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertEqual(self.friend_role(self.docs["sub"]), "commenter")
+
+    def test_document_move_rules_unchanged(self):
+        # Documents still ask when leaving a shared folder
+        r = self.client.patch(f"/api/v1/library/documents/{self.docs['deep'].id}/", {"folder": None}, format="json")
+        self.assertEqual(r.status_code, 403)
+        self.assertTrue(r.data["requires_confirmation"])

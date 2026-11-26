@@ -10,6 +10,8 @@ shared with can't see it. Call the functions here whenever that happens.
 
 from __future__ import annotations
 
+from rest_framework.exceptions import PermissionDenied
+
 from .models import Document, DocumentShare, Folder, FolderShare
 
 
@@ -36,6 +38,17 @@ def inherit_shares_for_document(document: Document) -> None:
     _grant(_parent_shares(document.folder_id), documents=[document])
 
 
+def folder_subtree(folder: Folder):
+    """The folder plus all its subfolders (list), and every document inside them (queryset)."""
+    folders = [folder]
+    frontier = [folder.id]
+    while frontier:
+        children = list(Folder.objects.filter(parent_id__in=frontier))
+        folders.extend(children)
+        frontier = [child.id for child in children]
+    return folders, Document.objects.filter(folder__in=folders)
+
+
 def inherit_shares_for_folder_tree(folder: Folder) -> None:
     """
     A folder was created in or moved into a parent: copy the parent's shares onto the
@@ -44,11 +57,49 @@ def inherit_shares_for_folder_tree(folder: Folder) -> None:
     shares = _parent_shares(folder.parent_id)
     if not shares:
         return
-    folders = [folder]
-    frontier = [folder.id]
-    while frontier:
-        children = list(Folder.objects.filter(parent_id__in=frontier))
-        folders.extend(children)
-        frontier = [child.id for child in children]
-    documents = Document.objects.filter(folder__in=folders)
+    folders, documents = folder_subtree(folder)
     _grant(shares, documents=documents, folders=folders)
+
+
+def move_breaks_sharing(old_folder_id, new_folder_id) -> bool:
+    """
+    Whether moving a shared item from ``old_folder_id`` to ``new_folder_id`` (None = root)
+    should remove its shares. The same rules apply to documents and folders:
+
+    1. Moving out of a shared folder: unshare (it leaves the shared context).
+    2. Moving into a folder that isn't shared: unshare.
+    3. Otherwise (e.g. an unshared item's direct shares, moved to root or into a
+       shared folder): keep the shares.
+    """
+    if old_folder_id and FolderShare.objects.filter(folder_id=old_folder_id).exists():
+        return True
+    if new_folder_id and not FolderShare.objects.filter(folder_id=new_folder_id).exists():
+        return True
+    return False
+
+
+class UnshareConfirmationRequired(PermissionDenied):
+    """
+    403 asking the client to repeat the move with ?confirm_unshare=true.
+
+    Sets ``detail`` directly so DRF sends the payload as-is (raising PermissionDenied
+    with a dict turns every value, e.g. share_count, into a string).
+    """
+
+    def __init__(self, shares):
+        super().__init__()
+        self.detail = unshare_confirmation(shares)
+
+
+def unshare_confirmation(shares) -> dict:
+    """The payload for UnshareConfirmationRequired."""
+    users = {}
+    for share in shares:
+        users.setdefault(share.user_id, share.user)
+    shared_users = [{"id": u.id, "username": u.username, "email": u.email} for u in users.values()]
+    return {
+        "requires_confirmation": True,
+        "share_count": len(shared_users),
+        "shared_users": shared_users,
+        "message": "Moving this will unshare it. Add ?confirm_unshare=true to proceed.",
+    }
