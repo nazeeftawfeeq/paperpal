@@ -1302,3 +1302,53 @@ class AIRequestValidationTestCase(TestCase):
         self.assertEqual(r.status_code, 200, r.data)
         self.assertEqual(r.data["transcript"], "hello")
         transcribe.assert_called_once()
+
+
+class SettingsFailFastTestCase(TestCase):
+    """config/settings.py refuses to load without a real SECRET_KEY (DEBUG off) or a DATABASE_URL."""
+
+    def load_settings(self, **env):
+        import os
+        import subprocess
+        import sys
+        from django.conf import settings as django_settings
+        # Explicit (even empty) values win over .env: load_dotenv doesn't override variables already set.
+        full_env = {
+            **os.environ,
+            "DEBUG": "False", "SECRET_KEY": "a-real-secret", "DATABASE_URL": "postgres://u:p@h/db",
+            **env,
+        }
+        return subprocess.run(
+            [sys.executable, "-c", "import config.settings as s; print(s.DEBUG, s.SECRET_KEY)"],
+            cwd=django_settings.BASE_DIR, env=full_env, capture_output=True, text=True, timeout=60,
+        )
+
+    def test_production_settings_load(self):
+        r = self.load_settings()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(), "False a-real-secret")
+
+    def test_debug_off_requires_secret_key(self):
+        r = self.load_settings(SECRET_KEY="")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("SECRET_KEY must be set", r.stderr)
+
+    def test_debug_off_rejects_dev_key(self):
+        r = self.load_settings(SECRET_KEY="dev-insecure")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("must not be the dev key", r.stderr)
+
+    def test_empty_debug_means_off(self):
+        r = self.load_settings(DEBUG="", SECRET_KEY="")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("SECRET_KEY must be set", r.stderr)
+
+    def test_debug_on_falls_back_to_dev_key(self):
+        r = self.load_settings(DEBUG="True", SECRET_KEY="")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(), "True dev-insecure")
+
+    def test_database_url_is_required(self):
+        r = self.load_settings(DEBUG="True", DATABASE_URL="")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("DATABASE_URL must be set", r.stderr)
