@@ -100,7 +100,7 @@ paperpal/
 - **OpenAI API Key** (required for AI features)
 
 > [!NOTE]
-> You don't need to run `CREATE EXTENSION vector` yourself. Migration `library/0012` runs `CREATE EXTENSION IF NOT EXISTS vector`, so the pgvector package must be installed on the Postgres server and the database role used by Django must be allowed to create extensions (Neon's owner role is). The SQLite fallback cannot run the vector migrations.
+> You don't need to run `CREATE EXTENSION vector` yourself. Migration `library/0012` runs `CREATE EXTENSION IF NOT EXISTS vector`, so the pgvector package must be installed on the Postgres server and the database role used by Django must be allowed to create extensions (Neon's owner role is). There is no SQLite fallback: `DATABASE_URL` must point at Postgres.
 
 > [!IMPORTANT]
 > An **OpenAI API key** is required for the following features to work:
@@ -224,8 +224,8 @@ The backend requires the following environment variables (see `apps/backend/.env
 
 | Variable | Description |
 |----------|-------------|
-| `SECRET_KEY` | Django secret key (generate with: `python -c "from django.core.management.utils import get_random_secret_key; print(get_random_secret_key())"`) |
-| `DATABASE_URL` | PostgreSQL connection URL with credentials |
+| `SECRET_KEY` | Django secret key. Required unless `DEBUG=True` (then a fixed dev key is used); the app refuses to start without it, or with the dev key, when `DEBUG` is off (generate with: `python -c "from django.core.management.utils import get_random_secret_key; print(get_random_secret_key())"`) |
+| `DATABASE_URL` | PostgreSQL (with pgvector) connection URL with credentials. Always required |
 | `REDIS_URL` | Redis connection for Celery (default: `redis://localhost:6379/0`) |
 | `OPENAI_API_KEY` | OpenAI API key for AI features (required for chat, search, summarization) |
 
@@ -244,7 +244,7 @@ The backend requires the following environment variables (see `apps/backend/.env
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `DEBUG` | Enable debug mode | `True` |
+| `DEBUG` | Enable debug mode (`True`/`1`). Set it to `True` in your local `.env` | `False` |
 | `LOG_LEVEL` | Console log level for the app and libraries | `INFO` |
 | `DJANGO_LOG_LEVEL` | Console log level for Django's own loggers | `INFO` |
 | `CORS_ORIGINS` | Comma-separated list of allowed frontend origins | `http://localhost:5173,http://127.0.0.1:5173` |
