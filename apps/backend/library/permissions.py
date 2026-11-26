@@ -36,69 +36,28 @@ def role_at_least(role: Optional[str], minimum: str) -> bool:
         return False
     return ROLE_ORDER.get(role, 0) >= ROLE_ORDER.get(minimum, 0)
 
-# ---- Ancestors --------------------------------------------------------------
-
-def folder_ancestor_ids(folder: Optional[Folder]) -> List[int]:
-    """
-    Return ancestor folder IDs from materialized path. Works whether `path`
-    includes self or only ancestors. Returns [] for root.
-    """
-    if not folder or not getattr(folder, "path", None):
-        return []
-    parts = [p for p in str(folder.path).split("/") if p]
-    ids = []
-    for p in parts:
-        try:
-            ids.append(int(p))
-        except ValueError:
-            continue
-    # If self ID included, drop it from ancestor list
-    if folder.id in ids:
-        ids = [i for i in ids if i != folder.id]
-    return ids
-
 # ---- Effective roles --------------------------------------------------------
+#
+# Shares are stored per item. Sharing a folder writes a FolderShare for it and every
+# subfolder and a DocumentShare for every document below it, and library/sharing.py
+# copies them onto anything added or moved in later. So a user's role is just the
+# owner check plus that item's own share record, the same rule the viewsets'
+# querysets use. There is no walk up the folder tree.
 
 def effective_role_for_folder(user: AbstractBaseUser, folder: Folder) -> Optional[str]:
     if not user.is_authenticated:
         return None
     if folder.owner_id == user.id:
         return ShareRole.COMMENTER  # Owners have all permissions, but for role comparison use COMMENTER
+    return highest_role(FolderShare.objects.filter(folder=folder, user=user).values_list("role", flat=True))
 
-    # Direct share
-    direct = FolderShare.objects.filter(folder=folder, user=user).values_list("role", flat=True)
-
-    # Inherited: any ancestor that is directly shared
-    ancestors = folder_ancestor_ids(folder)
-
-    # ADD THIS: If we have a parent but no ancestors found, try parent directly
-    if not ancestors and folder.parent_id:
-        ancestors = [folder.parent_id]
-
-    inh = FolderShare.objects.filter(folder_id__in=ancestors, user=user).values_list("role", flat=True)
-
-    return highest_role(list(direct) + list(inh))
 
 def effective_role_for_document(user: AbstractBaseUser, document: Document) -> Optional[str]:
     if not user.is_authenticated:
         return None
     if document.owner_id == user.id:
         return ShareRole.COMMENTER  # Owners have all permissions, but for role comparison use COMMENTER
-
-    # 1) Direct document share
-    direct = list(
-        DocumentShare.objects.filter(document=document, user=user)
-        .values_list("role", flat=True)
-    )
-    if direct:
-        return highest_role(direct)
-
-    # 2) Inherit from the document's folder (this checks both direct share on
-    #    the folder itself and any ancestor shares).
-    if document.folder_id:
-        return effective_role_for_folder(user, document.folder)
-
-    return None
+    return highest_role(DocumentShare.objects.filter(document=document, user=user).values_list("role", flat=True))
 
 # ---- DRF permission classes -------------------------------------------------
 

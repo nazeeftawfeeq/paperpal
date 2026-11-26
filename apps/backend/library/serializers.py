@@ -258,15 +258,19 @@ class FolderSerializer(serializers.ModelSerializer):
 
     def validate_parent(self, value):
         """
-        Prevent illegal moves:
+        Prevent illegal creates and moves:
+        - only into a folder you own (like DocumentSerializer.validate_folder)
         - cannot move a folder into itself
         - cannot move a folder into its own descendant
         """
-        instance: Folder | None = getattr(self, "instance", None)
-        if not instance:
+        if value is None:
             return value
 
-        if value is None:
+        if value.owner_id != self.context["request"].user.id:
+            raise serializers.ValidationError("You can only put folders inside your own folders.")
+
+        instance: Folder | None = getattr(self, "instance", None)
+        if not instance:
             return value
 
         if value.id == instance.id:
