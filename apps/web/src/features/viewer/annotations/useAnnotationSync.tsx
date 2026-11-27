@@ -1,16 +1,22 @@
 /**
  * Keeps the engine's annotations and our API rows in step (specs/viewer.md §5):
- * - on open, loads our rows into the engine (others' come in locked);
+ * - on open, imports our rows into the engine with their real authors, outside undo history
+ *   (others' come in locked: the owner's delete unlocks one first);
  * - sends the user's own (`local`) creates, edits and deletes to the API, and undoes
  *   them in the engine with a toast if the API refuses;
- * - polls every 15 s while the tab is visible and applies others' changes.
+ * - polls every 15 s while the tab is visible and applies others' changes;
+ * - after an undo or redo, compares the engine with our rows and sends the difference
+ *   (a redo of a create fires no `onCreated`, so events alone would miss it). Only `import`
+ *   can stay out of undo history, so after this hook removes or replaces an annotation in the
+ *   engine (someone else's change, a rollback) it clears the history: undo must never bring
+ *   back what the server no longer has. (Viewers without the history plugin skip all this.)
  *
  * Changes this hook makes itself are tagged by client id in `applying`, so their
  * engine events aren't sent back to the API.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
-import { usePageList } from "@embedpdf/react/runtime";
+import { useOptionalCapability, usePageList } from "@embedpdf/react/runtime";
 import {
   useAnnotation,
   useAnnotationEvent,
@@ -19,16 +25,18 @@ import {
   type AnnotationRef,
 } from "@embedpdf/react/annotation";
 import { useSelectionEvent, useSelection } from "@embedpdf/react/selection";
+import { HistoryToken } from "@embedpdf/react/history";
 
 import { createAnnotation, deleteAnnotation, listAnnotations, updateAnnotation } from "../../../lib/api";
 import { useViewer } from "../store";
 import {
+  bundleFromRows,
   canDeleteRow,
   canEditRow,
   changedFields,
   createFromEngine,
   diffRows,
-  draftFromRow,
+  kindOf,
   kindOfSubtype,
   newClientId,
   patchFromEngine,
@@ -71,6 +79,7 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
   const selection = useSelection();
   const status = useAnnotationState((s) => s.status);
   const pages = usePageList();
+  const history = useOptionalCapability(HistoryToken);
   const [version, setVersion] = useState(0);
 
   const rows = useRef(new Map<string, AnnotationRow>()); // client_id → the server's row
@@ -78,6 +87,9 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
   const refByNm = useRef(new Map<string, AnnotationRef>());
   const applying = useRef(new Set<string>()); // client ids this hook is changing in the engine
   const creating = useRef(new Map<string, Promise<AnnotationRow | null>>());
+  const deleting = useRef(new Set<string>());
+  // Rows the user deleted, so an undo that brings one back keeps its quote.
+  const deleted = useRef(new Map<string, AnnotationRow>());
   const quote = useRef<Promise<string> | null>(null);
   const loaded = useRef(false);
 
@@ -104,15 +116,21 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  /** Put rows into the engine as one import, kept out of undo, with their authors. */
   const addToEngine = useCallback(
-    async (row: AnnotationRow) => {
-      const page = pages[row.page_index];
-      const draft = draftFromRow(row, { editable: canEditRow(row, me.id, role) });
-      if (!page || !draft) return;
-      const { annotation: a } = await quietly(row.client_id, () => annotation.create(page.ref, draft));
-      track(a, row.client_id);
+    async (batch: readonly AnnotationRow[]) => {
+      const bundle = bundleFromRows(batch, pages, (row) => !canEditRow(row, me.id, role));
+      if (!bundle.items.length) return;
+      for (const row of batch) applying.current.add(row.client_id);
+      try {
+        const result = await annotation.import(bundle, { history: false, attribution: "restore" });
+        for (const a of result.annotations) if (a.nm) track(a, a.nm);
+        if (result.dropped.length) console.warn("Annotations not shown", result.dropped);
+      } finally {
+        window.setTimeout(() => batch.forEach((row) => applying.current.delete(row.client_id)), 0);
+      }
     },
-    [pages, me.id, role, quietly, annotation, track],
+    [pages, me.id, role, annotation, track],
   );
 
   const removeFromEngine = useCallback(
@@ -125,14 +143,15 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
       });
       refByNm.current.delete(clientId);
       nmByRef.current.delete(refKey(ref));
+      history?.clear();
     },
-    [quietly, annotation],
+    [quietly, annotation, history],
   );
 
   const replaceInEngine = useCallback(
     async (row: AnnotationRow) => {
       await removeFromEngine(row.client_id).catch(() => undefined);
-      await addToEngine(row);
+      await addToEngine([row]);
     },
     [removeFromEngine, addToEngine],
   );
@@ -151,7 +170,7 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
       }
       const fresh = await listAnnotations(doc.id);
       for (const row of fresh) rows.current.set(row.client_id, row);
-      await Promise.all(fresh.map((row) => addToEngine(row).catch((e) => console.warn("Annotation not shown", row.id, e))));
+      await addToEngine(fresh);
       bump();
     })().catch((e) => toast.error("Couldn't load annotations", { description: apiError(e) }));
   }, [status, pages, annotation, doc.id, addToEngine, quietly, bump]);
@@ -163,10 +182,10 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
       const diff = diffRows(rows.current, await listAnnotations(doc.id));
       const pending = new Set(creating.current.keys());
       let changed = false;
-      for (const row of diff.added) {
-        if (pending.has(row.client_id)) continue;
-        rows.current.set(row.client_id, row);
-        await addToEngine(row).catch(() => undefined);
+      const added = diff.added.filter((row) => !pending.has(row.client_id));
+      for (const row of added) rows.current.set(row.client_id, row);
+      if (added.length) {
+        await addToEngine(added).catch(() => undefined);
         changed = true;
       }
       for (const row of diff.changed) {
@@ -200,21 +219,11 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
   );
 
   // 3. The user's own changes → API.
-  useAnnotationEvent(
-    (a) => a.onCreated,
-    async ({ annotation: a, origin }) => {
-      if (origin.kind !== "local" || (a.nm && applying.current.has(a.nm))) return;
-      if (!kindOfSubtype(a.subtype)) return;
-      let clientId = a.nm ?? "";
-      if (!clientId) {
-        clientId = newClientId();
-        await quietly(clientId, () => annotation.update(a.ref, { nm: clientId }));
-      }
+  const createRemote = useCallback(
+    (a: EngineAnnotation, clientId: string, pendingQuote: Promise<string> | null) => {
       track(a, clientId);
-      const pendingQuote = a.subtype === "highlight" ? quote.current : null;
-      quote.current = null;
       const save = (async () => {
-        const text = pendingQuote ? await pendingQuote : "";
+        const text = pendingQuote ? await pendingQuote : (deleted.current.get(clientId)?.text ?? "");
         const body = createFromEngine(a, { documentId: doc.id, pageIndex: pageIndexOf(a), clientId, quote: text });
         if (!body) return null;
         try {
@@ -225,6 +234,7 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
         } catch (e) {
           toast.error("Couldn't save the annotation", { description: apiError(e) });
           await quietly(clientId, () => annotation.delete(a.ref)).catch(() => undefined);
+          history?.clear();
           return null;
         } finally {
           creating.current.delete(clientId);
@@ -232,18 +242,32 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
       })();
       creating.current.set(clientId, save);
     },
+    [track, doc.id, pageIndexOf, bump, quietly, annotation, history],
+  );
+
+  useAnnotationEvent(
+    (a) => a.onCreated,
+    async ({ annotation: a, origin }) => {
+      if (origin.kind !== "local" || (a.nm && applying.current.has(a.nm))) return;
+      if (!kindOf(a)) return;
+      if (a.nm && (rows.current.has(a.nm) || creating.current.has(a.nm))) return;
+      let clientId = a.nm ?? "";
+      if (!clientId) {
+        clientId = newClientId();
+        await quietly(clientId, () => annotation.update(a.ref, { nm: clientId }));
+      }
+      const pendingQuote = a.subtype === "highlight" ? quote.current : null;
+      quote.current = null;
+      createRemote(a, clientId, pendingQuote);
+    },
   );
 
   const serverRow = useCallback(async (clientId: string) => {
     return rows.current.get(clientId) ?? (await creating.current.get(clientId)) ?? null;
   }, []);
 
-  useAnnotationEvent(
-    (a) => a.onUpdated,
-    async ({ annotation: a, origin }) => {
-      if (origin.kind !== "local") return;
-      const clientId = a.nm ?? nmByRef.current.get(refKey(a.ref));
-      if (!clientId || applying.current.has(clientId)) return;
+  const updateRemote = useCallback(
+    async (a: EngineAnnotation, clientId: string) => {
       track(a, clientId);
       const row = await serverRow(clientId);
       const patch = patchFromEngine(a);
@@ -258,6 +282,44 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
         await replaceInEngine(row).catch(() => undefined);
       }
     },
+    [track, serverRow, me.id, role, bump, replaceInEngine],
+  );
+
+  const deleteRemote = useCallback(
+    async (clientId: string) => {
+      if (deleting.current.has(clientId)) return;
+      deleting.current.add(clientId);
+      const ref = refByNm.current.get(clientId);
+      if (ref) nmByRef.current.delete(refKey(ref));
+      refByNm.current.delete(clientId);
+      const row = await serverRow(clientId);
+      if (!row) {
+        deleting.current.delete(clientId);
+        return;
+      }
+      try {
+        await deleteAnnotation(row.id);
+        rows.current.delete(clientId);
+        deleted.current.set(clientId, row);
+        bump();
+      } catch (e) {
+        toast.error("Couldn't delete the annotation", { description: apiError(e) });
+        await addToEngine([row]).catch(() => undefined);
+      } finally {
+        deleting.current.delete(clientId);
+      }
+    },
+    [serverRow, bump, addToEngine],
+  );
+
+  useAnnotationEvent(
+    (a) => a.onUpdated,
+    async ({ annotation: a, origin }) => {
+      if (origin.kind !== "local") return;
+      const clientId = a.nm ?? nmByRef.current.get(refKey(a.ref));
+      if (!clientId || applying.current.has(clientId)) return;
+      await updateRemote(a, clientId);
+    },
   );
 
   useAnnotationEvent(
@@ -267,21 +329,37 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
       for (const ref of refs) {
         const clientId = nmByRef.current.get(refKey(ref));
         if (!clientId || applying.current.has(clientId)) continue;
-        nmByRef.current.delete(refKey(ref));
-        refByNm.current.delete(clientId);
-        const row = await serverRow(clientId);
-        if (!row) continue;
-        try {
-          await deleteAnnotation(row.id);
-          rows.current.delete(clientId);
-          bump();
-        } catch (e) {
-          toast.error("Couldn't delete the annotation", { description: apiError(e) });
-          await addToEngine(row).catch(() => undefined);
-        }
+        await deleteRemote(clientId);
       }
     },
   );
+
+  /**
+   * Undo and redo: the engine is the truth for what the user may change. Send what differs
+   * from our rows: their own annotations that aren't stored yet, rows the engine no longer
+   * has, and changed fields.
+   */
+  const reconcile = useCallback(async () => {
+    if (!loaded.current) return;
+    const inEngine = new Map<string, EngineAnnotation>();
+    for (const a of annotation.list()) if (a.nm && kindOf(a)) inEngine.set(a.nm, a);
+    for (const [clientId, a] of inEngine) {
+      if (applying.current.has(clientId)) continue;
+      if (rows.current.has(clientId)) await updateRemote(a, clientId);
+      else if (!creating.current.has(clientId) && a.userId === String(me.id)) createRemote(a, clientId, null);
+    }
+    for (const row of [...rows.current.values()]) {
+      if (!inEngine.has(row.client_id) && canDeleteRow(row, me.id, role)) await deleteRemote(row.client_id);
+    }
+  }, [annotation, updateRemote, createRemote, deleteRemote, me.id, role]);
+
+  // `onUndone` can come before a redone annotation is back in the list: look again a little later.
+  useEffect(() => {
+    if (!history) return;
+    return history.onUndone(() => {
+      for (const ms of [150, 1000]) window.setTimeout(() => void reconcile().catch(() => undefined), ms);
+    });
+  }, [history, reconcile]);
 
   useAnnotationEvent(
     (a) => a.onWriteFailed,
@@ -301,14 +379,31 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
   const remove = useCallback(
     async (a: EngineAnnotation) => {
       const row = rowFor(a);
-      if (row && !canEditRow(row, me.id, role) && canDeleteRow(row, me.id, role)) {
-        // Someone else's annotation, removed by the document owner: it is locked in the engine.
-        await quietly(row.client_id, () => annotation.update(a.ref, { locked: false }));
-      }
+      const othersByOwner = !!row && !canEditRow(row, me.id, role) && canDeleteRow(row, me.id, role);
+      // Someone else's annotation, removed by the document owner: it is locked in the engine.
+      if (othersByOwner) await quietly(row.client_id, () => annotation.update(a.ref, { locked: false }));
       await annotation.delete(a.ref);
+      // An undo couldn't bring it back as theirs: our API only creates the user's own.
+      if (othersByOwner) history?.clear();
     },
-    [rowFor, me.id, role, quietly, annotation],
+    [rowFor, me.id, role, quietly, annotation, history],
   );
+
+  // Development only: the end-to-end tests (apps/web/e2e) drive the engine through this.
+  useEffect(() => {
+    if (!import.meta.env.DEV) return;
+    const w = window as unknown as { __ppTest?: unknown };
+    w.__ppTest = {
+      annotation,
+      history,
+      pages,
+      loaded: () => loaded.current && version > 0,
+      rows: () => [...rows.current.values()],
+    };
+    return () => {
+      delete w.__ppTest;
+    };
+  }, [annotation, history, pages, version]);
 
   const value = useMemo<AnnotationSyncApi>(
     () => ({

@@ -7,7 +7,7 @@
  * page as displayed, y down. `client_id` is the engine's `nm`, which survives reloads
  * (engine refs don't).
  */
-import type { Annotation as EngineAnnotation, AnnotationDraft } from "@embedpdf/react/annotation";
+import type { Annotation as EngineAnnotation, AnnotationBundle, AnnotationDraft } from "@embedpdf/react/annotation";
 import type {
   Annotation,
   AnnotationAuthor,
@@ -80,9 +80,18 @@ function normaliseColor(color: string | null | undefined): string {
   return /^#[0-9a-fA-F]{6}$/.test(color ?? "") ? (color as string).toUpperCase() : DEFAULT_COLOR;
 }
 
+/**
+ * Our kind for an engine annotation we store, or null. A reply in a comment thread (or a
+ * grouped annotation) is a `text` annotation pointing at another one: not a note of ours.
+ */
+export function kindOf(a: Pick<EngineAnnotation, "subtype"> & { reply?: unknown }): AnnotationKind | null {
+  if (a.reply) return null;
+  return kindOfSubtype(a.subtype);
+}
+
 /** The fields a change to an engine annotation can touch, as we store them. */
 export function patchFromEngine(a: EngineAnnotation): AnnotationPatch | null {
-  const kind = kindOfSubtype(a.subtype);
+  const kind = kindOf(a);
   if (!kind) return null;
   const color = normaliseColor((a as { color?: string | null }).color);
   const comment = a.contents ?? "";
@@ -108,7 +117,7 @@ export function createFromEngine(
   a: EngineAnnotation,
   ctx: { documentId: number; pageIndex: number; clientId: string; quote?: string },
 ): AnnotationCreate | null {
-  const kind = kindOfSubtype(a.subtype);
+  const kind = kindOf(a);
   const patch = patchFromEngine(a);
   if (!kind || !patch || ctx.pageIndex < 0) return null;
   return {
@@ -157,6 +166,8 @@ export function draftFromRow(row: AnnotationRow, opts: { editable: boolean }): A
     author: authorName(row.user),
     contents: row.comment || null,
     locked: !opts.editable,
+    // A locked annotation's comment can still be typed in (the comments panel); this stops it.
+    lockedContents: !opts.editable,
   };
   const color = normaliseColor(row.color);
   if (row.kind === "highlight" && row.rects.length) {
@@ -177,6 +188,76 @@ export function draftFromRow(row: AnnotationRow, opts: { editable: boolean }): A
     return { subtype: "text", rect: { x: x0, y: y0, width: x1 - x0, height: y1 - y0 }, color, ...common };
   }
   return null;
+}
+
+type PageRef = EngineAnnotation["page"];
+type BundleItem = AnnotationBundle["items"][number];
+
+/**
+ * Stored rows → a bundle for `annotation.import(bundle, { attribution: 'restore' })`, which
+ * keeps each row's author and dates. Items are rebuilt from our validated fields, never from
+ * a stored engine record (that could carry actions or forged fields). `pages[i]` is the
+ * engine's ref for page index i. Rows `locked(row)` names come in locked: the user can read
+ * and select them, not change them. (The engine's `:self` scopes can't do this job: they bind
+ * our code too, so polling couldn't apply someone else's edit or delete.)
+ */
+export function bundleFromRows(
+  rows: readonly AnnotationRow[],
+  pages: readonly { ref: PageRef; size: { width: number; height: number } }[],
+  locked: (row: AnnotationRow) => boolean = () => false,
+): AnnotationBundle {
+  const items: BundleItem[] = [];
+  const used = new Set<number>();
+  rows.forEach((row) => {
+    const page = pages[row.page_index];
+    const draft = draftFromRow(row, { editable: !locked(row) });
+    if (!page || !draft) return;
+    used.add(row.page_index);
+    const userId = String(row.user.id);
+    const record = {
+      ...draft,
+      // A placeholder ref on the right page: the import gives every item its own object.
+      ref: { kind: "baseIndex", page: page.ref, baseIndex: items.length },
+      page: page.ref,
+      rect: draft.subtype === "text" ? draft.rect : boundsOf(row),
+      opacity: 1,
+      blendMode: draft.subtype === "highlight" ? "multiply" : "normal",
+      userId,
+      createdBy: userId,
+      modifiedBy: userId,
+      createdAt: row.created_at,
+      modifiedAt: row.updated_at,
+    };
+    items.push({ data: record as unknown as BundleItem["data"], resources: {} });
+  });
+  return {
+    format: "embedpdf/annotations",
+    version: 1,
+    pages: [...used].sort((a, b) => a - b).map((i) => ({ page: pages[i].ref, position: i, size: pages[i].size })),
+    items,
+    resources: {},
+  };
+}
+
+/** The box around a row's rects and ink points, as the engine's `rect`. */
+function boundsOf(row: AnnotationRow): { x: number; y: number; width: number; height: number } {
+  const xs: number[] = [];
+  const ys: number[] = [];
+  for (const [x0, y0, x1, y1] of row.rects) {
+    xs.push(x0, x1);
+    ys.push(y0, y1);
+  }
+  for (const stroke of row.ink) {
+    const pad = stroke.width / 2;
+    for (const [x, y] of stroke.points) {
+      xs.push(x - pad, x + pad);
+      ys.push(y - pad, y + pad);
+    }
+  }
+  if (!xs.length) return { x: 0, y: 0, width: 0, height: 0 };
+  const x = Math.min(...xs);
+  const y = Math.min(...ys);
+  return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
 }
 
 /** What polling found: rows to add to the engine, rows to update, client_ids to remove. */

@@ -2,12 +2,14 @@ import { describe, expect, it } from "vitest";
 import type { Annotation as EngineAnnotation } from "@embedpdf/react/annotation";
 
 import {
+  bundleFromRows,
   canDeleteRow,
   canEditRow,
   changedFields,
   createFromEngine,
   diffRows,
   draftFromRow,
+  kindOf,
   kindOfSubtype,
   newClientId,
   patchFromEngine,
@@ -172,6 +174,44 @@ describe("draftFromRow", () => {
   it("refuses rows it can't draw", () => {
     expect(draftFromRow(row({ kind: "ink", ink: [] }), { editable: true })).toBeNull();
     expect(draftFromRow(row({ kind: "area" }), { editable: true })).toBeNull();
+  });
+});
+
+describe("kindOf", () => {
+  it("skips replies in comment threads, which are text annotations too", () => {
+    expect(kindOf({ subtype: "text" })).toBe("note");
+    expect(kindOf({ subtype: "text", reply: { to: ref, type: "reply" } })).toBeNull();
+    expect(patchFromEngine(engine({ subtype: "text", rect: { x: 0, y: 0, width: 20, height: 20 }, reply: { to: ref, type: "reply" } }))).toBeNull();
+  });
+});
+
+describe("bundleFromRows", () => {
+  const pages = [
+    { ref: page, size: { width: 612, height: 792 } },
+    { ref: { kind: "objectNumber", objectNumber: 6 } as const, size: { width: 612, height: 792 } },
+  ];
+  it("keeps each row's author, dates and name, and locks what the user can't edit", () => {
+    const bundle = bundleFromRows(
+      [row(), row({ client_id: "c-2", page_index: 1, user: { id: 11, username: "bob" } })],
+      pages,
+      (r) => r.user.id !== 10,
+    );
+    expect(bundle).toMatchObject({ format: "embedpdf/annotations", version: 1, resources: {} });
+    expect(bundle.pages.map((p) => p.position)).toEqual([0, 1]);
+    const [mine, theirs] = bundle.items.map((i) => i.data as unknown as Record<string, unknown>);
+    expect(mine).toMatchObject({ nm: "c-1", userId: "10", createdBy: "10", author: "Alice Smith", locked: false, blendMode: "multiply" });
+    expect(mine.createdAt).toBe("2026-11-26T00:00:00Z");
+    expect(mine.rect).toEqual({ x: 54, y: 117.66, width: 211.86, height: 128.37 - 117.66 });
+    expect(theirs).toMatchObject({ nm: "c-2", userId: "11", author: "bob", locked: true, lockedContents: true, page: pages[1].ref });
+  });
+  it("leaves out rows on pages the document doesn't have, and rows it can't draw", () => {
+    const bundle = bundleFromRows([row({ page_index: 5 }), row({ kind: "ink", ink: [] })], pages);
+    expect(bundle.items).toEqual([]);
+    expect(bundle.pages).toEqual([]);
+  });
+  it("bounds ink by its strokes, widths included", () => {
+    const bundle = bundleFromRows([row({ kind: "ink", rects: [], ink: [{ points: [[10, 20], [30, 50]], width: 4 }] })], pages);
+    expect((bundle.items[0].data as unknown as { rect: unknown }).rect).toEqual({ x: 8, y: 18, width: 24, height: 34 });
   });
 });
 
