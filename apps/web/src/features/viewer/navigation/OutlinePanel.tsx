@@ -4,7 +4,7 @@
  * goes where a link would (the link plugin), so it can only move the view or open a web address.
  */
 import { useEffect, useRef } from "react";
-import { ChevronRight, ListTree, Loader2 } from "lucide-react";
+import { ChevronRight, TableOfContents, Loader2 } from "lucide-react";
 import { useOutline, useOutlineState } from "@embedpdf/react/outline";
 
 import { cn } from "../../../lib/utils";
@@ -41,7 +41,7 @@ export function OutlinePanel() {
   if (!rows.length) {
     return (
       <div className="tw:flex tw:flex-col tw:items-center tw:gap-2 tw:px-6 tw:py-10 tw:text-center tw:text-sm tw:text-muted-foreground">
-        <ListTree className="tw:size-6 tw:opacity-60" />
+        <TableOfContents className="tw:size-6 tw:opacity-60" />
         <p>This PDF has no table of contents.</p>
         <p className="tw:text-xs">Use the thumbnails or search to find your way around.</p>
       </div>

@@ -21,10 +21,13 @@ import { cn } from "../../lib/utils";
 import type { AnnotationKind } from "../viewer/annotations/sync";
 import type { ExportOptions } from "./useExports";
 
-const KINDS: { kind: AnnotationKind; label: string }[] = [
-  { kind: "highlight", label: "Highlights" },
-  { kind: "note", label: "Notes" },
-  { kind: "ink", label: "Drawings" },
+/** The kinds the export can include, in groups as people think of them. */
+const KIND_GROUPS: { label: string; kinds: AnnotationKind[] }[] = [
+  { label: "Highlights", kinds: ["highlight", "ink_highlight"] },
+  { label: "Underlines", kinds: ["underline", "strikeout", "squiggly"] },
+  { label: "Notes", kinds: ["note", "freetext"] },
+  { label: "Drawings", kinds: ["ink"] },
+  { label: "Areas", kinds: ["area"] },
 ];
 
 /** "1-3, 7" → an error message, or null when every page exists. */
@@ -72,7 +75,7 @@ export function ExportDialog({
   onExport: (options: ExportOptions) => Promise<void>;
 }) {
   const [includeAnnotations, setIncludeAnnotations] = useState(true);
-  const [kinds, setKinds] = useState<AnnotationKind[]>(["highlight", "note", "ink"]);
+  const [kinds, setKinds] = useState<AnnotationKind[]>(() => KIND_GROUPS.flatMap((g) => g.kinds));
   const [includeOwn, setIncludeOwn] = useState(true);
   const [includeOthers, setIncludeOthers] = useState(false);
   const [authors, setAuthors] = useState(true);
@@ -128,14 +131,15 @@ export function ExportDialog({
             <div className="tw:space-y-3 tw:rounded-lg tw:border tw:border-border tw:p-3">
               <Field label="Kinds">
                 <div className="tw:flex tw:flex-wrap tw:gap-1.5">
-                  {KINDS.map(({ kind, label }) => {
-                    const on = kinds.includes(kind);
+                  {KIND_GROUPS.map(({ kinds: group, label }) => {
+                    const on = group.every((kind) => kinds.includes(kind));
                     return (
                       <button
-                        key={kind}
+                        key={label}
                         type="button"
                         aria-pressed={on}
-                        onClick={() => setKinds((k) => (on ? k.filter((x) => x !== kind) : [...k, kind]))}
+                        title={label === "Underlines" ? "Underlines, strike-throughs and squiggles" : label === "Notes" ? "Notes and text boxes" : undefined}
+                        onClick={() => setKinds((k) => (on ? k.filter((x) => !group.includes(x)) : [...k, ...group.filter((x) => !k.includes(x))]))}
                         className={cn(
                           "tw:rounded-full tw:border tw:px-3 tw:py-1 tw:text-sm tw:transition-colors",
                           on ? "tw:border-primary tw:bg-primary/10 tw:text-primary" : "tw:border-border tw:text-muted-foreground tw:hover:bg-accent",

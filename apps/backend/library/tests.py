@@ -5,7 +5,7 @@ from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from rest_framework.test import APIClient
 from rest_framework import status
-from .models import Document, Annotation, DocumentShare, ReadingState
+from .models import Document, Annotation, DocumentShare, ReadingState, Tag, ColorLabel
 
 User = get_user_model()
 
@@ -293,6 +293,217 @@ class AnnotationRoleTestCase(TestCase):
         self.assertEqual(r.status_code, 403)
 
 
+class AnnotationKindsTestCase(TestCase):
+    """The Phase 3 kinds: text markup, areas and text boxes, and kind changes between markups."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(username='k', password='testpass123')
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+        self.document = Document.objects.create(
+            owner=self.user, title="Doc", page_count=2,
+            file=SimpleUploadedFile("d.pdf", b"x", content_type="application/pdf"),
+        )
+
+    def post(self, **fields):
+        data = {
+            "client_id": str(uuid.uuid4()), "document": self.document.id, "kind": "highlight",
+            "page_index": 0, "rects": [[0, 0, 10, 10]],
+        }
+        data.update(fields)
+        return self.client.post(ANNOTATIONS_URL, data, format='json')
+
+    def test_text_markup_kinds_quote_text(self):
+        for kind in ("underline", "strikeout", "squiggly"):
+            with self.subTest(kind=kind):
+                r = self.post(kind=kind, text="quoted words", rects=[[0, 0, 10, 10], [0, 12, 8, 22]])
+                self.assertEqual(r.status_code, status.HTTP_201_CREATED, r.data)
+                self.assertEqual((r.data["kind"], r.data["text"]), (kind, "quoted words"))
+
+    def test_area_is_one_box_without_a_quote(self):
+        made = self.post(kind="area", rects=[[50, 60, 250, 200]], comment="Figure 2")
+        self.assertEqual(made.status_code, status.HTTP_201_CREATED, made.data)
+        for fields in ({"rects": [[0, 0, 1, 1], [2, 2, 3, 3]]}, {"text": "no quotes"}, {"font_size": 12}):
+            with self.subTest(fields=fields):
+                r = self.post(kind="area", **{"rects": [[0, 0, 10, 10]], **fields})
+                self.assertEqual(r.status_code, status.HTTP_400_BAD_REQUEST, r.data)
+
+    def test_freetext_has_its_text_and_font_size(self):
+        made = self.post(kind="freetext", rects=[[72, 72, 252, 112]], comment="Typed on the page", font_size=14, color="#1C7ED6")
+        self.assertEqual(made.status_code, status.HTTP_201_CREATED, made.data)
+        self.assertEqual((made.data["comment"], made.data["font_size"]), ("Typed on the page", 14))
+        for size in (1, 500):
+            with self.subTest(size=size):
+                self.assertEqual(self.post(kind="freetext", font_size=size).status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(self.post(kind="highlight", font_size=12).status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(self.post(kind="note", rects=[[0, 0, 1, 1], [2, 2, 3, 3]]).status_code, status.HTTP_400_BAD_REQUEST)
+        resized = self.client.patch(f'{ANNOTATIONS_URL}{made.data["id"]}/', {"font_size": 18, "rects": [[72, 72, 300, 130]]}, format='json')
+        self.assertEqual(resized.status_code, status.HTTP_200_OK, resized.data)
+        self.assertEqual(resized.data["font_size"], 18)
+
+    def test_text_markup_changes_into_another_markup(self):
+        made = self.post(kind="highlight", text="quoted")
+        url = f'{ANNOTATIONS_URL}{made.data["id"]}/'
+        r = self.client.patch(url, {"kind": "squiggly"}, format='json')
+        self.assertEqual(r.status_code, status.HTTP_200_OK, r.data)
+        self.assertEqual(Annotation.objects.get(pk=made.data["id"]).kind, "squiggly")
+        self.assertEqual(self.client.patch(url, {"kind": "note"}, format='json').status_code, status.HTTP_400_BAD_REQUEST)
+        ink = self.post(kind="ink", ink=[{"points": [[0, 0], [5, 5]], "width": 2}])
+        r = self.client.patch(f'{ANNOTATIONS_URL}{ink.data["id"]}/', {"kind": "ink_highlight"}, format='json')
+        self.assertEqual(r.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(Annotation.objects.get(pk=ink.data["id"]).kind, "ink")
+
+
+class AnnotationTagsTestCase(TestCase):
+    """Tags: named on an annotation, private to its author, listed, renamed and deleted in tags/."""
+
+    def setUp(self):
+        self.owner = User.objects.create_user(username='owner', password='testpass123')
+        self.commenter = User.objects.create_user(username='commenter', password='testpass123')
+        self.viewer = User.objects.create_user(username='viewer', password='testpass123')
+        self.stranger = User.objects.create_user(username='stranger', password='testpass123')
+        self.document = Document.objects.create(
+            owner=self.owner, title="Shared", page_count=1,
+            file=SimpleUploadedFile("s.pdf", b"x", content_type="application/pdf"),
+        )
+        DocumentShare.objects.create(document=self.document, user=self.commenter, role="commenter", created_by=self.owner)
+        DocumentShare.objects.create(document=self.document, user=self.viewer, role="viewer", created_by=self.owner)
+        self.client = APIClient()
+
+    def as_user(self, user):
+        self.client.force_authenticate(user=user)
+        return self.client
+
+    def create(self, user, **fields):
+        data = {
+            "client_id": str(uuid.uuid4()), "document": self.document.id, "kind": "highlight",
+            "page_index": 0, "rects": [[0, 0, 10, 10]],
+        }
+        data.update(fields)
+        return self.as_user(user).post(ANNOTATIONS_URL, data, format='json')
+
+    def test_create_with_tags_reuses_existing_ones_ignoring_case(self):
+        first = self.create(self.owner, tags=["Methods", "  open   question "])
+        self.assertEqual(first.status_code, status.HTTP_201_CREATED, first.data)
+        self.assertEqual(first.data["tags"], ["Methods", "open question"])
+        second = self.create(self.owner, tags=["methods", "METHODS", "new"])
+        self.assertEqual(second.data["tags"], ["Methods", "new"])
+        self.assertEqual(Tag.objects.filter(user=self.owner).count(), 3)
+
+    def test_patch_replaces_tags_and_bumps_updated_at(self):
+        made = self.create(self.owner, tags=["a", "b"])
+        url = f'{ANNOTATIONS_URL}{made.data["id"]}/'
+        r = self.client.patch(url, {"tags": ["b", "c"]}, format='json')
+        self.assertEqual(r.status_code, status.HTTP_200_OK, r.data)
+        self.assertEqual(sorted(r.data["tags"]), ["b", "c"])
+        self.assertNotEqual(r.data["updated_at"], made.data["updated_at"])
+        self.assertEqual(self.client.patch(url, {"tags": []}, format='json').data["tags"], [])
+
+    def test_tag_validation(self):
+        self.assertEqual(self.create(self.owner, tags=[""]).status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(self.create(self.owner, tags=["x" * 51]).status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(self.create(self.owner, tags=[f"t{i}" for i in range(21)]).status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(self.create(self.owner, tags="a,b").status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_tags_belong_to_the_author_and_others_see_the_names(self):
+        made = self.create(self.commenter, tags=["mine"])
+        self.assertEqual(made.status_code, status.HTTP_201_CREATED, made.data)
+        self.assertTrue(Tag.objects.filter(user=self.commenter, name="mine").exists())
+        self.assertFalse(Tag.objects.filter(user=self.owner).exists())
+        for user in (self.owner, self.viewer):
+            with self.subTest(user=user.username):
+                rows = self.as_user(user).get(ANNOTATIONS_URL, {"document_id": self.document.id}).data
+                self.assertEqual(rows[0]["tags"], ["mine"])
+        # Only the author edits an annotation, its tags included.
+        url = f'{ANNOTATIONS_URL}{made.data["id"]}/'
+        self.assertEqual(self.as_user(self.owner).patch(url, {"tags": ["x"]}, format='json').status_code, 403)
+        self.assertEqual(self.as_user(self.viewer).patch(url, {"tags": ["x"]}, format='json').status_code, 403)
+        self.assertEqual(self.as_user(self.stranger).patch(url, {"tags": ["x"]}, format='json').status_code, 404)
+
+    def test_filter_by_tag(self):
+        self.create(self.owner, tags=["Keep"])
+        self.create(self.owner, tags=["other"])
+        rows = self.as_user(self.owner).get(ANNOTATIONS_URL, {"document_id": self.document.id, "tag": "keep"}).data
+        self.assertEqual([r["tags"] for r in rows], [["Keep"]])
+
+    def test_tag_list_is_own_with_counts(self):
+        self.create(self.owner, tags=["b", "A"])
+        self.create(self.owner, tags=["A"])
+        self.create(self.commenter, tags=["theirs"])
+        r = self.as_user(self.owner).get('/api/v1/library/tags/')
+        self.assertEqual(r.status_code, status.HTTP_200_OK)
+        self.assertEqual([(t["name"], t["annotation_count"]) for t in r.data], [("A", 2), ("b", 1)])
+        self.assertEqual(self.as_user(self.stranger).get('/api/v1/library/tags/').data, [])
+        self.client.force_authenticate(user=None)
+        self.assertEqual(self.client.get('/api/v1/library/tags/').status_code, 401)
+
+    def test_rename_and_delete_a_tag(self):
+        made = self.create(self.owner, tags=["old", "keep"])
+        tag = Tag.objects.get(user=self.owner, name="old")
+        url = f'/api/v1/library/tags/{tag.id}/'
+        self.assertEqual(self.as_user(self.owner).patch(url, {"name": "KEEP"}, format='json').status_code, 400)
+        r = self.client.patch(url, {"name": "  renamed "}, format='json')
+        self.assertEqual(r.status_code, status.HTTP_200_OK, r.data)
+        self.assertEqual(r.data["name"], "renamed")
+        row = self.client.get(ANNOTATIONS_URL, {"document_id": self.document.id}).data[0]
+        self.assertEqual(sorted(row["tags"]), ["keep", "renamed"])
+        self.assertNotEqual(row["updated_at"], made.data["updated_at"])
+        # Someone else's tag doesn't exist for them.
+        self.assertEqual(self.as_user(self.commenter).patch(url, {"name": "x"}, format='json').status_code, 404)
+        self.assertEqual(self.client.delete(url).status_code, 404)
+        self.assertEqual(self.as_user(self.owner).delete(url).status_code, 204)
+        row = self.client.get(ANNOTATIONS_URL, {"document_id": self.document.id}).data[0]
+        self.assertEqual(row["tags"], ["keep"])
+        self.assertEqual(self.client.post('/api/v1/library/tags/', {"name": "x"}, format='json').status_code, 405)
+
+
+class ColorLabelsTestCase(TestCase):
+    """What each annotation colour means to a user (color-labels/)."""
+
+    URL = '/api/v1/library/color-labels/'
+
+    def setUp(self):
+        self.alice = User.objects.create_user(username='alice', password='testpass123')
+        self.bob = User.objects.create_user(username='bob', password='testpass123')
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.alice)
+
+    def labels(self):
+        return {c["color"]: c["label"] for c in self.client.get(self.URL).data}
+
+    def test_defaults(self):
+        r = self.client.get(self.URL)
+        self.assertEqual(r.status_code, status.HTTP_200_OK)
+        self.assertEqual(r.data[0], {"color": "#FFD54F", "label": "Important", "default_label": "Important", "is_default": True})
+        self.assertEqual(
+            [c["label"] for c in r.data], ["Important", "Disagree", "Method", "Definition", "Follow up"],
+        )
+
+    def test_rename_and_reset(self):
+        r = self.client.put(self.URL, {"color": "#51cf66", "label": "  Results "}, format='json')
+        self.assertEqual(r.status_code, status.HTTP_200_OK, r.data)
+        self.assertEqual(self.labels()["#51CF66"], "Results")
+        self.client.put(self.URL, {"color": "#51CF66", "label": "Data"}, format='json')
+        self.assertEqual(ColorLabel.objects.filter(user=self.alice).count(), 1)
+        self.client.put(self.URL, {"color": "#51CF66", "label": ""}, format='json')
+        self.assertEqual(self.labels()["#51CF66"], "Method")
+        self.assertFalse(ColorLabel.objects.filter(user=self.alice).exists())
+
+    def test_labels_are_per_user(self):
+        self.client.put(self.URL, {"color": "#FFD54F", "label": "Key"}, format='json')
+        self.client.force_authenticate(user=self.bob)
+        self.assertEqual(self.labels()["#FFD54F"], "Important")
+
+    def test_validation(self):
+        for body in ({"color": "#123456", "label": "x"}, {"color": "#FFD54F", "label": "x" * 41}, {"label": "x"}, {"color": "#FFD54F"}):
+            with self.subTest(body=body):
+                r = self.client.put(self.URL, body, format='json')
+                self.assertEqual(r.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertIn("detail", r.data)
+        self.client.force_authenticate(user=None)
+        self.assertEqual(self.client.get(self.URL).status_code, 401)
+
+
 class ReadingStateTestCase(TestCase):
     """GET/PUT documents/<id>/reading-state/: every reader keeps their own; strangers get nothing."""
 
@@ -537,9 +748,68 @@ class PdfExportTestCase(TestCase):
         self.assertEqual(len(pdf.pages), 2)
         self.assertEqual(self.annots(pdf, 0), [])
 
-    def test_unexported_kinds_are_skipped(self):
-        pdf = self.export([self.annotation(kind="underline")])
+    def test_unknown_kinds_are_skipped(self):
+        pdf = self.export([self.annotation(kind="stamp")])
         self.assertEqual(self.annots(pdf), [])
+
+    def test_underline_strikeout_and_squiggly(self):
+        pdf = self.export([self.annotation(kind=k, client_id=f"id-{k}") for k in ("underline", "strikeout", "squiggly")])
+        subtypes = [str(a.Subtype) for a in self.annots(pdf)]
+        self.assertEqual(subtypes, ["/Underline", "/StrikeOut", "/Squiggly"])
+        for annot in self.annots(pdf):
+            with self.subTest(subtype=str(annot.Subtype)):
+                self.assertEqual([float(v) for v in annot.QuadPoints][:8], [72, 692, 300, 692, 72, 680, 300, 680])
+                self.assertEqual(str(annot.Contents), "Important")
+                self.assertIn(b" S", annot.AP.N.read_bytes())
+        # The underline sits near the bottom of each line, the strike-out across its middle.
+        underline, strike, _ = self.annots(pdf)
+        first_y = lambda a: float(a.AP.N.read_bytes().split(b" m")[0].split()[-1])  # noqa: E731
+        self.assertLess(first_y(underline), 682)
+        self.assertGreater(first_y(strike), 684)
+
+    def test_area_is_a_square(self):
+        pdf = self.export([self.annotation(kind="area", text="", comment="Figure 1", rects=[[100, 100, 300, 250]])])
+        (square,) = self.annots(pdf)
+        self.assertEqual(square.Subtype, "/Square")
+        self.assertEqual([float(v) for v in square.Rect], [99, 541, 301, 693])
+        self.assertEqual(float(square.BS.W), 2)
+        self.assertEqual(str(square.Contents), "Figure 1")
+        self.assertIn(b"re S", square.AP.N.read_bytes())
+
+    def test_freetext(self):
+        long_text = "A text box on the page that is long enough to wrap (twice) onto more lines \\ ok"
+        pdf = self.export([self.annotation(
+            kind="freetext", text="", comment=long_text, rects=[[72, 72, 252, 132]], font_size=10, color="#1C7ED6",
+        )])
+        (box,) = self.annots(pdf)
+        self.assertEqual(box.Subtype, "/FreeText")
+        self.assertEqual(str(box.Contents), long_text)
+        self.assertEqual([float(v) for v in box.Rect], [72, 660, 252, 720])
+        self.assertTrue(str(box.DA).startswith("/Helv 10 Tf"))
+        appearance = box.AP.N
+        self.assertEqual(appearance.Resources.Font.Helv.BaseFont, "/Helvetica")
+        content = appearance.read_bytes()
+        self.assertGreaterEqual(content.count(b"Tj"), 2)
+        self.assertIn(b"\\(twice\\)", content)
+        self.assertNotIn("/Rotate", box)
+
+    def test_freetext_on_a_turned_page_reads_upright(self):
+        pdf = self.export(
+            [self.annotation(kind="freetext", text="", comment="Hi", rects=[[0, 0, 100, 20]])],
+            pdf_bytes=tiny_pdf(rotations=(90,)),
+        )
+        (box,) = self.annots(pdf)
+        self.assertEqual(int(box.Rotate), 90)
+        self.assertEqual([float(v) for v in box.AP.N.Matrix], [0, 1, -1, 0, 0, 0])
+        self.assertEqual([float(v) for v in box.Rect], [0, 0, 20, 100])
+
+    def test_wrap_text(self):
+        from .services.pdf_export import wrap_text
+        self.assertEqual(wrap_text("one two three", 1000, 12), ["one two three"])
+        self.assertEqual(wrap_text("a\nb", 1000, 12), ["a", "b"])
+        lines = wrap_text("x" * 200, 50, 12)
+        self.assertGreater(len(lines), 3)
+        self.assertEqual("".join(lines), "x" * 200)
 
 
 class ExportRequestTestCase(TestCase):
@@ -1073,12 +1343,74 @@ class RAGTestCase(TestCase):
         system, user = (m["content"] for m in self.sent_messages())
         self.assertIn('Document: "Mine"', system)
         self.assertIn("SLIDESPEECH", system)
-        self.assertIn("[Page 1]: close chunk", user)
+        self.assertIn("[1] (page 1): close chunk", user)
+        self.assertIn("[2] (page 4): far chunk", user)
         self.assertIn("User: q0\nAI: a0", user)
         self.assertNotIn("secret q", user)
-        self.assertTrue(user.rstrip().endswith("Please provide a helpful answer based on the excerpts above."))
+        self.assertNotIn("selected this passage", user)
+        self.assertTrue(user.rstrip().endswith("Cite them as [1], [2] and so on after each sentence or list item that uses them."))
         conv = AIConversation.objects.get(user=self.user, user_question="What?")
         self.assertEqual((conv.ai_model, conv.token_count), ("gpt-4o-mini", 42))
+
+    def test_ask_ai_returns_and_stores_numbered_sources(self):
+        r = self.client.post(
+            "/api/v1/library/ai-conversations/ask_ai/", {"document_id": self.doc.id, "query": "What?"}, format="json"
+        )
+        self.assertEqual(r.status_code, 201)
+        expected = [{"index": 1, "page": 1, "text": "close chunk"}, {"index": 2, "page": 4, "text": "far chunk"}]
+        self.assertEqual(r.data["sources"], expected)
+        self.assertEqual(AIConversation.objects.get(id=r.data["id"]).sources, expected)
+        # The list endpoint (the viewer's history) carries them too.
+        listed = self.client.get(f"/api/v1/library/ai-conversations/?document={self.doc.id}")
+        rows = listed.data["results"] if isinstance(listed.data, dict) else listed.data
+        self.assertEqual(rows[0]["sources"], expected)
+
+    def test_source_excerpts_are_capped_at_a_word_boundary(self):
+        from .services import rag
+        long = "word " * 300
+        text = rag.excerpt(long)
+        self.assertLessEqual(len(text), rag.SOURCE_EXCERPT_CHARS)
+        self.assertTrue(text.endswith("word…"))
+        self.assertEqual(rag.excerpt("  a \n\n b  "), "a b")
+
+    def test_ask_ai_quote_goes_into_prompt_and_cited_text(self):
+        r = self.client.post(
+            "/api/v1/library/ai-conversations/ask_ai/",
+            {"document_id": self.doc.id, "query": "Explain this passage.", "quote": "  the quoted words  "},
+            format="json",
+        )
+        self.assertEqual(r.status_code, 201)
+        self.assertEqual(r.data["cited_text"], "the quoted words")
+        user = self.sent_messages()[1]["content"]
+        self.assertIn('selected this passage in the document and is asking about it:\n"""\nthe quoted words\n"""', user)
+        self.assertIn("Current question: Explain this passage.", user)
+
+    @override_settings(MAX_QUOTE_CHARS=10)
+    def test_ask_ai_rejects_a_quote_over_the_limit(self):
+        r = self.client.post(
+            "/api/v1/library/ai-conversations/ask_ai/",
+            {"document_id": self.doc.id, "query": "Why?", "quote": "x" * 11},
+            format="json",
+        )
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("quote", r.data["errors"])
+        self.llm_client.chat.completions.create.assert_not_called()
+
+    def test_history_drops_old_citation_marks(self):
+        AIConversation.objects.create(
+            document=self.doc, user=self.user, user_question="q0", ai_response="It uses dropout [2]. And SGD [1, 3]."
+        )
+        self.client.post(
+            "/api/v1/library/ai-conversations/ask_ai/", {"document_id": self.doc.id, "query": "What?"}, format="json"
+        )
+        user = self.sent_messages()[1]["content"]
+        self.assertIn("AI: It uses dropout. And SGD.", user)
+
+    def test_document_lists_key_terms(self):
+        self.doc.technical_terms = {"all": [f"T{i}" for i in range(15)]}
+        self.doc.save()
+        r = self.client.get(f"/api/v1/library/documents/{self.doc.id}/")
+        self.assertEqual(r.data["key_terms"], [f"T{i}" for i in range(10)])
 
     def test_chat_with_content_adds_related_library_documents(self):
         r = self.client.post(CHAT_URL, {
@@ -1543,7 +1875,7 @@ class AIRequestValidationTestCase(TestCase):
         self.assertTrue(s.is_valid(), s.errors)
         self.assertEqual(
             dict(s.validated_data),
-            {"document_id": 1, "query": "q", "include_history": True, "history_limit": 5},
+            {"document_id": 1, "query": "q", "quote": "", "include_history": True, "history_limit": 5},
         )
 
     def test_ask_valid_request_reaches_the_document_check(self):

@@ -2,8 +2,10 @@
 Annotated PDF export.
 
 Writes our annotations into a copy of the PDF as **real PDF annotations**
-(`/Highlight` with `/QuadPoints`, `/Ink`, `/Text` with a `/Popup`), so Acrobat,
-Zotero, browsers and other readers can show, edit and reply to them. Each one
+(`/Highlight`, `/Underline`, `/StrikeOut` and `/Squiggly` with `/QuadPoints`,
+`/Ink`, `/Square` for an area, `/FreeText` for a text box, `/Text` with a
+`/Popup` for a note), so Acrobat, Zotero, browsers and other readers can show,
+edit and reply to them. Each one
 carries its author in `/T`, its comment in `/Contents` and our `client_id` in
 `/NM`, plus an appearance stream so every viewer draws it the same way.
 
@@ -26,14 +28,18 @@ from .watermark import WatermarkRenderer
 
 logger = logging.getLogger(__name__)
 
-# Kinds this export writes. The other kinds (underline, area, ...) come with
-# the full toolset (specs/viewer.md Phase 3).
-EXPORTED_KINDS = ("highlight", "ink", "ink_highlight", "note")
+# Every kind the viewer makes.
+TEXT_MARKUP_SUBTYPES = {"highlight": "Highlight", "underline": "Underline", "strikeout": "StrikeOut", "squiggly": "Squiggly"}
+EXPORTED_KINDS = (*TEXT_MARKUP_SUBTYPES, "ink", "ink_highlight", "note", "area", "freetext")
 
 NOTE_ICON_SIZE = 20.0
 POPUP_WIDTH = 220.0
 POPUP_HEIGHT = 120.0
 HIGHLIGHT_OPACITY = 0.45
+# An area's outline (the viewer draws it 2 pt wide).
+AREA_STROKE_WIDTH = 2.0
+FREETEXT_FONT_SIZE = 12.0
+FREETEXT_PADDING = 2.0
 
 
 # ---------------------------------------------------------------------------
@@ -102,6 +108,37 @@ def hex_to_rgb(color: str) -> Tuple[float, float, float]:
 
 def _num(value: float) -> str:
     return f"{value:.2f}".rstrip("0").rstrip(".") or "0"
+
+
+def _pdf_text(value: str) -> str:
+    """A string for a content stream's `( ) Tj`: Latin-1 (WinAnsi), with ( ) \\ escaped."""
+    text = value.encode("latin-1", "replace").decode("latin-1")
+    return text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+
+def wrap_text(text: str, width: float, font_size: float, font: str = "Helvetica") -> List[str]:
+    """Break text into lines no wider than `width` points, at spaces where it can."""
+    from reportlab.pdfbase.pdfmetrics import stringWidth
+
+    lines: List[str] = []
+    for paragraph in (text or "").replace("\r\n", "\n").split("\n"):
+        line = ""
+        for word in paragraph.split(" "):
+            candidate = f"{line} {word}" if line else word
+            if stringWidth(candidate, font, font_size) <= width or not line:
+                line = candidate
+            else:
+                lines.append(line)
+                line = word
+            # A single word wider than the box is cut where it overflows.
+            while stringWidth(line, font, font_size) > width and len(line) > 1:
+                cut = len(line)
+                while cut > 1 and stringWidth(line[:cut], font, font_size) > width:
+                    cut -= 1
+                lines.append(line[:cut])
+                line = line[cut:]
+        lines.append(line)
+    return lines
 
 
 def _pdf_date(value: Optional[datetime]) -> String:
@@ -199,8 +236,14 @@ class PDFExportService:
         box, rotation = _page_box(page), _page_rotation(page)
         if kind == "highlight":
             annots = [self._highlight(box, rotation, annotation)]
+        elif kind in TEXT_MARKUP_SUBTYPES:
+            annots = [self._text_line(box, rotation, annotation)]
         elif kind in ("ink", "ink_highlight"):
             annots = [self._ink(box, rotation, annotation, highlighter=kind == "ink_highlight")]
+        elif kind == "area":
+            annots = [self._area(box, rotation, annotation)]
+        elif kind == "freetext":
+            annots = [self._freetext(box, rotation, annotation)]
         else:
             annots = self._note(box, rotation, annotation)
         if "/Annots" not in page.obj:
@@ -254,6 +297,91 @@ class PDFExportService:
             Type=Name.ExtGState, BM=Name.Multiply, CA=HIGHLIGHT_OPACITY, ca=HIGHLIGHT_OPACITY,
         )))
         d.AP = self._appearance(rect, "\n".join(ops), resources)
+        return self.pdf.make_indirect(d)
+
+    def _text_line(self, box, rotation, annotation: Dict):
+        """An underline, strike-out or squiggly line under (or through) each line of text."""
+        kind = annotation["kind"]
+        rects = annotation.get("rects") or []
+        quads = [_quad_to_pdf(box, rotation, rect) for rect in rects]
+        points = [(q[i], q[i + 1]) for q in quads for i in range(0, 8, 2)]
+        rect = _bounds(points, pad=1)
+        d = self._common(annotation, TEXT_MARKUP_SUBTYPES[kind], rect)
+        d.QuadPoints = Array([v for q in quads for v in q])
+        r, g, b = hex_to_rgb(annotation.get("color", ""))
+        ops = [f"{_num(r)} {_num(g)} {_num(b)} RG 1 J 1 j"]
+        to_pdf = lambda x, y: page_point_to_pdf(box, rotation, x, y)  # noqa: E731
+        for x0, y0, x1, y1 in rects:
+            h = max(y1 - y0, 1.0)
+            width = max(0.75, h / 14)
+            if kind == "squiggly":
+                # A zigzag along the bottom of the line.
+                amplitude, step = h * 0.06 + 0.5, max(h * 0.16, 1.5)
+                base = y1 - amplitude - width / 2
+                xs, x = [], x0
+                while x < x1:
+                    xs.append(x)
+                    x += step
+                xs.append(x1)
+                path = [to_pdf(x, base + (amplitude if i % 2 else -amplitude)) for i, x in enumerate(xs)]
+            else:
+                y = y1 - width / 2 - h * 0.04 if kind == "underline" else y0 + h * 0.55
+                path = [to_pdf(x0, y), to_pdf(x1, y)]
+            ops.append(f"{_num(width)} w " + " ".join(
+                [f"{_num(path[0][0])} {_num(path[0][1])} m"] + [f"{_num(px)} {_num(py)} l" for px, py in path[1:]]
+            ) + " S")
+        d.AP = self._appearance(rect, "\n".join(ops))
+        return self.pdf.make_indirect(d)
+
+    def _area(self, box, rotation, annotation: Dict):
+        """An area (a box drawn around a figure or a passage): a /Square with an outline."""
+        rects = annotation.get("rects") or [[0, 0, 0, 0]]
+        x0, y0, x1, y1 = _rect_to_pdf(box, rotation, rects[0])
+        w = AREA_STROKE_WIDTH
+        rect = [x0 - w / 2, y0 - w / 2, x1 + w / 2, y1 + w / 2]
+        d = self._common(annotation, "Square", rect)
+        d.BS = Dictionary(Type=Name.Border, W=w, S=Name.S)
+        r, g, b = hex_to_rgb(annotation.get("color", ""))
+        ops = f"{_num(w)} w {_num(r)} {_num(g)} {_num(b)} RG {_num(x0)} {_num(y0)} {_num(x1 - x0)} {_num(y1 - y0)} re S"
+        d.AP = self._appearance(rect, ops)
+        return self.pdf.make_indirect(d)
+
+    def _freetext(self, box, rotation, annotation: Dict):
+        """
+        A text box: /FreeText with its text in /Contents, the font in /DA, and an
+        appearance that draws the text upright as the reader saw it (on a turned page
+        the appearance is turned with /Matrix).
+        """
+        rects = annotation.get("rects") or [[0, 0, 100, 20]]
+        px0, py0, px1, py1 = rects[0]
+        width, height = max(px1 - px0, 1.0), max(py1 - py0, 1.0)
+        rect = _rect_to_pdf(box, rotation, rects[0])
+        d = self._common(annotation, "FreeText", rect)
+        size = float(annotation.get("font_size") or FREETEXT_FONT_SIZE)
+        r, g, b = hex_to_rgb(annotation.get("color", "") or "#212529")
+        color = f"{_num(r)} {_num(g)} {_num(b)}"
+        d.DA = String(f"/Helv {_num(size)} Tf {color} rg")
+        d.BS = Dictionary(Type=Name.Border, W=0)
+        if rotation:
+            d.Rotate = rotation
+        # The form is drawn upright in a width x height box; its /Matrix turns it with the page.
+        lines = wrap_text(annotation.get("comment") or "", width - 2 * FREETEXT_PADDING, size)
+        leading = size * 1.2
+        ops = [f"q 0 0 {_num(width)} {_num(height)} re W n BT /Helv {_num(size)} Tf {color} rg {_num(leading)} TL"]
+        ops.append(f"{_num(FREETEXT_PADDING)} {_num(height - FREETEXT_PADDING - size)} Td")
+        for i, line in enumerate(lines):
+            ops.append(("" if i == 0 else "T* ") + f"({_pdf_text(line)}) Tj")
+        ops.append("ET Q")
+        font = Dictionary(Type=Name.Font, Subtype=Name.Type1, BaseFont=Name.Helvetica, Encoding=Name.WinAnsiEncoding)
+        resources = Dictionary(Font=Dictionary(Helv=font))
+        stream = Stream(self.pdf, "\n".join(ops).encode("latin-1"))
+        stream.Type = Name.XObject
+        stream.Subtype = Name.Form
+        stream.BBox = Array([0, 0, width, height])
+        stream.Resources = resources
+        turn = {0: [1, 0, 0, 1], 90: [0, 1, -1, 0], 180: [-1, 0, 0, -1], 270: [0, -1, 1, 0]}[rotation]
+        stream.Matrix = Array([*turn, 0, 0])
+        d.AP = Dictionary(N=self.pdf.make_indirect(stream))
         return self.pdf.make_indirect(d)
 
     def _ink(self, box, rotation, annotation: Dict, highlighter: bool = False):
@@ -330,7 +458,7 @@ def export_pdf_with_annotations(pdf_path: str, annotations: List[Dict], options:
     """
     Export a PDF with our annotations written into it.
 
-    `annotations` are dicts with `kind`, `page_index`, `rects`, `ink`, `comment`,
+    `annotations` are dicts with `kind`, `page_index`, `rects`, `ink`, `comment`, `font_size`,
     `color`, `client_id`, `created_at`, `updated_at` and `user` (`username`,
     `first_name`, `last_name`). `options` are the validated `ExportOptionsSerializer`
     fields plus `user` and `document` dicts for the watermark template.

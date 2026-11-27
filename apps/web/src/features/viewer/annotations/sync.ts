@@ -25,8 +25,22 @@ export type AnnotationRow = Annotation;
 
 export type Role = "owner" | "commenter" | "viewer" | "editor" | null | undefined;
 
-/** The kinds the UI creates and syncs. */
-export const SYNCED_KINDS: readonly AnnotationKind[] = ["highlight", "note", "ink", "ink_highlight"];
+/** The kinds the UI creates and syncs: every kind our API stores. */
+export const SYNCED_KINDS: readonly AnnotationKind[] = [
+  "highlight", "underline", "strikeout", "squiggly", "area", "ink", "ink_highlight", "note", "freetext",
+];
+
+/** Text markup: made from selected text, with the quote stored. One kind can become another. */
+export const TEXT_MARKUP_KINDS: readonly AnnotationKind[] = ["highlight", "underline", "strikeout", "squiggly"];
+export type TextMarkupKind = "highlight" | "underline" | "strikeout" | "squiggly";
+export const isTextMarkup = (kind: string | null | undefined): kind is TextMarkupKind =>
+  TEXT_MARKUP_KINDS.includes(kind as AnnotationKind);
+
+/** An area's outline, in points (the export draws it the same). */
+export const AREA_STROKE_WIDTH = 2;
+/** A text box's colour and size when the row has none. */
+export const FREETEXT_DEFAULT_COLOR = "#212529";
+export const FREETEXT_DEFAULT_SIZE = 12;
 
 /** The engine's intent on a highlighter-pen stroke (an ink annotation, `/IT /InkHighlight`). */
 export const INK_HIGHLIGHT_INTENT = "ink-highlight";
@@ -79,8 +93,8 @@ function boxToRect(box: { x: number; y: number; width: number; height: number })
   return [round(box.x), round(box.y), round(box.x + box.width), round(box.y + box.height)];
 }
 
-function normaliseColor(color: string | null | undefined): string {
-  return /^#[0-9a-fA-F]{6}$/.test(color ?? "") ? (color as string).toUpperCase() : DEFAULT_COLOR;
+function normaliseColor(color: string | null | undefined, fallback = DEFAULT_COLOR): string {
+  return /^#[0-9a-fA-F]{6}$/.test(color ?? "") ? (color as string).toUpperCase() : fallback;
 }
 
 /**
@@ -99,8 +113,9 @@ export function patchFromEngine(a: EngineAnnotation): AnnotationPatch | null {
   if (!kind) return null;
   const color = normaliseColor((a as { color?: string | null }).color);
   const comment = a.contents ?? "";
-  if (a.subtype === "highlight") {
-    return { rects: a.quadPoints.map(quadToRect), ink: [], comment, color };
+  const plain = { kind, ink: [], comment, color, font_size: null };
+  if (a.subtype === "highlight" || a.subtype === "underline" || a.subtype === "strikeout" || a.subtype === "squiggly") {
+    return { ...plain, rects: a.quadPoints.map(quadToRect) };
   }
   if (a.subtype === "ink") {
     const width = round(a.strokeWidth || 1);
@@ -108,10 +123,22 @@ export function patchFromEngine(a: EngineAnnotation): AnnotationPatch | null {
       points: stroke.map((p) => [round(p.x), round(p.y)] as Point),
       width,
     }));
-    return { rects: [boxToRect(a.rect)], ink, comment, color };
+    return { ...plain, rects: [boxToRect(a.rect)], ink };
   }
   if (a.subtype === "text") {
-    return { rects: [boxToRect(a.rect)], ink: [], comment, color };
+    return { ...plain, rects: [boxToRect(a.rect)] };
+  }
+  if (a.subtype === "square") {
+    return { ...plain, rects: [boxToRect(a.box ?? a.rect)] };
+  }
+  if (a.subtype === "free-text") {
+    // A text box's colour is its text's; its comment is the text in it.
+    return {
+      ...plain,
+      rects: [boxToRect(a.box ?? a.rect)],
+      color: normaliseColor(a.fontColor, FREETEXT_DEFAULT_COLOR),
+      font_size: round(a.fontSize || FREETEXT_DEFAULT_SIZE),
+    };
   }
   return null;
 }
@@ -127,20 +154,21 @@ export function createFromEngine(
   return {
     client_id: ctx.clientId,
     document: ctx.documentId,
-    kind,
     page_index: ctx.pageIndex,
-    text: kind === "highlight" ? (ctx.quote ?? "").slice(0, 10000) : "",
     ...patch,
+    text: isTextMarkup(kind) ? (ctx.quote ?? "").slice(0, 10000) : "",
   };
 }
 
 /** What changed between the stored row and the engine's record; null when nothing did. */
 export function changedFields(row: Pick<AnnotationRow, keyof AnnotationPatch>, patch: AnnotationPatch): Partial<AnnotationPatch> | null {
   const out: Partial<AnnotationPatch> = {};
+  if (row.kind !== patch.kind) out.kind = patch.kind;
   if (JSON.stringify(row.rects) !== JSON.stringify(patch.rects)) out.rects = patch.rects;
   if (JSON.stringify(row.ink) !== JSON.stringify(patch.ink)) out.ink = patch.ink;
   if ((row.comment ?? "") !== patch.comment) out.comment = patch.comment;
   if (normaliseColor(row.color) !== patch.color) out.color = patch.color;
+  if ((row.font_size ?? null) !== patch.font_size) out.font_size = patch.font_size;
   return Object.keys(out).length ? out : null;
 }
 
@@ -174,8 +202,8 @@ export function draftFromRow(row: AnnotationRow, opts: { editable: boolean }): A
     lockedContents: !opts.editable,
   };
   const color = normaliseColor(row.color);
-  if (row.kind === "highlight" && row.rects.length) {
-    return { subtype: "highlight", quadPoints: row.rects.map(rectToQuad), color, ...common };
+  if (isTextMarkup(row.kind) && row.rects.length) {
+    return { subtype: row.kind, quadPoints: row.rects.map(rectToQuad), color, ...common };
   }
   if ((row.kind === "ink" || row.kind === "ink_highlight") && row.ink.length) {
     const width = Math.max(...row.ink.map((s) => s.width));
@@ -188,9 +216,29 @@ export function draftFromRow(row: AnnotationRow, opts: { editable: boolean }): A
       ...common,
     };
   }
-  if (row.kind === "note" && row.rects.length) {
-    const [x0, y0, x1, y1] = row.rects[0];
-    return { subtype: "text", rect: { x: x0, y: y0, width: x1 - x0, height: y1 - y0 }, color, ...common };
+  if (!row.rects.length) return null;
+  const [x0, y0, x1, y1] = row.rects[0];
+  const box = { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+  if (row.kind === "note") {
+    return { subtype: "text", rect: box, color, ...common };
+  }
+  if (row.kind === "area") {
+    return { subtype: "square", rect: box, box, color, strokeWidth: AREA_STROKE_WIDTH, interiorColor: null, ...common };
+  }
+  if (row.kind === "freetext") {
+    // A text box with no border or fill: only its text shows, in the row's colour.
+    return {
+      subtype: "free-text",
+      rect: box,
+      box,
+      fontColor: normaliseColor(row.color, FREETEXT_DEFAULT_COLOR),
+      fontSize: row.font_size || FREETEXT_DEFAULT_SIZE,
+      color: "#000000",
+      strokeWidth: 0,
+      interiorColor: null,
+      ...common,
+      contents: row.comment ?? "",
+    };
   }
   return null;
 }
@@ -224,7 +272,7 @@ export function bundleFromRows(
       // A placeholder ref on the right page: the import gives every item its own object.
       ref: { kind: "baseIndex", page: page.ref, baseIndex: items.length },
       page: page.ref,
-      rect: draft.subtype === "text" ? draft.rect : boundsOf(row),
+      rect: "rect" in draft && draft.rect ? draft.rect : boundsOf(row),
       opacity: 1,
       // Highlights and the highlighter pen multiply with the page, so text under them stays readable.
       blendMode: row.kind === "highlight" || row.kind === "ink_highlight" ? "multiply" : "normal",
