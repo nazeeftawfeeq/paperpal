@@ -312,6 +312,9 @@ class Annotation(models.Model):
       (the PDF's `/Contents` in both cases).
     - `font_size`: the text size in points, for `freetext` only.
     - `tags`: the author's own tags (`Tag`); others see their names.
+    - `resolved_at` / `resolved_by`: when and by whom the annotation's discussion
+      thread was resolved (null while open).
+    - `comments`: threaded replies (`AnnotationComment`) anchored to this annotation.
     - `kind` is fixed once created, except that text markup can change into
       another text markup kind (a highlight into an underline, ...).
     """
@@ -334,6 +337,14 @@ class Annotation(models.Model):
     color = models.CharField(max_length=7, default="#FFD54F")
     font_size = models.FloatField(null=True, blank=True)
     tags = models.ManyToManyField("Tag", blank=True, related_name="annotations")
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    resolved_by = models.ForeignKey(
+        User,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="resolved_annotations",
+    )
     sort_key = models.CharField(max_length=32, editable=False, db_index=True)
 
     created_at = models.DateTimeField(auto_now_add=True)
@@ -555,43 +566,38 @@ class DocumentShare(models.Model):
         return f"DocumentShare(document={self.document_id}, user={self.user_id}, role={self.role})"
 
 
-class ChatMessage(models.Model):
+class AnnotationComment(models.Model):
     """
-    Stores human-to-human chat messages for document collaboration.
-    AI conversations are now stored separately in AIConversation model.
+    A reply in the discussion thread anchored to an Annotation.
+
+    Commenters and the document owner may post replies, edit their own, and
+    delete their own; the document owner may delete any reply on their document.
+    Viewers have read-only access.
     """
-    document = models.ForeignKey(
-        Document,
+
+    annotation = models.ForeignKey(
+        Annotation,
         on_delete=models.CASCADE,
-        related_name="chat_messages"
+        related_name="comments",
     )
     user = models.ForeignKey(
         User,
         on_delete=models.CASCADE,
-        related_name="chat_messages"
+        related_name="annotation_comments",
     )
-    message = models.TextField()
-    page_reference = models.IntegerField(
-        null=True,
-        blank=True,
-        help_text="Optional page number reference (1-based)"
-    )
-    cited_text = models.TextField(
-        blank=True,
-        help_text="Text quoted from the document"
-    )
+    body = models.TextField()
     created_at = models.DateTimeField(auto_now_add=True)
     edited_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
-        ordering = ["created_at"]
+        ordering = ["created_at", "id"]
         indexes = [
-            models.Index(fields=["document", "created_at"]),
+            models.Index(fields=["annotation", "created_at"], name="ann_comment_ann_created_idx"),
         ]
 
     def __str__(self) -> str:
-        preview = self.message[:50] + "..." if len(self.message) > 50 else self.message
-        return f"{self.user.username}: {preview}"
+        preview = self.body[:50] + "..." if len(self.body) > 50 else self.body
+        return f"{self.user.username} on annotation {self.annotation_id}: {preview}"
 
 
 class AIConversation(models.Model):

@@ -359,6 +359,7 @@ export function AnnotationsPanel() {
     role,
     askAI,
     addToNotebook,
+    openCommentThread,
     setPanelOpen,
     activeAnnotationId,
     setActiveAnnotationId,
@@ -1090,6 +1091,8 @@ export function AnnotationsPanel() {
                     }
                     onAskAI={askAI}
                     onAddToNotebook={addToNotebook}
+                    onOpenComments={(r) => openCommentThread(r.client_id)}
+                    hasUnreadComments={sync.unreadThreadIds.has(row.id)}
                   />
                 </div>
               ))

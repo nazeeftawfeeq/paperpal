@@ -8,8 +8,9 @@ import { defineConfig, devices } from '@playwright/test'
 
 export default defineConfig({
   testDir: './e2e',
-  // One shared database: run the files one after another.
-  workers: 1,
+  // Each worker gets its own seeded users and documents (`seed_e2e --workers N`), so spec
+  // files run in parallel while tests inside each file stay serial. Override with E2E_WORKERS.
+  workers: Math.max(1, Number(process.env.E2E_WORKERS ?? 4)),
   fullyParallel: false,
   timeout: 60_000,
   expect: { timeout: 15_000 },

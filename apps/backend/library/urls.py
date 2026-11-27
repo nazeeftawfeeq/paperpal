@@ -7,7 +7,6 @@ from .views import (
     FolderViewSet,
     FolderShareViewSet,
     DocumentShareViewSet,
-    ChatMessageViewSet,
     AIConversationViewSet,
     WebClipViewSet,
     SharedWithMeView,
@@ -28,7 +27,6 @@ router.register(r"tags", TagViewSet, basename="tag")
 router.register(r"folders", FolderViewSet, basename="folder")
 router.register(r"folder-shares", FolderShareViewSet, basename="folder-share")
 router.register(r"document-shares", DocumentShareViewSet, basename="document-share")
-router.register(r"chat-messages", ChatMessageViewSet, basename="chat-message")
 router.register(r"ai-conversations", AIConversationViewSet, basename="ai-conversation")
 router.register(r"web-clips", WebClipViewSet, basename="web-clip")
 

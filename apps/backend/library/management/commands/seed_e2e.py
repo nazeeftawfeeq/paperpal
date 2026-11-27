@@ -120,46 +120,67 @@ class Command(BaseCommand):
     help = "Seed the users and documents the web end-to-end tests use (DEBUG only)."
 
     def add_arguments(self, parser):
-        # The e2e global setup passes its E2E_PASSWORD here.
+        # The e2e global setup passes its E2E_PASSWORD and Playwright worker count here.
         parser.add_argument("--password", default=DEFAULT_PASSWORD)
+        parser.add_argument("--workers", type=int, default=1)
 
     def handle(self, *args, **options):
         if not settings.DEBUG:
             raise CommandError("seed_e2e only runs with DEBUG=True (local development).")
+        workers = max(1, min(16, int(options["workers"])))
+        password = options["password"]
+        # Generate PDF bytes once and reuse across worker slots.
+        two_col_bytes = text_pdf()
+        js_bytes = js_payload_pdf()
+        reading_bytes = reading_pdf()
+        slots = []
         with transaction.atomic():
-            users = {name: self._user(name, options["password"]) for name in (OWNER, COMMENTER, VIEWER)}
-            # Tags and colour meanings start from the defaults on every run too.
-            Tag.objects.filter(user__in=users.values()).delete()
-            ColorLabel.objects.filter(user__in=users.values()).delete()
-            for doc in Document.objects.filter(owner=users[OWNER]):
-                doc.file.delete(save=False)
-                doc.delete()
-            two_column = self._document(users[OWNER], "[e2e] text.pdf", text_pdf(), pages=2)
-            js_payload = self._document(users[OWNER], "[e2e] js-payload.pdf", js_payload_pdf(), pages=1)
-            reading = self._document(users[OWNER], "[e2e] reading.pdf", reading_pdf(), pages=READING_PAGES)
-            for doc in (two_column, js_payload, reading):
-                DocumentShare.objects.create(document=doc, user=users[COMMENTER], role=ShareRole.COMMENTER, created_by=users[OWNER])
-                DocumentShare.objects.create(document=doc, user=users[VIEWER], role=ShareRole.VIEWER, created_by=users[OWNER])
-            top = FIRST_LINE_TOP - 11
-            seeded = Annotation.objects.create(
-                document=two_column,
-                user=users[COMMENTER],
-                client_id=uuid.uuid4(),
-                kind="highlight",
-                page_index=0,
-                rects=[[72, top, 300, top + 14]],
-                text="seeded by the commenter",
-                comment="Seeded comment",
-                color="#FF6B6B",
-            )
-        self.stdout.write(json.dumps({
-            "users": {"owner": OWNER, "commenter": COMMENTER, "viewer": VIEWER},
-            "documents": {"text": two_column.id, "js_payload": js_payload.id, "reading": reading.id},
-            "annotations": {"commenter_highlight": str(seeded.client_id)},
-        }))
+            for slot in range(workers):
+                prefix = "e2e" if slot == 0 else f"e2e_w{slot}"
+                owner_name, commenter_name, viewer_name = f"{prefix}_owner", f"{prefix}_commenter", f"{prefix}_viewer"
+                users = {
+                    "owner": self._user(owner_name, password, "Owner"),
+                    "commenter": self._user(commenter_name, password, "Commenter"),
+                    "viewer": self._user(viewer_name, password, "Viewer"),
+                }
+                # Tags and colour meanings start from the defaults on every run too.
+                Tag.objects.filter(user__in=users.values()).delete()
+                ColorLabel.objects.filter(user__in=users.values()).delete()
+                for doc in Document.objects.filter(owner=users["owner"]):
+                    doc.file.delete(save=False)
+                    doc.delete()
+                two_column = self._document(users["owner"], "[e2e] text.pdf", two_col_bytes, pages=2)
+                js_payload = self._document(users["owner"], "[e2e] js-payload.pdf", js_bytes, pages=1)
+                reading = self._document(users["owner"], "[e2e] reading.pdf", reading_bytes, pages=READING_PAGES)
+                for doc in (two_column, js_payload, reading):
+                    DocumentShare.objects.create(document=doc, user=users["commenter"], role=ShareRole.COMMENTER, created_by=users["owner"])
+                    DocumentShare.objects.create(document=doc, user=users["viewer"], role=ShareRole.VIEWER, created_by=users["owner"])
+                top = FIRST_LINE_TOP - 11
+                seeded = Annotation.objects.create(
+                    document=two_column,
+                    user=users["commenter"],
+                    client_id=uuid.uuid4(),
+                    kind="highlight",
+                    page_index=0,
+                    rects=[[72, top, 300, top + 14]],
+                    text="seeded by the commenter",
+                    comment="Seeded comment",
+                    color="#FF6B6B",
+                )
+                slots.append({
+                    "users": {"owner": owner_name, "commenter": commenter_name, "viewer": viewer_name},
+                    "documents": {"text": two_column.id, "js_payload": js_payload.id, "reading": reading.id},
+                    "annotations": {"commenter_highlight": str(seeded.client_id)},
+                })
+        payload = dict(slots[0])
+        if workers > 1:
+            payload["workers"] = slots
+        self.stdout.write(json.dumps(payload))
 
-    def _user(self, username: str, password: str) -> User:
-        user, _ = User.objects.get_or_create(username=username, defaults={"first_name": username.split("_")[1].title()})
+    def _user(self, username: str, password: str, first_name: str) -> User:
+        user, _ = User.objects.get_or_create(username=username, defaults={"first_name": first_name})
+        if user.first_name != first_name:
+            user.first_name = first_name
         user.set_password(password)
         user.save()
         return user

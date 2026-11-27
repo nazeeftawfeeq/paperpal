@@ -31,8 +31,24 @@ import { useStage } from "@embedpdf/react/stage";
 import { ThumbsToken } from "../engine/engine";
 import { useSearch } from "@embedpdf/react/search";
 
-import { createAnnotation, deleteAnnotation, listAnnotations, updateAnnotation } from "../../../lib/api";
+import {
+  createAnnotation,
+  createAnnotationComment,
+  deleteAnnotation,
+  deleteAnnotationComment,
+  listAnnotations,
+  resolveAnnotation,
+  updateAnnotation,
+  updateAnnotationComment,
+  type AnnotationComment,
+} from "../../../lib/api";
 import { useViewer } from "../store";
+import {
+  computeUnreadThreadIds,
+  readSeenMap,
+  writeSeenMap,
+  type SeenMap,
+} from "../panels/comments/model";
 import {
   bundleFromRows,
   canDeleteRow,
@@ -83,6 +99,22 @@ interface AnnotationSyncApi {
   setTags: (a: EngineAnnotation, tags: string[]) => Promise<void>;
   /** Replace the tags on one of the user's annotations by its stored row. */
   setTagsForRow: (row: AnnotationRow, tags: string[]) => Promise<void>;
+  /** Post a reply in an annotation's comment thread. */
+  addCommentReply: (row: AnnotationRow, body: string) => Promise<AnnotationComment | null>;
+  /** Edit one of the user's replies in an annotation's comment thread. */
+  editCommentReply: (row: AnnotationRow, commentId: number, body: string) => Promise<AnnotationComment | null>;
+  /** Delete a reply in an annotation's comment thread (author or document owner). */
+  deleteCommentReply: (row: AnnotationRow, commentId: number) => Promise<boolean>;
+  /** Resolve or reopen an annotation's comment thread. */
+  setResolved: (row: AnnotationRow, resolved: boolean) => Promise<AnnotationRow | null>;
+  /** Annotation IDs with unread comment activity from other collaborators. */
+  unreadThreadIds: ReadonlySet<number>;
+  /** Count of open comment threads with unread activity from others. */
+  unreadCount: number;
+  /** Mark a single thread as seen up to now (clears its unread dot). */
+  markThreadRead: (row: AnnotationRow) => void;
+  /** Mark every current thread on this document as read. */
+  markAllThreadsRead: () => void;
   /** Bumps whenever rows change, for components that show row data. */
   version: number;
 }
@@ -110,6 +142,36 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
   const search = useSearch();
   const [version, setVersion] = useState(0);
   const [isLoaded, setIsLoaded] = useState(false);
+  const [seenMap, setSeenMap] = useState<SeenMap>(() => readSeenMap(me.id, doc.id));
+
+  useEffect(() => {
+    setSeenMap(readSeenMap(me.id, doc.id));
+  }, [me.id, doc.id]);
+
+  const markSeenIds = useCallback(
+    (ids: readonly number[]) => {
+      if (!ids.length) return;
+      const now = new Date().toISOString();
+      setSeenMap((prev) => {
+        const next = { ...prev };
+        for (const id of ids) next[String(id)] = now;
+        writeSeenMap(me.id, doc.id, next);
+        return next;
+      });
+    },
+    [me.id, doc.id],
+  );
+
+  const markThreadRead = useCallback(
+    (row: AnnotationRow) => {
+      markSeenIds([row.id]);
+    },
+    [markSeenIds],
+  );
+
+  const markAllThreadsRead = useCallback(() => {
+    markSeenIds([...rows.current.values()].map((r) => r.id));
+  }, [markSeenIds]);
 
   const rows = useRef(new Map<string, AnnotationRow>()); // client_id → the server's row
   const nmByRef = useRef(new Map<string, string>()); // engine ref → client_id
@@ -211,39 +273,44 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
   }, [status, pages, annotation, doc.id, addToEngine, history, bump]);
 
   // 2. Poll for others' changes while the tab is visible.
+  const pollNow = useCallback(async () => {
+    if (!loaded.current || document.visibilityState !== "visible") return;
+    const diff = diffRows(rows.current, await listAnnotations(doc.id));
+    const pending = new Set(creating.current.keys());
+    let changed = false;
+    const added = diff.added.filter((row) => !pending.has(row.client_id));
+    for (const row of added) rows.current.set(row.client_id, row);
+    if (added.length) {
+      await addToEngine(added).catch(() => undefined);
+      changed = true;
+    }
+    for (const row of diff.changed) {
+      rows.current.set(row.client_id, row);
+      await replaceInEngine(row).catch(() => undefined);
+      changed = true;
+    }
+    for (const row of diff.metaChanged) {
+      rows.current.set(row.client_id, row);
+      changed = true;
+    }
+    for (const clientId of diff.removed) {
+      if (pending.has(clientId)) continue;
+      rows.current.delete(clientId);
+      await removeFromEngine(clientId).catch(() => undefined);
+      changed = true;
+    }
+    if (changed) bump();
+  }, [doc.id, addToEngine, replaceInEngine, removeFromEngine, bump]);
+
   useEffect(() => {
-    const poll = async () => {
-      if (!loaded.current || document.visibilityState !== "visible") return;
-      const diff = diffRows(rows.current, await listAnnotations(doc.id));
-      const pending = new Set(creating.current.keys());
-      let changed = false;
-      const added = diff.added.filter((row) => !pending.has(row.client_id));
-      for (const row of added) rows.current.set(row.client_id, row);
-      if (added.length) {
-        await addToEngine(added).catch(() => undefined);
-        changed = true;
-      }
-      for (const row of diff.changed) {
-        rows.current.set(row.client_id, row);
-        await replaceInEngine(row).catch(() => undefined);
-        changed = true;
-      }
-      for (const clientId of diff.removed) {
-        if (pending.has(clientId)) continue;
-        rows.current.delete(clientId);
-        await removeFromEngine(clientId).catch(() => undefined);
-        changed = true;
-      }
-      if (changed) bump();
-    };
-    const timer = window.setInterval(() => void poll().catch(() => undefined), POLL_MS);
-    const onVisible = () => document.visibilityState === "visible" && void poll().catch(() => undefined);
+    const timer = window.setInterval(() => void pollNow().catch(() => undefined), POLL_MS);
+    const onVisible = () => document.visibilityState === "visible" && void pollNow().catch(() => undefined);
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [doc.id, addToEngine, replaceInEngine, removeFromEngine, bump]);
+  }, [pollNow]);
 
   // The text under a highlight: read when the selection gesture ends, used when the highlight arrives.
   useSelectionEvent(
@@ -543,6 +610,76 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
 
   const setTagsForRow = useCallback((row: AnnotationRow, tags: string[]) => enqueueTags(row.client_id, tags), [enqueueTags]);
 
+  const addCommentReply = useCallback(
+    async (row: AnnotationRow, body: string): Promise<AnnotationComment | null> => {
+      try {
+        const created = await createAnnotationComment(row.id, body);
+        const current = rows.current.get(row.client_id) ?? row;
+        const comments = current.comments.some((c) => c.id === created.id)
+          ? current.comments
+          : [...current.comments, created];
+        rows.current.set(row.client_id, { ...current, comments });
+        markSeenIds([row.id]);
+        bump();
+        return created;
+      } catch (e) {
+        toast.error("Couldn't post the reply", { description: apiError(e) });
+        return null;
+      }
+    },
+    [bump, markSeenIds],
+  );
+
+  const editCommentReply = useCallback(
+    async (row: AnnotationRow, commentId: number, body: string): Promise<AnnotationComment | null> => {
+      try {
+        const updated = await updateAnnotationComment(row.id, commentId, body);
+        const current = rows.current.get(row.client_id) ?? row;
+        const comments = current.comments.map((c) => (c.id === commentId ? updated : c));
+        rows.current.set(row.client_id, { ...current, comments });
+        bump();
+        return updated;
+      } catch (e) {
+        toast.error("Couldn't save the reply", { description: apiError(e) });
+        return null;
+      }
+    },
+    [bump],
+  );
+
+  const deleteCommentReply = useCallback(
+    async (row: AnnotationRow, commentId: number): Promise<boolean> => {
+      try {
+        await deleteAnnotationComment(row.id, commentId);
+        const current = rows.current.get(row.client_id) ?? row;
+        const comments = current.comments.filter((c) => c.id !== commentId);
+        rows.current.set(row.client_id, { ...current, comments });
+        bump();
+        return true;
+      } catch (e) {
+        toast.error("Couldn't delete the reply", { description: apiError(e) });
+        return false;
+      }
+    },
+    [bump],
+  );
+
+  const setResolved = useCallback(
+    async (row: AnnotationRow, resolved: boolean): Promise<AnnotationRow | null> => {
+      try {
+        const updated = await resolveAnnotation(row.id, resolved);
+        rows.current.set(row.client_id, updated);
+        if (resolved) markSeenIds([row.id]);
+        bump();
+        return updated;
+      } catch (e) {
+        toast.error(resolved ? "Couldn't resolve the thread" : "Couldn't reopen the thread", { description: apiError(e) });
+        return null;
+      }
+    },
+    [bump, markSeenIds],
+  );
+
   // Development only: the end-to-end tests (apps/web/e2e) drive the engine through this.
   useEffect(() => {
     if (!import.meta.env.DEV) return;
@@ -556,13 +693,14 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
       stage,
       thumbs,
       search,
+      poll: pollNow,
       loaded: () => loaded.current && version > 0,
       rows: () => [...rows.current.values()],
     };
     return () => {
       delete w.__ppTest;
     };
-  }, [annotation, history, interaction, selection, pages, stage, thumbs, search, version]);
+  }, [annotation, history, interaction, selection, pages, stage, thumbs, search, pollNow, version]);
 
   const rowList = useMemo(
     () =>
@@ -572,6 +710,9 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [version],
   );
+
+  const unreadThreadIds = useMemo(() => computeUnreadThreadIds(rowList, me.id, seenMap), [rowList, me.id, seenMap]);
+  const unreadCount = unreadThreadIds.size;
 
   const value = useMemo<AnnotationSyncApi>(
     () => ({
@@ -595,9 +736,21 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
       setColor,
       setTags,
       setTagsForRow,
+      addCommentReply,
+      editCommentReply,
+      deleteCommentReply,
+      setResolved,
+      unreadThreadIds,
+      unreadCount,
+      markThreadRead,
+      markAllThreadsRead,
       version,
     }),
-    [rowList, isLoaded, rowFor, engineFor, remove, removeRow, setComment, setColor, setTags, setTagsForRow, version, me.id, role],
+    [
+      rowList, isLoaded, rowFor, engineFor, remove, removeRow, setComment, setColor, setTags, setTagsForRow,
+      addCommentReply, editCommentReply, deleteCommentReply, setResolved, unreadThreadIds, unreadCount,
+      markThreadRead, markAllThreadsRead, version, me.id, role,
+    ],
   );
 
   return <SyncContext.Provider value={value}>{children}</SyncContext.Provider>;

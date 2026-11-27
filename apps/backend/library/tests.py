@@ -811,6 +811,81 @@ class PdfExportTestCase(TestCase):
         self.assertGreater(len(lines), 3)
         self.assertEqual("".join(lines), "x" * 200)
 
+    def test_comment_thread_replies_use_irt_and_popup(self):
+        from datetime import datetime, timezone as dt_tz
+        t1 = datetime(2026, 11, 28, 10, 0, 0, tzinfo=dt_tz.utc)
+        t2 = datetime(2026, 11, 28, 10, 5, 0, tzinfo=dt_tz.utc)
+        t3 = datetime(2026, 11, 28, 10, 15, 0, tzinfo=dt_tz.utc)
+        highlight = self.annotation(
+            kind="highlight",
+            client_id="hl-thread",
+            comment="Initial thought",
+            comments=[
+                {
+                    "id": 10,
+                    "body": "Good catch!",
+                    "created_at": t1,
+                    "edited_at": None,
+                    "user": {"username": "bob", "first_name": "Bob", "last_name": "Lee"},
+                },
+                {
+                    "id": 11,
+                    "body": "Edited follow-up",
+                    "created_at": t2,
+                    "edited_at": t3,
+                    "user": {"username": "alice", "first_name": "Alice", "last_name": "Smith"},
+                },
+            ],
+        )
+        note = self.annotation(
+            kind="note",
+            client_id="note-thread",
+            rects=[[500, 50, 520, 70]],
+            text="",
+            comment="Check figure",
+            comments=[
+                {
+                    "id": 12,
+                    "body": "Looks right.",
+                    "created_at": t1,
+                    "edited_at": None,
+                    "user": {"username": "bob", "first_name": "", "last_name": ""},
+                },
+            ],
+        )
+        pdf = self.export([highlight, note])
+        annots = self.annots(pdf)
+        # highlight + its popup + 2 replies + note + its single popup + 1 reply = 7 annotations
+        self.assertEqual(len(annots), 7)
+
+        hl = next(a for a in annots if a.Subtype == "/Highlight")
+        self.assertIn("/Popup", hl)
+        self.assertEqual(hl.Popup.Subtype, "/Popup")
+        self.assertEqual(hl.Popup.Parent, hl)
+
+        hl_replies = [a for a in annots if a.Subtype == "/Text" and "/IRT" in a and a.IRT == hl]
+        self.assertEqual(len(hl_replies), 2)
+        self.assertEqual([str(r.Contents) for r in hl_replies], ["Good catch!", "Edited follow-up"])
+        self.assertEqual([str(r.T) for r in hl_replies], ["Bob Lee", "Alice Smith"])
+        self.assertTrue(all(r.RT == "/R" for r in hl_replies))
+        self.assertEqual(str(hl_replies[0].NM), "hl-thread-reply-10")
+        self.assertEqual(str(hl_replies[1].CreationDate), "D:20261128100500Z")
+        self.assertEqual(str(hl_replies[1].M), "D:20261128101500Z")
+
+        # Note already has a /Popup; replies attach without adding a second /Popup.
+        note_ann = next(a for a in annots if a.Subtype == "/Text" and "/IRT" not in a)
+        popups = [a for a in annots if a.Subtype == "/Popup"]
+        self.assertEqual(len(popups), 2)
+        note_replies = [a for a in annots if a.Subtype == "/Text" and "/IRT" in a and a.IRT == note_ann]
+        self.assertEqual(len(note_replies), 1)
+        self.assertEqual(str(note_replies[0].Contents), "Looks right.")
+        self.assertEqual(str(note_replies[0].T), "bob")
+
+        # show_author_names=False clears reply authors too.
+        anon = self.export([highlight], show_author_names=False)
+        anon_replies = [a for a in self.annots(anon) if "/IRT" in a]
+        self.assertEqual([str(r.T) for r in anon_replies], ["", ""])
+
 
 class ExportRequestTestCase(TestCase):
     def setUp(self):
@@ -2526,3 +2601,187 @@ class DocumentNoteTestCase(TestCase):
             r = self.as_user(self.owner).put(self.url, {"content": big_doc}, format="json")
             self.assertEqual(r.status_code, 400)
             self.assertIn("too long", r.data["detail"])
+
+
+class AnnotationCommentsTestCase(TestCase):
+    """
+    AnnotationComment threads (`annotations/<id>/comments/`, `annotations/<id>/comments/<cid>/`)
+    and thread resolution (`annotations/<id>/resolve/`), across every role, plus verification
+    that the legacy human chat route (`chat-messages/`) is removed.
+    """
+
+    def setUp(self):
+        self.owner = User.objects.create_user(username="c_owner", password="testpass123", first_name="Owner")
+        self.commenter = User.objects.create_user(username="c_commenter", password="testpass123", first_name="Commenter")
+        self.commenter2 = User.objects.create_user(username="c_commenter2", password="testpass123", first_name="Second")
+        self.viewer = User.objects.create_user(username="c_viewer", password="testpass123", first_name="Viewer")
+        self.stranger = User.objects.create_user(username="c_stranger", password="testpass123", first_name="Stranger")
+        self.document = Document.objects.create(
+            owner=self.owner, title="Comments paper", page_count=4,
+            file=SimpleUploadedFile("c.pdf", b"%PDF-1.4", content_type="application/pdf"),
+        )
+        DocumentShare.objects.create(document=self.document, user=self.commenter, role="commenter", created_by=self.owner)
+        DocumentShare.objects.create(document=self.document, user=self.commenter2, role="commenter", created_by=self.owner)
+        DocumentShare.objects.create(document=self.document, user=self.viewer, role="viewer", created_by=self.owner)
+        self.annotation = Annotation.objects.create(
+            document=self.document,
+            user=self.owner,
+            client_id=uuid.uuid4(),
+            kind="highlight",
+            page_index=0,
+            rects=[[72, 100, 300, 114]],
+            text="key claim",
+            comment="Needs verification",
+            color="#FFD54F",
+        )
+        self.other_annotation = Annotation.objects.create(
+            document=self.document,
+            user=self.owner,
+            client_id=uuid.uuid4(),
+            kind="note",
+            page_index=1,
+            rects=[[72, 100, 92, 120]],
+            comment="Other note",
+            color="#4DABF7",
+        )
+        self.comments_url = f"/api/v1/library/annotations/{self.annotation.id}/comments/"
+        self.resolve_url = f"/api/v1/library/annotations/{self.annotation.id}/resolve/"
+        self.client = APIClient()
+
+    def as_user(self, user):
+        self.client.force_authenticate(user=user)
+        return self.client
+
+    def comment_url(self, comment_id: int) -> str:
+        return f"{self.comments_url}{comment_id}/"
+
+    def test_requires_authentication(self):
+        self.assertEqual(self.client.get(self.comments_url).status_code, 401)
+        self.assertEqual(self.client.post(self.comments_url, {"body": "hi"}, format="json").status_code, 401)
+        self.assertEqual(self.client.post(self.resolve_url, {"resolved": True}, format="json").status_code, 401)
+
+    def test_create_list_edit_delete_and_inline_annotation_serialization(self):
+        # Owner and commenter post replies.
+        r1 = self.as_user(self.commenter).post(self.comments_url, {"body": "  First reply  "}, format="json")
+        self.assertEqual(r1.status_code, 201)
+        self.assertEqual(r1.data["body"], "First reply")
+        self.assertEqual(r1.data["user"]["username"], "c_commenter")
+        self.assertIsNone(r1.data["edited_at"])
+
+        r2 = self.as_user(self.owner).post(self.comments_url, {"body": "Second reply"}, format="json")
+        self.assertEqual(r2.status_code, 201)
+
+        # GET comments returns chronological order; viewer can read.
+        listed = self.as_user(self.viewer).get(self.comments_url)
+        self.assertEqual(listed.status_code, 200)
+        self.assertEqual([c["body"] for c in listed.data], ["First reply", "Second reply"])
+
+        # Annotation list includes comments inline plus resolved fields.
+        anns = self.as_user(self.viewer).get(f"/api/v1/library/annotations/?document_id={self.document.id}")
+        self.assertEqual(anns.status_code, 200)
+        row = next(a for a in anns.data if a["id"] == self.annotation.id)
+        self.assertIsNone(row["resolved_at"])
+        self.assertIsNone(row["resolved_by"])
+        self.assertEqual([c["body"] for c in row["comments"]], ["First reply", "Second reply"])
+
+        # Author edits own reply -> sets edited_at.
+        edited = self.as_user(self.commenter).patch(self.comment_url(r1.data["id"]), {"body": "Updated reply"}, format="json")
+        self.assertEqual(edited.status_code, 200)
+        self.assertEqual(edited.data["body"], "Updated reply")
+        self.assertIsNotNone(edited.data["edited_at"])
+
+        # Author deletes own reply.
+        deleted = self.as_user(self.commenter).delete(self.comment_url(r1.data["id"]))
+        self.assertEqual(deleted.status_code, 204)
+        after = self.as_user(self.owner).get(self.comments_url)
+        self.assertEqual([c["id"] for c in after.data], [r2.data["id"]])
+
+    def test_roles_matrix_for_comments(self):
+        c_owner = self.as_user(self.owner).post(self.comments_url, {"body": "Owner note"}, format="json").data
+        c_comm = self.as_user(self.commenter).post(self.comments_url, {"body": "Commenter note"}, format="json").data
+
+        # Viewer can read, cannot create / edit / delete.
+        self.assertEqual(self.as_user(self.viewer).get(self.comments_url).status_code, 200)
+        self.assertEqual(self.as_user(self.viewer).post(self.comments_url, {"body": "No"}, format="json").status_code, 403)
+        self.assertEqual(self.as_user(self.viewer).patch(self.comment_url(c_comm["id"]), {"body": "No"}, format="json").status_code, 403)
+        self.assertEqual(self.as_user(self.viewer).delete(self.comment_url(c_comm["id"])).status_code, 403)
+
+        # Stranger gets 404 everywhere.
+        self.assertEqual(self.as_user(self.stranger).get(self.comments_url).status_code, 404)
+        self.assertEqual(self.as_user(self.stranger).post(self.comments_url, {"body": "No"}, format="json").status_code, 404)
+        self.assertEqual(self.as_user(self.stranger).patch(self.comment_url(c_comm["id"]), {"body": "No"}, format="json").status_code, 404)
+        self.assertEqual(self.as_user(self.stranger).delete(self.comment_url(c_comm["id"])).status_code, 404)
+
+        # Another commenter cannot edit or delete someone else's reply.
+        self.assertEqual(self.as_user(self.commenter2).patch(self.comment_url(c_comm["id"]), {"body": "Hack"}, format="json").status_code, 403)
+        self.assertEqual(self.as_user(self.commenter2).delete(self.comment_url(c_comm["id"])).status_code, 403)
+
+        # Document owner cannot edit someone else's reply, but CAN delete it.
+        self.assertEqual(self.as_user(self.owner).patch(self.comment_url(c_comm["id"]), {"body": "Owner edit"}, format="json").status_code, 403)
+        self.assertEqual(self.as_user(self.owner).delete(self.comment_url(c_comm["id"])).status_code, 204)
+
+        # Commenter cannot delete owner's reply.
+        self.assertEqual(self.as_user(self.commenter).delete(self.comment_url(c_owner["id"])).status_code, 403)
+
+        # Downgraded commenter (now viewer) can no longer edit or delete their old reply.
+        c_comm2 = self.as_user(self.commenter).post(self.comments_url, {"body": "Before downgrade"}, format="json").data
+        DocumentShare.objects.filter(document=self.document, user=self.commenter).update(role="viewer")
+        self.assertEqual(self.as_user(self.commenter).patch(self.comment_url(c_comm2["id"]), {"body": "After"}, format="json").status_code, 403)
+        self.assertEqual(self.as_user(self.commenter).delete(self.comment_url(c_comm2["id"])).status_code, 403)
+
+    def test_resolve_and_reopen_roles_and_validation(self):
+        before_updated = self.annotation.updated_at
+
+        # Viewer cannot resolve; stranger gets 404.
+        self.assertEqual(self.as_user(self.viewer).post(self.resolve_url, {"resolved": True}, format="json").status_code, 403)
+        self.assertEqual(self.as_user(self.stranger).post(self.resolve_url, {"resolved": True}, format="json").status_code, 404)
+
+        # Commenter resolves thread.
+        res = self.as_user(self.commenter).post(self.resolve_url, {"resolved": True}, format="json")
+        self.assertEqual(res.status_code, 200)
+        self.assertIsNotNone(res.data["resolved_at"])
+        self.assertEqual(res.data["resolved_by"]["username"], "c_commenter")
+        self.annotation.refresh_from_db()
+        self.assertEqual(self.annotation.updated_at, before_updated)
+
+        # Owner reopens thread.
+        reopen = self.as_user(self.owner).post(self.resolve_url, {"resolved": False}, format="json")
+        self.assertEqual(reopen.status_code, 200)
+        self.assertIsNone(reopen.data["resolved_at"])
+        self.assertIsNone(reopen.data["resolved_by"])
+
+        # Invalid resolved type -> 400.
+        bad = self.as_user(self.owner).post(self.resolve_url, {"resolved": "maybe"}, format="json")
+        self.assertEqual(bad.status_code, 400)
+        self.assertIn("detail", bad.data)
+
+    def test_comment_validation_and_scoping(self):
+        # Blank / whitespace-only rejected.
+        for bad_body in ("", "   \n\t  "):
+            r = self.as_user(self.owner).post(self.comments_url, {"body": bad_body}, format="json")
+            self.assertEqual(r.status_code, 400)
+            self.assertIn("detail", r.data)
+
+        # Max length enforced.
+        with override_settings(MAX_ANNOTATION_COMMENT_CHARS=20):
+            r = self.as_user(self.owner).post(self.comments_url, {"body": "x" * 21}, format="json")
+            self.assertEqual(r.status_code, 400)
+            self.assertIn("too long", r.data["detail"])
+
+        # Missing body on PATCH rejected.
+        c = self.as_user(self.owner).post(self.comments_url, {"body": "Valid"}, format="json").data
+        self.assertEqual(self.as_user(self.owner).patch(self.comment_url(c["id"]), {}, format="json").status_code, 400)
+
+        # Comment ID scoped to its annotation (cross-annotation access returns 404).
+        other_url = f"/api/v1/library/annotations/{self.other_annotation.id}/comments/{c['id']}/"
+        self.assertEqual(self.as_user(self.owner).delete(other_url).status_code, 404)
+
+        # Deleting the annotation cascades to its comments.
+        from .models import AnnotationComment
+        self.assertEqual(AnnotationComment.objects.filter(annotation=self.annotation).count(), 1)
+        self.annotation.delete()
+        self.assertEqual(AnnotationComment.objects.filter(pk=c["id"]).count(), 0)
+
+    def test_human_chat_endpoint_is_removed(self):
+        r = self.as_user(self.owner).get("/api/v1/library/chat-messages/")
+        self.assertEqual(r.status_code, 404)
