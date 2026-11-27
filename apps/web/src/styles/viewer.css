@@ -1,0 +1,173 @@
+/*
+ * Tailwind v4 + shadcn/ui design tokens for the new viewer (specs/viewer.md §3).
+ *
+ * Bootstrap still styles the library and auth pages, so:
+ * - no Preflight: only Tailwind's theme variables and utilities are imported;
+ * - every Tailwind class carries the `tw:` prefix (`tw:flex`, `tw:hover:bg-accent`), so
+ *   none collides with a Bootstrap class of the same name (.border, .rounded, .collapse...);
+ * - the utilities are unlayered: Bootstrap's reboot is unlayered too, and unlayered rules
+ *   always beat layered ones, so layered utilities would lose to `button { ... }`;
+ * - a small reset scoped to `.pp-ui` (the viewer root and every portal and toast, which add
+ *   the class themselves) stands in for Preflight, using :where() so any utility overrides it.
+ */
+@import "tailwindcss/theme.css" layer(theme) prefix(tw);
+@import "tailwindcss/utilities.css" prefix(tw);
+@import "tw-animate-css/prefix";
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-canvas: var(--canvas);
+  --color-ann-yellow: var(--ann-yellow);
+  --color-ann-red: var(--ann-red);
+  --color-ann-green: var(--ann-green);
+  --color-ann-blue: var(--ann-blue);
+  --color-ann-purple: var(--ann-purple);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --font-sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+/* Tokens live on :root so Radix portals (rendered into <body>) get them too.
+   The viewer sets data-theme on <html> while it is open. Light is the default. */
+:root {
+  --radius: 0.625rem;
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.205 0.006 285);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.205 0.006 285);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.205 0.006 285);
+  --primary: oklch(0.488 0.217 264);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.967 0.003 265);
+  --secondary-foreground: oklch(0.21 0.006 285);
+  --muted: oklch(0.967 0.003 265);
+  --muted-foreground: oklch(0.552 0.016 285);
+  --accent: oklch(0.955 0.01 265);
+  --accent-foreground: oklch(0.21 0.006 285);
+  --destructive: oklch(0.577 0.245 27.3);
+  --border: oklch(0.92 0.004 286);
+  --input: oklch(0.92 0.004 286);
+  --ring: oklch(0.6 0.15 264);
+  /* the area behind the pages */
+  --canvas: oklch(0.94 0.004 265);
+  /* annotation palette (Zotero-style meanings come in Phase 3) */
+  --ann-yellow: #ffd54f;
+  --ann-red: #ff6b6b;
+  --ann-green: #51cf66;
+  --ann-blue: #4dabf7;
+  --ann-purple: #b197fc;
+}
+
+[data-theme="dark"] {
+  --background: oklch(0.2 0.006 285);
+  --foreground: oklch(0.96 0 0);
+  --card: oklch(0.235 0.006 285);
+  --card-foreground: oklch(0.96 0 0);
+  --popover: oklch(0.235 0.006 285);
+  --popover-foreground: oklch(0.96 0 0);
+  --primary: oklch(0.68 0.16 264);
+  --primary-foreground: oklch(0.17 0.006 285);
+  --secondary: oklch(0.29 0.006 285);
+  --secondary-foreground: oklch(0.96 0 0);
+  --muted: oklch(0.29 0.006 285);
+  --muted-foreground: oklch(0.71 0.012 285);
+  --accent: oklch(0.31 0.008 285);
+  --accent-foreground: oklch(0.96 0 0);
+  --destructive: oklch(0.7 0.19 22);
+  --border: oklch(1 0 0 / 11%);
+  --input: oklch(1 0 0 / 15%);
+  --ring: oklch(0.6 0.12 264);
+  --canvas: oklch(0.16 0.004 285);
+}
+
+/* Scoped stand-in for Preflight. :where() keeps it at zero specificity. */
+:where(.pp-ui),
+:where(.pp-ui) *,
+:where(.pp-ui) ::before,
+:where(.pp-ui) ::after {
+  box-sizing: border-box;
+  border: 0 solid var(--border);
+}
+:where(.pp-ui) {
+  font-family: var(--font-sans);
+  color: var(--foreground);
+  -webkit-font-smoothing: antialiased;
+  line-height: 1.5;
+}
+:where(.pp-ui) :is(h1, h2, h3, h4, h5, h6, p, figure, blockquote, ul, ol, dl, dd) {
+  margin: 0;
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: inherit;
+}
+:where(.pp-ui) :is(ul, ol) {
+  padding: 0;
+  list-style: none;
+}
+:where(.pp-ui) :is(button, input, textarea, select) {
+  font: inherit;
+  color: inherit;
+  margin: 0;
+  background: transparent;
+  border-radius: 0;
+}
+:where(.pp-ui) button {
+  cursor: pointer;
+  padding: 0;
+}
+:where(.pp-ui) button:disabled {
+  cursor: default;
+}
+:where(.pp-ui) a {
+  color: inherit;
+  text-decoration: inherit;
+}
+:where(.pp-ui) :is(svg, img) {
+  vertical-align: middle;
+}
+:where(.pp-ui) :focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :where(.pp-ui) *,
+  :where(.pp-ui) *::before,
+  :where(.pp-ui) *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/*
+ * EmbedPDF draws the highlighter's live preview (while you drag over text, or draw with the
+ * freehand highlighter) with `mix-blend-mode: multiply` on the shapes inside its <svg>, not on
+ * the box around it as it does for saved annotations. Chrome blends those shapes with the page;
+ * Firefox and Safari blend them only inside the svg, so the preview covered the text in solid
+ * colour. Blending the box (as saved annotations already are) works in every browser.
+ */
+.pp-ui div:has(> svg [style*="mix-blend-mode: multiply"]) {
+  mix-blend-mode: multiply;
+}

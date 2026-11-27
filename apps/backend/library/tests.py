@@ -1,243 +1,136 @@
+import uuid
+
 from django.test import TestCase
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from rest_framework.test import APIClient
 from rest_framework import status
-from .models import Document, Annotation
+from .models import Document, Annotation, DocumentShare
 
 User = get_user_model()
+
+ANNOTATIONS_URL = '/api/v1/library/annotations/'
+
+
+def make_annotation(document, user, **fields):
+    data = {
+        "client_id": uuid.uuid4(), "kind": "highlight", "page_index": 0,
+        "rects": [[10, 20, 110, 32]], "text": "quoted",
+    }
+    data.update(fields)
+    return Annotation.objects.create(document=document, user=user, **data)
 
 
 class AnnotationAPITestCase(TestCase):
     def setUp(self):
         self.client = APIClient()
-        self.user = User.objects.create_user(
-            username='testuser',
-            password='testpass123'
-        )
+        self.user = User.objects.create_user(username='testuser', password='testpass123')
         self.client.force_authenticate(user=self.user)
-        
-        # Create a mock PDF file
-        mock_file = SimpleUploadedFile(
-            "test.pdf",
-            b"fake pdf content",
-            content_type="application/pdf"
-        )
-        
-        # Create a test document
         self.document = Document.objects.create(
-            owner=self.user,
-            title="Test Document",
-            file=mock_file
+            owner=self.user, title="Test Document", page_count=3,
+            file=SimpleUploadedFile("test.pdf", b"fake pdf content", content_type="application/pdf"),
         )
 
-    def test_create_annotation(self):
-        """Test creating a new annotation"""
+    def body(self, **fields):
         data = {
+            "client_id": str(uuid.uuid4()),
             "document": self.document.id,
-            "type": "highlight",
+            "kind": "highlight",
             "page_index": 0,
+            "rects": [[54, 117.66, 265.86, 128.37], [54, 129.66, 239.48, 140.37]],
             "text": "Test highlighted text",
-            "position": {
-                "x": 100,
-                "y": 200,
-                "width": 150,
-                "height": 20,
-                "pageWidth": 800,
-                "pageHeight": 1000
-            },
-            "color": "#FFD700"
+            "color": "#FFD54F",
         }
-        
-        response = self.client.post('/api/v1/library/annotations/', data, format='json')
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
-        self.assertEqual(Annotation.objects.count(), 1)
+        data.update(fields)
+        return data
+
+    def post(self, **fields):
+        return self.client.post(ANNOTATIONS_URL, self.body(**fields), format='json')
+
+    def test_create_highlight(self):
+        response = self.post()
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
         self.assertEqual(response.data['text'], "Test highlighted text")
+        self.assertEqual(response.data['user']['username'], 'testuser')
+        self.assertEqual(response.data['sort_key'], "000000:000117.66:000054.00")
 
-    def test_create_note_annotation(self):
-        """Test creating a note annotation with note content"""
-        data = {
-            "document": self.document.id,
-            "type": "note",
-            "page_index": 0,
-            "text": "Selected text",
-            "note": "This is my note",
-            "position": {
-                "x": 100,
-                "y": 200,
-                "width": 150,
-                "height": 20,
-                "pageWidth": 800,
-                "pageHeight": 1000
-            },
-            "color": "#1E88E5"
-        }
-        
-        response = self.client.post('/api/v1/library/annotations/', data, format='json')
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
-        self.assertEqual(response.data['note'], "This is my note")
-
-    def test_create_drawing_annotation(self):
-        """Test creating a drawing annotation"""
-        data = {
-            "document": self.document.id,
-            "type": "draw",
-            "page_index": 0,
-            "text": "Drawing",
-            "drawing_path": [
-                {"x": 100, "y": 100},
-                {"x": 150, "y": 150},
-                {"x": 200, "y": 100}
-            ],
-            "position": {
-                "x": 100,
-                "y": 100,
-                "width": 100,
-                "height": 50,
-                "pageWidth": 800,
-                "pageHeight": 1000
-            },
-            "color": "#DC2626"
-        }
-        
-        response = self.client.post('/api/v1/library/annotations/', data, format='json')
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
-        self.assertEqual(len(response.data['drawing_path']), 3)
-
-    def test_list_annotations(self):
-        """Test listing annotations"""
-        Annotation.objects.create(
-            document=self.document,
-            user=self.user,
-            type="highlight",
-            page_index=0,
-            text="Test",
-            position={"x": 0, "y": 0, "width": 100, "height": 20, "pageWidth": 800, "pageHeight": 1000}
+    def test_create_note_and_ink(self):
+        note = self.post(kind="note", rects=[[500, 40, 520, 60]], text="", comment="My note")
+        self.assertEqual(note.status_code, status.HTTP_201_CREATED, note.data)
+        self.assertEqual(note.data['comment'], "My note")
+        ink = self.post(
+            kind="ink", text="", rects=[[100, 100, 200, 150]],
+            ink=[{"points": [[100, 100], [150, 150], [200, 100]], "width": 2}],
         )
-        
-        response = self.client.get('/api/v1/library/annotations/')
+        self.assertEqual(ink.status_code, status.HTTP_201_CREATED, ink.data)
+        self.assertEqual(len(ink.data['ink'][0]['points']), 3)
+
+    def test_list_is_in_reading_order(self):
+        make_annotation(self.document, self.user, page_index=1, rects=[[10, 10, 20, 20]])
+        make_annotation(self.document, self.user, page_index=0, rects=[[10, 300, 20, 310]])
+        make_annotation(self.document, self.user, page_index=0, rects=[[10, 50, 20, 60]])
+        response = self.client.get(ANNOTATIONS_URL, {"document_id": self.document.id})
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(response.data), 1)
+        self.assertEqual(
+            [(a['page_index'], a['rects'][0][1]) for a in response.data], [(0, 50), (0, 300), (1, 10)]
+        )
 
-    def test_filter_by_document(self):
-        """Test filtering annotations by document"""
-        # Create annotation for this document
-        Annotation.objects.create(
-            document=self.document,
-            user=self.user,
-            type="highlight",
-            page_index=0,
-            text="Test",
-            position={"x": 0, "y": 0, "width": 100, "height": 20, "pageWidth": 800, "pageHeight": 1000}
-        )
-        
-        response = self.client.get(
-            f'/api/v1/library/annotations/?document_id={self.document.id}'
-        )
+    def test_filter_by_kind(self):
+        make_annotation(self.document, self.user)
+        make_annotation(self.document, self.user, kind="note", text="", comment="n")
+        response = self.client.get(ANNOTATIONS_URL, {"document_id": self.document.id, "kind": "note"})
+        self.assertEqual([a['kind'] for a in response.data], ["note"])
+
+    def test_bad_document_filter_is_empty_not_500(self):
+        response = self.client.get(ANNOTATIONS_URL, {"document_id": "abc", "page_index": "x"})
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(response.data), 1)
+        self.assertEqual(response.data, [])
 
-    def test_filter_by_type(self):
-        """Test filtering annotations by type"""
-        Annotation.objects.create(
-            document=self.document,
-            user=self.user,
-            type="highlight",
-            page_index=0,
-            text="Highlight",
-            position={"x": 0, "y": 0, "width": 100, "height": 20, "pageWidth": 800, "pageHeight": 1000}
-        )
-        Annotation.objects.create(
-            document=self.document,
-            user=self.user,
-            type="note",
-            page_index=0,
-            text="Note",
-            note="My note",
-            position={"x": 0, "y": 0, "width": 100, "height": 20, "pageWidth": 800, "pageHeight": 1000}
-        )
-        
-        response = self.client.get('/api/v1/library/annotations/?type=highlight')
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(response.data), 1)
-        self.assertEqual(response.data[0]['type'], 'highlight')
-
-    def test_update_annotation(self):
-        """Test updating an annotation"""
-        annotation = Annotation.objects.create(
-            document=self.document,
-            user=self.user,
-            type="note",
-            page_index=0,
-            text="Original",
-            note="Original note",
-            position={"x": 0, "y": 0, "width": 100, "height": 20, "pageWidth": 800, "pageHeight": 1000}
-        )
-        
-        data = {
-            "note": "Updated note"
-        }
-        
+    def test_update_comment_and_color(self):
+        annotation = make_annotation(self.document, self.user)
         response = self.client.patch(
-            f'/api/v1/library/annotations/{annotation.id}/',
-            data,
-            format='json'
+            f'{ANNOTATIONS_URL}{annotation.id}/', {"comment": "Updated", "color": "#4DABF7"}, format='json'
         )
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(response.data['note'], "Updated note")
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        annotation.refresh_from_db()
+        self.assertEqual((annotation.comment, annotation.color), ("Updated", "#4DABF7"))
+
+    def test_update_cannot_change_identity(self):
+        annotation = make_annotation(self.document, self.user)
+        other_doc = Document.objects.create(
+            owner=self.user, title="Other", file=SimpleUploadedFile("o.pdf", b"x", content_type="application/pdf"),
+        )
+        self.client.patch(f'{ANNOTATIONS_URL}{annotation.id}/', {
+            "document": other_doc.id, "kind": "note", "page_index": 2, "client_id": str(uuid.uuid4()),
+        }, format='json')
+        annotation.refresh_from_db()
+        self.assertEqual((annotation.document_id, annotation.kind, annotation.page_index),
+                         (self.document.id, "highlight", 0))
+
+    def test_update_rects_recomputes_sort_key(self):
+        annotation = make_annotation(self.document, self.user)
+        self.client.patch(f'{ANNOTATIONS_URL}{annotation.id}/', {"rects": [[5, 400, 50, 410]]}, format='json')
+        annotation.refresh_from_db()
+        self.assertEqual(annotation.sort_key, "000000:000400.00:000005.00")
 
     def test_delete_annotation(self):
-        """Test deleting an annotation"""
-        annotation = Annotation.objects.create(
-            document=self.document,
-            user=self.user,
-            type="highlight",
-            page_index=0,
-            text="Test",
-            position={"x": 0, "y": 0, "width": 100, "height": 20, "pageWidth": 800, "pageHeight": 1000}
-        )
-        
-        response = self.client.delete(f'/api/v1/library/annotations/{annotation.id}/')
+        annotation = make_annotation(self.document, self.user)
+        response = self.client.delete(f'{ANNOTATIONS_URL}{annotation.id}/')
         self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
         self.assertEqual(Annotation.objects.count(), 0)
 
     def test_bulk_delete(self):
-        """Test bulk deleting annotations"""
-        ann1 = Annotation.objects.create(
-            document=self.document,
-            user=self.user,
-            type="highlight",
-            page_index=0,
-            text="Test1",
-            position={"x": 0, "y": 0, "width": 100, "height": 20, "pageWidth": 800, "pageHeight": 1000}
-        )
-        ann2 = Annotation.objects.create(
-            document=self.document,
-            user=self.user,
-            type="highlight",
-            page_index=0,
-            text="Test2",
-            position={"x": 0, "y": 0, "width": 100, "height": 20, "pageWidth": 800, "pageHeight": 1000}
-        )
-        
-        response = self.client.post(
-            '/api/v1/library/annotations/bulk_delete/',
-            {"ids": [ann1.id, ann2.id]},
-            format='json'
-        )
+        ann1 = make_annotation(self.document, self.user)
+        ann2 = make_annotation(self.document, self.user)
+        response = self.client.post(f'{ANNOTATIONS_URL}bulk_delete/', {"ids": [ann1.id, ann2.id]}, format='json')
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data['deleted_count'], 2)
         self.assertEqual(Annotation.objects.count(), 0)
 
     def test_bulk_delete_only_deletes_own_annotations(self):
         other = User.objects.create_user(username='other', password='testpass123')
-        theirs = Annotation.objects.create(
-            document=self.document, user=other, type="highlight", page_index=0, text="Theirs",
-            position={"x": 0, "y": 0, "width": 1, "height": 1, "pageWidth": 800, "pageHeight": 1000},
-        )
-        response = self.client.post(
-            '/api/v1/library/annotations/bulk_delete/', {"ids": [theirs.id]}, format='json'
-        )
+        theirs = make_annotation(self.document, other)
+        response = self.client.post(f'{ANNOTATIONS_URL}bulk_delete/', {"ids": [theirs.id]}, format='json')
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data['deleted_count'], 0)
         self.assertTrue(Annotation.objects.filter(id=theirs.id).exists())
@@ -245,56 +138,359 @@ class AnnotationAPITestCase(TestCase):
     def test_bulk_delete_rejects_bad_ids(self):
         for ids in ["1,2", [1, "x"], {"a": 1}]:
             with self.subTest(ids=ids):
-                response = self.client.post(
-                    '/api/v1/library/annotations/bulk_delete/', {"ids": ids}, format='json'
-                )
+                response = self.client.post(f'{ANNOTATIONS_URL}bulk_delete/', {"ids": ids}, format='json')
                 self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
     def test_document_annotations_endpoint(self):
-        """Test getting annotations for a specific document"""
-        Annotation.objects.create(
-            document=self.document,
-            user=self.user,
-            type="highlight",
-            page_index=0,
-            text="Test",
-            position={"x": 0, "y": 0, "width": 100, "height": 20, "pageWidth": 800, "pageHeight": 1000}
-        )
-        
+        make_annotation(self.document, self.user)
         response = self.client.get(f'/api/v1/library/documents/{self.document.id}/annotations/')
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(len(response.data), 1)
 
-    def test_cannot_annotate_others_document(self):
-        """Test that users cannot annotate documents they don't own"""
-        other_user = User.objects.create_user(
-            username='otheruser',
-            password='otherpass123'
+    def test_duplicate_client_id_is_rejected(self):
+        client_id = str(uuid.uuid4())
+        self.assertEqual(self.post(client_id=client_id).status_code, status.HTTP_201_CREATED)
+        response = self.post(client_id=client_id)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("client_id", response.data)
+
+
+class AnnotationValidationTestCase(TestCase):
+    """Bodies are validated before anything is stored."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(username='v', password='testpass123')
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+        self.document = Document.objects.create(
+            owner=self.user, title="Doc", page_count=2,
+            file=SimpleUploadedFile("d.pdf", b"x", content_type="application/pdf"),
         )
-        
-        other_document = Document.objects.create(
-            owner=other_user,
-            title="Other Document",
-            file=SimpleUploadedFile("other.pdf", b"content", content_type="application/pdf")
-        )
-        
+
+    def post(self, **fields):
         data = {
-            "document": other_document.id,
-            "type": "highlight",
-            "page_index": 0,
-            "text": "Test",
-            "position": {
-                "x": 0,
-                "y": 0,
-                "width": 100,
-                "height": 20,
-                "pageWidth": 800,
-                "pageHeight": 1000
-            }
+            "client_id": str(uuid.uuid4()), "document": self.document.id, "kind": "highlight",
+            "page_index": 0, "rects": [[0, 0, 10, 10]],
         }
-        
-        response = self.client.post('/api/v1/library/annotations/', data, format='json')
-        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        data.update(fields)
+        return self.client.post(ANNOTATIONS_URL, data, format='json')
+
+    def assert_rejected(self, field, **fields):
+        response = self.post(**fields)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST, response.data)
+        self.assertIn(field, response.data)
+
+    def test_rects(self):
+        self.assert_rejected("rects", rects=[])
+        self.assert_rejected("rects", rects=[[0, 0, 10]])
+        self.assert_rejected("rects", rects=[[10, 0, 0, 10]])
+        self.assert_rejected("rects", rects=[["a", 0, 1, 1]])
+        self.assert_rejected("rects", rects=[[0, 0, 1e9, 1]])
+        self.assert_rejected("rects", rects=[[0, 0, 1, 1]] * 501)
+        self.assert_rejected("rects", rects="0,0,1,1")
+
+    def test_ink(self):
+        self.assert_rejected("ink", kind="ink", ink=[])
+        self.assert_rejected("ink", kind="ink", ink=[{"points": [], "width": 1}])
+        self.assert_rejected("ink", kind="ink", ink=[{"points": [[0, 0]], "width": 0}])
+        self.assert_rejected("ink", kind="ink", ink=[{"points": [[0, 0, 0]], "width": 1}])
+        self.assert_rejected("ink", kind="ink", ink=[{"points": [[0, 0]] * 5001, "width": 1}])
+        self.assert_rejected("ink", kind="ink", ink=[{"points": [[0, 0]] * 4000, "width": 1}] * 6)
+        self.assert_rejected("ink", kind="highlight", ink=[{"points": [[0, 0]], "width": 1}])
+
+    def test_highlighter_pen_has_strokes_and_no_quote(self):
+        self.assert_rejected("ink", kind="ink_highlight", ink=[])
+        self.assert_rejected("text", kind="ink_highlight", text="no quotes", ink=[{"points": [[0, 0]], "width": 12}])
+        made = self.post(kind="ink_highlight", ink=[{"points": [[0, 0], [10, 0]], "width": 12}])
+        self.assertEqual(made.status_code, status.HTTP_201_CREATED, made.data)
+        self.assertEqual(made.data["kind"], "ink_highlight")
+
+    def test_text_fields_and_color(self):
+        self.assert_rejected("color", color="yellow")
+        self.assert_rejected("kind", kind="append")
+        self.assert_rejected("text", kind="note", text="quotes are for text markup")
+        with self.settings(MAX_ANNOTATION_COMMENT_CHARS=5, MAX_ANNOTATION_TEXT_CHARS=5):
+            self.assert_rejected("comment", comment="x" * 6)
+            self.assert_rejected("text", text="x" * 6)
+            self.assertEqual(self.post(comment="x" * 5, text="x" * 5).status_code, status.HTTP_201_CREATED)
+
+    def test_page_index_must_exist(self):
+        self.assert_rejected("page_index", page_index=2)
+        self.assert_rejected("page_index", page_index=-1)
+        self.assertEqual(self.post(page_index=1).status_code, status.HTTP_201_CREATED)
+
+    def test_client_id_must_be_uuid(self):
+        self.assert_rejected("client_id", client_id="not-a-uuid")
+
+
+class AnnotationRoleTestCase(TestCase):
+    """owner / commenter / viewer / stranger on someone else's document."""
+
+    def setUp(self):
+        self.owner = User.objects.create_user(username='owner', password='testpass123')
+        self.commenter = User.objects.create_user(username='commenter', password='testpass123')
+        self.viewer = User.objects.create_user(username='viewer', password='testpass123')
+        self.stranger = User.objects.create_user(username='stranger', password='testpass123')
+        self.document = Document.objects.create(
+            owner=self.owner, title="Shared", page_count=1,
+            file=SimpleUploadedFile("s.pdf", b"x", content_type="application/pdf"),
+        )
+        DocumentShare.objects.create(document=self.document, user=self.commenter, role="commenter", created_by=self.owner)
+        DocumentShare.objects.create(document=self.document, user=self.viewer, role="viewer", created_by=self.owner)
+        self.owners = make_annotation(self.document, self.owner)
+        self.commenters = make_annotation(self.document, self.commenter)
+        self.client = APIClient()
+
+    def as_user(self, user):
+        self.client.force_authenticate(user=user)
+        return self.client
+
+    def create(self, user):
+        return self.as_user(user).post(ANNOTATIONS_URL, {
+            "client_id": str(uuid.uuid4()), "document": self.document.id, "kind": "highlight",
+            "page_index": 0, "rects": [[0, 0, 10, 10]],
+        }, format='json')
+
+    def test_list(self):
+        for user, expected in [(self.owner, 2), (self.commenter, 2), (self.viewer, 2), (self.stranger, 0)]:
+            with self.subTest(user=user.username):
+                r = self.as_user(user).get(ANNOTATIONS_URL, {"document_id": self.document.id})
+                self.assertEqual(r.status_code, 200)
+                self.assertEqual(len(r.data), expected)
+        r = self.as_user(self.stranger).get(f'/api/v1/library/documents/{self.document.id}/annotations/')
+        self.assertIn(r.status_code, (403, 404))
+
+    def test_create(self):
+        for user, code in [(self.owner, 201), (self.commenter, 201), (self.viewer, 403), (self.stranger, 403)]:
+            with self.subTest(user=user.username):
+                self.assertEqual(self.create(user).status_code, code)
+
+    def test_edit_only_own(self):
+        url = f'{ANNOTATIONS_URL}{self.commenters.id}/'
+        for user, code in [(self.commenter, 200), (self.owner, 403), (self.viewer, 403), (self.stranger, 404)]:
+            with self.subTest(user=user.username):
+                r = self.as_user(user).patch(url, {"comment": user.username}, format='json')
+                self.assertEqual(r.status_code, code)
+        self.commenters.refresh_from_db()
+        self.assertEqual(self.commenters.comment, "commenter")
+
+    def test_commenter_cannot_edit_or_delete_owners(self):
+        url = f'{ANNOTATIONS_URL}{self.owners.id}/'
+        self.assertEqual(self.as_user(self.commenter).patch(url, {"comment": "x"}, format='json').status_code, 403)
+        self.assertEqual(self.as_user(self.commenter).delete(url).status_code, 403)
+
+    def test_delete(self):
+        url = f'{ANNOTATIONS_URL}{self.commenters.id}/'
+        for user, code in [(self.viewer, 403), (self.stranger, 404)]:
+            with self.subTest(user=user.username):
+                self.assertEqual(self.as_user(user).delete(url).status_code, code)
+        # The document owner may delete anyone's annotation.
+        self.assertEqual(self.as_user(self.owner).delete(url).status_code, 204)
+
+    def test_viewer_demoted_from_commenter_cannot_edit_own(self):
+        DocumentShare.objects.filter(user=self.commenter).update(role="viewer")
+        r = self.as_user(self.commenter).patch(f'{ANNOTATIONS_URL}{self.commenters.id}/', {"comment": "x"}, format='json')
+        self.assertEqual(r.status_code, 403)
+
+
+def tiny_pdf(rotations=(0,), crop=None) -> bytes:
+    """A blank Letter-size PDF with one page per rotation (optionally a CropBox on each)."""
+    import io
+    import pikepdf
+    pdf = pikepdf.new()
+    for rotation in rotations:
+        pdf.add_blank_page(page_size=(612, 792))
+        page = pdf.pages[-1]
+        if rotation:
+            page.obj.Rotate = rotation
+        if crop:
+            page.obj.CropBox = pikepdf.Array(crop)
+    buffer = io.BytesIO()
+    pdf.save(buffer)
+    return buffer.getvalue()
+
+
+class PageSpaceToPdfTestCase(TestCase):
+    """Page space (top-left of the page as displayed, y down) to PDF user space."""
+
+    def test_corners_for_each_rotation(self):
+        from .services.pdf_export import page_point_to_pdf
+        box = (10, 20, 622, 812)  # a 612 x 792 visible box offset by (10, 20)
+        cases = {
+            # rotation: {displayed point: PDF point}
+            0: {(0, 0): (10, 812), (612, 792): (622, 20)},
+            90: {(0, 0): (10, 20), (792, 612): (622, 812)},  # displayed 792 wide, 612 tall
+            180: {(0, 0): (622, 20), (612, 792): (10, 812)},
+            270: {(0, 0): (622, 812), (792, 612): (10, 20)},
+        }
+        for rotation, points in cases.items():
+            for (x, y), expected in points.items():
+                with self.subTest(rotation=rotation, point=(x, y)):
+                    self.assertEqual(page_point_to_pdf(box, rotation, x, y), expected)
+
+
+class PdfExportTestCase(TestCase):
+    """Annotations are written as real, editable PDF annotations."""
+
+    def export(self, annotations, pdf_bytes=None, **options):
+        import io
+        import os
+        import tempfile
+        import pikepdf
+        from .services.pdf_export import export_pdf_with_annotations
+        with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tmp:
+            tmp.write(pdf_bytes or tiny_pdf())
+        try:
+            out = export_pdf_with_annotations(tmp.name, annotations, options)
+        finally:
+            os.remove(tmp.name)
+        return pikepdf.open(io.BytesIO(out.getvalue()))
+
+    def annotation(self, **fields):
+        data = {
+            "id": 1, "client_id": "0f0e8a52-1c55-4d0b-9a59-1d9a4a6e0d11", "kind": "highlight", "page_index": 0,
+            "rects": [[72, 100, 300, 112], [72, 114, 200, 126]], "ink": [], "text": "quoted",
+            "comment": "Important", "color": "#FF0000", "created_at": None, "updated_at": None,
+            "user": {"username": "alice", "first_name": "Alice", "last_name": "Smith"},
+        }
+        data.update(fields)
+        return data
+
+    def annots(self, pdf, page=0):
+        return list(pdf.pages[page].obj.get("/Annots", []))
+
+    def test_highlight(self):
+        pdf = self.export([self.annotation()])
+        (highlight,) = self.annots(pdf)
+        self.assertEqual(highlight.Subtype, "/Highlight")
+        self.assertEqual(str(highlight.T), "Alice Smith")
+        self.assertEqual(str(highlight.Contents), "Important")
+        self.assertEqual(str(highlight.NM), "0f0e8a52-1c55-4d0b-9a59-1d9a4a6e0d11")
+        self.assertEqual([float(v) for v in highlight.C], [1.0, 0.0, 0.0])
+        # First line: upper-left, upper-right, lower-left, lower-right in PDF space (y up).
+        self.assertEqual([float(v) for v in highlight.QuadPoints][:8], [72, 692, 300, 692, 72, 680, 300, 680])
+        self.assertEqual(len(highlight.QuadPoints), 16)
+        self.assertEqual([float(v) for v in highlight.Rect], [72, 666, 300, 692])
+        self.assertIn("/N", highlight.AP)
+
+    def test_ink_and_note(self):
+        pdf = self.export([
+            self.annotation(kind="ink", text="", comment="", rects=[[100, 100, 200, 150]],
+                            ink=[{"points": [[100, 100], [150, 150], [200, 100]], "width": 3}]),
+            self.annotation(kind="note", text="", comment="See section 2", rects=[[500, 40, 520, 60]]),
+        ])
+        ink, note, popup = self.annots(pdf)
+        self.assertEqual(ink.Subtype, "/Ink")
+        self.assertEqual([float(v) for v in ink.InkList[0]], [100, 692, 150, 642, 200, 692])
+        self.assertEqual(float(ink.BS.W), 3)
+        self.assertIn("/N", ink.AP)
+        self.assertEqual(note.Subtype, "/Text")
+        self.assertEqual(str(note.Contents), "See section 2")
+        self.assertEqual([float(v) for v in note.Rect], [500, 732, 520, 752])
+        self.assertEqual(popup.Subtype, "/Popup")
+        self.assertEqual(note.Popup.objgen, popup.objgen)
+
+    def test_highlighter_pen_is_multiplied_ink(self):
+        pdf = self.export([
+            self.annotation(kind="ink_highlight", text="", rects=[[100, 100, 200, 150]],
+                            ink=[{"points": [[100, 120], [200, 120]], "width": 12}]),
+        ])
+        (pen,) = self.annots(pdf)
+        self.assertEqual(pen.Subtype, "/Ink")
+        self.assertEqual(pen.IT, "/InkHighlight")
+        self.assertEqual(float(pen.BS.W), 12)
+        appearance = pen.AP.N
+        self.assertEqual(appearance.Resources.ExtGState.GS0.BM, "/Multiply")
+        self.assertTrue(appearance.read_bytes().startswith(b"/GS0 gs"))
+
+    def test_plain_ink_has_no_intent(self):
+        pdf = self.export([
+            self.annotation(kind="ink", text="", rects=[[100, 100, 200, 150]],
+                            ink=[{"points": [[100, 120], [200, 120]], "width": 2}]),
+        ])
+        (ink,) = self.annots(pdf)
+        self.assertNotIn("/IT", ink)
+
+    def test_rotated_page_with_cropbox(self):
+        pdf = self.export(
+            [self.annotation(rects=[[0, 0, 100, 10]])],
+            pdf_bytes=tiny_pdf(rotations=(90,), crop=[10, 20, 602, 772]),
+        )
+        (highlight,) = self.annots(pdf)
+        # On a 90-degree page, displayed x runs up the page and displayed y runs right.
+        self.assertEqual([float(v) for v in highlight.QuadPoints], [10, 20, 10, 120, 20, 20, 20, 120])
+
+    def test_author_names_can_be_hidden(self):
+        pdf = self.export([self.annotation()], show_author_names=False)
+        self.assertEqual(str(self.annots(pdf)[0].T), "")
+
+    def test_page_range_and_no_annotations(self):
+        pdf = self.export(
+            [self.annotation(page_index=1)], pdf_bytes=tiny_pdf(rotations=(0, 0, 0)),
+            page_range={"mode": "custom", "pages": "2-3"}, include_annotations=False,
+        )
+        self.assertEqual(len(pdf.pages), 2)
+        self.assertEqual(self.annots(pdf, 0), [])
+
+    def test_unexported_kinds_are_skipped(self):
+        pdf = self.export([self.annotation(kind="underline")])
+        self.assertEqual(self.annots(pdf), [])
+
+
+class ExportRequestTestCase(TestCase):
+    def setUp(self):
+        import shutil
+        import tempfile
+        from django.test import override_settings
+        media = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, media, ignore_errors=True)
+        media_override = override_settings(MEDIA_ROOT=media)
+        media_override.enable()
+        self.addCleanup(media_override.disable)
+        self.owner = User.objects.create_user(username='owner', password='testpass123')
+        self.viewer = User.objects.create_user(username='viewer', password='testpass123')
+        self.stranger = User.objects.create_user(username='stranger', password='testpass123')
+        self.document = Document.objects.create(
+            owner=self.owner, title="Paper", page_count=1,
+            file=SimpleUploadedFile("paper.pdf", tiny_pdf(), content_type="application/pdf"),
+        )
+        DocumentShare.objects.create(document=self.document, user=self.viewer, role="viewer", created_by=self.owner)
+        make_annotation(self.document, self.owner, comment="mine")
+        self.client = APIClient()
+
+    def test_options_are_validated(self):
+        from unittest import mock
+        self.client.force_authenticate(user=self.owner)
+        url = f'/api/v1/library/documents/{self.document.id}/export/'
+        with mock.patch("library.tasks.export_pdf_with_annotations_task.delay") as delay:
+            for body in [
+                {"watermark": {"enabled": True, "position": "middle"}},
+                {"watermark": {"text": "x" * 201}},
+                {"annotation_filters": {"kinds": ["draw"]}},
+                {"page_range": {"mode": "custom", "pages": "1; DROP"}},
+            ]:
+                with self.subTest(body=body):
+                    r = self.client.post(url, body, format='json')
+                    self.assertEqual(r.status_code, 400, r.data)
+            delay.assert_not_called()
+            delay.return_value.id = "task-1"
+            r = self.client.post(
+                url, {"annotation_filters": {"kinds": ["highlight"], "include_others": True}}, format='json'
+            )
+        self.assertEqual(r.status_code, 202, r.data)
+        options = delay.call_args.args[2]
+        self.assertEqual(options["annotation_filters"]["kinds"], ["highlight"])
+        self.assertTrue(options["annotation_filters"]["include_own"])
+
+    def test_task_lets_a_viewer_export_and_refuses_a_stranger(self):
+        from .tasks import export_pdf_with_annotations_task
+        options = {"annotation_filters": {"include_own": False, "include_others": True}}
+        ok = export_pdf_with_annotations_task(self.document.id, self.viewer.id, dict(options))
+        refused = export_pdf_with_annotations_task(self.document.id, self.stranger.id, dict(options))
+        self.assertEqual(refused, {"success": False, "error": "Not permitted to export this document"})
+        self.assertTrue(ok["success"], ok)
+        self.assertEqual(ok["annotation_count"], 1)
+
 
 from unittest import mock
 
@@ -501,6 +697,21 @@ class ExportStatusOwnershipTestCase(TestCase):
         r = self.get_status(self.other)
         self.assertEqual(r.status_code, 404)
         self.assertNotIn("download_url", r.data)
+
+    def test_local_storage_path_becomes_absolute(self):
+        # FileSystemStorage gives "/media/...": the web app runs on another origin in development.
+        result = mock.MagicMock(state="SUCCESS", result={
+            "success": True,
+            "file_path": f"exports/{self.owner.id}/doc_annotated.pdf",
+            "download_url": "/media/exports/doc_annotated.pdf",
+        })
+        with mock.patch("celery.result.AsyncResult", return_value=result):
+            r = self.get_status(self.owner)
+        self.assertEqual(r.data["download_url"], "http://testserver/media/exports/doc_annotated.pdf")
+
+    def test_absolute_storage_url_is_kept(self):
+        r = self.get_status(self.owner)
+        self.assertEqual(r.data["download_url"], "https://files.example/exports/doc_annotated.pdf")
 
 
 @override_settings(ENABLE_EMBEDDINGS=True, OPENAI_API_KEY="test-key")
@@ -1014,8 +1225,8 @@ class FolderShareInheritanceTestCase(TestCase):
         for name, d in self.docs.items():
             with self.subTest(doc=name):
                 r = self.client.post("/api/v1/library/annotations/", {
-                    "document": d.id, "type": "highlight", "page_index": 0, "text": "x",
-                    "position": {"x": 0, "y": 0, "width": 1, "height": 1, "pageWidth": 800, "pageHeight": 1000},
+                    "client_id": str(uuid.uuid4()), "document": d.id, "kind": "highlight",
+                    "page_index": 0, "text": "x", "rects": [[0, 0, 1, 1]],
                 }, format="json")
                 self.assertEqual(r.status_code, 201, r.data)
 
@@ -1352,3 +1563,58 @@ class SettingsFailFastTestCase(TestCase):
         r = self.load_settings(DEBUG="True", DATABASE_URL="")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("DATABASE_URL must be set", r.stderr)
+
+
+class SeedE2ECommandTestCase(TestCase):
+    """`manage.py seed_e2e`: the data the web end-to-end tests expect, local only."""
+
+    def setUp(self):
+        import tempfile
+        self.media = tempfile.TemporaryDirectory()
+        self.addCleanup(self.media.cleanup)
+        media = override_settings(MEDIA_ROOT=self.media.name)
+        media.enable()
+        self.addCleanup(media.disable)
+
+    def run_seed(self, debug=True):
+        import io
+        import json
+        from django.core.management import call_command
+        out = io.StringIO()
+        with override_settings(DEBUG=debug):
+            call_command("seed_e2e", "--password", "pw-for-tests", stdout=out)
+        return json.loads(out.getvalue())
+
+    @staticmethod
+    def read(doc):
+        # Closed again at once: Windows can't delete the temp folder while a file is open.
+        with doc.file.open("rb") as f:
+            return f.read()
+
+    def test_refuses_without_debug(self):
+        from django.core.management.base import CommandError
+        with self.assertRaises(CommandError):
+            self.run_seed(debug=False)
+        self.assertFalse(get_user_model().objects.filter(username="e2e_owner").exists())
+
+    def test_seeds_users_documents_shares_and_an_annotation(self):
+        seeded = self.run_seed()
+        owner = get_user_model().objects.get(username="e2e_owner")
+        self.assertTrue(owner.check_password("pw-for-tests"))
+        text = Document.objects.get(id=seeded["documents"]["text"])
+        self.assertEqual((text.owner, text.page_count, text.processing_status), (owner, 2, "completed"))
+        self.assertTrue(self.read(text).startswith(b"%PDF"))
+        roles = dict(DocumentShare.objects.filter(document=text).values_list("user__username", "role"))
+        self.assertEqual(roles, {"e2e_commenter": "commenter", "e2e_viewer": "viewer"})
+        row = Annotation.objects.get(document=text)
+        self.assertEqual((row.user.username, row.kind, str(row.client_id)),
+                         ("e2e_commenter", "highlight", seeded["annotations"]["commenter_highlight"]))
+        js = Document.objects.get(id=seeded["documents"]["js_payload"])
+        self.assertIn(b"/JavaScript", self.read(js))
+
+    def test_a_second_run_starts_over(self):
+        first = self.run_seed()
+        second = self.run_seed()
+        self.assertFalse(Document.objects.filter(id=first["documents"]["text"]).exists())
+        self.assertEqual(Document.objects.filter(owner__username="e2e_owner").count(), 2)
+        self.assertEqual(Annotation.objects.filter(document_id=second["documents"]["text"]).count(), 1)

@@ -359,11 +359,19 @@ python manage.py test
 > [!NOTE]
 > The test suite currently covers only the annotation API (`library/tests.py`) and user-search privacy (`accounts/tests.py`). Uploads, processing, sharing, AI chat, voice and exports have no automated tests yet.
 
-**Web App** (there are no web unit tests; lint and the type-checking build are the checks):
+**Web App:**
 ```bash
 cd apps/web
 npm run lint
+npm test        # Vitest unit tests (src/**/*.test.ts)
 npm run build   # runs tsc -b (type check), then vite build
+```
+
+**End-to-end tests** (Playwright, `apps/web/e2e/`). Start the backend (`runserver`) and the web dev server first; the tests start nothing. They seed their own throwaway users and documents with `python manage.py seed_e2e` (needs `DEBUG=True`) and spend no AI money.
+```bash
+cd apps/web
+npx playwright install chromium   # once
+npm run test:e2e
 ```
 
 **Extension:**

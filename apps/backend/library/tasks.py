@@ -20,7 +20,7 @@ import pypdf
 import ocrmypdf
 from .services import llm
 
-from .models import Document, DocumentChunk, ProcessingStatus, Annotation, WebClip, WebClipChunk
+from .models import Document, DocumentChunk, ProcessingStatus, Annotation, AnnotationKind, WebClip, WebClipChunk
 
 logger = logging.getLogger(__name__)
 
@@ -640,50 +640,46 @@ def export_pdf_with_annotations_task(self, document_id: int, user_id: int, optio
         document = Document.objects.get(id=document_id)
         user = User.objects.get(id=user_id)
 
-        # Check permissions (basic check - expand based on your permission system)
-        if not (document.owner == user or
-                document.shared_with.filter(id=user_id).exists() or
-                user.is_staff):
-            raise Exception("User does not have permission to export this document")
+        # The view checked access too; check again in case it changed since.
+        from .permissions import effective_role_for_document
+        if effective_role_for_document(user, document) is None:
+            raise PermissionError("User does not have permission to export this document")
 
-        # Get annotations based on filters
         annotations = Annotation.objects.filter(document=document)
+        annotation_filters = options.get('annotation_filters') or {}
+        annotations = annotations.filter(kind__in=annotation_filters.get('kinds') or [k for k, _ in AnnotationKind.choices])
 
-        annotation_filters = options.get('annotation_filters', {})
-
-        # Filter by annotation types
-        types_to_include = annotation_filters.get('types', ['highlight', 'note', 'draw'])
-        annotations = annotations.filter(type__in=types_to_include)
-
-        # Filter by user ownership
         include_own = annotation_filters.get('include_own', True)
         include_others = annotation_filters.get('include_others', False)
-
         if include_own and not include_others:
             annotations = annotations.filter(user=user)
         elif include_others and not include_own:
             annotations = annotations.exclude(user=user)
         elif not include_own and not include_others:
             annotations = annotations.none()
-        # else: both True, include all (no filter)
 
-        # Convert to list of dicts for export service
-        annotations_data = list(annotations.select_related('user').values(
-            'id', 'type', 'page_index', 'text', 'note', 'position',
-            'drawing_path', 'color', 'stroke_width', 'created_at',
-            'user__id', 'user__username', 'user__email',
-            'user__first_name', 'user__last_name'
-        ))
-
-        # Restructure user data
-        for ann in annotations_data:
-            ann['user'] = {
-                'id': ann.pop('user__id'),
-                'username': ann.pop('user__username'),
-                'email': ann.pop('user__email'),
-                'first_name': ann.pop('user__first_name', ''),
-                'last_name': ann.pop('user__last_name', ''),
+        annotations_data = [
+            {
+                'id': a.id,
+                'client_id': str(a.client_id),
+                'kind': a.kind,
+                'page_index': a.page_index,
+                'rects': a.rects,
+                'ink': a.ink,
+                'text': a.text,
+                'comment': a.comment,
+                'color': a.color,
+                'created_at': a.created_at,
+                'updated_at': a.updated_at,
+                'user': {
+                    'id': a.user.id,
+                    'username': a.user.username,
+                    'first_name': a.user.first_name or '',
+                    'last_name': a.user.last_name or '',
+                },
             }
+            for a in annotations.select_related('user').order_by('sort_key')
+        ]
 
         # Add user and document to options for watermark templates (as dicts, not model instances)
         options['user'] = {
@@ -699,9 +695,8 @@ def export_pdf_with_annotations_task(self, document_id: int, user_id: int, optio
         }
 
         # Download original PDF to temp file
-        with tempfile.NamedTemporaryFile(suffix='.pdf', delete=False) as tmp_file:
-            document.file.seek(0)
-            tmp_file.write(document.file.read())
+        with tempfile.NamedTemporaryFile(suffix='.pdf', delete=False) as tmp_file, document.file.open('rb') as src:
+            tmp_file.write(src.read())
             tmp_pdf_path = tmp_file.name
 
         try:
@@ -759,6 +754,10 @@ def export_pdf_with_annotations_task(self, document_id: int, user_id: int, optio
             'success': False,
             'error': 'Document not found'
         }
+
+    except PermissionError:
+        logger.warning("User %s may not export document %s", user_id, document_id)
+        return {'success': False, 'error': 'Not permitted to export this document'}
 
     except Exception as e:
         logger.error(f"PDF export failed for document {document_id}: {e}", exc_info=True)

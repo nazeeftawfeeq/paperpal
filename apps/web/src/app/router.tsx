@@ -1,12 +1,14 @@
 import { createBrowserRouter, Navigate, Outlet } from "react-router-dom";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import App from "./App";
 
 import LoginPage from "../features/auth/LoginPage";
 import RegisterPage from "../features/auth/RegisterPage";
 import LibraryPage from "../features/library/LibraryPage";
-import ViewerPage from "../features/viewer/ViewerPage";
 import { me } from "../lib/api";
+
+// The viewer and its PDF engine load only when a document is opened.
+const ViewerPage = lazy(() => import("../features/viewer/ViewerPage"));
 
 function RequireAuth() {
   const [state, setState] = useState<"checking" | "ok" | "nope">("checking");
@@ -44,7 +46,14 @@ const router = createBrowserRouter([
           { path: "/", element: <Navigate to="/library" replace /> },
           { path: "/library", element: <LibraryPage /> },
           { path: "/library/f/:folderId", element: <LibraryPage /> },
-          { path: "/doc/:id", element: <ViewerPage /> },
+          {
+            path: "/doc/:id",
+            element: (
+              <Suspense fallback={<div className="p-3 small text-muted">Opening…</div>}>
+                <ViewerPage />
+              </Suspense>
+            ),
+          },
         ],
       },
     ],

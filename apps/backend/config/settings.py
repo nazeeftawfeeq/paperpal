@@ -307,6 +307,10 @@ MAX_QUERY_CHARS = int(os.getenv('MAX_QUERY_CHARS', '1000'))  # chat_with_content
 MAX_CHAT_CONTENT_CHARS = int(os.getenv('MAX_CHAT_CONTENT_CHARS', '50000'))  # chat_with_content page text
 MAX_CLIP_CHARS = int(os.getenv('MAX_CLIP_CHARS', '200000'))  # clip_from_web page text
 
+# Annotation text limits (characters): the author's comment and the quoted text.
+MAX_ANNOTATION_COMMENT_CHARS = int(os.getenv('MAX_ANNOTATION_COMMENT_CHARS', '10000'))
+MAX_ANNOTATION_TEXT_CHARS = int(os.getenv('MAX_ANNOTATION_TEXT_CHARS', '10000'))
+
 
 # ============================================================================
 # DOCUMENT PROCESSING CONFIGURATION
