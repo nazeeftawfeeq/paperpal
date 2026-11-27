@@ -14,7 +14,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.exceptions import PermissionDenied
 
-from .models import Document, DocumentChunk, Annotation, Folder, FolderShare, DocumentShare, ProcessingStatus, ChatMessage, AIConversation, WebClip, WebClipChunk, ReadingState
+from .models import Document, DocumentChunk, Annotation, Folder, FolderShare, DocumentShare, ProcessingStatus, ChatMessage, AIConversation, WebClip, WebClipChunk, ReadingState, DocumentNote
 from .models import Tag, ColorLabel, ANNOTATION_COLOR_MEANINGS
 from .serializers import (
     DocumentSerializer,
@@ -33,6 +33,7 @@ from .serializers import (
     VoiceQuerySerializer,
     ExportOptionsSerializer,
     ReadingStateSerializer,
+    DocumentNoteSerializer,
     TagSerializer,
     ColorLabelSerializer,
     first_error_message,
@@ -179,7 +180,7 @@ class DocumentViewSet(viewsets.ModelViewSet):
         if getattr(self, "action", None) in {
             "retrieve", "update", "partial_update", "destroy",
             "annotations", "processing_status", "retry_processing",
-            "cancel_processing", "export", "citation", "reading_state"
+            "cancel_processing", "export", "citation", "reading_state", "note"
         }:
             qs = (
                 Document.objects.select_related("owner", "folder")
@@ -348,6 +349,44 @@ class DocumentViewSet(viewsets.ModelViewSet):
             user=request.user, document=document, defaults=serializer.validated_data,
         )
         return Response(ReadingStateSerializer(state).data)
+
+    @action(
+        detail=True,
+        methods=['get', 'put'],
+        url_path='note',
+        permission_classes=[permissions.IsAuthenticated],
+    )
+    def note(self, request, pk=None):
+        """
+        GET: the user's private notebook for this document (204 before the first save).
+        PUT: save the notebook's Tiptap JSON and server-extracted plain text.
+        Private to `request.user`; any role that can read the document keeps one.
+        """
+        document = self.get_object()  # 404 unless owned or shared with the user
+        if not role_at_least(effective_role_for_document(request.user, document), ShareRole.VIEWER):
+            return Response({"detail": "Not permitted"}, status=status.HTTP_403_FORBIDDEN)
+
+        existing = DocumentNote.objects.filter(user=request.user, document=document).first()
+        if request.method == 'GET':
+            if existing is None:
+                return Response(status=status.HTTP_204_NO_CONTENT)
+            return Response(DocumentNoteSerializer(existing).data)
+
+        serializer = DocumentNoteSerializer(existing, data=request.data)
+        if not serializer.is_valid():
+            return Response(
+                {"detail": first_error_message(serializer.errors), "errors": serializer.errors},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        note, _ = DocumentNote.objects.update_or_create(
+            user=request.user,
+            document=document,
+            defaults={
+                "content": serializer.validated_data["content"],
+                "content_text": serializer.get_extracted_text(),
+            },
+        )
+        return Response(DocumentNoteSerializer(note).data)
 
     @action(detail=True, methods=['get'])
     def processing_status(self, request, pk=None):

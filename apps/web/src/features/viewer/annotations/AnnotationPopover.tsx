@@ -5,9 +5,9 @@
  * the document owner). Moving and resizing are the engine's: drag the annotation or its handles
  * with the Select tool. Mounted in the Stage overlay through EmbedPDF's <AnnotationMenu>.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { formatDistanceToNow } from "date-fns";
-import { Pencil, Sparkles, Trash2 } from "lucide-react";
+import { NotebookPen, Pencil, Sparkles, Trash2 } from "lucide-react";
 import { useAnnotation, useAnnotationState, type Annotation as EngineAnnotation } from "@embedpdf/react/annotation";
 
 import { Button } from "../../../components/ui/button";
@@ -16,6 +16,7 @@ import { Tip } from "../../../components/ui/tooltip";
 import { cn } from "../../../lib/utils";
 import { useViewer } from "../store";
 import { MAX_QUOTE_CHARS } from "../panels/ai/citations";
+import { startAnnotationDrag } from "../panels/notes/quote";
 import { useAnnotationRows } from "./useAnnotationSync";
 import { authorName, FREETEXT_DEFAULT_COLOR, isTextMarkup, kindOf, type AnnotationKind } from "./sync";
 import { ANNOTATION_COLORS, FONT_SIZES, INK_COLORS } from "./palette";
@@ -45,13 +46,14 @@ export function AnnotationPopover() {
   const annotation = useAnnotation();
   const selected = useAnnotationState((s) => s.selected);
   const sync = useAnnotationRows();
-  const { askAI } = useViewer();
+  const { askAI, addToNotebook, focusCommentNm, clearFocusComment } = useViewer();
   const { meaningOf, openEditor } = useColorMeanings();
   const a = selected.length === 1 ? selected[0] : null;
   const row = sync.rowFor(a);
   const editable = sync.canEdit(a);
   const deletable = sync.canDelete(a);
   const [draft, setDraft] = useState("");
+  const commentRef = useRef<HTMLTextAreaElement>(null);
 
   const key = a ? `${a.ref.page.objectNumber}:${a.nm}` : "";
   useEffect(() => {
@@ -59,6 +61,25 @@ export function AnnotationPopover() {
     // Reset only when another annotation is selected, not on every engine update.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
+
+  // Focus the comment box immediately when opened via "Highlight and comment", or on a fresh note/area.
+  const shouldAutoFocusComment = !!(
+    a &&
+    editable &&
+    a.subtype !== "free-text" &&
+    ((focusCommentNm && a.nm === focusCommentNm) || ((a.subtype === "text" || a.subtype === "square") && !a.contents))
+  );
+  useEffect(() => {
+    if (!shouldAutoFocusComment) return;
+    if (focusCommentNm && a?.nm === focusCommentNm) clearFocusComment();
+    const frame = window.requestAnimationFrame(() => {
+      const el = commentRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [key, shouldAutoFocusComment, focusCommentNm, a?.nm, clearFocusComment]);
 
   const kind = a ? kindOf(a) : null;
   if (!a || !kind) return null;
@@ -89,6 +110,21 @@ export function AnnotationPopover() {
           {!row && a.author && <> · {a.author}</>}
         </span>
         <div className="tw:-my-1 tw:flex tw:shrink-0 tw:items-center">
+          {row && (
+            <Tip label="Add to notebook (or drag into Notes)">
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                draggable
+                onDragStart={(e) => startAnnotationDrag(e, row)}
+                aria-label="Add to notebook"
+                className="tw:text-muted-foreground"
+                onClick={() => addToNotebook(row)}
+              >
+                <NotebookPen />
+              </Button>
+            </Tip>
+          )}
           {quote && (
             <Tip label="Ask PaperPal about this passage">
               <Button variant="ghost" size="icon-sm" aria-label="Ask PaperPal about this passage" className="tw:text-muted-foreground" onClick={() => askAI(quote.slice(0, MAX_QUOTE_CHARS))}>
@@ -181,7 +217,8 @@ export function AnnotationPopover() {
       {freetext ? null : editable ? (
         <div className="tw:space-y-2">
           <Textarea
-            autoFocus={(a.subtype === "text" || a.subtype === "square") && !a.contents}
+            ref={commentRef}
+            autoFocus={shouldAutoFocusComment}
             value={draft}
             maxLength={10000}
             aria-label={a.subtype === "text" ? "Note" : "Comment"}

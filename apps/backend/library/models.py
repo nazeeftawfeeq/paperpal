@@ -457,6 +457,35 @@ class ReadingState(models.Model):
         return f"ReadingState(user={self.user_id}, document={self.document_id}, page={self.page_index + 1})"
 
 
+class DocumentNote(models.Model):
+    """
+    One user's private rich-text notebook for one document (`documents/<id>/note/`).
+
+    - `content`: ProseMirror/Tiptap document JSON (`{"type": "doc", "content": [...]}`).
+    - `content_text`: plain text extracted from `content` on save, for search and previews.
+    - Private to `user`: any role that can read the document (owner, commenter, viewer)
+      keeps their own notebook; nobody else can read or edit it.
+    """
+
+    document = models.ForeignKey(Document, on_delete=models.CASCADE, related_name="notes")
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="document_notes")
+    content = models.JSONField(default=dict)
+    content_text = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["user", "document"], name="document_note_per_user_document"),
+        ]
+        indexes = [
+            models.Index(fields=["user", "-updated_at"], name="document_note_user_updated_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"DocumentNote(user={self.user_id}, document={self.document_id})"
+
+
 @receiver(post_delete, sender=Document)
 def delete_document_file_from_storage(sender, instance: Document, **kwargs):
     # Remove the object from R2 when a Document is deleted

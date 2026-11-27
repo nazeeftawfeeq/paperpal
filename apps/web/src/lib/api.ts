@@ -702,6 +702,41 @@ export function saveReadingStateOnExit(documentId: number, state: ReadingState) 
   }).catch(() => undefined);
 }
 
+/* ---------------- Document note (private notebook) ---------------- */
+
+/** One user's private rich-text notebook for one document (`documents/<id>/note/`). */
+export interface DocumentNote {
+  id: number;
+  document: number;
+  content: Record<string, unknown>;
+  content_text: string;
+  created_at: string;
+  updated_at: string;
+}
+
+/** The saved notebook, or null when the user hasn't written one yet (204). */
+export async function getDocumentNote(documentId: number): Promise<DocumentNote | null> {
+  const r = await api.get<DocumentNote | "">(`/library/documents/${documentId}/note/`);
+  return r.status === 204 || !r.data ? null : r.data;
+}
+
+export async function saveDocumentNote(documentId: number, content: Record<string, unknown>) {
+  const r = await api.put<DocumentNote>(`/library/documents/${documentId}/note/`, { content });
+  return r.data;
+}
+
+/** Best-effort save on page hide/unload using keepalive fetch. */
+export function saveDocumentNoteOnExit(documentId: number, content: Record<string, unknown>) {
+  const access = getAccess();
+  if (!access) return;
+  void fetch(`${API_BASE}/library/documents/${documentId}/note/`, {
+    method: "PUT",
+    keepalive: true,
+    headers: { Authorization: `Bearer ${access}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ content }),
+  }).catch(() => undefined);
+}
+
 
 
 export async function listSharedWithMe() {

@@ -9,6 +9,7 @@ import {
   Check,
   Highlighter,
   LineSquiggle,
+  NotebookPen,
   Pencil,
   PenLine,
   Sparkles,
@@ -30,6 +31,7 @@ import { authorName, isTextMarkup, type AnnotationKind, type AnnotationRow } fro
 import { useColorMeanings } from "../../annotations/ColorMeanings";
 import { TagEditor } from "../../annotations/TagEditor";
 import { MAX_QUOTE_CHARS } from "../ai/citations";
+import { startAnnotationDrag } from "../notes/quote";
 import { AreaThumbnail, InkPreview } from "./AreaThumbnail";
 import { KIND_LABEL } from "./model";
 
@@ -62,6 +64,7 @@ export interface AnnotationCardProps {
   onDelete: (row: AnnotationRow) => void;
   onTagClick: (tag: string) => void;
   onAskAI: (quote: string) => void;
+  onAddToNotebook: (row: AnnotationRow) => void;
 }
 
 export function AnnotationCard({
@@ -78,6 +81,7 @@ export function AnnotationCard({
   onDelete,
   onTagClick,
   onAskAI,
+  onAddToNotebook,
 }: AnnotationCardProps) {
   const { meaningOf } = useColorMeanings();
   const [editingComment, setEditingComment] = useState(false);
@@ -129,6 +133,14 @@ export function AnnotationCard({
     <article
       data-annotation-id={row.client_id}
       aria-current={active ? "true" : undefined}
+      draggable={!editingComment && !editingTags}
+      onDragStart={(e) => {
+        if (editingComment || editingTags) {
+          e.preventDefault();
+          return;
+        }
+        startAnnotationDrag(e, row);
+      }}
       className={cn(
         "tw:group tw:relative tw:flex tw:overflow-hidden tw:rounded-lg tw:border tw:border-border tw:bg-card tw:transition-colors",
         !editingComment && !editingTags && "tw:hover:border-foreground/20",
@@ -189,6 +201,20 @@ export function AnnotationCard({
                 : "tw:opacity-100 tw:md:opacity-0 tw:md:group-hover:opacity-100 tw:md:group-focus-within:opacity-100",
             )}
           >
+            <Tip label="Add to notebook">
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                className="pp-compact-icon tw:size-6 tw:text-muted-foreground"
+                aria-label="Add to notebook"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onAddToNotebook(row);
+                }}
+              >
+                <NotebookPen className="tw:size-3.5" />
+              </Button>
+            </Tip>
             {quote && (
               <Tip label="Ask PaperPal">
                 <Button

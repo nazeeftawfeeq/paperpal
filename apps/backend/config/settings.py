@@ -312,6 +312,10 @@ MAX_QUOTE_CHARS = int(os.getenv('MAX_QUOTE_CHARS', '2000'))  # ask_ai: the passa
 MAX_ANNOTATION_COMMENT_CHARS = int(os.getenv('MAX_ANNOTATION_COMMENT_CHARS', '10000'))
 MAX_ANNOTATION_TEXT_CHARS = int(os.getenv('MAX_ANNOTATION_TEXT_CHARS', '10000'))
 
+# Private document notebook limits (DocumentNote, documents/<id>/note/).
+MAX_NOTE_JSON_BYTES = int(os.getenv('MAX_NOTE_JSON_BYTES', '500000'))
+MAX_NOTE_TEXT_CHARS = int(os.getenv('MAX_NOTE_TEXT_CHARS', '200000'))
+
 
 # ============================================================================
 # DOCUMENT PROCESSING CONFIGURATION
