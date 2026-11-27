@@ -263,6 +263,14 @@ export interface AnnotationAuthor {
   first_name?: string;
   last_name?: string;
 }
+export interface AnnotationComment {
+  id: number;
+  annotation: number;
+  user: AnnotationAuthor;
+  body: string;
+  created_at: string;
+  edited_at: string | null;
+}
 export interface Annotation {
   id: number;
   /** The engine's annotation name (`nm`); stable across reloads. */
@@ -282,6 +290,11 @@ export interface Annotation {
   font_size: number | null;
   /** The author's tags, by name. */
   tags: string[];
+  /** When and by whom the discussion thread was resolved (null while open). */
+  resolved_at: string | null;
+  resolved_by: AnnotationAuthor | null;
+  /** Replies in this annotation's discussion thread, oldest first. */
+  comments: AnnotationComment[];
   sort_key: string;
   created_at: string;
   updated_at: string;
@@ -616,6 +629,32 @@ export async function deleteAnnotation(id: number) {
 
 export async function bulkDeleteAnnotations(ids: number[]) {
   await api.post("/library/annotations/bulk_delete/", { ids });
+}
+
+/* ---------------- Annotation comment threads ---------------- */
+
+export async function listAnnotationComments(annotationId: number) {
+  const r = await api.get<AnnotationComment[]>(`/library/annotations/${annotationId}/comments/`);
+  return r.data;
+}
+
+export async function createAnnotationComment(annotationId: number, body: string) {
+  const r = await api.post<AnnotationComment>(`/library/annotations/${annotationId}/comments/`, { body });
+  return r.data;
+}
+
+export async function updateAnnotationComment(annotationId: number, commentId: number, body: string) {
+  const r = await api.patch<AnnotationComment>(`/library/annotations/${annotationId}/comments/${commentId}/`, { body });
+  return r.data;
+}
+
+export async function deleteAnnotationComment(annotationId: number, commentId: number) {
+  await api.delete(`/library/annotations/${annotationId}/comments/${commentId}/`);
+}
+
+export async function resolveAnnotation(annotationId: number, resolved: boolean) {
+  const r = await api.post<Annotation>(`/library/annotations/${annotationId}/resolve/`, { resolved });
+  return r.data;
 }
 
 /** One of the user's own annotation tags. Tags are made by naming them on an annotation. */

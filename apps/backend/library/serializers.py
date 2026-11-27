@@ -5,8 +5,8 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from .models import (
     AnnotationKind,
-    Document, Annotation, Folder, FolderShare, DocumentShare, ShareRole,
-    ChatMessage, AIConversation, WebClip, WebClipChunk, ReadingState, ZoomMode,
+    Document, Annotation, AnnotationComment, Folder, FolderShare, DocumentShare, ShareRole,
+    AIConversation, WebClip, WebClipChunk, ReadingState, ZoomMode,
     DocumentNote, Tag, ANNOTATION_COLOR_MEANINGS,
 )
 from .permissions import effective_role_for_folder, effective_role_for_document, ShareRole as SR, ROLE_ORDER
@@ -196,12 +196,42 @@ def clean_tag_name(value: str) -> str:
     return " ".join(str(value).split())
 
 
+class AnnotationCommentSerializer(serializers.ModelSerializer):
+    """A reply in the discussion thread anchored to an annotation."""
+
+    user = SimpleUserSerializer(read_only=True)
+    body = serializers.CharField(
+        allow_blank=False,
+        trim_whitespace=False,
+        validators=[max_chars_validator("MAX_ANNOTATION_COMMENT_CHARS", "Comment")],
+    )
+
+    class Meta:
+        model = AnnotationComment
+        fields = ["id", "annotation", "user", "body", "created_at", "edited_at"]
+        read_only_fields = ["id", "annotation", "user", "created_at", "edited_at"]
+
+    def validate_body(self, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise serializers.ValidationError("Comment cannot be empty.")
+        return cleaned
+
+
+class AnnotationResolveSerializer(serializers.Serializer):
+    """Body of POST annotations/<id>/resolve/: resolve or reopen an annotation's thread."""
+
+    resolved = serializers.BooleanField(default=True)
+
+
 class AnnotationSerializer(serializers.ModelSerializer):
     """
     An annotation in page space (see `Annotation`). `document`, `client_id`,
     `kind` and `page_index` are fixed once created.
     """
     user = SimpleUserSerializer(read_only=True)
+    resolved_by = SimpleUserSerializer(read_only=True)
+    comments = AnnotationCommentSerializer(many=True, read_only=True)
     client_id = serializers.UUIDField()
     color = serializers.RegexField(r"^#[0-9A-Fa-f]{6}$", required=False)
     text = serializers.CharField(
@@ -223,10 +253,11 @@ class AnnotationSerializer(serializers.ModelSerializer):
         model = Annotation
         fields = [
             "id", "client_id", "document", "user", "kind", "page_index",
-            "rects", "ink", "text", "comment", "color", "font_size", "tags", "sort_key",
+            "rects", "ink", "text", "comment", "color", "font_size", "tags",
+            "resolved_at", "resolved_by", "comments", "sort_key",
             "created_at", "updated_at",
         ]
-        read_only_fields = ["user", "sort_key", "created_at", "updated_at"]
+        read_only_fields = ["user", "resolved_at", "resolved_by", "comments", "sort_key", "created_at", "updated_at"]
         # The unique (document, client_id) check is in validate(), with a clearer message.
         validators = []
 
@@ -679,26 +710,6 @@ class DocumentShareSerializer(serializers.ModelSerializer):
     def create(self, validated):
         validated["created_by"] = self.context["request"].user
         return super().create(validated)
-
-
-class ChatMessageSerializer(serializers.ModelSerializer):
-    """Serializer for human-to-human chat messages only"""
-    user = SimpleUserSerializer(read_only=True)
-
-    class Meta:
-        model = ChatMessage
-        fields = [
-            "id", "document", "user", "message", "page_reference",
-            "cited_text", "created_at", "edited_at"
-        ]
-        read_only_fields = ["user", "created_at", "edited_at"]
-
-    def validate_message(self, value):
-        if not value or not value.strip():
-            raise serializers.ValidationError("Message cannot be empty")
-        if len(value) > 5000:
-            raise serializers.ValidationError("Message cannot exceed 5000 characters")
-        return value
 
 
 class AIConversationSerializer(serializers.ModelSerializer):

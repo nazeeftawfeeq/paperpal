@@ -3,8 +3,11 @@ import type { Annotation as EngineAnnotation } from "@embedpdf/react/annotation"
 
 import {
   bundleFromRows,
+  canDeleteComment,
   canDeleteRow,
+  canEditComment,
   canEditRow,
+  canReplyComment,
   changedFields,
   createFromEngine,
   diffRows,
@@ -61,6 +64,9 @@ function row(fields: Partial<AnnotationRow> = {}): AnnotationRow {
     color: "#FFD54F",
     font_size: null,
     tags: [],
+    resolved_at: null,
+    resolved_by: null,
+    comments: [],
     sort_key: "",
     created_at: "2026-11-26T00:00:00Z",
     updated_at: "2026-11-26T00:00:00Z",
@@ -301,20 +307,36 @@ describe("bundleFromRows", () => {
 });
 
 describe("diffRows", () => {
-  it("finds added, changed and removed rows", () => {
+  it("finds added, changed, metaChanged and removed rows", () => {
     const known = new Map([
       ["a", row({ client_id: "a" })],
       ["b", row({ client_id: "b" })],
       ["c", row({ client_id: "c" })],
+      ["m", row({ client_id: "m", id: 2 })],
     ]);
     const fresh = [
       row({ client_id: "a" }),
       row({ client_id: "b", updated_at: "2026-11-27T00:00:00Z" }),
+      row({
+        client_id: "m",
+        id: 2,
+        comments: [
+          {
+            id: 99,
+            annotation: 2,
+            user: { id: 11, username: "bob" },
+            body: "New reply",
+            created_at: "2026-11-28T01:00:00Z",
+            edited_at: null,
+          },
+        ],
+      }),
       row({ client_id: "d" }),
     ];
     const diff = diffRows(known, fresh);
     expect(diff.added.map((r) => r.client_id)).toEqual(["d"]);
     expect(diff.changed.map((r) => r.client_id)).toEqual(["b"]);
+    expect(diff.metaChanged.map((r) => r.client_id)).toEqual(["m"]);
     expect(diff.removed).toEqual(["c"]);
   });
 });
@@ -330,6 +352,18 @@ describe("permissions", () => {
   it("lets the document owner delete anyone's", () => {
     expect(canDeleteRow(mine, 11, "owner")).toBe(true);
     expect(canDeleteRow(mine, 11, "commenter")).toBe(false);
+  });
+  it("applies the same role rules to comment replies", () => {
+    const reply = { user: { id: 10, username: "alice" } };
+    expect(canReplyComment("owner")).toBe(true);
+    expect(canReplyComment("commenter")).toBe(true);
+    expect(canReplyComment("viewer")).toBe(false);
+    expect(canEditComment(reply, 10, "commenter")).toBe(true);
+    expect(canEditComment(reply, 10, "viewer")).toBe(false);
+    expect(canEditComment(reply, 11, "owner")).toBe(false);
+    expect(canDeleteComment(reply, 11, "owner")).toBe(true);
+    expect(canDeleteComment(reply, 11, "commenter")).toBe(false);
+    expect(canDeleteComment(reply, 10, "viewer")).toBe(false);
   });
 });
 

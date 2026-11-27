@@ -11,6 +11,7 @@ import type { Annotation as EngineAnnotation, AnnotationBundle, AnnotationDraft 
 import type {
   Annotation,
   AnnotationAuthor,
+  AnnotationComment,
   AnnotationCreate,
   AnnotationKind,
   AnnotationPatch,
@@ -19,7 +20,7 @@ import type {
   Rect,
 } from "../../../lib/api";
 
-export type { AnnotationKind, Rect, Point, InkStroke, AnnotationAuthor, AnnotationCreate, AnnotationPatch };
+export type { AnnotationKind, Rect, Point, InkStroke, AnnotationAuthor, AnnotationComment, AnnotationCreate, AnnotationPatch };
 /** A row of GET /library/annotations/?document_id=… */
 export type AnnotationRow = Annotation;
 
@@ -191,6 +192,21 @@ export function canAnnotate(role: Role): boolean {
   return role === "owner" || role === "commenter" || role === "editor";
 }
 
+/** Commenters and the document owner may post replies and resolve/reopen threads; viewers read only. */
+export function canReplyComment(role: Role): boolean {
+  return canAnnotate(role);
+}
+
+/** Authors may edit their own comment reply while they have commenter+ access. */
+export function canEditComment(comment: Pick<AnnotationComment, "user">, meId: number | undefined, role: Role): boolean {
+  return comment.user.id === meId && canAnnotate(role);
+}
+
+/** Authors (while commenter+) and the document owner may delete a comment reply. */
+export function canDeleteComment(comment: Pick<AnnotationComment, "user">, meId: number | undefined, role: Role): boolean {
+  return canEditComment(comment, meId, role) || role === "owner";
+}
+
 /** A stored row → the engine draft that recreates it. Others' annotations come in locked. */
 export function draftFromRow(row: AnnotationRow, opts: { editable: boolean }): AnnotationDraft | null {
   const common = {
@@ -314,26 +330,38 @@ export function boundsOf(row: Pick<AnnotationRow, "rects" | "ink">): { x: number
   return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
 }
 
-/** What polling found: rows to add to the engine, rows to update, client_ids to remove. */
+/** What polling found: rows to add to the engine, rows to replace in the engine, rows with only metadata (comments/resolved) changes, and client_ids to remove. */
 export interface RowDiff {
   added: AnnotationRow[];
   changed: AnnotationRow[];
+  metaChanged: AnnotationRow[];
   removed: string[];
 }
 
-/** Compare the rows we know with a fresh list from the server, by client_id and updated_at. */
+function threadMetaSignature(row: AnnotationRow): string {
+  const comments = row.comments ?? [];
+  return JSON.stringify([
+    row.resolved_at ?? null,
+    row.resolved_by?.id ?? null,
+    comments.map((c) => [c.id, c.body, c.edited_at ?? null]),
+  ]);
+}
+
+/** Compare the rows we know with a fresh list from the server, by client_id, updated_at and thread metadata. */
 export function diffRows(known: ReadonlyMap<string, AnnotationRow>, fresh: readonly AnnotationRow[]): RowDiff {
   const seen = new Set<string>();
   const added: AnnotationRow[] = [];
   const changed: AnnotationRow[] = [];
+  const metaChanged: AnnotationRow[] = [];
   for (const row of fresh) {
     seen.add(row.client_id);
     const before = known.get(row.client_id);
     if (!before) added.push(row);
     else if (before.updated_at !== row.updated_at) changed.push(row);
+    else if (threadMetaSignature(before) !== threadMetaSignature(row)) metaChanged.push(row);
   }
   const removed = [...known.keys()].filter((id) => !seen.has(id));
-  return { added, changed, removed };
+  return { added, changed, metaChanged, removed };
 }
 
 /** A new client id for an annotation the engine made without a name. */

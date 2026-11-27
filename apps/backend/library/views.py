@@ -7,6 +7,7 @@ from django.db import transaction
 from django.db.models import Q, F
 from django.conf import settings
 from django.http import StreamingHttpResponse
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from pgvector.django import CosineDistance
 from rest_framework import viewsets, permissions, status
@@ -17,16 +18,17 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.exceptions import PermissionDenied
 
-from .models import Document, DocumentChunk, Annotation, Folder, FolderShare, DocumentShare, ProcessingStatus, ChatMessage, AIConversation, WebClip, WebClipChunk, ReadingState, DocumentNote
+from .models import Document, DocumentChunk, Annotation, AnnotationComment, Folder, FolderShare, DocumentShare, ProcessingStatus, AIConversation, WebClip, WebClipChunk, ReadingState, DocumentNote
 from .models import Tag, ColorLabel, ANNOTATION_COLOR_MEANINGS
 from .serializers import (
     DocumentSerializer,
     SearchResultSerializer,
     AnnotationSerializer,
+    AnnotationCommentSerializer,
+    AnnotationResolveSerializer,
     FolderSerializer,
     FolderShareSerializer,
     DocumentShareSerializer,
-    ChatMessageSerializer,
     AIConversationSerializer,
     WebClipSerializer,
     ClipFromWebSerializer,
@@ -316,7 +318,12 @@ class DocumentViewSet(viewsets.ModelViewSet):
         if not role:
             return Response({"detail": "Not permitted"}, status=status.HTTP_403_FORBIDDEN)
 
-        anns = Annotation.objects.filter(document=document).select_related('user').order_by('sort_key', 'created_at')
+        anns = (
+            Annotation.objects.filter(document=document)
+            .select_related('user', 'resolved_by')
+            .prefetch_related('tags', 'comments__user')
+            .order_by('sort_key', 'created_at')
+        )
         serializer = AnnotationSerializer(anns, many=True, context={'request': request})
         return Response(serializer.data)
 
@@ -957,7 +964,11 @@ class AnnotationViewSet(viewsets.ModelViewSet):
         if tag:
             queryset = queryset.filter(tags__name__iexact=tag)
 
-        return queryset.select_related('user').prefetch_related('tags').order_by('sort_key', 'created_at')
+        return (
+            queryset.select_related('user', 'resolved_by', 'document')
+            .prefetch_related('tags', 'comments__user')
+            .order_by('sort_key', 'created_at')
+        )
 
     def perform_create(self, serializer):
         document = serializer.validated_data['document']
@@ -984,6 +995,129 @@ class AnnotationViewSet(viewsets.ModelViewSet):
             "deleted_count": deleted_count,
             "message": f"Successfully deleted {deleted_count} annotation(s)"
         })
+
+    @action(
+        detail=True,
+        methods=['get', 'post'],
+        url_path='comments',
+        permission_classes=[permissions.IsAuthenticated],
+    )
+    def comments(self, request, pk=None):
+        """
+        GET: list replies in this annotation's comment thread (viewer+).
+        POST: post a reply {body} (commenter+ / owner).
+        """
+        annotation = self.get_object()
+        role = effective_role_for_document(request.user, annotation.document)
+        if not role_at_least(role, ShareRole.VIEWER):
+            return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        if request.method == 'GET':
+            qs = annotation.comments.select_related('user').order_by('created_at', 'id')
+            return Response(AnnotationCommentSerializer(qs, many=True).data)
+
+        if not role_at_least(role, ShareRole.COMMENTER):
+            return Response(
+                {"detail": "You don't have permission to reply on this document."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        serializer = AnnotationCommentSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(
+                {"detail": first_error_message(serializer.errors), "errors": serializer.errors},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        comment = serializer.save(annotation=annotation, user=request.user)
+        return Response(AnnotationCommentSerializer(comment).data, status=status.HTTP_201_CREATED)
+
+    @action(
+        detail=True,
+        methods=['patch', 'delete'],
+        url_path=r'comments/(?P<comment_id>\d+)',
+        permission_classes=[permissions.IsAuthenticated],
+    )
+    def comment_detail(self, request, pk=None, comment_id=None):
+        """
+        PATCH: edit a reply's body (author while commenter+ only).
+        DELETE: delete a reply (author while commenter+, or document owner).
+        """
+        annotation = self.get_object()
+        role = effective_role_for_document(request.user, annotation.document)
+        if not role_at_least(role, ShareRole.VIEWER):
+            return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        comment = get_object_or_404(
+            AnnotationComment.objects.select_related('user'),
+            pk=comment_id,
+            annotation=annotation,
+        )
+
+        is_owner = annotation.document.owner_id == request.user.id
+        is_author_commenter = comment.user_id == request.user.id and role_at_least(role, ShareRole.COMMENTER)
+
+        if request.method == 'PATCH':
+            if not is_author_commenter:
+                return Response(
+                    {"detail": "You can only edit your own comments."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+            serializer = AnnotationCommentSerializer(comment, data=request.data, partial=False)
+            if not serializer.is_valid():
+                return Response(
+                    {"detail": first_error_message(serializer.errors), "errors": serializer.errors},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            comment.body = serializer.validated_data['body']
+            comment.edited_at = timezone.now()
+            comment.save(update_fields=['body', 'edited_at'])
+            return Response(AnnotationCommentSerializer(comment).data)
+
+        # DELETE
+        if not (is_owner or is_author_commenter):
+            return Response(
+                {"detail": "You don't have permission to delete this comment."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        comment.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    @action(
+        detail=True,
+        methods=['post'],
+        url_path='resolve',
+        permission_classes=[permissions.IsAuthenticated],
+    )
+    def resolve(self, request, pk=None):
+        """
+        POST {resolved: true|false}: resolve or reopen an annotation's comment thread (commenter+ / owner).
+        Returns the updated Annotation.
+        """
+        annotation = self.get_object()
+        role = effective_role_for_document(request.user, annotation.document)
+        if not role_at_least(role, ShareRole.VIEWER):
+            return Response({"detail": "Not found."}, status=status.HTTP_404_NOT_FOUND)
+        if not role_at_least(role, ShareRole.COMMENTER):
+            return Response(
+                {"detail": "You don't have permission to resolve threads on this document."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        serializer = AnnotationResolveSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(
+                {"detail": first_error_message(serializer.errors), "errors": serializer.errors},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if serializer.validated_data['resolved']:
+            annotation.resolved_at = timezone.now()
+            annotation.resolved_by = request.user
+        else:
+            annotation.resolved_at = None
+            annotation.resolved_by = None
+        annotation.save(update_fields=['resolved_at', 'resolved_by'])
+        return Response(AnnotationSerializer(annotation, context={'request': request}).data)
 
 
 class TagViewSet(viewsets.ModelViewSet):
@@ -1532,61 +1666,6 @@ class SharedByMeView(APIView):
         fser = FolderShareSerializer(fshares, many=True, context={"request": request})
         dser = DocumentShareSerializer(dshares, many=True, context={"request": request})
         return Response({"folder_shares": fser.data, "document_shares": dser.data})
-
-
-class ChatMessageViewSet(viewsets.ModelViewSet):
-    """
-    ViewSet for human chat messages on documents (ChatPanel).
-    AI questions go through AIConversationViewSet.ask_ai.
-    """
-    serializer_class = ChatMessageSerializer
-    permission_classes = [permissions.IsAuthenticated]
-
-    def get_queryset(self):
-        """
-        Return chat messages for documents the user has access to.
-        Ordered by creation time (oldest first for natural chat flow).
-        """
-        user = self.request.user
-        document_id = self.request.query_params.get('document')
-
-        # Get documents user has access to
-        owned = Q(document__owner=user)
-        shared_doc_ids = _shared_document_ids_for(user)
-        shared = Q(document__id__in=shared_doc_ids)
-
-        qs = ChatMessage.objects.select_related('user', 'document').filter(owned | shared)
-
-        # Filter by document if specified
-        if document_id:
-            qs = qs.filter(document_id=document_id)
-
-        # Support filtering messages created after a timestamp (for polling)
-        since = self.request.query_params.get('since')
-        if since:
-            qs = qs.filter(created_at__gt=since)
-
-        return qs.order_by('created_at')
-
-    def perform_create(self, serializer):
-        """
-        Save a new chat message with the current user as the sender.
-        """
-        serializer.save(user=self.request.user)
-
-    def perform_destroy(self, instance):
-        """
-        Only allow users to delete their own messages.
-        Document owners can delete any message on their documents.
-        """
-        user = self.request.user
-        document = instance.document
-
-        # Allow if message author or document owner
-        if instance.user_id == user.id or document.owner_id == user.id:
-            instance.delete()
-        else:
-            raise PermissionDenied("You can only delete your own messages or messages on your documents")
 
 
 class EventStreamRenderer(BaseRenderer):

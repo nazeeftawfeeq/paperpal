@@ -193,7 +193,7 @@ export function useViewerCommands({ onShare, onCite, onExport }: DocumentActions
       },
       { id: "panel:notes", label: "Notes (notebook)", group: "Panels", icon: NotebookPen, keys: ["Alt+N"], run: togglePanel("notes"), keywords: ["notebook", "write", "notes", "markdown"] },
       { id: "panel:annotations", label: "Annotations", group: "Panels", icon: LayoutList, keys: ["Alt+L"], run: togglePanel("annotations"), keywords: ["highlights", "notes", "log", "list"] },
-      { id: "panel:chat", label: "Chat with collaborators", group: "Panels", icon: MessageCircle, run: togglePanel("chat") },
+      { id: "panel:comments", label: "Comments", group: "Panels", icon: MessageCircle, keys: ["Alt+C"], run: togglePanel("comments"), keywords: ["discussion", "replies", "threads", "resolved"] },
       { id: "panel:toggle", label: panelOpen ? "Hide the right panel" : "Show the right panel", group: "Panels", icon: PanelRight, run: () => setPanelOpen(!panelOpen) },
       { id: "help:palette", label: "Command palette", group: "Panels", icon: Search, keys: ["Mod+K"], run: () => setPaletteOpen(true), whileTyping: true, paletteHidden: true },
       { id: "help:shortcuts", label: "Keyboard shortcuts", group: "Panels", icon: Keyboard, keys: ["?"], run: () => setShortcutsOpen(true), keywords: ["help", "keys"] },
