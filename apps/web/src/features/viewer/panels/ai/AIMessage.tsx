@@ -123,7 +123,18 @@ export function AIMessage({
                 }
               />
             </div>
-            {!inline && <PageChips pages={pageReferences(c.ai_response, c.page_reference)} />}
+            {/* The model didn't cite inline: offer its sources under the answer instead. */}
+            {!inline &&
+              (sources.length ? (
+                <div className="tw:mt-2 tw:flex tw:flex-wrap tw:items-center tw:gap-1 tw:text-xs tw:text-muted-foreground" data-testid="answer-sources">
+                  <span className="tw:mr-0.5">Sources</span>
+                  {sources.map((s) => (
+                    <CitationChip key={s.index} source={s} />
+                  ))}
+                </div>
+              ) : (
+                <PageChips pages={pageReferences(c.ai_response, c.page_reference)} />
+              ))}
             <div
               className={cn(
                 "tw:mt-1 tw:-ml-1.5 tw:flex tw:gap-0.5 tw:transition-opacity tw:duration-150",
