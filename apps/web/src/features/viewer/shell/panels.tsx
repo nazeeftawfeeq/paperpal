@@ -5,10 +5,11 @@
  * Notes (Phase 5) and Comments (Phase 7, which removes Chat). See specs/viewer.md §3.
  */
 import type { ReactNode } from "react";
-import { Sparkles, MessageCircle, type LucideIcon } from "lucide-react";
+import { LayoutList, MessageCircle, Sparkles, type LucideIcon } from "lucide-react";
 
 import type { PanelTab } from "../store";
 import { AIPanel } from "../panels/ai/AIPanel";
+import { AnnotationsPanel } from "../panels/annotations/AnnotationsPanel";
 import { ChatPanel } from "../panels/chat/ChatPanel";
 
 export interface PanelDef {
@@ -25,6 +26,7 @@ export interface PanelDef {
 
 export const PANELS: PanelDef[] = [
   { id: "ai", label: "Ask PaperPal", short: "AI", icon: Sparkles, keys: "Alt+A", render: () => <AIPanel /> },
+  { id: "annotations", label: "Annotations", short: "Annotations", icon: LayoutList, keys: "Alt+L", render: () => <AnnotationsPanel /> },
   { id: "chat", label: "Chat with collaborators", short: "Chat", icon: MessageCircle, render: () => <ChatPanel /> },
 ];
 

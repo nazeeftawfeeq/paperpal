@@ -294,7 +294,7 @@ export function bundleFromRows(
 }
 
 /** The box around a row's rects and ink points, as the engine's `rect`. */
-function boundsOf(row: AnnotationRow): { x: number; y: number; width: number; height: number } {
+export function boundsOf(row: Pick<AnnotationRow, "rects" | "ink">): { x: number; y: number; width: number; height: number } {
   const xs: number[] = [];
   const ys: number[] = [];
   for (const [x0, y0, x1, y1] of row.rects) {

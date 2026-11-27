@@ -6,13 +6,14 @@
  * whether the active tool's options row is open. Engine state
  * (zoom, page, active tool, annotations, search) stays in EmbedPDF and is read through its hooks.
  */
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import type { Document } from "../../lib/api";
 import type { User } from "../../contexts/UserContext";
 import type { Role } from "./annotations/sync";
+import { DEFAULT_FILTERS, type AnnotationFilters } from "./panels/annotations/model";
 
 /** The right panel's panels, switched from the right icon rail (shell/panels.tsx lists them). */
-const PANEL_TABS = ["ai", "chat"] as const;
+const PANEL_TABS = ["ai", "annotations", "chat"] as const;
 export type PanelTab = (typeof PANEL_TABS)[number];
 /** A passage handed to the AI tab; each hand-over is a new object, so the composer takes focus. */
 export type AskRequest = { quote: string };
@@ -70,6 +71,13 @@ interface ViewerState {
   setEraserMode: (mode: EraserMode) => void;
   toolOptionsOpen: boolean;
   setToolOptionsOpen: (open: boolean) => void;
+  /** The annotation currently highlighted in the log (clicked, jumped with [/], or selected on the page). */
+  activeAnnotationId: string | null;
+  setActiveAnnotationId: (id: string | null) => void;
+  /** Filters and sort for the Annotations log (kept across panel switches, also shared with [/]). */
+  annotationFilters: AnnotationFilters;
+  setAnnotationFilters: Dispatch<SetStateAction<AnnotationFilters>>;
+  resetAnnotationFilters: () => void;
 }
 
 const ViewerContext = createContext<ViewerState | null>(null);
@@ -107,6 +115,9 @@ export function ViewerProvider({ doc, me, children }: { doc: Document; me: User;
   );
   const [eraserMode, setEraserModeState] = useState<EraserMode>(() => stored("pp-viewer-eraser", ["whole", "part"] as const, "whole"));
   const [toolOptionsOpen, setToolOptionsOpen] = useState(true);
+  const [activeAnnotationId, setActiveAnnotationId] = useState<string | null>(null);
+  const [annotationFilters, setAnnotationFilters] = useState<AnnotationFilters>(DEFAULT_FILTERS);
+  const resetAnnotationFilters = useCallback(() => setAnnotationFilters(DEFAULT_FILTERS), []);
 
   // Theme tokens live on :root so dialogs and menus (portals) follow them too. The Bootstrap
   // dialogs the viewer still opens (Share, Cite) follow through data-bs-theme and the --bs-*
@@ -193,12 +204,14 @@ export function ViewerProvider({ doc, me, children }: { doc: Document; me: User;
       doc, me, role, theme, setTheme, focusMode, setFocusMode, barHidden, setBarHidden, railOpen, setRailOpen, railTab, openRail, searchRequest, focusSearch,
       panelOpen, setPanelOpen, tab, openPanel, panelWidth, setPanelWidth, paletteOpen, setPaletteOpen, shortcutsOpen,
       setShortcutsOpen, askRequest, askAI, clearAsk, flash, setFlash, highlightTool, setHighlightTool, eraserMode, setEraserMode,
-      toolOptionsOpen, setToolOptionsOpen,
+      toolOptionsOpen, setToolOptionsOpen, activeAnnotationId, setActiveAnnotationId, annotationFilters, setAnnotationFilters,
+      resetAnnotationFilters,
     }),
     [
       doc, me, role, theme, setTheme, focusMode, barHidden, railOpen, setRailOpen, railTab, openRail, searchRequest, focusSearch, panelOpen,
       setPanelOpen, tab, openPanel, panelWidth, setPanelWidth, paletteOpen, shortcutsOpen, askRequest, askAI, clearAsk, flash,
-      highlightTool, setHighlightTool, eraserMode, setEraserMode, toolOptionsOpen,
+      highlightTool, setHighlightTool, eraserMode, setEraserMode, toolOptionsOpen, activeAnnotationId, annotationFilters,
+      resetAnnotationFilters,
     ],
   );
   return <ViewerContext.Provider value={value}>{children}</ViewerContext.Provider>;

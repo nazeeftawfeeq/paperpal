@@ -35,9 +35,9 @@ function PanelBody({ phone }: { phone: boolean }) {
       <div className="tw:flex tw:min-h-11 tw:shrink-0 tw:items-center tw:gap-1 tw:border-b tw:py-1 tw:border-border tw:pr-1.5 tw:pl-3">
         {phone ? (
           <Tabs value={tab} onValueChange={(t) => openPanel(t as PanelTab)} className="tw:min-w-0 tw:flex-1">
-            <TabsList className="tw:w-full">
+            <TabsList className="tw:h-9 tw:w-full">
               {PANELS.map(({ id, short, icon: Icon }) => (
-                <TabsTrigger key={id} value={id}>
+                <TabsTrigger key={id} value={id} className="tw:flex-auto tw:gap-1 tw:text-xs tw:[&_svg]:size-3.5">
                   <Icon /> {short}
                 </TabsTrigger>
               ))}
@@ -47,7 +47,7 @@ function PanelBody({ phone }: { phone: boolean }) {
           <h2 className="tw:min-w-0 tw:flex-1 tw:truncate tw:text-sm tw:font-semibold">{current.label}</h2>
         )}
         <div ref={setSlot} className="tw:flex tw:items-center" />
-        <Button variant="ghost" size="icon-sm" aria-label="Close panel" onClick={() => setPanelOpen(false)}>
+        <Button variant="ghost" size="icon-sm" className={phone ? "pp-sheet-btn" : undefined} aria-label="Close panel" onClick={() => setPanelOpen(false)}>
           <X />
         </Button>
       </div>

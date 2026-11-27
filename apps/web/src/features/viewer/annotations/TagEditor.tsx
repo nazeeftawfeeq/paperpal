@@ -26,6 +26,29 @@ function loadTags(): Promise<void> {
   return loading;
 }
 
+/** Remember newly created tag names in the shared suggestion list (case-insensitive dedupe). */
+// eslint-disable-next-line react-refresh/only-export-components
+export function rememberTagNames(names: readonly string[]) {
+  let changed = false;
+  for (const name of names) {
+    if (name && !known.some((t) => t.toLowerCase() === name.toLowerCase())) {
+      known = [...known, name];
+      changed = true;
+    }
+  }
+  if (changed) known.sort((p, q) => p.localeCompare(q));
+}
+
+/** Read the user's known tag names (loaded from `tags/`), for suggestions in the log too. */
+// eslint-disable-next-line react-refresh/only-export-components
+export function useKnownTags(): readonly string[] {
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    void loadTags().then(() => setTick((n) => n + 1));
+  }, []);
+  return known;
+}
+
 const tidy = (name: string) => name.split(/\s+/).filter(Boolean).join(" ");
 /** Tags in the order the API lists them: by name, ignoring case. */
 const sorted = (tags: readonly string[]) => [...tags].sort((p, q) => p.toLowerCase().localeCompare(q.toLowerCase()));

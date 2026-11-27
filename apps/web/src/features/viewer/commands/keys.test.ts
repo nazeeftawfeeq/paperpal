@@ -39,6 +39,8 @@ describe("matchesKey", () => {
     expect(matchesKey(key("+", { ctrlKey: true, shiftKey: true }), "Mod+Plus", false)).toBe(true);
     expect(matchesKey(key("-"), "-", false)).toBe(true);
     expect(matchesKey(key("-", { ctrlKey: true }), "-", false)).toBe(false);
+    expect(matchesKey(key("["), "[", false)).toBe(true);
+    expect(matchesKey(key("]"), "]", false)).toBe(true);
   });
 
   it("matches named keys exactly, Shift included", () => {
