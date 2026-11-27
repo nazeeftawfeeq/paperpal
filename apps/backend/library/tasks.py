@@ -678,8 +678,23 @@ def export_pdf_with_annotations_task(self, document_id: int, user_id: int, optio
                     'first_name': a.user.first_name or '',
                     'last_name': a.user.last_name or '',
                 },
+                'comments': [
+                    {
+                        'id': c.id,
+                        'body': c.body,
+                        'created_at': c.created_at,
+                        'edited_at': c.edited_at,
+                        'user': {
+                            'id': c.user.id,
+                            'username': c.user.username,
+                            'first_name': c.user.first_name or '',
+                            'last_name': c.user.last_name or '',
+                        },
+                    }
+                    for c in a.comments.all()
+                ],
             }
-            for a in annotations.select_related('user').order_by('sort_key')
+            for a in annotations.select_related('user').prefetch_related('comments__user').order_by('sort_key')
         ]
 
         # Add user and document to options for watermark templates (as dicts, not model instances)

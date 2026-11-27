@@ -1,5 +1,5 @@
 /** Settings and helpers shared by the e2e global setup and the specs. */
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { expect, type Page } from '@playwright/test'
 
 export const API_BASE = process.env.E2E_API_BASE ?? 'http://localhost:8000/api/v1'
@@ -16,8 +16,22 @@ export interface Seed {
   annotations: { commenter_highlight: string }
 }
 
-export const seed = (): Seed => JSON.parse(readFileSync(`${AUTH_DIR}/seed.json`, 'utf8'))
-export const storageState = (role: Role) => `${AUTH_DIR}/${role}.json`
+/** Current Playwright worker slot (`0` outside a parallel worker). */
+export function workerIndex(): number {
+  const n = Number(process.env.TEST_PARALLEL_INDEX ?? 0)
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0
+}
+
+export const seed = (): Seed => {
+  const workerPath = `${AUTH_DIR}/seed-${workerIndex()}.json`
+  const path = existsSync(workerPath) ? workerPath : `${AUTH_DIR}/seed.json`
+  return JSON.parse(readFileSync(path, 'utf8'))
+}
+
+export const storageState = (role: Role): string => {
+  const workerPath = `${AUTH_DIR}/w${workerIndex()}-${role}.json`
+  return existsSync(workerPath) ? workerPath : `${AUTH_DIR}/${role}.json`
+}
 
 /** What a test reads off an engine annotation (`window.__ppTest.annotation.list()`). */
 export interface EngineAnnotation {

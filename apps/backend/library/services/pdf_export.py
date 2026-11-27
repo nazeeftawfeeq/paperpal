@@ -141,7 +141,12 @@ def wrap_text(text: str, width: float, font_size: float, font: str = "Helvetica"
     return lines
 
 
-def _pdf_date(value: Optional[datetime]) -> String:
+def _pdf_date(value: Optional[datetime | str]) -> String:
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            value = None
     value = value or datetime.now(timezone.utc)
     if value.tzinfo is None:
         value = value.replace(tzinfo=timezone.utc)
@@ -219,12 +224,15 @@ class PDFExportService:
             grouped.setdefault(annotation["page_index"], []).append(annotation)
         return grouped
 
-    def _author(self, annotation: Dict) -> str:
+    def _author_for_user(self, user: Optional[Dict]) -> str:
         if not self.options.get("show_author_names", True):
             return ""
-        user = annotation.get("user") or {}
+        user = user or {}
         full = f"{user.get('first_name', '')} {user.get('last_name', '')}".strip()
         return full or user.get("username", "")
+
+    def _author(self, annotation: Dict) -> str:
+        return self._author_for_user(annotation.get("user"))
 
     # -- annotations --------------------------------------------------------
 
@@ -246,11 +254,57 @@ class PDFExportService:
             annots = [self._freetext(box, rotation, annotation)]
         else:
             annots = self._note(box, rotation, annotation)
+        parent = annots[0]
+        parent_rect = [float(v) for v in parent.Rect]
+        annots.extend(self._replies_for(parent, parent_rect, annotation))
         if "/Annots" not in page.obj:
             page.obj.Annots = self.pdf.make_indirect(Array())
         for annot in annots:
             annot.P = page.obj
             page.obj.Annots.append(annot)
+
+    def _popup(self, parent, parent_rect: List[float]):
+        popup_rect = [parent_rect[2] + 4, parent_rect[3] - POPUP_HEIGHT, parent_rect[2] + 4 + POPUP_WIDTH, parent_rect[3]]
+        popup = self.pdf.make_indirect(Dictionary(
+            Type=Name.Annot, Subtype=Name.Popup, Rect=Array(popup_rect), Parent=parent, Open=False, F=28,
+        ))
+        parent.Popup = popup
+        return popup
+
+    def _replies_for(self, parent, parent_rect: List[float], annotation: Dict) -> List:
+        """
+        Write comment thread replies as PDF `/Text` annotations pointing at `parent`
+        via `/IRT` (In Reply To) + `/RT /R` (ISO 32000-1 §12.5.6.2), ensuring the parent
+        has a `/Popup` so Acrobat, Zotero and PDFium group the thread in its popup.
+        """
+        comments = annotation.get("comments") or []
+        if not comments:
+            return []
+        extra = []
+        if "/Popup" not in parent:
+            extra.append(self._popup(parent, parent_rect))
+        parent_nm = str(annotation.get("client_id") or annotation.get("id") or "annot")
+        for idx, c in enumerate(comments):
+            body = c.get("body") or ""
+            created = c.get("created_at")
+            modified = c.get("edited_at") or created
+            reply = Dictionary(
+                Type=Name.Annot,
+                Subtype=Name.Text,
+                Rect=Array(list(parent_rect)),
+                IRT=parent,
+                RT=Name.R,
+                Name=Name.Comment,
+                Open=False,
+                F=28,
+                T=String(self._author_for_user(c.get("user"))),
+                Contents=String(body),
+                CreationDate=_pdf_date(created),
+                M=_pdf_date(modified),
+                NM=String(f"{parent_nm}-reply-{c.get('id', idx)}"),
+            )
+            extra.append(self.pdf.make_indirect(reply))
+        return extra
 
     def _common(self, annotation: Dict, subtype: str, rect: List[float]) -> Dictionary:
         r, g, b = hex_to_rgb(annotation.get("color", ""))
