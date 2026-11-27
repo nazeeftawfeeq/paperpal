@@ -13,7 +13,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.exceptions import PermissionDenied
 
-from .models import Document, DocumentChunk, Annotation, Folder, FolderShare, DocumentShare, ProcessingStatus, ChatMessage, AIConversation, WebClip, WebClipChunk
+from .models import Document, DocumentChunk, Annotation, Folder, FolderShare, DocumentShare, ProcessingStatus, ChatMessage, AIConversation, WebClip, WebClipChunk, ReadingState
 from .serializers import (
     DocumentSerializer,
     SearchResultSerializer,
@@ -30,6 +30,7 @@ from .serializers import (
     SemanticSearchSerializer,
     VoiceQuerySerializer,
     ExportOptionsSerializer,
+    ReadingStateSerializer,
     first_error_message,
 )
 from .permissions import (
@@ -38,6 +39,7 @@ from .permissions import (
     FolderPermission,
     effective_role_for_document,
     effective_role_for_folder,
+    role_at_least,
     ShareRole,
 )
 from .services import rag
@@ -173,7 +175,7 @@ class DocumentViewSet(viewsets.ModelViewSet):
         if getattr(self, "action", None) in {
             "retrieve", "update", "partial_update", "destroy",
             "annotations", "processing_status", "retry_processing",
-            "cancel_processing", "export", "citation"
+            "cancel_processing", "export", "citation", "reading_state"
         }:
             qs = (
                 Document.objects.select_related("owner", "folder")
@@ -309,6 +311,39 @@ class DocumentViewSet(viewsets.ModelViewSet):
         anns = Annotation.objects.filter(document=document).select_related('user').order_by('sort_key', 'created_at')
         serializer = AnnotationSerializer(anns, many=True, context={'request': request})
         return Response(serializer.data)
+
+    @action(
+        detail=True, methods=['get', 'put'], url_path='reading-state',
+        # Every role keeps its own reading state, so a PUT isn't an owner-only edit of the document.
+        permission_classes=[permissions.IsAuthenticated],
+    )
+    def reading_state(self, request, pk=None):
+        """
+        GET: where the user last was in this document (204 when they've never opened it).
+        PUT: save it (the whole state). Private to the user; any role that can read the
+        document has one. The viewer sends it a second after the view stops moving.
+        """
+        document = self.get_object()  # 404 unless owned or shared with the user
+        if not role_at_least(effective_role_for_document(request.user, document), ShareRole.VIEWER):
+            return Response({"detail": "Not permitted"}, status=status.HTTP_403_FORBIDDEN)
+
+        state = ReadingState.objects.filter(user=request.user, document=document).first()
+        if request.method == 'GET':
+            if state is None:
+                return Response(status=status.HTTP_204_NO_CONTENT)
+            return Response(ReadingStateSerializer(state).data)
+
+        serializer = ReadingStateSerializer(state, data=request.data, context={"document": document})
+        if not serializer.is_valid():
+            return Response(
+                {"detail": first_error_message(serializer.errors), "errors": serializer.errors},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        # An upsert, so two tabs saving at once still leave one row.
+        state, _ = ReadingState.objects.update_or_create(
+            user=request.user, document=document, defaults=serializer.validated_data,
+        )
+        return Response(ReadingStateSerializer(state).data)
 
     @action(detail=True, methods=['get'])
     def processing_status(self, request, pk=None):

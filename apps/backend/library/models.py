@@ -352,7 +352,48 @@ class Annotation(models.Model):
 
     def __str__(self) -> str:
         return f"{self.get_kind_display()} on {self.document.title} (Page {self.page_index + 1})"
-    
+
+
+class ZoomMode(models.TextChoices):
+    """How the viewer sizes pages: a fixed level (`custom`) or a fit mode, which re-fits on any screen."""
+    CUSTOM = "custom", "Custom"
+    AUTOMATIC = "automatic", "Automatic"
+    FIT_WIDTH = "fit-width", "Fit width"
+    FIT_PAGE = "fit-page", "Fit page"
+
+
+class ReadingState(models.Model):
+    """
+    Where one user last was in one document, so the viewer reopens there: the page, the
+    spot on it, the zoom and the view rotation. Private to the user. Any role that can read
+    the document keeps one.
+
+    - `position_x` / `position_y`: the point of the page at the view's top-left, as a
+      fraction of the page's width and height (0 to 1). The engine calls this the anchor.
+    - `zoom`: the level (1 = 100%) when `zoom_mode` is `custom`; for a fit mode it's the
+      level it had, for reference, and the viewer fits again on open.
+    - `rotation`: the view rotation in degrees, on top of each page's own /Rotate.
+    """
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="reading_states")
+    document = models.ForeignKey(Document, on_delete=models.CASCADE, related_name="reading_states")
+    page_index = models.PositiveIntegerField(default=0)
+    position_x = models.FloatField(default=0)
+    position_y = models.FloatField(default=0)
+    zoom = models.FloatField(default=1)
+    zoom_mode = models.CharField(max_length=16, choices=ZoomMode.choices, default=ZoomMode.AUTOMATIC)
+    rotation = models.PositiveSmallIntegerField(default=0)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["user", "document"], name="reading_state_per_user_document"),
+        ]
+
+    def __str__(self) -> str:
+        return f"ReadingState(user={self.user_id}, document={self.document_id}, page={self.page_index + 1})"
+
+
 @receiver(post_delete, sender=Document)
 def delete_document_file_from_storage(sender, instance: Document, **kwargs):
     # Remove the object from R2 when a Document is deleted

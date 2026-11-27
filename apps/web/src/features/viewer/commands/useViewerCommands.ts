@@ -1,0 +1,216 @@
+/**
+ * Every viewer action with a name, in one list: the keyboard shortcuts, the command palette
+ * (Ctrl+K) and the shortcuts sheet (?) all read it, so a shortcut shown anywhere is the one that
+ * works. A command runs against the engine (EmbedPDF's stage, search, tools, history) and the
+ * viewer store.
+ */
+import { useMemo } from "react";
+import { useNavigate } from "react-router-dom";
+import {
+  ArrowDownToLine,
+  ArrowLeft,
+  ArrowUpToLine,
+  BotMessageSquare,
+  ChevronLeft,
+  ChevronRight,
+  Eraser,
+  FileDown,
+  Focus,
+  Hash,
+  Highlighter,
+  Keyboard,
+  LayoutList,
+  ListTree,
+  Maximize,
+  MessagesSquare,
+  Minus,
+  Moon,
+  MousePointer2,
+  MoveHorizontal,
+  PanelLeft,
+  PanelRight,
+  PenLine,
+  Plus,
+  Quote,
+  Redo2,
+  RotateCcw,
+  RotateCw,
+  Scan,
+  Search,
+  Share2,
+  StickyNote,
+  Sun,
+  SunMedium,
+  Undo2,
+  type LucideIcon,
+} from "lucide-react";
+import { useStage, useStageState } from "@embedpdf/react/stage";
+import { useSearch, useSearchState } from "@embedpdf/react/search";
+import { useInteraction } from "@embedpdf/react/interaction";
+import { useAnnotation } from "@embedpdf/react/annotation";
+import { useOptionalCapability } from "@embedpdf/react/runtime";
+import { HistoryToken, useHistoryState } from "@embedpdf/react/history";
+
+import { useViewer, type Theme } from "../store";
+import { canAnnotate } from "../annotations/sync";
+import { ERASER_TOOL } from "../annotations/eraserGeometry";
+
+export type CommandGroup = "Navigate" | "Zoom & view" | "Search" | "Tools" | "Panels" | "Appearance" | "Document";
+export const COMMAND_GROUPS: CommandGroup[] = ["Navigate", "Zoom & view", "Search", "Tools", "Panels", "Appearance", "Document"];
+
+export interface ViewerCommand {
+  id: string;
+  label: string;
+  group: CommandGroup;
+  icon?: LucideIcon;
+  /** Shortcuts (see keys.ts); the first is the one shown. */
+  keys?: string[];
+  run: () => void;
+  /** Off: the palette greys it out and its keys do nothing. Default on. */
+  enabled?: boolean;
+  /** Listed in the shortcuts sheet only (scrolling keys): not worth a palette row. */
+  paletteHidden?: boolean;
+  /** Extra words the palette matches. */
+  keywords?: string[];
+  /** Its keys work while typing in a text field (Ctrl+K, Ctrl+F). */
+  whileTyping?: boolean;
+  /** Its keys work while held down (scrolling, zoom). */
+  repeat?: boolean;
+}
+
+export interface DocumentActions {
+  onShare: () => void;
+  onCite: () => void;
+  onExport: () => void;
+}
+
+const THEME_ICONS: Record<Theme, LucideIcon> = { light: Sun, sepia: SunMedium, dark: Moon };
+const SCROLL_STEP = 60;
+
+export function useViewerCommands({ onShare, onCite, onExport }: DocumentActions): ViewerCommand[] {
+  const stage = useStage();
+  const search = useSearch();
+  const interaction = useInteraction();
+  const annotation = useAnnotation();
+  const history = useOptionalCapability(HistoryToken);
+  const navigate = useNavigate();
+  const viewer = useViewer();
+  const { doc, role, theme, setTheme, focusMode, setFocusMode, railOpen, railTab, openRail, setRailOpen, focusSearch } = viewer;
+  const { panelOpen, tab, openPanel, setPanelOpen, setPaletteOpen, setShortcutsOpen, highlightTool } = viewer;
+  const canUndo = useHistoryState((s) => s.canUndo);
+  const canRedo = useHistoryState((s) => s.canRedo);
+  const hitCount = useSearchState((s) => s.hitCount);
+  const pageCount = useStageState((s) => s.pageCount);
+  const editable = canAnnotate(role);
+
+  return useMemo<ViewerCommand[]>(() => {
+    const page = (delta: number) => () => stage.scrollBy({ top: delta * stage.getViewportSize().height * 0.9, behavior: "smooth" });
+    const tool = (id: string) => () => {
+      if (interaction.hasTool(id)) interaction.activateTool(id);
+    };
+    const toggleRail = (t: typeof railTab) => () => (railOpen && railTab === t ? setRailOpen(false) : openRail(t));
+    const togglePanel = (t: typeof tab) => () => (panelOpen && tab === t ? setPanelOpen(false) : openPanel(t));
+    const back = doc.folder && doc.my_role === "owner" ? `/library/f/${doc.folder}` : "/library";
+
+    const list: ViewerCommand[] = [
+      // Navigate
+      { id: "page:next", label: "Next page", group: "Navigate", icon: ChevronRight, keys: ["ArrowRight", "J"], run: () => stage.nextPage(), repeat: true },
+      { id: "page:previous", label: "Previous page", group: "Navigate", icon: ChevronLeft, keys: ["ArrowLeft", "K"], run: () => stage.previousPage(), repeat: true },
+      { id: "page:first", label: "First page", group: "Navigate", icon: ArrowUpToLine, keys: ["Home"], run: () => stage.goToFirstPage() },
+      { id: "page:last", label: "Last page", group: "Navigate", icon: ArrowDownToLine, keys: ["End"], run: () => stage.goToLastPage() },
+      {
+        id: "page:go",
+        label: "Go to page…",
+        group: "Navigate",
+        icon: Hash,
+        keys: ["Mod+Alt+G"],
+        keywords: ["jump", "number"],
+        // The page number box in the pill (the bar on phones).
+        run: () => document.querySelector<HTMLInputElement>('input[aria-label="Page number"]')?.focus(),
+      },
+      { id: "scroll:down", label: "Scroll down", group: "Navigate", keys: ["ArrowDown"], run: () => stage.scrollBy({ top: SCROLL_STEP }), paletteHidden: true, repeat: true },
+      { id: "scroll:up", label: "Scroll up", group: "Navigate", keys: ["ArrowUp"], run: () => stage.scrollBy({ top: -SCROLL_STEP }), paletteHidden: true, repeat: true },
+      { id: "scroll:page-down", label: "Down one screen", group: "Navigate", keys: ["PageDown", "Space"], run: page(1), paletteHidden: true, repeat: true },
+      { id: "scroll:page-up", label: "Up one screen", group: "Navigate", keys: ["PageUp", "Shift+Space"], run: page(-1), paletteHidden: true, repeat: true },
+
+      // Zoom & view
+      { id: "zoom:in", label: "Zoom in", group: "Zoom & view", icon: Plus, keys: ["Mod+=", "Mod+Plus", "Plus", "="], run: () => stage.zoomIn(), repeat: true },
+      { id: "zoom:out", label: "Zoom out", group: "Zoom & view", icon: Minus, keys: ["Mod+-", "-"], run: () => stage.zoomOut(), repeat: true },
+      { id: "zoom:fit-page", label: "Fit page", group: "Zoom & view", icon: Maximize, keys: ["Mod+0"], run: () => stage.fitPage(), keywords: ["whole page"] },
+      { id: "zoom:actual", label: "Actual size (100%)", group: "Zoom & view", icon: Scan, keys: ["Mod+1"], run: () => stage.zoomTo(1), keywords: ["100", "reset"] },
+      { id: "zoom:fit-width", label: "Fit width", group: "Zoom & view", icon: MoveHorizontal, keys: ["Mod+2"], run: () => stage.fitWidth() },
+      { id: "view:rotate-cw", label: "Rotate clockwise", group: "Zoom & view", icon: RotateCw, keys: ["R"], run: () => stage.rotateViewBy(90), keywords: ["turn"] },
+      { id: "view:rotate-ccw", label: "Rotate counter-clockwise", group: "Zoom & view", icon: RotateCcw, keys: ["Shift+R"], run: () => stage.rotateViewBy(-90), keywords: ["turn", "anticlockwise"] },
+
+      // Search
+      { id: "search:open", label: "Search in document", group: "Search", icon: Search, keys: ["Mod+F", "/"], run: focusSearch, whileTyping: true, keywords: ["find"] },
+      { id: "search:next", label: "Next match", group: "Search", icon: ChevronRight, keys: ["F3", "Mod+G"], run: () => search.nextHit(), enabled: hitCount > 0, whileTyping: true },
+      { id: "search:previous", label: "Previous match", group: "Search", icon: ChevronLeft, keys: ["Shift+F3", "Mod+Shift+G"], run: () => search.previousHit(), enabled: hitCount > 0, whileTyping: true },
+
+      // Panels
+      { id: "rail:thumbnails", label: "Page thumbnails", group: "Panels", icon: LayoutList, keys: ["Alt+1"], run: toggleRail("thumbnails"), whileTyping: true, keywords: ["pages", "sidebar"] },
+      { id: "rail:outline", label: "Contents (outline)", group: "Panels", icon: ListTree, keys: ["Alt+2"], run: toggleRail("outline"), whileTyping: true, keywords: ["bookmarks", "toc", "table of contents"] },
+      { id: "rail:toggle", label: railOpen ? "Hide the left sidebar" : "Show the left sidebar", group: "Panels", icon: PanelLeft, run: () => setRailOpen(!railOpen) },
+      { id: "panel:ai", label: "Ask PaperPal (AI)", group: "Panels", icon: BotMessageSquare, keys: ["Alt+A"], run: togglePanel("ai"), keywords: ["assistant", "question", "chat"] },
+      { id: "panel:chat", label: "Chat with collaborators", group: "Panels", icon: MessagesSquare, run: togglePanel("chat") },
+      { id: "panel:toggle", label: panelOpen ? "Hide the right panel" : "Show the right panel", group: "Panels", icon: PanelRight, run: () => setPanelOpen(!panelOpen) },
+      { id: "help:palette", label: "Command palette", group: "Panels", icon: Search, keys: ["Mod+K"], run: () => setPaletteOpen(true), whileTyping: true, paletteHidden: true },
+      { id: "help:shortcuts", label: "Keyboard shortcuts", group: "Panels", icon: Keyboard, keys: ["?"], run: () => setShortcutsOpen(true), keywords: ["help", "keys"] },
+
+      // Appearance
+      ...(["light", "sepia", "dark"] as const).map<ViewerCommand>((t) => ({
+        id: `theme:${t}`,
+        label: `${t[0].toUpperCase()}${t.slice(1)} theme`,
+        group: "Appearance",
+        icon: THEME_ICONS[t],
+        run: () => setTheme(t),
+        enabled: theme !== t,
+        keywords: ["theme", "colour", "color", "mode"],
+      })),
+      { id: "view:focus", label: focusMode ? "Leave focus mode" : "Focus mode", group: "Appearance", icon: Focus, keys: ["F"], run: () => setFocusMode(!focusMode), keywords: ["distraction", "zen", "fullscreen", "reading"] },
+
+      // Document
+      { id: "doc:back", label: "Back to library", group: "Document", icon: ArrowLeft, run: () => navigate(back) },
+      { id: "doc:share", label: "Share…", group: "Document", icon: Share2, run: onShare },
+      { id: "doc:cite", label: "Cite…", group: "Document", icon: Quote, run: onCite, keywords: ["citation", "bibtex", "reference"] },
+      { id: "doc:export", label: "Export PDF…", group: "Document", icon: FileDown, run: onExport, keywords: ["download", "annotations"] },
+    ];
+
+    if (editable) {
+      list.push(
+        { id: "tool:select", label: "Select", group: "Tools", icon: MousePointer2, keys: ["V"], run: tool("pointer") },
+        { id: "tool:highlight", label: "Highlight", group: "Tools", icon: Highlighter, keys: ["H"], run: tool(highlightTool), keywords: ["marker"] },
+        { id: "tool:note", label: "Note", group: "Tools", icon: StickyNote, keys: ["N"], run: tool("note"), keywords: ["comment", "sticky"] },
+        { id: "tool:draw", label: "Draw", group: "Tools", icon: PenLine, keys: ["D"], run: tool("ink"), keywords: ["pen", "ink"] },
+        { id: "tool:eraser", label: "Eraser", group: "Tools", icon: Eraser, keys: ["E"], run: tool(ERASER_TOOL) },
+        { id: "history:undo", label: "Undo", group: "Tools", icon: Undo2, keys: ["Mod+Z"], run: () => history?.undo(), enabled: canUndo },
+        { id: "history:redo", label: "Redo", group: "Tools", icon: Redo2, keys: ["Mod+Shift+Z", "Ctrl+Y"], run: () => history?.redo(), enabled: canRedo },
+      );
+    }
+
+    // Escape works everywhere outside a dialog: leave focus mode, else drop the tool and selection.
+    list.push({
+      id: "escape",
+      label: "Leave focus mode, or back to Select",
+      group: "Tools",
+      keys: ["Escape"],
+      paletteHidden: true,
+      run: () => {
+        if (focusMode) {
+          setFocusMode(false);
+          return;
+        }
+        interaction.activateTool("pointer");
+        annotation.selection.clear();
+      },
+    });
+
+    // Nothing to page through without pages.
+    if (pageCount === 0) return list.map((c) => (c.group === "Navigate" ? { ...c, enabled: false } : c));
+    return list;
+  }, [
+    stage, search, interaction, annotation, history, navigate, doc.folder, doc.my_role, theme, setTheme, focusMode, setFocusMode,
+    railOpen, railTab, openRail, setRailOpen, focusSearch, panelOpen, tab, openPanel, setPanelOpen, setPaletteOpen, setShortcutsOpen,
+    highlightTool, canUndo, canRedo, hitCount, pageCount, editable, onShare, onCite, onExport,
+  ]);
+}
