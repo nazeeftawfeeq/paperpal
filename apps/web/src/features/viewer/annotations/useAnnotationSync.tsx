@@ -27,6 +27,9 @@ import {
 import { useSelectionEvent, useSelection } from "@embedpdf/react/selection";
 import { useInteraction } from "@embedpdf/react/interaction";
 import { HistoryToken } from "@embedpdf/react/history";
+import { useStage } from "@embedpdf/react/stage";
+import { ThumbsToken } from "../engine/engine";
+import { useSearch } from "@embedpdf/react/search";
 
 import { createAnnotation, deleteAnnotation, listAnnotations, updateAnnotation } from "../../../lib/api";
 import { useViewer } from "../store";
@@ -82,6 +85,10 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
   const status = useAnnotationState((s) => s.status);
   const pages = usePageList();
   const history = useOptionalCapability(HistoryToken);
+  // Only for the e2e tests' handle below.
+  const stage = useStage();
+  const thumbs = useStage(ThumbsToken);
+  const search = useSearch();
   const [version, setVersion] = useState(0);
 
   const rows = useRef(new Map<string, AnnotationRow>()); // client_id → the server's row
@@ -414,13 +421,16 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
       interaction,
       selection,
       pages,
+      stage,
+      thumbs,
+      search,
       loaded: () => loaded.current && version > 0,
       rows: () => [...rows.current.values()],
     };
     return () => {
       delete w.__ppTest;
     };
-  }, [annotation, history, interaction, selection, pages, version]);
+  }, [annotation, history, interaction, selection, pages, stage, thumbs, search, version]);
 
   const value = useMemo<AnnotationSyncApi>(
     () => ({

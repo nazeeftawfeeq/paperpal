@@ -5,7 +5,7 @@ from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from rest_framework.test import APIClient
 from rest_framework import status
-from .models import Document, Annotation, DocumentShare
+from .models import Document, Annotation, DocumentShare, ReadingState
 
 User = get_user_model()
 
@@ -291,6 +291,111 @@ class AnnotationRoleTestCase(TestCase):
         DocumentShare.objects.filter(user=self.commenter).update(role="viewer")
         r = self.as_user(self.commenter).patch(f'{ANNOTATIONS_URL}{self.commenters.id}/', {"comment": "x"}, format='json')
         self.assertEqual(r.status_code, 403)
+
+
+class ReadingStateTestCase(TestCase):
+    """GET/PUT documents/<id>/reading-state/: every reader keeps their own; strangers get nothing."""
+
+    STATE = {"page_index": 3, "position_x": 0.1, "position_y": 0.42, "zoom": 1.25, "zoom_mode": "custom", "rotation": 90}
+
+    def setUp(self):
+        self.owner = User.objects.create_user(username='owner', password='testpass123')
+        self.commenter = User.objects.create_user(username='commenter', password='testpass123')
+        self.viewer = User.objects.create_user(username='viewer', password='testpass123')
+        self.stranger = User.objects.create_user(username='stranger', password='testpass123')
+        self.document = Document.objects.create(
+            owner=self.owner, title="Shared", page_count=10,
+            file=SimpleUploadedFile("s.pdf", b"x", content_type="application/pdf"),
+        )
+        DocumentShare.objects.create(document=self.document, user=self.commenter, role="commenter", created_by=self.owner)
+        DocumentShare.objects.create(document=self.document, user=self.viewer, role="viewer", created_by=self.owner)
+        self.url = f'/api/v1/library/documents/{self.document.id}/reading-state/'
+        self.client = APIClient()
+
+    def as_user(self, user):
+        self.client.force_authenticate(user=user)
+        return self.client
+
+    def put(self, user, **changes):
+        return self.as_user(user).put(self.url, {**self.STATE, **changes}, format='json')
+
+    def test_nothing_saved_yet(self):
+        r = self.as_user(self.owner).get(self.url)
+        self.assertEqual(r.status_code, 204)
+
+    def test_every_reader_saves_and_reads_their_own(self):
+        for page, user in enumerate([self.owner, self.commenter, self.viewer]):
+            with self.subTest(user=user.username):
+                r = self.put(user, page_index=page)
+                self.assertEqual(r.status_code, 200, r.data)
+                r = self.as_user(user).get(self.url)
+                self.assertEqual(r.status_code, 200)
+                self.assertEqual(r.data["page_index"], page)
+                self.assertEqual(r.data["zoom_mode"], "custom")
+                self.assertEqual(r.data["rotation"], 90)
+                self.assertAlmostEqual(r.data["position_y"], 0.42)
+                self.assertIsNotNone(r.data["updated_at"])
+        self.assertEqual(ReadingState.objects.filter(document=self.document).count(), 3)
+
+    def test_put_updates_in_place(self):
+        self.put(self.viewer)
+        r = self.put(self.viewer, page_index=7, zoom_mode="fit-width", zoom=0.9, rotation=0)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(ReadingState.objects.filter(user=self.viewer).count(), 1)
+        state = ReadingState.objects.get(user=self.viewer)
+        self.assertEqual((state.page_index, state.zoom_mode, state.rotation), (7, "fit-width", 0))
+
+    def test_stranger_gets_404(self):
+        self.put(self.owner)
+        self.assertEqual(self.as_user(self.stranger).get(self.url).status_code, 404)
+        self.assertEqual(self.put(self.stranger).status_code, 404)
+        self.assertFalse(ReadingState.objects.filter(user=self.stranger).exists())
+
+    def test_anonymous_gets_401(self):
+        self.client.force_authenticate(user=None)
+        self.assertEqual(self.client.get(self.url).status_code, 401)
+        self.assertEqual(self.client.put(self.url, self.STATE, format='json').status_code, 401)
+
+    def test_revoked_share_loses_access(self):
+        self.put(self.viewer)
+        DocumentShare.objects.filter(user=self.viewer).delete()
+        self.assertEqual(self.as_user(self.viewer).get(self.url).status_code, 404)
+
+    def test_validation(self):
+        bad = [
+            {"page_index": -1},
+            {"page_index": 10},  # the document has 10 pages
+            {"position_x": 1.5},
+            {"position_y": -0.1},
+            {"zoom": 0},
+            {"zoom": 100},
+            {"zoom_mode": "fit-all"},
+            {"rotation": 45},
+            {"zoom": "big"},
+        ]
+        for change in bad:
+            with self.subTest(change=change):
+                r = self.put(self.owner, **change)
+                self.assertEqual(r.status_code, 400)
+                self.assertIn("detail", r.data)
+                self.assertIn("errors", r.data)
+        r = self.as_user(self.owner).put(self.url, {"page_index": 1}, format='json')
+        self.assertEqual(r.status_code, 400, "a partial body is refused")
+        self.assertFalse(ReadingState.objects.exists())
+
+    def test_unknown_page_count_accepts_any_page(self):
+        Document.objects.filter(pk=self.document.pk).update(page_count=0)
+        self.assertEqual(self.put(self.owner, page_index=500).status_code, 200)
+
+    def test_non_finite_numbers_are_refused(self):
+        body = '{"page_index": 0, "position_x": NaN, "position_y": 0, "zoom": 1, "zoom_mode": "custom", "rotation": 0}'
+        r = self.as_user(self.owner).put(self.url, body, content_type='application/json')
+        self.assertEqual(r.status_code, 400)
+
+    def test_deleted_with_the_document(self):
+        self.put(self.owner)
+        self.document.delete()
+        self.assertFalse(ReadingState.objects.exists())
 
 
 def tiny_pdf(rotations=(0,), crop=None) -> bytes:
@@ -1616,5 +1721,32 @@ class SeedE2ECommandTestCase(TestCase):
         first = self.run_seed()
         second = self.run_seed()
         self.assertFalse(Document.objects.filter(id=first["documents"]["text"]).exists())
-        self.assertEqual(Document.objects.filter(owner__username="e2e_owner").count(), 2)
+        self.assertEqual(Document.objects.filter(owner__username="e2e_owner").count(), 3)
         self.assertEqual(Annotation.objects.filter(document_id=second["documents"]["text"]).count(), 1)
+
+    def test_reading_document_has_an_outline_and_the_search_word(self):
+        import io
+        import pikepdf
+        from pypdf import PdfReader
+        from library.management.commands.seed_e2e import READING_PAGES, SEARCH_HITS, SEARCH_WORD
+        seeded = self.run_seed()
+        reading = Document.objects.get(id=seeded["documents"]["reading"])
+        self.assertEqual(reading.page_count, READING_PAGES)
+        data = self.read(reading)
+        with pikepdf.open(io.BytesIO(data)) as pdf, pdf.open_outline() as outline:
+            titles = [item.title for item in outline.root]
+            self.assertEqual(titles, ["1 Introduction", "2 Methods", "3 Results", "4 Discussion"])
+            self.assertEqual([c.title for c in outline.root[1].children], ["2.1 Data", "2.2 Model"])
+            self.assertIsNotNone(outline.root[3].action, "Discussion goes through an /A GoTo")
+        pages = PdfReader(io.BytesIO(data)).pages
+        for number, page in enumerate(pages, start=1):
+            with self.subTest(page=number):
+                self.assertEqual(page.extract_text().count(SEARCH_WORD), len(SEARCH_HITS.get(number, ())))
+
+    def test_reseeding_resets_reading_state(self):
+        from .models import ReadingState
+        seeded = self.run_seed()
+        owner = get_user_model().objects.get(username="e2e_owner")
+        ReadingState.objects.create(user=owner, document_id=seeded["documents"]["reading"], page_index=4)
+        self.run_seed()
+        self.assertFalse(ReadingState.objects.filter(user=owner).exists())
