@@ -1768,6 +1768,13 @@ class WebClipViewSet(viewsets.ModelViewSet):
 # Export Status View
 # ---------------------------------------------------------------------------
 
+def _absolute_url(request, url):
+    """An absolute URL for a storage URL: relative ones are made absolute against this request."""
+    if url and url.startswith('/'):
+        return request.build_absolute_uri(url)
+    return url
+
+
 class ExportStatusView(APIView):
     """Check the status of a PDF export task."""
 
@@ -1806,7 +1813,9 @@ class ExportStatusView(APIView):
                     'task_id': task_id,
                     'status': 'completed',
                     'progress': 100,
-                    'download_url': result.get('download_url'),
+                    # Local storage gives a path ("/media/..."): make it absolute, or a web
+                    # app on another origin (the Vite dev server) would fetch its own page.
+                    'download_url': _absolute_url(request, result.get('download_url')),
                     'file_path': result.get('file_path'),
                     'file_size': result.get('file_size'),
                     'filename': result.get('filename'),

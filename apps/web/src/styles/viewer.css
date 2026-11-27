@@ -160,3 +160,14 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/*
+ * EmbedPDF draws the highlighter's live preview (while you drag over text, or draw with the
+ * freehand highlighter) with `mix-blend-mode: multiply` on the shapes inside its <svg>, not on
+ * the box around it as it does for saved annotations. Chrome blends those shapes with the page;
+ * Firefox and Safari blend them only inside the svg, so the preview covered the text in solid
+ * colour. Blending the box (as saved annotations already are) works in every browser.
+ */
+.pp-ui div:has(> svg [style*="mix-blend-mode: multiply"]) {
+  mix-blend-mode: multiply;
+}

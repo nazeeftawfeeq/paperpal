@@ -172,6 +172,7 @@ ANNOTATION_MAX_STROKES = 200
 ANNOTATION_MAX_POINTS_PER_STROKE = 5000
 ANNOTATION_MAX_POINTS = 20000
 TEXT_MARKUP_KINDS = {"highlight", "underline", "strikeout", "squiggly"}
+INK_KINDS = {"ink", "ink_highlight"}
 
 
 class AnnotationSerializer(serializers.ModelSerializer):
@@ -268,7 +269,7 @@ class AnnotationSerializer(serializers.ModelSerializer):
         ink = data.get("ink", getattr(self.instance, "ink", []))
         if not rects:
             raise serializers.ValidationError({"rects": "At least one rect is required."})
-        if kind == "ink":
+        if kind in INK_KINDS:
             if not ink:
                 raise serializers.ValidationError({"ink": "Ink annotations need at least one stroke."})
         elif ink:

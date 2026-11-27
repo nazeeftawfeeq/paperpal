@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 
 # Kinds this export writes. The other kinds (underline, area, ...) come with
 # the full toolset (specs/viewer.md Phase 3).
-EXPORTED_KINDS = ("highlight", "ink", "note")
+EXPORTED_KINDS = ("highlight", "ink", "ink_highlight", "note")
 
 NOTE_ICON_SIZE = 20.0
 POPUP_WIDTH = 220.0
@@ -199,8 +199,8 @@ class PDFExportService:
         box, rotation = _page_box(page), _page_rotation(page)
         if kind == "highlight":
             annots = [self._highlight(box, rotation, annotation)]
-        elif kind == "ink":
-            annots = [self._ink(box, rotation, annotation)]
+        elif kind in ("ink", "ink_highlight"):
+            annots = [self._ink(box, rotation, annotation, highlighter=kind == "ink_highlight")]
         else:
             annots = self._note(box, rotation, annotation)
         if "/Annots" not in page.obj:
@@ -256,7 +256,9 @@ class PDFExportService:
         d.AP = self._appearance(rect, "\n".join(ops), resources)
         return self.pdf.make_indirect(d)
 
-    def _ink(self, box, rotation, annotation: Dict):
+    def _ink(self, box, rotation, annotation: Dict, highlighter: bool = False):
+        """An /Ink annotation. A highlighter pen's is marked `/IT /InkHighlight` and drawn
+        multiplied with the page, like a highlight."""
         strokes = annotation.get("ink") or []
         width = max((s.get("width", 1) for s in strokes), default=1)
         pdf_strokes = [
@@ -269,13 +271,21 @@ class PDFExportService:
         d.BS = Dictionary(Type=Name.Border, W=width, S=Name.S)
         r, g, b = hex_to_rgb(annotation.get("color", ""))
         ops = [f"{_num(width)} w 1 J 1 j {_num(r)} {_num(g)} {_num(b)} RG"]
+        resources = None
+        if highlighter:
+            d.IT = Name.InkHighlight
+            d.CA = HIGHLIGHT_OPACITY
+            ops.insert(0, "/GS0 gs")
+            resources = Dictionary(ExtGState=Dictionary(GS0=Dictionary(
+                Type=Name.ExtGState, BM=Name.Multiply, CA=HIGHLIGHT_OPACITY, ca=HIGHLIGHT_OPACITY,
+            )))
         for s in pdf_strokes:
             if len(s) == 1:  # a dot: a zero-length line with round caps
                 s = [s[0], s[0]]
             ops.append(" ".join(
                 [f"{_num(s[0][0])} {_num(s[0][1])} m"] + [f"{_num(x)} {_num(y)} l" for x, y in s[1:]]
             ) + " S")
-        d.AP = self._appearance(rect, "\n".join(ops))
+        d.AP = self._appearance(rect, "\n".join(ops), resources)
         return self.pdf.make_indirect(d)
 
     def _note(self, box, rotation, annotation: Dict):

@@ -12,10 +12,10 @@ import { Button } from "../../../components/ui/button";
 import { Textarea } from "../../../components/ui/textarea";
 import { cn } from "../../../lib/utils";
 import { useAnnotationRows } from "./useAnnotationSync";
-import { authorName } from "./sync";
+import { authorName, kindOf } from "./sync";
 import { ANNOTATION_COLORS, INK_COLORS } from "./palette";
 
-const KIND_LABEL: Record<string, string> = { highlight: "Highlight", ink: "Drawing", text: "Note" };
+const KIND_LABEL: Record<string, string> = { highlight: "Highlight", ink: "Drawing", ink_highlight: "Highlighter pen", note: "Note" };
 
 export function AnnotationPopover() {
   const annotation = useAnnotation();
@@ -34,8 +34,9 @@ export function AnnotationPopover() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
-  if (!a || !KIND_LABEL[a.subtype]) return null;
-  const colors = a.subtype === "ink" ? INK_COLORS : ANNOTATION_COLORS;
+  const kind = a ? kindOf(a) : null;
+  if (!a || !kind || !KIND_LABEL[kind]) return null;
+  const colors = kind === "ink" ? INK_COLORS : ANNOTATION_COLORS;
   const current = ((a as { color?: string | null }).color ?? "").toUpperCase();
   const dirty = draft !== (a.contents ?? "");
 
@@ -51,7 +52,7 @@ export function AnnotationPopover() {
     >
       <div className="tw:mb-2 tw:flex tw:items-center tw:justify-between tw:gap-2 tw:text-xs tw:text-muted-foreground">
         <span className="tw:truncate">
-          <span className="tw:font-medium tw:text-foreground">{KIND_LABEL[a.subtype]}</span>
+          <span className="tw:font-medium tw:text-foreground">{KIND_LABEL[kind]}</span>
           {row && <> · {authorName(row.user)} · {formatDistanceToNow(new Date(row.updated_at), { addSuffix: true })}</>}
           {!row && a.author && <> · {a.author}</>}
         </span>

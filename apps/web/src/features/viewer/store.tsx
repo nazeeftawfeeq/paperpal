@@ -1,6 +1,7 @@
 /**
  * Viewer UI state that several parts of the page share: theme, the right panel and its
- * tab, a question handed to the AI tab, the eraser, and the citation flash. Engine state
+ * tab, a question handed to the AI tab, the citation flash, which highlighter the Highlight button
+ * picks (text or freehand) and whether the active tool's options row is open. Engine state
  * (zoom, page, active tool, annotations) stays in EmbedPDF and is read through its hooks.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
@@ -10,6 +11,8 @@ import type { Role } from "./annotations/sync";
 
 export type PanelTab = "ai" | "chat";
 export type Theme = "light" | "dark";
+/** The Highlight button's two modes: highlight selected text, or a freehand highlighter pen. */
+export type HighlightTool = "highlight" | "ink-highlight";
 export type Flash = { pageIndex: number; rect?: { x: number; y: number; width: number; height: number } } | null;
 
 interface ViewerState {
@@ -27,10 +30,12 @@ interface ViewerState {
   askQuery: string | null;
   askAI: (question: string) => void;
   clearAsk: () => void;
-  eraser: boolean;
-  setEraser: (on: boolean) => void;
   flash: Flash;
   setFlash: (flash: Flash) => void;
+  highlightTool: HighlightTool;
+  setHighlightTool: (tool: HighlightTool) => void;
+  toolOptionsOpen: boolean;
+  setToolOptionsOpen: (open: boolean) => void;
 }
 
 const ViewerContext = createContext<ViewerState | null>(null);
@@ -57,8 +62,11 @@ export function ViewerProvider({ doc, me, children }: { doc: Document; me: User;
     return Number.isFinite(w) && w >= PANEL_MIN && w <= PANEL_MAX ? w : 400;
   });
   const [askQuery, setAskQuery] = useState<string | null>(null);
-  const [eraser, setEraser] = useState(false);
   const [flash, setFlash] = useState<Flash>(null);
+  const [highlightTool, setHighlightToolState] = useState<HighlightTool>(() =>
+    stored("pp-viewer-highlighter", ["highlight", "ink-highlight"] as const, "highlight"),
+  );
+  const [toolOptionsOpen, setToolOptionsOpen] = useState(true);
 
   // Theme tokens live on :root so dialogs and menus (portals) follow them too.
   useEffect(() => {
@@ -100,14 +108,21 @@ export function ViewerProvider({ doc, me, children }: { doc: Document; me: User;
     [openPanel],
   );
   const clearAsk = useCallback(() => setAskQuery(null), []);
+  const setHighlightTool = useCallback((t: HighlightTool) => {
+    localStorage.setItem("pp-viewer-highlighter", t);
+    setHighlightToolState(t);
+  }, []);
 
   const role: Role = doc.my_role ?? null;
   const value = useMemo<ViewerState>(
     () => ({
       doc, me, role, theme, setTheme, panelOpen, setPanelOpen, tab, openPanel, panelWidth, setPanelWidth,
-      askQuery, askAI, clearAsk, eraser, setEraser, flash, setFlash,
+      askQuery, askAI, clearAsk, flash, setFlash, highlightTool, setHighlightTool, toolOptionsOpen, setToolOptionsOpen,
     }),
-    [doc, me, role, theme, setTheme, panelOpen, setPanelOpen, tab, openPanel, panelWidth, setPanelWidth, askQuery, askAI, clearAsk, eraser, flash],
+    [
+      doc, me, role, theme, setTheme, panelOpen, setPanelOpen, tab, openPanel, panelWidth, setPanelWidth, askQuery, askAI, clearAsk,
+      flash, highlightTool, setHighlightTool, toolOptionsOpen,
+    ],
   );
   return <ViewerContext.Provider value={value}>{children}</ViewerContext.Provider>;
 }

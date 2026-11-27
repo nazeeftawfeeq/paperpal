@@ -25,8 +25,11 @@ export type AnnotationRow = Annotation;
 
 export type Role = "owner" | "commenter" | "viewer" | "editor" | null | undefined;
 
-/** The kinds the Phase 1 UI creates and syncs. */
-export const SYNCED_KINDS: readonly AnnotationKind[] = ["highlight", "note", "ink"];
+/** The kinds the UI creates and syncs. */
+export const SYNCED_KINDS: readonly AnnotationKind[] = ["highlight", "note", "ink", "ink_highlight"];
+
+/** The engine's intent on a highlighter-pen stroke (an ink annotation, `/IT /InkHighlight`). */
+export const INK_HIGHLIGHT_INTENT = "ink-highlight";
 
 const SUBTYPE_TO_KIND: Record<string, AnnotationKind> = {
   highlight: "highlight",
@@ -84,8 +87,9 @@ function normaliseColor(color: string | null | undefined): string {
  * Our kind for an engine annotation we store, or null. A reply in a comment thread (or a
  * grouped annotation) is a `text` annotation pointing at another one: not a note of ours.
  */
-export function kindOf(a: Pick<EngineAnnotation, "subtype"> & { reply?: unknown }): AnnotationKind | null {
+export function kindOf(a: Pick<EngineAnnotation, "subtype"> & { reply?: unknown; intent?: unknown }): AnnotationKind | null {
   if (a.reply) return null;
+  if (a.subtype === "ink" && a.intent === INK_HIGHLIGHT_INTENT) return "ink_highlight";
   return kindOfSubtype(a.subtype);
 }
 
@@ -173,13 +177,14 @@ export function draftFromRow(row: AnnotationRow, opts: { editable: boolean }): A
   if (row.kind === "highlight" && row.rects.length) {
     return { subtype: "highlight", quadPoints: row.rects.map(rectToQuad), color, ...common };
   }
-  if (row.kind === "ink" && row.ink.length) {
+  if ((row.kind === "ink" || row.kind === "ink_highlight") && row.ink.length) {
     const width = Math.max(...row.ink.map((s) => s.width));
     return {
       subtype: "ink",
       inkList: row.ink.map((s) => s.points.map(([x, y]) => ({ x, y }))),
       strokeWidth: width,
       color,
+      ...(row.kind === "ink_highlight" ? { intent: INK_HIGHLIGHT_INTENT } : {}),
       ...common,
     };
   }
@@ -221,7 +226,8 @@ export function bundleFromRows(
       page: page.ref,
       rect: draft.subtype === "text" ? draft.rect : boundsOf(row),
       opacity: 1,
-      blendMode: draft.subtype === "highlight" ? "multiply" : "normal",
+      // Highlights and the highlighter pen multiply with the page, so text under them stays readable.
+      blendMode: row.kind === "highlight" || row.kind === "ink_highlight" ? "multiply" : "normal",
       userId,
       createdBy: userId,
       modifiedBy: userId,

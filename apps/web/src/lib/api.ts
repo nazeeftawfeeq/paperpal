@@ -247,7 +247,8 @@ export type CombinedSearchResult = {
  * An annotation (`/library/annotations/`). Geometry is in page space: unscaled PDF points
  * from the top-left of the page as displayed, y down (see backend `library.models.Annotation`).
  */
-export type AnnotationKind = "highlight" | "underline" | "strikeout" | "squiggly" | "area" | "ink" | "note" | "freetext";
+export type AnnotationKind =
+  | "highlight" | "underline" | "strikeout" | "squiggly" | "area" | "ink" | "ink_highlight" | "note" | "freetext";
 export type Rect = [number, number, number, number];
 export type Point = [number, number];
 export type InkStroke = { points: Point[]; width: number };

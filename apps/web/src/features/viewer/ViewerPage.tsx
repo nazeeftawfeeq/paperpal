@@ -25,6 +25,7 @@ import { AnnotationSync } from "./annotations/useAnnotationSync";
 import { AnnotationPopover } from "./annotations/AnnotationPopover";
 import { SelectionToolbar } from "./annotations/SelectionToolbar";
 import { Eraser } from "./annotations/Eraser";
+import { ToolSettings } from "./annotations/ToolSettings";
 import { useToolShortcuts } from "./annotations/useToolShortcuts";
 import { BottomBar } from "./navigation/BottomBar";
 import { FlashLayer } from "./navigation/FlashLayer";
@@ -61,7 +62,10 @@ function Pages() {
         {() => (
           <>
             <RenderLayer />
-            <SelectionLayer />
+            {/* Multiplied with the page so selected words stay black (engine.ts TEXT_SELECTION_COLOR). */}
+            <div aria-hidden style={{ position: "absolute", inset: 0, pointerEvents: "none", mixBlendMode: "multiply" }}>
+              <SelectionLayer />
+            </div>
             <AnnotationLayer />
             <LinkLayer />
             <FlashLayer />
@@ -113,6 +117,7 @@ function Layout() {
           >
             <AnnotationSync>
               <Eraser />
+              <ToolSettings />
               <div className="tw:flex tw:min-h-0 tw:min-w-0 tw:flex-1 tw:flex-col">
                 <Pages />
                 <div className="tw:md:hidden">
