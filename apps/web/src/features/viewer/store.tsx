@@ -1,7 +1,7 @@
 /**
  * Viewer UI state that several parts of the page share: theme and focus mode, the left rail
  * and its tab, the right panel and its tab, the command palette and the shortcuts sheet, a
- * question handed to the AI tab, the citation flash, which highlighter the Highlight button
+ * passage handed to the AI tab ("Ask" on selected text), the citation flash, which highlighter the Highlight button
  * picks (text or freehand) and whether the active tool's options row is open. Engine state
  * (zoom, page, active tool, annotations, search) stays in EmbedPDF and is read through its hooks.
  */
@@ -10,7 +10,11 @@ import type { Document } from "../../lib/api";
 import type { User } from "../../contexts/UserContext";
 import type { Role } from "./annotations/sync";
 
-export type PanelTab = "ai" | "chat";
+/** The right panel's panels, switched from the right icon rail (shell/panels.tsx lists them). */
+const PANEL_TABS = ["ai", "chat"] as const;
+export type PanelTab = (typeof PANEL_TABS)[number];
+/** A passage handed to the AI tab; each hand-over is a new object, so the composer takes focus. */
+export type AskRequest = { quote: string };
 /** The left rail's tabs: page thumbnails, the PDF's outline, and search hits. */
 export type RailTab = "thumbnails" | "outline" | "search";
 export const THEMES = ["light", "sepia", "dark"] as const;
@@ -51,8 +55,9 @@ interface ViewerState {
   setPaletteOpen: (open: boolean) => void;
   shortcutsOpen: boolean;
   setShortcutsOpen: (open: boolean) => void;
-  askQuery: string | null;
-  askAI: (question: string) => void;
+  askRequest: AskRequest | null;
+  /** Open the AI tab with `quote` as the passage the next question is about. */
+  askAI: (quote: string) => void;
   clearAsk: () => void;
   flash: Flash;
   setFlash: (flash: Flash) => void;
@@ -83,28 +88,33 @@ export function ViewerProvider({ doc, me, children }: { doc: Document; me: User;
   const [railTab, setRailTab] = useState<RailTab>(() => stored("pp-viewer-rail-tab", ["thumbnails", "outline", "search"] as const, "thumbnails"));
   const [searchRequest, setSearchRequest] = useState<{ query?: string } | null>(null);
   const [panelOpen, setPanelOpenState] = useState(() => localStorage.getItem("pp-viewer-panel-open") === "1" && !isPhone());
-  const [tab, setTab] = useState<PanelTab>(() => stored("pp-viewer-tab", ["ai", "chat"] as const, "ai"));
+  const [tab, setTab] = useState<PanelTab>(() => stored("pp-viewer-tab", PANEL_TABS, "ai"));
   const [panelWidth, setPanelWidthState] = useState(() => {
     const w = Number(localStorage.getItem("pp-viewer-panel-width"));
     return Number.isFinite(w) && w >= PANEL_MIN && w <= PANEL_MAX ? w : 400;
   });
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  const [askQuery, setAskQuery] = useState<string | null>(null);
+  const [askRequest, setAskRequest] = useState<AskRequest | null>(null);
   const [flash, setFlash] = useState<Flash>(null);
   const [highlightTool, setHighlightToolState] = useState<HighlightTool>(() =>
     stored("pp-viewer-highlighter", ["highlight", "ink-highlight"] as const, "highlight"),
   );
   const [toolOptionsOpen, setToolOptionsOpen] = useState(true);
 
-  // Theme tokens live on :root so dialogs and menus (portals) follow them too.
+  // Theme tokens live on :root so dialogs and menus (portals) follow them too. The Bootstrap
+  // dialogs the viewer still opens (Share, Cite) follow through data-bs-theme and the --bs-*
+  // colours styles/viewer.css maps onto our tokens.
   useEffect(() => {
     const root = document.documentElement;
-    const before = root.getAttribute("data-theme");
+    const before = { theme: root.getAttribute("data-theme"), bs: root.getAttribute("data-bs-theme") };
     root.setAttribute("data-theme", theme);
+    root.setAttribute("data-bs-theme", theme === "dark" ? "dark" : "light");
     return () => {
-      if (before) root.setAttribute("data-theme", before);
-      else root.removeAttribute("data-theme");
+      for (const [name, value] of [["data-theme", before.theme], ["data-bs-theme", before.bs]] as const) {
+        if (value) root.setAttribute(name, value);
+        else root.removeAttribute(name);
+      }
     };
   }, [theme]);
 
@@ -154,13 +164,13 @@ export function ViewerProvider({ doc, me, children }: { doc: Document; me: User;
     setPanelWidthState(clamped);
   }, []);
   const askAI = useCallback(
-    (question: string) => {
-      setAskQuery(question);
+    (quote: string) => {
+      setAskRequest({ quote });
       openPanel("ai");
     },
     [openPanel],
   );
-  const clearAsk = useCallback(() => setAskQuery(null), []);
+  const clearAsk = useCallback(() => setAskRequest(null), []);
   const setHighlightTool = useCallback((t: HighlightTool) => {
     localStorage.setItem("pp-viewer-highlighter", t);
     setHighlightToolState(t);
@@ -171,12 +181,12 @@ export function ViewerProvider({ doc, me, children }: { doc: Document; me: User;
     () => ({
       doc, me, role, theme, setTheme, focusMode, setFocusMode, barHidden, setBarHidden, railOpen, setRailOpen, railTab, openRail, searchRequest, focusSearch,
       panelOpen, setPanelOpen, tab, openPanel, panelWidth, setPanelWidth, paletteOpen, setPaletteOpen, shortcutsOpen,
-      setShortcutsOpen, askQuery, askAI, clearAsk, flash, setFlash, highlightTool, setHighlightTool, toolOptionsOpen,
+      setShortcutsOpen, askRequest, askAI, clearAsk, flash, setFlash, highlightTool, setHighlightTool, toolOptionsOpen,
       setToolOptionsOpen,
     }),
     [
       doc, me, role, theme, setTheme, focusMode, barHidden, railOpen, setRailOpen, railTab, openRail, searchRequest, focusSearch, panelOpen,
-      setPanelOpen, tab, openPanel, panelWidth, setPanelWidth, paletteOpen, shortcutsOpen, askQuery, askAI, clearAsk, flash,
+      setPanelOpen, tab, openPanel, panelWidth, setPanelWidth, paletteOpen, shortcutsOpen, askRequest, askAI, clearAsk, flash,
       highlightTool, setHighlightTool, toolOptionsOpen,
     ],
   );

@@ -1,7 +1,7 @@
 /**
  * The document viewer (specs/viewer.md): EmbedPDF renders the PDF; this file loads the
  * document and lays out the top bar (floating, auto-hiding), the left rail, the pages, the
- * bottom pill and the right panel.
+ * bottom pill, the right panel and the right icon rail that switches it.
  */
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
@@ -39,6 +39,7 @@ import { ViewerCommands } from "./commands/ViewerCommands";
 import { AutoHideBar, usePointerNearEdge } from "./shell/AutoHideBar";
 import { TopBar } from "./shell/TopBar";
 import { RightPanel } from "./shell/RightPanel";
+import { RightRail } from "./shell/RightRail";
 import { CitationsModal } from "../citations/CitationsModal";
 
 function Centered({ children }: { children: React.ReactNode }) {
@@ -129,6 +130,7 @@ function Layout({ readingState }: { readingState: Promise<ReadingState | null> }
   const [shareOpen, setShareOpen] = useState(false);
   const [citeOpen, setCiteOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [exportsOpen, setExportsOpen] = useState(false);
   const [sharesVersion, setSharesVersion] = useState(0);
   const title = doc.extracted_title || doc.title;
   // Under the floating top bar while it shows: the rail and the right panel start below it.
@@ -144,6 +146,8 @@ function Layout({ readingState }: { readingState: Promise<ReadingState | null> }
             onExport={() => setExportOpen(true)}
             exports={exports}
             exportActions={{ onDownload: download, onCancel: (id) => void cancel(id), onRemove: (id) => void remove(id) }}
+            exportsOpen={exportsOpen}
+            onExportsOpenChange={setExportsOpen}
             sharesVersion={sharesVersion}
           />
           <DocumentGate
@@ -177,6 +181,7 @@ function Layout({ readingState }: { readingState: Promise<ReadingState | null> }
               </div>
               <div className={belowBar}>
                 <RightPanel />
+                <RightRail />
               </div>
             </AnnotationSync>
           </DocumentGate>
@@ -191,6 +196,8 @@ function Layout({ readingState }: { readingState: Promise<ReadingState | null> }
         canSeeOthers={role === "owner" ? !!doc.is_shared : true}
         onExport={async (options) => {
           await start(doc.id, title, options);
+          // The list lives under ⋯ now, so show it: the reader sees the export run.
+          setExportsOpen(true);
         }}
       />
       {shareOpen && (

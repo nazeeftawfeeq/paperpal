@@ -1073,12 +1073,74 @@ class RAGTestCase(TestCase):
         system, user = (m["content"] for m in self.sent_messages())
         self.assertIn('Document: "Mine"', system)
         self.assertIn("SLIDESPEECH", system)
-        self.assertIn("[Page 1]: close chunk", user)
+        self.assertIn("[1] (page 1): close chunk", user)
+        self.assertIn("[2] (page 4): far chunk", user)
         self.assertIn("User: q0\nAI: a0", user)
         self.assertNotIn("secret q", user)
+        self.assertNotIn("selected this passage", user)
         self.assertTrue(user.rstrip().endswith("Please provide a helpful answer based on the excerpts above."))
         conv = AIConversation.objects.get(user=self.user, user_question="What?")
         self.assertEqual((conv.ai_model, conv.token_count), ("gpt-4o-mini", 42))
+
+    def test_ask_ai_returns_and_stores_numbered_sources(self):
+        r = self.client.post(
+            "/api/v1/library/ai-conversations/ask_ai/", {"document_id": self.doc.id, "query": "What?"}, format="json"
+        )
+        self.assertEqual(r.status_code, 201)
+        expected = [{"index": 1, "page": 1, "text": "close chunk"}, {"index": 2, "page": 4, "text": "far chunk"}]
+        self.assertEqual(r.data["sources"], expected)
+        self.assertEqual(AIConversation.objects.get(id=r.data["id"]).sources, expected)
+        # The list endpoint (the viewer's history) carries them too.
+        listed = self.client.get(f"/api/v1/library/ai-conversations/?document={self.doc.id}")
+        rows = listed.data["results"] if isinstance(listed.data, dict) else listed.data
+        self.assertEqual(rows[0]["sources"], expected)
+
+    def test_source_excerpts_are_capped_at_a_word_boundary(self):
+        from .services import rag
+        long = "word " * 300
+        text = rag.excerpt(long)
+        self.assertLessEqual(len(text), rag.SOURCE_EXCERPT_CHARS)
+        self.assertTrue(text.endswith("word…"))
+        self.assertEqual(rag.excerpt("  a \n\n b  "), "a b")
+
+    def test_ask_ai_quote_goes_into_prompt_and_cited_text(self):
+        r = self.client.post(
+            "/api/v1/library/ai-conversations/ask_ai/",
+            {"document_id": self.doc.id, "query": "Explain this passage.", "quote": "  the quoted words  "},
+            format="json",
+        )
+        self.assertEqual(r.status_code, 201)
+        self.assertEqual(r.data["cited_text"], "the quoted words")
+        user = self.sent_messages()[1]["content"]
+        self.assertIn('selected this passage in the document and is asking about it:\n"""\nthe quoted words\n"""', user)
+        self.assertIn("Current question: Explain this passage.", user)
+
+    @override_settings(MAX_QUOTE_CHARS=10)
+    def test_ask_ai_rejects_a_quote_over_the_limit(self):
+        r = self.client.post(
+            "/api/v1/library/ai-conversations/ask_ai/",
+            {"document_id": self.doc.id, "query": "Why?", "quote": "x" * 11},
+            format="json",
+        )
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("quote", r.data["errors"])
+        self.llm_client.chat.completions.create.assert_not_called()
+
+    def test_history_drops_old_citation_marks(self):
+        AIConversation.objects.create(
+            document=self.doc, user=self.user, user_question="q0", ai_response="It uses dropout [2]. And SGD [1, 3]."
+        )
+        self.client.post(
+            "/api/v1/library/ai-conversations/ask_ai/", {"document_id": self.doc.id, "query": "What?"}, format="json"
+        )
+        user = self.sent_messages()[1]["content"]
+        self.assertIn("AI: It uses dropout. And SGD.", user)
+
+    def test_document_lists_key_terms(self):
+        self.doc.technical_terms = {"all": [f"T{i}" for i in range(15)]}
+        self.doc.save()
+        r = self.client.get(f"/api/v1/library/documents/{self.doc.id}/")
+        self.assertEqual(r.data["key_terms"], [f"T{i}" for i in range(10)])
 
     def test_chat_with_content_adds_related_library_documents(self):
         r = self.client.post(CHAT_URL, {
@@ -1543,7 +1605,7 @@ class AIRequestValidationTestCase(TestCase):
         self.assertTrue(s.is_valid(), s.errors)
         self.assertEqual(
             dict(s.validated_data),
-            {"document_id": 1, "query": "q", "include_history": True, "history_limit": 5},
+            {"document_id": 1, "query": "q", "quote": "", "include_history": True, "history_limit": 5},
         )
 
     def test_ask_valid_request_reaches_the_document_check(self):

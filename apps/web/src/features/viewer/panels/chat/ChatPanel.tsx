@@ -152,7 +152,7 @@ export function ChatPanel() {
                 <div
                   className={cn(
                     "tw:inline-block tw:rounded-2xl tw:px-3.5 tw:py-2 tw:text-left tw:text-sm tw:whitespace-pre-wrap",
-                    mine ? "tw:rounded-tr-md tw:bg-primary tw:text-primary-foreground" : "tw:rounded-tl-md tw:bg-muted",
+                    mine ? "tw:rounded-tr-md tw:bg-muted" : "tw:rounded-tl-md tw:border tw:border-border tw:bg-card",
                   )}
                 >
                   {m.cited_text && <div className="tw:mb-1.5 tw:border-l-2 tw:border-current/40 tw:pl-2 tw:italic tw:opacity-80">“{m.cited_text}”</div>}

@@ -2,7 +2,8 @@
 Retrieval-augmented answering, shared by the two chat endpoints:
 
 - document Q&A (``AIConversationViewSet.ask_ai``): retrieve chunks of one document,
-  then answer with page citations, the user's own history and the document's terms;
+  number them as sources ``[1]``…``[n]``, then answer in Markdown citing them inline as
+  ``[n]``, with the user's own history, the document's terms and an optional quoted passage;
 - page chat (``chat_with_content``, browser extension): answer from the posted page
   text, plus the closest documents from the user's library.
 
@@ -12,6 +13,7 @@ Flow: ``retrieve_chunks()`` -> ``build_document_messages()`` / ``build_page_mess
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any, Iterable, Optional, Sequence
 
@@ -25,6 +27,11 @@ from . import llm
 PAGE_CONTEXT_CHARS = 5000
 # Length of the library excerpts shown in page chat (prompt and API response).
 EXCERPT_CHARS = 200
+# Length of a source's excerpt as ask_ai returns and stores it (the prompt gets the whole chunk).
+SOURCE_EXCERPT_CHARS = 500
+# Inline citations in an answer: [1], [2, 3], [1-3]. Stripped from the history the model sees,
+# because they point at the sources of an earlier question, not the current ones.
+CITATION_MARK = re.compile(r"[ \t]?\[\d+(?:\s*[,–-]\s*\d+)*\]")
 
 
 @dataclass(frozen=True)
@@ -90,12 +97,37 @@ def best_chunk_per_document(chunks: Iterable[RetrievedChunk]) -> list[RetrievedC
 # Prompts
 # ---------------------------------------------------------------------------
 
+def excerpt(text: str, limit: int = SOURCE_EXCERPT_CHARS) -> str:
+    """``text`` with its whitespace collapsed, cut to ``limit`` characters at a word boundary."""
+    flat = " ".join(text.split())
+    if len(flat) <= limit:
+        return flat
+    cut = flat[: limit - 1]
+    space = cut.rfind(" ")
+    if space > limit // 2:
+        cut = cut[:space]
+    return cut.rstrip() + "…"
+
+
+def sources_for(chunks: Sequence[RetrievedChunk]) -> list[dict]:
+    """The retrieved chunks as numbered sources, in prompt order: what ``[n]`` in an answer means."""
+    return [
+        {"index": i, "page": chunk.page_number, "text": excerpt(chunk.text)}
+        for i, chunk in enumerate(chunks, start=1)
+    ]
+
+
+def strip_citations(text: str) -> str:
+    """``text`` without its inline citation marks (``[1]``, ``[2, 3]``)."""
+    return CITATION_MARK.sub("", text)
+
+
 def format_history(conversations: Iterable[Any]) -> str:
-    """'User: ... / AI: ...' lines for AIConversation rows, oldest first."""
+    """'User: ... / AI: ...' lines for AIConversation rows, oldest first, without citation marks."""
     lines = []
     for conv in conversations:
         lines.append(f"User: {conv.user_question}")
-        lines.append(f"AI: {conv.ai_response}")
+        lines.append(f"AI: {strip_citations(conv.ai_response)}")
     return "\n".join(lines)
 
 
@@ -106,8 +138,14 @@ def build_document_messages(
     *,
     history: str = "",
     terms: Sequence[str] = (),
+    quote: str = "",
 ) -> list[dict]:
-    """Messages for answering ``question`` about ``document`` from its retrieved ``chunks``."""
+    """
+    Messages for answering ``question`` about ``document`` from its retrieved ``chunks``.
+
+    The chunks are numbered ``[1]``…``[n]`` in order (``sources_for`` gives the same numbers)
+    and the model is asked to cite them inline. ``quote`` is a passage the reader selected.
+    """
     technical_terms_section = ""
     if terms:
         technical_terms_section = (
@@ -126,20 +164,31 @@ Your role is to answer questions based on the provided excerpts from this docume
 
 Guidelines:
 - Answer based ONLY on the information in the provided excerpts
-- Cite page numbers when referencing specific information (e.g., "According to page 5...")
+- The excerpts are numbered [1], [2] and so on. Cite the excerpt behind each claim by putting
+  its number in square brackets right after the claim, e.g. "The model uses dropout [2]."
+  Cite several as [1][3]. Use only the numbers of the excerpts below, and don't end with a list
+  of sources: the reader sees them beside your answer
 - If the answer cannot be found in the excerpts, say so clearly
 - Be concise but thorough
 - Use a helpful, academic tone
-- Use the exact terminology from the document (don't paraphrase technical terms)"""
+- Use the exact terminology from the document (don't paraphrase technical terms)
+- Format the answer in Markdown: short paragraphs, lists where they help, **bold** for key
+  terms, a table only for comparisons, and no headings in a short answer"""
 
-    context = "\n\n".join(f"[Page {chunk.page_number}]: {chunk.text}" for chunk in chunks)
+    context = "\n\n".join(
+        f"[{i}] (page {chunk.page_number}): {chunk.text}" for i, chunk in enumerate(chunks, start=1)
+    )
     history_section = f"Previous conversation with this user:\n{history}\n" if history else ""
+    quote_section = (
+        f'The reader selected this passage in the document and is asking about it:\n"""\n{quote}\n"""\n\n'
+        if quote else ""
+    )
     user_prompt = f"""Relevant excerpts from the document:
 
 {context}
 
 {history_section}
-Current question: {question}
+{quote_section}Current question: {question}
 
 Please provide a helpful answer based on the excerpts above."""
 

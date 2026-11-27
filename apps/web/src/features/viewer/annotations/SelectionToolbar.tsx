@@ -1,6 +1,6 @@
 /**
  * The floating toolbar over selected text: highlight in a colour, highlight with a
- * comment, ask the AI about the passage, copy. Mounted in the Stage overlay through
+ * comment, ask the AI about the passage (it arrives as a quote above the AI tab's input), copy. Mounted in the Stage overlay through
  * EmbedPDF's <SelectionMenu>, which places it and hides it mid-drag.
  */
 import { Copy, MessageSquarePlus, Sparkles } from "lucide-react";
@@ -14,6 +14,7 @@ import { Tip } from "../../../components/ui/tooltip";
 import { useViewer } from "../store";
 import { canAnnotate } from "./sync";
 import { ANNOTATION_COLORS } from "./palette";
+import { MAX_QUOTE_CHARS } from "../panels/ai/citations";
 
 export function SelectionToolbar() {
   const { role, askAI } = useViewer();
@@ -64,7 +65,7 @@ export function SelectionToolbar() {
           className="tw:rounded-full"
           onClick={async () => {
             const text = (await selection.readText()).trim();
-            if (text) askAI(`Explain this passage:\n\n"${text.slice(0, 1500)}"`);
+            if (text) askAI(text.slice(0, MAX_QUOTE_CHARS));
             selection.clear();
           }}
         >

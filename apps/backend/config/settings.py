@@ -306,6 +306,7 @@ STT_MODEL = os.getenv('STT_MODEL', 'whisper-1')  # voice questions
 MAX_QUERY_CHARS = int(os.getenv('MAX_QUERY_CHARS', '1000'))  # chat_with_content question
 MAX_CHAT_CONTENT_CHARS = int(os.getenv('MAX_CHAT_CONTENT_CHARS', '50000'))  # chat_with_content page text
 MAX_CLIP_CHARS = int(os.getenv('MAX_CLIP_CHARS', '200000'))  # clip_from_web page text
+MAX_QUOTE_CHARS = int(os.getenv('MAX_QUOTE_CHARS', '2000'))  # ask_ai: the passage a question quotes
 
 # Annotation text limits (characters): the author's comment and the quoted text.
 MAX_ANNOTATION_COMMENT_CHARS = int(os.getenv('MAX_ANNOTATION_COMMENT_CHARS', '10000'))

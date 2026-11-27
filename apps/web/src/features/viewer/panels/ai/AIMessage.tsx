@@ -1,0 +1,157 @@
+/**
+ * One question and answer in the AI tab. The question is a quiet bubble; the answer has no
+ * bubble: full width, Markdown, with each `[n]` a numbered chip (hover or focus shows the
+ * excerpt, a click shows the passage on its page). Under the answer: Copy (as Markdown) and
+ * Retry, shown on hover and focus, and always on the latest answer and on touch screens.
+ */
+import { useState } from "react";
+import { formatDistanceToNow } from "date-fns";
+import { Check, Copy, RotateCcw, Sparkles } from "lucide-react";
+import { toast } from "sonner";
+
+import { Button } from "../../../../components/ui/button";
+import { HoverCard, HoverCardContent, HoverCardTrigger } from "../../../../components/ui/hover-card";
+import { Tip } from "../../../../components/ui/tooltip";
+import { cn } from "../../../../lib/utils";
+import { PageChips, UserBubble, pageReferences } from "../shared";
+import { answerAsMarkdown, citesSources, type Source } from "./citations";
+import { MarkdownView } from "./Markdown";
+import { useShowSource } from "./useShowSource";
+import type { AIConversationData } from "./types";
+
+/** The small PaperPal mark in front of an answer. */
+export function PaperPalMark() {
+  return (
+    <span className="tw:flex tw:size-5 tw:items-center tw:justify-center tw:rounded-full tw:bg-primary/12 tw:text-primary" aria-hidden>
+      <Sparkles className="tw:size-3" />
+    </span>
+  );
+}
+
+function CitationChip({ source }: { source: Source }) {
+  const showSource = useShowSource();
+  return (
+    <HoverCard>
+      <HoverCardTrigger asChild>
+        <button
+          type="button"
+          data-citation={source.index}
+          aria-label={`Source ${source.index}, page ${source.page}`}
+          onClick={() => void showSource(source)}
+          className="pp-citation tw:mx-px tw:inline-flex tw:h-[1.15rem] tw:min-w-[1.15rem] tw:translate-y-[-0.1em] tw:items-center tw:justify-center tw:rounded-full tw:bg-primary/12 tw:px-1 tw:align-middle tw:text-[10.5px] tw:leading-none tw:font-semibold tw:text-primary tw:tabular-nums tw:transition-colors tw:hover:bg-primary tw:hover:text-primary-foreground tw:focus-visible:bg-primary tw:focus-visible:text-primary-foreground"
+        >
+          {source.index}
+        </button>
+      </HoverCardTrigger>
+      <HoverCardContent side="top" className="tw:w-80 tw:space-y-1.5" data-testid="citation-card">
+        <div className="tw:flex tw:items-center tw:justify-between tw:text-xs tw:font-medium tw:text-muted-foreground">
+          <span>
+            Source {source.index} · Page {source.page}
+          </span>
+          <span className="tw:text-primary">Click to show →</span>
+        </div>
+        <p className="tw:text-sm tw:leading-relaxed" style={{ display: "-webkit-box", WebkitLineClamp: 8, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
+          “{source.text}”
+        </p>
+      </HoverCardContent>
+    </HoverCard>
+  );
+}
+
+/** "Reading the paper…": a few shimmering lines where the answer will be. */
+export function Thinking() {
+  return (
+    <div role="status" aria-label="Reading the paper…" className="tw:space-y-2 tw:pt-1">
+      {["92%", "78%", "56%"].map((w) => (
+        <div key={w} className="pp-shimmer tw:h-3 tw:rounded-full" style={{ width: w }} />
+      ))}
+    </div>
+  );
+}
+
+export function AIMessage({
+  conversation: c,
+  pending,
+  latest,
+  onRetry,
+  retryDisabled,
+}: {
+  conversation: AIConversationData;
+  pending?: boolean;
+  /** The newest answer keeps its actions in view. */
+  latest?: boolean;
+  onRetry: () => void;
+  retryDisabled?: boolean;
+}) {
+  const [copied, setCopied] = useState(false);
+  const sources = c.sources ?? [];
+  const inline = citesSources(c.ai_response, sources.length);
+  const byIndex = new Map(sources.map((s) => [s.index, s]));
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(answerAsMarkdown(c.ai_response, sources));
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      toast.error("Couldn't copy the answer.");
+    }
+  };
+
+  return (
+    <article className="tw:space-y-3" aria-label="Question and answer">
+      <UserBubble quote={c.cited_text || undefined}>{c.user_question}</UserBubble>
+      <div className="tw:group/answer">
+        <div className="tw:mb-1.5 tw:flex tw:items-center tw:gap-1.5 tw:text-xs tw:text-muted-foreground">
+          <PaperPalMark />
+          <span className="tw:font-medium tw:text-foreground/80">PaperPal</span>
+          {!pending && <span>· {formatDistanceToNow(new Date(c.created_at), { addSuffix: true })}</span>}
+        </div>
+        {pending ? (
+          <Thinking />
+        ) : (
+          <>
+            <div data-testid="ai-answer" className="tw:text-sm tw:leading-relaxed tw:text-foreground">
+              <MarkdownView
+                text={c.ai_response}
+                sourceCount={sources.length}
+                renderCitation={(numbers) =>
+                  numbers.map((n) => {
+                    const source = byIndex.get(n);
+                    return source ? <CitationChip key={n} source={source} /> : null;
+                  })
+                }
+              />
+            </div>
+            {!inline && <PageChips pages={pageReferences(c.ai_response, c.page_reference)} />}
+            <div
+              className={cn(
+                "tw:mt-1 tw:-ml-1.5 tw:flex tw:gap-0.5 tw:transition-opacity tw:duration-150",
+                !latest &&
+                  "tw:opacity-0 tw:group-hover/answer:opacity-100 tw:group-focus-within/answer:opacity-100 tw:[@media(hover:none)]:opacity-100",
+              )}
+            >
+              <Tip label={copied ? "Copied" : "Copy as Markdown"}>
+                <Button variant="ghost" size="icon-sm" className="tw:size-7 tw:text-muted-foreground" aria-label="Copy answer" onClick={() => void copy()}>
+                  {copied ? <Check /> : <Copy />}
+                </Button>
+              </Tip>
+              <Tip label="Ask again">
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className="tw:size-7 tw:text-muted-foreground"
+                  aria-label="Retry"
+                  disabled={retryDisabled}
+                  onClick={onRetry}
+                >
+                  <RotateCcw />
+                </Button>
+              </Tip>
+            </div>
+          </>
+        )}
+      </div>
+    </article>
+  );
+}

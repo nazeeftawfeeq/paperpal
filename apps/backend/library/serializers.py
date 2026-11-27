@@ -11,6 +11,9 @@ from .permissions import effective_role_for_folder, effective_role_for_document,
 
 User = get_user_model()
 
+# How many of a document's technical terms DocumentSerializer.key_terms lists.
+KEY_TERMS_SHOWN = 10
+
 def role_at_least(role: str | None, minimum: str) -> bool:
     if role is None:
         return False
@@ -39,6 +42,8 @@ class DocumentSerializer(serializers.ModelSerializer):
     share_count = serializers.SerializerMethodField()
     my_role = serializers.SerializerMethodField()
     is_in_shared_folder = serializers.SerializerMethodField()
+    # A few of the document's technical terms (the viewer suggests asking about one).
+    key_terms = serializers.SerializerMethodField()
 
     class Meta:
         model = Document
@@ -51,7 +56,8 @@ class DocumentSerializer(serializers.ModelSerializer):
             "processing_status", "processing_progress", "processing_error", "processed_at",
             "summary", "extracted_title", "author", "publication_year", "was_ocr_processed",
             # Citation fields
-            "doi", "journal", "volume", "issue", "pages", "url", "publisher"
+            "doi", "journal", "volume", "issue", "pages", "url", "publisher",
+            "key_terms",
         ]
         read_only_fields = [
             "mime", "size_bytes", "page_count", "owner",
@@ -63,6 +69,10 @@ class DocumentSerializer(serializers.ModelSerializer):
             "doi", "journal", "volume", "issue", "pages", "url", "publisher"
         ]
         validators = []
+
+    def get_key_terms(self, obj) -> list[str]:
+        terms = (obj.technical_terms or {}).get("all") or []
+        return [t for t in terms if isinstance(t, str)][:KEY_TERMS_SHOWN]
 
     def get_file_url(self, obj):
         request = self.context.get("request")
@@ -493,10 +503,10 @@ class AIConversationSerializer(serializers.ModelSerializer):
         model = AIConversation
         fields = [
             "id", "document", "user", "user_question", "ai_response",
-            "page_reference", "cited_text", "related_documents", "ai_model",
+            "page_reference", "cited_text", "related_documents", "sources", "ai_model",
             "token_count", "created_at"
         ]
-        read_only_fields = ["user", "ai_response", "ai_model", "token_count", "created_at"]
+        read_only_fields = ["user", "ai_response", "sources", "ai_model", "token_count", "created_at"]
 
     def validate_user_question(self, value):
         if not value or not value.strip():
@@ -636,6 +646,11 @@ class AskAISerializer(serializers.Serializer):
     document_id = serializers.IntegerField(min_value=1)
     query = serializers.CharField(
         validators=[max_chars_validator("MAX_QUERY_CHARS", "Question")],
+    )
+    # The passage the question is about ("Ask" on selected text), sent apart from the question.
+    quote = serializers.CharField(
+        required=False, allow_blank=True, default="", trim_whitespace=True,
+        validators=[max_chars_validator("MAX_QUOTE_CHARS", "Quote")],
     )
     include_history = serializers.BooleanField(required=False, default=True)
     history_limit = serializers.IntegerField(required=False, default=5, min_value=0)

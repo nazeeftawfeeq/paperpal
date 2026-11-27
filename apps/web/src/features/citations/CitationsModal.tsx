@@ -132,7 +132,7 @@ export function CitationsModal({ isOpen, onClose, document: doc }: CitationsModa
 
         {/* Full-screen modal */}
         <div
-          className="position-fixed top-0 start-0 w-100 h-100 bg-white d-flex flex-column"
+          className="position-fixed top-0 start-0 w-100 h-100 bg-body d-flex flex-column"
           style={{
             zIndex: 1061,
             paddingTop: "env(safe-area-inset-top)",
@@ -151,7 +151,7 @@ export function CitationsModal({ isOpen, onClose, document: doc }: CitationsModa
               style={{
                 background: "none",
                 border: "none",
-                color: "#6c757d",
+                color: "var(--bs-secondary-color)",
                 width: "32px",
                 height: "32px",
                 borderRadius: "50%",
@@ -175,7 +175,7 @@ export function CitationsModal({ isOpen, onClose, document: doc }: CitationsModa
               <h6 className="fw-semibold mb-2" style={{ fontSize: "0.95rem" }}>
                 Document Information
               </h6>
-              <div className="bg-light rounded-3 p-3">
+              <div className="bg-body-tertiary rounded-3 p-3">
                 <div className="mb-2">
                   <strong style={{ fontSize: "0.875rem" }}>Title:</strong>{' '}
                   <span className="text-muted" style={{ fontSize: "0.875rem" }}>{title}</span>
@@ -242,7 +242,7 @@ export function CitationsModal({ isOpen, onClose, document: doc }: CitationsModa
                   minHeight: '120px',
                   fontFamily: 'monospace',
                   fontSize: '0.875rem',
-                  backgroundColor: error ? '#fff5f5' : '#f8f9fa',
+                  backgroundColor: error ? "var(--bs-danger-bg-subtle)" : "var(--bs-tertiary-bg)",
                 }}
               >
                 {loading && (
@@ -321,7 +321,8 @@ export function CitationsModal({ isOpen, onClose, document: doc }: CitationsModa
     <div
       className="position-fixed top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center"
       style={{
-        backgroundColor: 'rgba(0, 0, 0, 0.5)',
+        backgroundColor: 'rgba(0, 0, 0, 0.4)',
+        backdropFilter: 'blur(2px)',
         zIndex: 1060,
       }}
       onClick={handleBackdropClick}
@@ -330,7 +331,7 @@ export function CitationsModal({ isOpen, onClose, document: doc }: CitationsModa
       aria-labelledby="citations-modal-title"
     >
       <div
-        className="bg-white rounded-3 shadow"
+        className="bg-body rounded-4 shadow-lg border overflow-hidden"
         style={{
           width: '90%',
           maxWidth: '600px',
@@ -359,7 +360,7 @@ export function CitationsModal({ isOpen, onClose, document: doc }: CitationsModa
           {/* Document Information Card */}
           <div className="mb-4">
             <h6 className="fw-semibold mb-2">Document Information</h6>
-            <div className="bg-light rounded-3 p-3">
+            <div className="bg-body-tertiary rounded-3 p-3">
               <div className="mb-2">
                 <strong>Title:</strong>{' '}
                 <span className="text-muted">{title}</span>
@@ -425,7 +426,7 @@ export function CitationsModal({ isOpen, onClose, document: doc }: CitationsModa
                 minHeight: '100px',
                 fontFamily: 'monospace',
                 fontSize: '0.9rem',
-                backgroundColor: error ? '#fff5f5' : '#fff',
+                backgroundColor: error ? "var(--bs-danger-bg-subtle)" : '#fff',
               }}
             >
               {loading && (

@@ -1539,11 +1539,13 @@ class AIConversationViewSet(viewsets.ModelViewSet):
         Expects:
             - document_id: ID of the document to query
             - query: The question to ask
+            - quote: Optional passage the question is about (selected text), stored as cited_text
             - include_history: Whether to include user's AI conversation history (default: True)
             - history_limit: Number of previous Q&A pairs to include (default: 5, max: 10)
 
         Returns:
-            AIConversation object with question and answer
+            AIConversation object with question and answer, plus ``sources``: the excerpts the
+            answer was written from, numbered as the answer cites them ([n])
         """
         from .embedding_utils import generate_embedding
 
@@ -1554,7 +1556,7 @@ class AIConversationViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
         data = input_serializer.validated_data
-        document_id, query = data['document_id'], data['query']
+        document_id, query, quote = data['document_id'], data['query'], data['quote']
         include_history, history_limit = data['include_history'], data['history_limit']
 
         # Check user has access to document
@@ -1569,9 +1571,9 @@ class AIConversationViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
 
-        # Step 1: Generate query embedding
+        # Step 1: Generate query embedding (a quoted passage helps find the right part of the paper)
         try:
-            query_embedding = generate_embedding(query, user=request.user)
+            query_embedding = generate_embedding(f"{query}\n\n{quote}" if quote else query, user=request.user)
         except Exception:
             logger.exception("ask_ai: failed to embed query for document %s", document_id)
             return Response(
@@ -1608,7 +1610,7 @@ class AIConversationViewSet(viewsets.ModelViewSet):
         # Step 4: Build the prompt and call the LLM
         messages = rag.build_document_messages(
             document, relevant_chunks, query,
-            history=history, terms=get_document_terms(document)[:30],
+            history=history, terms=get_document_terms(document)[:30], quote=quote,
         )
         try:
             response = rag.answer(messages, purpose="rag", user=request.user, max_tokens=500)
@@ -1621,11 +1623,14 @@ class AIConversationViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
-        # Step 5: Save as AIConversation (single record with Q&A pair)
+        # Step 5: Save as AIConversation (single record with Q&A pair), with the numbered
+        # sources the answer's [n] citations point at
         ai_conversation = AIConversation.objects.create(
             document=document,
             user=request.user,
             user_question=query,
+            cited_text=quote,
+            sources=rag.sources_for(relevant_chunks),
             ai_response=ai_message,
             ai_model=response.model[:50],
             token_count=token_usage

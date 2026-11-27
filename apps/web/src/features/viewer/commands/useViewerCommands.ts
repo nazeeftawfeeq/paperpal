@@ -10,19 +10,19 @@ import {
   ArrowDownToLine,
   ArrowLeft,
   ArrowUpToLine,
-  BotMessageSquare,
+  Sparkles,
   ChevronLeft,
   ChevronRight,
   Eraser,
-  FileDown,
-  Focus,
+  FileOutput,
+  BookOpen,
   Hash,
   Highlighter,
   Keyboard,
-  LayoutList,
-  ListTree,
+  GalleryVerticalEnd,
+  TableOfContents,
   Maximize,
-  MessagesSquare,
+  MessageCircle,
   Minus,
   Moon,
   MousePointer2,
@@ -31,7 +31,7 @@ import {
   PanelRight,
   PenLine,
   Plus,
-  Quote,
+  TextQuote,
   Redo2,
   RotateCcw,
   RotateCw,
@@ -148,11 +148,11 @@ export function useViewerCommands({ onShare, onCite, onExport }: DocumentActions
       { id: "search:previous", label: "Previous match", group: "Search", icon: ChevronLeft, keys: ["Shift+F3", "Mod+Shift+G"], run: () => search.previousHit(), enabled: hitCount > 0, whileTyping: true },
 
       // Panels
-      { id: "rail:thumbnails", label: "Page thumbnails", group: "Panels", icon: LayoutList, keys: ["Alt+1"], run: toggleRail("thumbnails"), whileTyping: true, keywords: ["pages", "sidebar"] },
-      { id: "rail:outline", label: "Contents (outline)", group: "Panels", icon: ListTree, keys: ["Alt+2"], run: toggleRail("outline"), whileTyping: true, keywords: ["bookmarks", "toc", "table of contents"] },
+      { id: "rail:thumbnails", label: "Page thumbnails", group: "Panels", icon: GalleryVerticalEnd, keys: ["Alt+1"], run: toggleRail("thumbnails"), whileTyping: true, keywords: ["pages", "sidebar"] },
+      { id: "rail:outline", label: "Contents (outline)", group: "Panels", icon: TableOfContents, keys: ["Alt+2"], run: toggleRail("outline"), whileTyping: true, keywords: ["bookmarks", "toc", "table of contents"] },
       { id: "rail:toggle", label: railOpen ? "Hide the left sidebar" : "Show the left sidebar", group: "Panels", icon: PanelLeft, run: () => setRailOpen(!railOpen) },
-      { id: "panel:ai", label: "Ask PaperPal (AI)", group: "Panels", icon: BotMessageSquare, keys: ["Alt+A"], run: togglePanel("ai"), keywords: ["assistant", "question", "chat"] },
-      { id: "panel:chat", label: "Chat with collaborators", group: "Panels", icon: MessagesSquare, run: togglePanel("chat") },
+      { id: "panel:ai", label: "Ask PaperPal (AI)", group: "Panels", icon: Sparkles, keys: ["Alt+A"], run: togglePanel("ai"), keywords: ["assistant", "question", "chat"] },
+      { id: "panel:chat", label: "Chat with collaborators", group: "Panels", icon: MessageCircle, run: togglePanel("chat") },
       { id: "panel:toggle", label: panelOpen ? "Hide the right panel" : "Show the right panel", group: "Panels", icon: PanelRight, run: () => setPanelOpen(!panelOpen) },
       { id: "help:palette", label: "Command palette", group: "Panels", icon: Search, keys: ["Mod+K"], run: () => setPaletteOpen(true), whileTyping: true, paletteHidden: true },
       { id: "help:shortcuts", label: "Keyboard shortcuts", group: "Panels", icon: Keyboard, keys: ["?"], run: () => setShortcutsOpen(true), keywords: ["help", "keys"] },
@@ -167,13 +167,13 @@ export function useViewerCommands({ onShare, onCite, onExport }: DocumentActions
         enabled: theme !== t,
         keywords: ["theme", "colour", "color", "mode"],
       })),
-      { id: "view:focus", label: focusMode ? "Leave focus mode" : "Focus mode", group: "Appearance", icon: Focus, keys: ["F"], run: () => setFocusMode(!focusMode), keywords: ["distraction", "zen", "fullscreen", "reading"] },
+      { id: "view:focus", label: focusMode ? "Leave focus mode" : "Focus mode", group: "Appearance", icon: BookOpen, keys: ["F"], run: () => setFocusMode(!focusMode), keywords: ["distraction", "zen", "fullscreen", "reading"] },
 
       // Document
       { id: "doc:back", label: "Back to library", group: "Document", icon: ArrowLeft, run: () => navigate(back) },
-      { id: "doc:share", label: "Share…", group: "Document", icon: Share2, run: onShare },
-      { id: "doc:cite", label: "Cite…", group: "Document", icon: Quote, run: onCite, keywords: ["citation", "bibtex", "reference"] },
-      { id: "doc:export", label: "Export PDF…", group: "Document", icon: FileDown, run: onExport, keywords: ["download", "annotations"] },
+      { id: "doc:share", label: role === "owner" ? "Share…" : "Shared with you…", group: "Document", icon: Share2, run: onShare, keywords: ["access", "people"] },
+      { id: "doc:cite", label: "Cite…", group: "Document", icon: TextQuote, run: onCite, keywords: ["citation", "bibtex", "reference"] },
+      { id: "doc:export", label: "Export PDF…", group: "Document", icon: FileOutput, run: onExport, keywords: ["download", "annotations"] },
     ];
 
     if (editable) {
@@ -211,6 +211,6 @@ export function useViewerCommands({ onShare, onCite, onExport }: DocumentActions
   }, [
     stage, search, interaction, annotation, history, navigate, doc.folder, doc.my_role, theme, setTheme, focusMode, setFocusMode,
     railOpen, railTab, openRail, setRailOpen, focusSearch, panelOpen, tab, openPanel, setPanelOpen, setPaletteOpen, setShortcutsOpen,
-    highlightTool, canUndo, canRedo, hitCount, pageCount, editable, onShare, onCite, onExport,
+    highlightTool, canUndo, canRedo, hitCount, pageCount, editable, role, onShare, onCite, onExport,
   ]);
 }

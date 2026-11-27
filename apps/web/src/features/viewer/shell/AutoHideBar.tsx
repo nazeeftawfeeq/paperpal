@@ -37,7 +37,8 @@ export function usePointerNearEdge(edge: "top" | "bottom", px: number) {
 
 /**
  * The bar has the keyboard focus (a click leaves focus on a button, which mustn't pin the bar),
- * or one of its menus or popovers is open.
+ * or one of its menus or popovers is open (a trigger with aria-expanded, or `data-pinned` on
+ * the anchor of a popover that opens by itself, such as the export list).
  */
 function useBarEngaged() {
   const [engaged, setEngaged] = useState(false);
@@ -47,11 +48,11 @@ function useBarEngaged() {
     const check = () => {
       const focused = document.activeElement;
       const keyboard = !!focused && bar.contains(focused) && focused.matches(":focus-visible");
-      setEngaged(keyboard || !!bar.querySelector('[aria-expanded="true"]'));
+      setEngaged(keyboard || !!bar.querySelector('[aria-expanded="true"], [data-pinned]'));
     };
     const later = () => requestAnimationFrame(check);
     const observer = new MutationObserver(check);
-    observer.observe(bar, { subtree: true, attributes: true, attributeFilter: ["aria-expanded"] });
+    observer.observe(bar, { subtree: true, attributes: true, attributeFilter: ["aria-expanded", "data-pinned"] });
     bar.addEventListener("focusin", check);
     bar.addEventListener("focusout", later);
     return () => {
