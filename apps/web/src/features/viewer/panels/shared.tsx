@@ -5,7 +5,7 @@
  */
 import { createContext, useContext, useEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ArrowUp, Loader2, Quote, X } from "lucide-react";
+import { ArrowUp, Loader2, Quote, Square, X } from "lucide-react";
 
 import { Button } from "../../../components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../../../components/ui/dialog";
@@ -88,6 +88,7 @@ export function Composer({
   value,
   onChange,
   onSend,
+  onStop,
   busy,
   placeholder,
   autoFocusKey,
@@ -100,6 +101,8 @@ export function Composer({
   value: string;
   onChange: (v: string) => void;
   onSend: () => void;
+  /** When provided and `busy` is true, swaps the send button for a Stop button. */
+  onStop?: () => void;
   busy?: boolean;
   placeholder: string;
   /** Focus the box whenever this changes (a passage handed over from a selection). */
@@ -150,12 +153,25 @@ export function Composer({
                 if (canSend) onSend();
               }
             }}
-            className="tw:max-h-40 tw:min-h-9 tw:flex-1 tw:resize-none tw:bg-transparent tw:py-2 tw:text-sm tw:outline-none tw:placeholder:text-muted-foreground"
+            className="tw:max-h-40 tw:min-h-9 tw:flex-1 tw:resize-none tw:bg-transparent tw:py-2 tw:text-sm tw:outline-none tw:focus:outline-none tw:focus-visible:outline-none tw:placeholder:text-muted-foreground"
           />
           {extra}
-          <Button size="icon-sm" className="tw:rounded-full" aria-label="Send" disabled={!canSend} onClick={onSend}>
-            {busy ? <Loader2 className="tw:animate-spin" /> : <ArrowUp />}
-          </Button>
+          {busy && onStop ? (
+            <Button
+              type="button"
+              variant="secondary"
+              size="icon-sm"
+              className="tw:rounded-full"
+              aria-label="Stop generating"
+              onClick={onStop}
+            >
+              <Square className="tw:size-3 tw:fill-current" />
+            </Button>
+          ) : (
+            <Button size="icon-sm" className="tw:rounded-full" aria-label="Send" disabled={!canSend} onClick={onSend}>
+              {busy ? <Loader2 className="tw:animate-spin" /> : <ArrowUp />}
+            </Button>
+          )}
         </div>
       </div>
       {hint && <p className="tw:mt-1.5 tw:px-2 tw:text-center tw:text-[11px] tw:leading-tight tw:text-muted-foreground">{hint}</p>}

@@ -127,7 +127,7 @@ export function AnnotationPopover() {
           )}
           {quote && (
             <Tip label="Ask PaperPal about this passage">
-              <Button variant="ghost" size="icon-sm" aria-label="Ask PaperPal about this passage" className="tw:text-muted-foreground" onClick={() => askAI(quote.slice(0, MAX_QUOTE_CHARS))}>
+              <Button variant="ghost" size="icon-sm" aria-label="Ask PaperPal about this passage" className="tw:text-muted-foreground" onClick={() => askAI(quote.slice(0, MAX_QUOTE_CHARS), row ? row.page_index + 1 : undefined)}>
                 <Sparkles />
               </Button>
             </Tip>

@@ -1,10 +1,15 @@
-/** Record a spoken question (MediaRecorder → /voice-query/ → Whisper) and hand back the text. */
-import { useState, useRef, useCallback } from 'react';
-import { Mic, MicOff, Loader2 } from 'lucide-react';
-import { Button } from '../../../../components/ui/button';
-import { Tip } from '../../../../components/ui/tooltip';
-import { cn } from '../../../../lib/utils';
-import { voiceQuery } from '../../../../lib/api';
+/**
+ * Voice input inside the AI tab's composer (MediaRecorder → /voice-query/ → Whisper).
+ * Shows a compact live recording indicator (pulsing dot + elapsed timer + cancel + stop)
+ * while recording, discards cleanly on cancel or unmount, and reports errors via toast.
+ */
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Loader2, Mic, Square, X } from "lucide-react";
+import { toast } from "sonner";
+
+import { Button } from "../../../../components/ui/button";
+import { Tip } from "../../../../components/ui/tooltip";
+import { voiceQuery } from "../../../../lib/api";
 
 interface VoiceButtonProps {
   documentId: number;
@@ -13,7 +18,31 @@ interface VoiceButtonProps {
   disabled?: boolean;
 }
 
-type RecordingState = 'idle' | 'recording' | 'processing';
+type RecordingState = "idle" | "recording" | "processing";
+
+const MAX_DURATION = 60;
+
+function pickAudioMime(): { mimeType?: string; filename: string } {
+  if (typeof MediaRecorder === "undefined" || typeof MediaRecorder.isTypeSupported !== "function") {
+    return { filename: "recording.webm" };
+  }
+  const candidates: Array<{ mimeType: string; filename: string }> = [
+    { mimeType: "audio/webm;codecs=opus", filename: "recording.webm" },
+    { mimeType: "audio/webm", filename: "recording.webm" },
+    { mimeType: "audio/mp4", filename: "recording.m4a" },
+    { mimeType: "audio/ogg;codecs=opus", filename: "recording.ogg" },
+  ];
+  for (const c of candidates) {
+    if (MediaRecorder.isTypeSupported(c.mimeType)) return c;
+  }
+  return { filename: "recording.webm" };
+}
+
+function formatDuration(seconds: number) {
+  const mins = Math.floor(seconds / 60);
+  const secs = seconds % 60;
+  return `${mins}:${secs.toString().padStart(2, "0")}`;
+}
 
 export function VoiceButton({
   documentId,
@@ -21,173 +50,218 @@ export function VoiceButton({
   onTranscript,
   disabled = false,
 }: VoiceButtonProps) {
-  const [state, setState] = useState<RecordingState>('idle');
+  const [state, setState] = useState<RecordingState>("idle");
   const [duration, setDuration] = useState(0);
-  const [error, setError] = useState<string | null>(null);
 
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<number | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
-
-  // Max recording duration (60 seconds)
-  const MAX_DURATION = 60;
-
-  const startTimer = useCallback(() => {
-    setDuration(0);
-    timerRef.current = window.setInterval(() => {
-      setDuration((prev) => {
-        if (prev >= MAX_DURATION - 1) {
-          // Auto-stop at max duration
-          stopRecording();
-          return prev;
-        }
-        return prev + 1;
-      });
-    }, 1000);
-  }, []);
+  const cancelledRef = useRef(false);
+  const mountedRef = useRef(true);
 
   const stopTimer = useCallback(() => {
-    if (timerRef.current) {
-      clearInterval(timerRef.current);
+    if (timerRef.current !== null) {
+      window.clearInterval(timerRef.current);
       timerRef.current = null;
     }
   }, []);
 
+  const stopTracks = useCallback(() => {
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current = null;
+  }, []);
+
+  const stopRecording = useCallback(
+    (discard = false) => {
+      cancelledRef.current = discard;
+      stopTimer();
+      const recorder = recorderRef.current;
+      if (recorder && recorder.state !== "inactive") {
+        recorder.stop();
+      } else {
+        stopTracks();
+        if (mountedRef.current) setState("idle");
+      }
+    },
+    [stopTimer, stopTracks],
+  );
+
+  // Release microphone and timer if the panel unmounts mid-recording.
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      cancelledRef.current = true;
+      stopTimer();
+      const recorder = recorderRef.current;
+      if (recorder && recorder.state !== "inactive") {
+        try {
+          recorder.stop();
+        } catch {
+          /* ignore */
+        }
+      }
+      stopTracks();
+    };
+  }, [stopTimer, stopTracks]);
+
   const startRecording = useCallback(async () => {
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      toast.error("Voice recording isn't supported in this browser.");
+      return;
+    }
+
     try {
-      setError(null);
+      cancelledRef.current = false;
       chunksRef.current = [];
 
-      // Request microphone permission
-      const stream = await navigator.mediaDevices.getUserMedia({ 
+      const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
           echoCancellation: true,
           noiseSuppression: true,
           sampleRate: 16000,
-        }
+        },
       });
+      if (!mountedRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       streamRef.current = stream;
 
-      // Create MediaRecorder with webm format (widely supported)
-      const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
-        ? 'audio/webm;codecs=opus'
-        : 'audio/webm';
-      
-      const recorder = new MediaRecorder(stream, { mimeType });
-      mediaRecorderRef.current = recorder;
+      const { mimeType, filename } = pickAudioMime();
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      recorderRef.current = recorder;
 
       recorder.ondataavailable = (e) => {
-        if (e.data.size > 0) {
-          chunksRef.current.push(e.data);
-        }
+        if (e.data.size > 0) chunksRef.current.push(e.data);
       };
 
       recorder.onstop = async () => {
         stopTimer();
-        
-        // Stop all tracks
-        streamRef.current?.getTracks().forEach(track => track.stop());
-        
-        if (chunksRef.current.length === 0) {
-          setState('idle');
+        stopTracks();
+        recorderRef.current = null;
+
+        if (cancelledRef.current || !mountedRef.current || chunksRef.current.length === 0) {
+          chunksRef.current = [];
+          if (mountedRef.current) setState("idle");
           return;
         }
 
-        // Combine chunks and send to backend
-        const audioBlob = new Blob(chunksRef.current, { type: mimeType });
-        
+        const audioBlob = new Blob(chunksRef.current, { type: mimeType || recorder.mimeType || "audio/webm" });
+        chunksRef.current = [];
+
         try {
-          setState('processing');
-          const result = await voiceQuery(audioBlob, documentId, currentPage);
-          
-          if (result.transcript) {
-            onTranscript(result.transcript);
+          setState("processing");
+          const result = await voiceQuery(audioBlob, documentId, currentPage, filename);
+          if (!mountedRef.current) return;
+          const text = result.transcript?.trim();
+          if (text) {
+            onTranscript(text);
+          } else {
+            toast.info("No speech detected. Try speaking closer to the microphone.");
           }
         } catch (err) {
-          console.error('Voice transcription failed:', err);
-          const error = err as { response?: { data?: { error?: string } } };
-          setError(error.response?.data?.error || 'Transcription failed. Please try again.');
+          if (!mountedRef.current) return;
+          const apiErr = err as { response?: { data?: { error?: string; detail?: string } } };
+          toast.error(apiErr.response?.data?.error || apiErr.response?.data?.detail || "Transcription failed. Please try again.");
         } finally {
-          setState('idle');
+          if (mountedRef.current) setState("idle");
         }
       };
 
-      recorder.onerror = (e) => {
-        console.error('MediaRecorder error:', e);
-        setError('Recording failed. Please check microphone permissions.');
+      recorder.onerror = () => {
         stopTimer();
-        setState('idle');
+        stopTracks();
+        recorderRef.current = null;
+        if (mountedRef.current) {
+          toast.error("Recording failed. Please check microphone permissions.");
+          setState("idle");
+        }
       };
 
-      // Start recording
-      recorder.start(100); // Collect data every 100ms
-      setState('recording');
-      startTimer();
+      recorder.start(100);
+      setDuration(0);
+      setState("recording");
 
+      let elapsed = 0;
+      timerRef.current = window.setInterval(() => {
+        elapsed += 1;
+        if (mountedRef.current) setDuration(elapsed);
+        if (elapsed >= MAX_DURATION) {
+          stopRecording(false);
+        }
+      }, 1000);
     } catch (err) {
-      console.error('Failed to start recording:', err);
-      if ((err as Error).name === 'NotAllowedError') {
-        setError('Microphone access denied. Please allow microphone permissions.');
-      } else if ((err as Error).name === 'NotFoundError') {
-        setError('No microphone found. Please connect a microphone.');
+      stopTracks();
+      const name = (err as Error)?.name;
+      if (name === "NotAllowedError") {
+        toast.error("Microphone access denied. Please allow microphone permissions.");
+      } else if (name === "NotFoundError") {
+        toast.error("No microphone found. Please connect a microphone.");
       } else {
-        setError('Failed to start recording. Please try again.');
+        toast.error("Couldn't start recording. Please try again.");
       }
-      setState('idle');
+      if (mountedRef.current) setState("idle");
     }
-  }, [documentId, currentPage, onTranscript, startTimer, stopTimer]);
+  }, [documentId, currentPage, onTranscript, stopRecording, stopTimer, stopTracks]);
 
-  const stopRecording = useCallback(() => {
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-      mediaRecorderRef.current.stop();
-    }
-    stopTimer();
-  }, [stopTimer]);
-
-  const toggleRecording = useCallback(() => {
-    if (state === 'idle') {
-      startRecording();
-    } else if (state === 'recording') {
-      stopRecording();
-    }
-    // Do nothing if processing
-  }, [state, startRecording, stopRecording]);
-
-  // Format duration as MM:SS
-  const formatDuration = (seconds: number) => {
-    const mins = Math.floor(seconds / 60);
-    const secs = seconds % 60;
-    return `${mins}:${secs.toString().padStart(2, '0')}`;
-  };
-
-  const isRecording = state === 'recording';
-  const isProcessing = state === 'processing';
-
-  const label = isRecording ? 'Stop recording' : isProcessing ? 'Transcribing…' : 'Ask by voice';
-  return (
-    <div className="tw:flex tw:items-center tw:gap-1.5">
-      {isRecording && (
-        <span className="tw:min-w-9 tw:text-xs tw:font-medium tw:tabular-nums tw:text-destructive">{formatDuration(duration)}</span>
-      )}
-      {error && (
-        <span className="tw:max-w-36 tw:truncate tw:text-xs tw:text-destructive" title={error}>
-          {error}
+  if (state === "recording") {
+    return (
+      <div
+        role="status"
+        aria-live="polite"
+        data-testid="voice-recording"
+        className="tw:flex tw:items-center tw:gap-1 tw:rounded-full tw:bg-destructive/10 tw:py-0.5 tw:pr-1 tw:pl-2.5"
+      >
+        <span className="tw:size-2 tw:animate-pulse tw:rounded-full tw:bg-destructive" aria-hidden />
+        <span className="tw:min-w-8 tw:text-xs tw:font-medium tw:tabular-nums tw:text-destructive">
+          {formatDuration(duration)}
         </span>
-      )}
-      <Tip label={label}>
-        <Button
-          type="button"
-          variant={isRecording ? 'destructive' : 'ghost'}
-          size="icon-sm"
-          aria-label={label}
-          className={cn('tw:rounded-full tw:text-muted-foreground', isRecording && 'tw:animate-pulse tw:text-white')}
-          onClick={toggleRecording}
-          disabled={disabled || isProcessing}
-        >
-          {isProcessing ? <Loader2 className="tw:animate-spin" /> : isRecording ? <MicOff /> : <Mic />}
-        </Button>
-      </Tip>
-    </div>
+        <Tip label="Cancel recording">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Cancel recording"
+            className="pp-compact-icon tw:size-6 tw:rounded-full tw:text-muted-foreground tw:hover:text-foreground"
+            onClick={() => stopRecording(true)}
+          >
+            <X className="tw:size-3.5" />
+          </Button>
+        </Tip>
+        <Tip label="Stop and transcribe">
+          <Button
+            type="button"
+            variant="destructive"
+            size="icon-sm"
+            aria-label="Stop recording"
+            className="pp-compact-icon tw:size-6 tw:rounded-full"
+            onClick={() => stopRecording(false)}
+          >
+            <Square className="tw:size-2.5 tw:fill-current" />
+          </Button>
+        </Tip>
+      </div>
+    );
+  }
+
+  const isProcessing = state === "processing";
+  const label = isProcessing ? "Transcribing…" : "Ask by voice";
+
+  return (
+    <Tip label={label}>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-sm"
+        aria-label={label}
+        className="tw:rounded-full tw:text-muted-foreground"
+        onClick={() => void startRecording()}
+        disabled={disabled || isProcessing}
+      >
+        {isProcessing ? <Loader2 className="tw:animate-spin" /> : <Mic />}
+      </Button>
+    </Tip>
   );
 }

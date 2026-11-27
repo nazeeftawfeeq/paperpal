@@ -1,18 +1,20 @@
 /**
- * The AI tab: private RAG Q&A about this document (`ask_ai`). Answers are Markdown with inline
- * numbered citations that show the passage they come from (AIMessage). An empty conversation
- * offers a few questions to start with (each one a real AI call, only on click). A passage handed
- * over with "Ask" on selected text sits as a removable quote above the input and is sent as the
- * question's quoted context. Voice questions go through VoiceButton. History is cached in
- * localStorage per document and refreshed from the server when the tab opens.
+ * The AI tab: private RAG Q&A about this document (`ask_ai`, streamed over SSE). Answers render
+ * token-by-token as Markdown with inline numbered citations that show the passage they come from
+ * (AIMessage) and can be saved directly to the private notebook. An empty conversation offers a
+ * few questions to start with (each one a real AI call, only on click). Selection actions ("Ask",
+ * "Explain", "Define", "Summarise this page") hand over a quoted passage or submit immediately.
+ * Voice questions go through VoiceButton inside the composer. History is cached in localStorage
+ * per document and refreshed from the server when the tab opens.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, Loader2, MoreHorizontal, Sparkles, Trash2 } from "lucide-react";
+import { toast } from "sonner";
 import { useStageState } from "@embedpdf/react/stage";
 
 import { Button } from "../../../../components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../../../../components/ui/dropdown-menu";
-import { api } from "../../../../lib/api";
+import { api, askAIStream } from "../../../../lib/api";
 import { useViewer } from "../../store";
 import { Composer, ConfirmDialog, PanelActions } from "../shared";
 import { AIMessage, PaperPalMark } from "./AIMessage";
@@ -24,23 +26,26 @@ const PENDING_ID = -1;
 /** What a quote with no question of its own asks. */
 const DEFAULT_QUOTE_QUESTION = "Explain this passage.";
 
+type ConversationRow = AIConversationData & { stopped?: boolean };
+
 function cacheKey(documentId: number) {
   return `ai_conversations_${documentId}`;
 }
 
-function readCache(documentId: number): AIConversationData[] {
+function readCache(documentId: number): ConversationRow[] {
   try {
-    const parsed = JSON.parse(localStorage.getItem(cacheKey(documentId)) || "[]") as AIConversationData[];
-    return parsed.filter((c) => c.id !== PENDING_ID);
+    const parsed = JSON.parse(localStorage.getItem(cacheKey(documentId)) || "[]") as ConversationRow[];
+    return parsed.filter((c) => c.id > 0);
   } catch {
     return [];
   }
 }
 
-const byDate = (a: AIConversationData, b: AIConversationData) =>
+const byDate = (a: ConversationRow, b: ConversationRow) =>
   new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
 
 function errorText(e: unknown, fallback: string) {
+  if (e instanceof Error && e.message) return e.message;
   const err = e as { response?: { data?: { error?: string; detail?: string } } };
   return err.response?.data?.error || err.response?.data?.detail || fallback;
 }
@@ -68,7 +73,7 @@ function EmptyConversation({ onAsk, disabled }: { onAsk: (question: string) => v
           <h3 className="tw:text-sm tw:font-semibold">Ask PaperPal about this paper</h3>
         </div>
         <p className="tw:text-xs tw:leading-relaxed tw:text-muted-foreground">
-          Answers come from the paper itself, with numbered links to the passages they use. Select text and choose <b>Ask</b> to ask about a passage.
+          Answers come from the paper itself, with numbered links to the passages they use. Select text and choose <b>Ask</b>, <b>Explain</b> or <b>Define</b> to ask about a passage.
         </p>
       </div>
       {ready ? (
@@ -99,42 +104,53 @@ function EmptyConversation({ onAsk, disabled }: { onAsk: (question: string) => v
 export function AIPanel() {
   const { doc, me, askRequest, clearAsk } = useViewer();
   const currentPage = useStageState((s) => s.currentPageIndex) + 1;
-  const [conversations, setConversations] = useState<AIConversationData[]>(() => readCache(doc.id).sort(byDate));
+  const [conversations, setConversations] = useState<ConversationRow[]>(() => readCache(doc.id).sort(byDate));
   const [query, setQuery] = useState("");
   const [quote, setQuote] = useState<string | null>(null);
+  const [quotePage, setQuotePage] = useState<number | null>(null);
   const [focusKey, setFocusKey] = useState(0);
   const [loading, setLoading] = useState(false);
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const askingRef = useRef(false);
+  askingRef.current = asking;
+  const mountedRef = useRef(true);
+  const consumedAskRef = useRef<typeof askRequest>(null);
+  const sessionIdsRef = useRef<Set<number>>(new Set());
 
   useEffect(() => {
     try {
-      localStorage.setItem(cacheKey(doc.id), JSON.stringify(conversations.filter((c) => c.id !== PENDING_ID)));
+      localStorage.setItem(cacheKey(doc.id), JSON.stringify(conversations.filter((c) => c.id > 0)));
     } catch {
       /* storage full: the server still has the history */
     }
   }, [conversations, doc.id]);
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [conversations]);
+    endRef.current?.scrollIntoView({ behavior: asking ? "auto" : "smooth", block: "end" });
+  }, [conversations, asking]);
 
-  // A passage handed over from a text selection ("Ask").
   useEffect(() => {
-    if (askRequest) {
-      setQuote(askRequest.quote.slice(0, MAX_QUOTE_CHARS));
-      setFocusKey((k) => k + 1);
-      clearAsk();
-    }
-  }, [askRequest, clearAsk]);
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
       const r = await api.get<AIConversationData[]>("/library/ai-conversations/", { params: { document: doc.id } });
-      setConversations((prev) => [...r.data.sort(byDate), ...prev.filter((c) => c.id === PENDING_ID)]);
+      const fetchedIds = new Set(r.data.map((c) => c.id));
+      setConversations((prev) =>
+        [
+          ...r.data,
+          ...prev.filter((c) => (c.id < 0 || sessionIdsRef.current.has(c.id)) && !fetchedIds.has(c.id)),
+        ].sort(byDate),
+      );
       setError(null);
     } catch (e) {
       setError(errorText(e, "Couldn't load your conversation."));
@@ -147,51 +163,135 @@ export function AIPanel() {
     void load();
   }, [load]);
 
-  const ask = async (typed: string, quoted: string | null) => {
-    const question = typed.trim() || (quoted ? DEFAULT_QUOTE_QUESTION : "");
-    if (!question || asking) return;
-    setAsking(true);
-    setError(null);
-    setQuery("");
-    setQuote(null);
-    setConversations((prev) => [
-      ...prev,
-      {
-        id: PENDING_ID,
-        user: { id: me.id, username: me.username, first_name: me.first_name ?? "", last_name: me.last_name ?? "" },
-        document: doc.id,
-        user_question: question,
-        ai_response: "",
-        page_reference: null,
-        cited_text: quoted ?? "",
-        sources: [],
-        ai_model: "",
-        token_count: null,
-        created_at: new Date().toISOString(),
-      },
-    ]);
-    try {
-      const r = await api.post<AIConversationData>("/library/ai-conversations/ask_ai/", {
-        document_id: doc.id,
-        query: question,
-        ...(quoted ? { quote: quoted } : {}),
-        include_history: true,
-      });
-      setConversations((prev) => [...prev.filter((c) => c.id !== PENDING_ID), r.data]);
-    } catch (e) {
-      setConversations((prev) => prev.filter((c) => c.id !== PENDING_ID));
-      setQuery(typed);
-      setQuote(quoted);
-      setError(errorText(e, "PaperPal couldn't answer just now."));
-    } finally {
-      setAsking(false);
+  const ask = useCallback(
+    async (typed: string, quoted: string | null, pageNumber: number | null = null, quotedPage: number | null = null) => {
+      const question = typed.trim() || (quoted ? DEFAULT_QUOTE_QUESTION : "");
+      if (!question || askingRef.current) return;
+
+      const controller = new AbortController();
+      abortRef.current = controller;
+      askingRef.current = true;
+      setAsking(true);
+      setError(null);
+      setQuery("");
+      setQuote(null);
+      setQuotePage(null);
+
+      setConversations((prev) => [
+        ...prev,
+        {
+          id: PENDING_ID,
+          user: { id: me.id, username: me.username, first_name: me.first_name ?? "", last_name: me.last_name ?? "" },
+          document: doc.id,
+          user_question: question,
+          ai_response: "",
+          page_reference: pageNumber,
+          cited_text: quoted ?? "",
+          sources: [],
+          ai_model: "",
+          token_count: null,
+          created_at: new Date().toISOString(),
+        },
+      ]);
+
+      let streamedText = "";
+      try {
+        await askAIStream(
+          {
+            document_id: doc.id,
+            query: question,
+            ...(quoted ? { quote: quoted } : {}),
+            ...(quotedPage ? { quote_page: quotedPage } : {}),
+            ...(pageNumber ? { page_number: pageNumber } : {}),
+            include_history: true,
+          },
+          {
+            onSources(sources) {
+              if (!mountedRef.current) return;
+              setConversations((prev) => prev.map((c) => (c.id === PENDING_ID ? { ...c, sources } : c)));
+            },
+            onDelta(delta) {
+              streamedText += delta;
+              if (!mountedRef.current) return;
+              setConversations((prev) =>
+                prev.map((c) => (c.id === PENDING_ID ? { ...c, ai_response: c.ai_response + delta } : c)),
+              );
+            },
+            onDone(saved) {
+              sessionIdsRef.current.add(saved.id);
+              if (!mountedRef.current) return;
+              setConversations((prev) => [...prev.filter((c) => c.id !== PENDING_ID), saved]);
+            },
+          },
+          controller.signal,
+        );
+      } catch (e) {
+        if (!mountedRef.current) return;
+        if (controller.signal.aborted) {
+          if (streamedText.trim()) {
+            const stoppedId = -Date.now();
+            setConversations((prev) =>
+              prev.map((c) => (c.id === PENDING_ID ? { ...c, id: stoppedId, stopped: true } : c)),
+            );
+          } else {
+            setConversations((prev) => prev.filter((c) => c.id !== PENDING_ID));
+            setQuery(typed);
+            setQuote(quoted);
+            setQuotePage(quotedPage);
+          }
+        } else {
+          setConversations((prev) => prev.filter((c) => c.id !== PENDING_ID));
+          setQuery(typed);
+          setQuote(quoted);
+          setQuotePage(quotedPage);
+          setError(errorText(e, "PaperPal couldn't answer just now."));
+        }
+      } finally {
+        if (abortRef.current === controller) abortRef.current = null;
+        askingRef.current = false;
+        if (mountedRef.current) setAsking(false);
+      }
+    },
+    [doc.id, me.first_name, me.id, me.last_name, me.username],
+  );
+
+  const stop = useCallback(() => {
+    abortRef.current?.abort();
+  }, []);
+
+  // A selection action handed over from the page ("Ask", "Explain", "Define", "Summarise this page").
+  useEffect(() => {
+    if (!askRequest || consumedAskRef.current === askRequest) return;
+    consumedAskRef.current = askRequest;
+    if (askRequest.submit && askRequest.query) {
+      if (askingRef.current) {
+        toast.info("PaperPal is still answering — stop it or wait a moment.");
+        clearAsk();
+        return;
+      }
+      const { query: reqQuery, quote: reqQuote, pageNumber, quotePage: reqQuotePage } = askRequest;
+      clearAsk();
+      void ask(
+        reqQuery,
+        reqQuote ? reqQuote.slice(0, MAX_QUOTE_CHARS) : null,
+        pageNumber ?? null,
+        reqQuotePage ?? null,
+      );
+      return;
     }
-  };
+    if (askRequest.quote) {
+      setQuote(askRequest.quote.slice(0, MAX_QUOTE_CHARS));
+      setQuotePage(askRequest.quotePage ?? null);
+      setFocusKey((k) => k + 1);
+    }
+    clearAsk();
+  }, [askRequest, clearAsk, ask]);
 
   const clear = async () => {
     setLoading(true);
     try {
       await Promise.all(conversations.filter((c) => c.id > 0).map((c) => api.delete(`/library/ai-conversations/${c.id}/`)));
+      sessionIdsRef.current.clear();
       setConversations([]);
       localStorage.removeItem(cacheKey(doc.id));
     } catch {
@@ -229,16 +329,21 @@ export function AIPanel() {
           </div>
         )}
         {!loading && empty && <EmptyConversation onAsk={(q) => void ask(q, null)} disabled={asking} />}
-        {conversations.map((c) => (
-          <AIMessage
-            key={c.id}
-            conversation={c}
-            pending={c.id === PENDING_ID}
-            latest={c.id === latestId}
-            retryDisabled={asking}
-            onRetry={() => void ask(c.user_question, c.cited_text || null)}
-          />
-        ))}
+        {conversations.map((c) => {
+          const isPending = c.id === PENDING_ID;
+          return (
+            <AIMessage
+              key={c.id}
+              conversation={c}
+              pending={isPending && !c.ai_response}
+              streaming={isPending && Boolean(c.ai_response)}
+              stopped={c.stopped}
+              latest={c.id === latestId}
+              retryDisabled={asking}
+              onRetry={() => void ask(c.user_question, c.cited_text || null, c.page_reference)}
+            />
+          );
+        })}
         {error && (
           <div role="alert" className="tw:flex tw:items-start tw:gap-2 tw:rounded-lg tw:border tw:border-destructive/30 tw:bg-destructive/10 tw:p-3 tw:text-sm tw:text-destructive">
             <AlertCircle className="tw:mt-0.5 tw:size-4 tw:shrink-0" />
@@ -251,19 +356,26 @@ export function AIPanel() {
       <Composer
         value={query}
         onChange={setQuery}
-        onSend={() => void ask(query, quote)}
+        onSend={() => void ask(query, quote, null, quotePage)}
+        onStop={stop}
         busy={asking}
         placeholder={quote ? "Ask about this passage…" : "Ask about this paper…"}
         autoFocusKey={focusKey}
         quote={quote}
-        onRemoveQuote={() => setQuote(null)}
+        onRemoveQuote={() => {
+          setQuote(null);
+          setQuotePage(null);
+        }}
         hint="Answers come from this paper. Only you see them."
         extra={
           <VoiceButton
             documentId={doc.id}
             currentPage={currentPage}
             disabled={asking}
-            onTranscript={(text) => setQuery((prev) => (prev ? `${prev} ${text}` : text))}
+            onTranscript={(text) => {
+              setQuery((prev) => (prev ? `${prev} ${text}` : text));
+              setFocusKey((k) => k + 1);
+            }}
           />
         }
       />
