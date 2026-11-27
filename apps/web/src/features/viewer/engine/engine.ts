@@ -17,6 +17,7 @@ import { linkPlugin } from "@embedpdf/react/link";
 import { historyPlugin } from "@embedpdf/react/history";
 import { searchPlugin } from "@embedpdf/react/search";
 import { outlinePlugin } from "@embedpdf/react/outline";
+import { AREA_STROKE_WIDTH, FREETEXT_DEFAULT_COLOR, FREETEXT_DEFAULT_SIZE } from "../annotations/sync";
 
 export const engine = localEngine({
   // Noto Hebrew/Arabic fallback fonts (~210 KB gzip) only matter for PDFs that use those
@@ -44,6 +45,9 @@ export const ThumbsToken = createCapabilityToken<StageCapability>("stage-thumbs"
 export const THUMB_WIDTH = 132;
 /** Below each thumbnail: its page number. */
 export const THUMB_LABEL = 22;
+
+/** Underline, strike-through and squiggly: text markup that isn't multiplied like a highlight. */
+const TEXT_LINE_DEFAULTS = { color: "#FF6B6B", blendMode: "normal" as const };
 
 export const plugins = [
   stagePlugin({
@@ -107,7 +111,33 @@ export const plugins = [
       },
       // A new note is selected at once so its comment box opens; the tool goes back to Select.
       { id: "note", defaults: { color: "#FFD54F" }, afterCreate: { select: true, tool: "default" } },
+      // Underline, strike-through and squiggly come from the bar over selected text
+      // (`createFromSelection`), in the colour picked there.
+      { id: "underline", enables: ["text-select"], defaults: TEXT_LINE_DEFAULTS, afterCreate: { select: false, tool: "stay" } },
+      { id: "strikeout", enables: ["text-select"], defaults: TEXT_LINE_DEFAULTS, afterCreate: { select: false, tool: "stay" } },
+      { id: "squiggly", enables: ["text-select"], defaults: TEXT_LINE_DEFAULTS, afterCreate: { select: false, tool: "stay" } },
+      // The area tool: drag a box around a figure, a table or a passage of a scan (works with
+      // no text layer). Drawn only by dragging (a stray click makes nothing), never turned with
+      // a rotated view, since we store an upright box. Selected when made, so its card opens.
+      {
+        id: "square",
+        enables: ["annotation-draw"],
+        defaults: { color: "#FFD54F", strokeWidth: AREA_STROKE_WIDTH },
+        clickCreate: false,
+        upright: false,
+        afterCreate: { select: true, tool: "default" },
+      },
+      // A text box typed on the page: a click places it and typing starts; no border or fill, only
+      // the text. Its colour and size are the text's.
+      {
+        id: "free-text",
+        defaults: { color: "#000000", strokeWidth: 0, fontColor: FREETEXT_DEFAULT_COLOR, fontSize: FREETEXT_DEFAULT_SIZE },
+        upright: false,
+        afterCreate: { select: true, tool: "default", editText: true },
+      },
     ],
+    // We store annotations upright, so there's no handle to turn one.
+    chrome: { rotationHandle: { enabled: false } },
   }),
   linkPlugin(),
   // In-document search: hits in yellow, the active one in orange, multiplied with the page so

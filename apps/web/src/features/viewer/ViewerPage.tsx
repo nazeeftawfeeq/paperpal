@@ -27,7 +27,8 @@ import { ViewerProvider, useViewer } from "./store";
 import { AnnotationSync } from "./annotations/useAnnotationSync";
 import { AnnotationPopover } from "./annotations/AnnotationPopover";
 import { SelectionToolbar } from "./annotations/SelectionToolbar";
-import { Eraser } from "./annotations/Eraser";
+import { Eraser, EraserTrail } from "./annotations/Eraser";
+import { ColorMeanings } from "./annotations/ColorMeanings";
 import { ToolSettings } from "./annotations/ToolSettings";
 import { BottomBar } from "./navigation/BottomBar";
 import { FlashLayer } from "./navigation/FlashLayer";
@@ -101,6 +102,7 @@ function Pages() {
             <AnnotationLayer />
             <LinkLayer />
             <FlashLayer />
+            <EraserTrail />
           </>
         )}
       </Stage>
@@ -138,81 +140,83 @@ function Layout({ readingState }: { readingState: Promise<ReadingState | null> }
 
   return (
     <TooltipProvider>
-      <div className="pp-ui tw:flex tw:h-dvh tw:flex-col tw:overflow-hidden tw:bg-canvas tw:text-foreground">
-        <div className="tw:relative tw:flex tw:min-h-0 tw:flex-1">
-          <TopBar
-            onShare={() => setShareOpen(true)}
-            onCite={() => setCiteOpen(true)}
-            onExport={() => setExportOpen(true)}
-            exports={exports}
-            exportActions={{ onDownload: download, onCancel: (id) => void cancel(id), onRemove: (id) => void remove(id) }}
-            exportsOpen={exportsOpen}
-            onExportsOpenChange={setExportsOpen}
-            sharesVersion={sharesVersion}
-          />
-          <DocumentGate
-            fallback={<OpeningPages />}
-            error={() => (
-              <Centered>
-                <p>This PDF couldn't be opened.</p>
-                <Link to="/library" className="tw:text-primary tw:underline">
-                  Back to the library
-                </Link>
-              </Centered>
-            )}
-          >
-            <AnnotationSync>
-              <Eraser />
-              <ToolSettings />
-              <ReadingPosition saved={readingState} />
-              <AutoHideBar />
-              <ViewerCommands onShare={() => setShareOpen(true)} onCite={() => setCiteOpen(true)} onExport={() => setExportOpen(true)} />
-              <div className={belowBar}>
-                <LeftRail />
-              </div>
-              <div className="tw:flex tw:min-h-0 tw:min-w-0 tw:flex-1 tw:flex-col">
-                <Pages />
-                {/* Phones: the bar under the pages; focus mode puts it away with the top bar. */}
-                {!(focusMode && barHidden) && (
-                  <div className="tw:md:hidden">
-                    <BottomBar />
-                  </div>
-                )}
-              </div>
-              <div className={belowBar}>
-                <RightPanel />
-                <RightRail />
-              </div>
-            </AnnotationSync>
-          </DocumentGate>
+      <ColorMeanings>
+        <div className="pp-ui tw:flex tw:h-dvh tw:flex-col tw:overflow-hidden tw:bg-canvas tw:text-foreground">
+          <div className="tw:relative tw:flex tw:min-h-0 tw:flex-1">
+            <TopBar
+              onShare={() => setShareOpen(true)}
+              onCite={() => setCiteOpen(true)}
+              onExport={() => setExportOpen(true)}
+              exports={exports}
+              exportActions={{ onDownload: download, onCancel: (id) => void cancel(id), onRemove: (id) => void remove(id) }}
+              exportsOpen={exportsOpen}
+              onExportsOpenChange={setExportsOpen}
+              sharesVersion={sharesVersion}
+            />
+            <DocumentGate
+              fallback={<OpeningPages />}
+              error={() => (
+                <Centered>
+                  <p>This PDF couldn't be opened.</p>
+                  <Link to="/library" className="tw:text-primary tw:underline">
+                    Back to the library
+                  </Link>
+                </Centered>
+              )}
+            >
+              <AnnotationSync>
+                <Eraser />
+                <ToolSettings />
+                <ReadingPosition saved={readingState} />
+                <AutoHideBar />
+                <ViewerCommands onShare={() => setShareOpen(true)} onCite={() => setCiteOpen(true)} onExport={() => setExportOpen(true)} />
+                <div className={belowBar}>
+                  <LeftRail />
+                </div>
+                <div className="tw:flex tw:min-h-0 tw:min-w-0 tw:flex-1 tw:flex-col">
+                  <Pages />
+                  {/* Phones: the bar under the pages; focus mode puts it away with the top bar. */}
+                  {!(focusMode && barHidden) && (
+                    <div className="tw:md:hidden">
+                      <BottomBar />
+                    </div>
+                  )}
+                </div>
+                <div className={belowBar}>
+                  <RightPanel />
+                  <RightRail />
+                </div>
+              </AnnotationSync>
+            </DocumentGate>
+          </div>
         </div>
-      </div>
 
-      <ExportDialog
-        open={exportOpen}
-        onOpenChange={setExportOpen}
-        documentTitle={title}
-        pageCount={doc.page_count || undefined}
-        canSeeOthers={role === "owner" ? !!doc.is_shared : true}
-        onExport={async (options) => {
-          await start(doc.id, title, options);
-          // The list lives under ⋯ now, so show it: the reader sees the export run.
-          setExportsOpen(true);
-        }}
-      />
-      {shareOpen && (
-        <ShareModal
-          kind="document"
-          targetId={doc.id}
-          targetName={title}
-          isOpen={shareOpen}
-          onClose={() => setShareOpen(false)}
-          readOnly={role !== "owner"}
-          onSharesChange={() => setSharesVersion((v) => v + 1)}
+        <ExportDialog
+          open={exportOpen}
+          onOpenChange={setExportOpen}
+          documentTitle={title}
+          pageCount={doc.page_count || undefined}
+          canSeeOthers={role === "owner" ? !!doc.is_shared : true}
+          onExport={async (options) => {
+            await start(doc.id, title, options);
+            // The list lives under ⋯ now, so show it: the reader sees the export run.
+            setExportsOpen(true);
+          }}
         />
-      )}
-      {citeOpen && <CitationsModal isOpen={citeOpen} onClose={() => setCiteOpen(false)} document={doc} />}
-      <Toaster theme={theme === "dark" ? "dark" : "light"} />
+        {shareOpen && (
+          <ShareModal
+            kind="document"
+            targetId={doc.id}
+            targetName={title}
+            isOpen={shareOpen}
+            onClose={() => setShareOpen(false)}
+            readOnly={role !== "owner"}
+            onSharesChange={() => setSharesVersion((v) => v + 1)}
+          />
+        )}
+        {citeOpen && <CitationsModal isOpen={citeOpen} onClose={() => setCiteOpen(false)} document={doc} />}
+        <Toaster theme={theme === "dark" ? "dark" : "light"} />
+      </ColorMeanings>
     </TooltipProvider>
   );
 }

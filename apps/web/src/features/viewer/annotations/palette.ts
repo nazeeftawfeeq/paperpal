@@ -1,4 +1,8 @@
-/** The annotation colours offered everywhere (Phase 3 gives them renamable meanings). */
+/**
+ * The annotation colours offered for highlights, text markup, areas and notes. Each has a
+ * meaning the user can rename (ColorMeanings.tsx; defaults in the backend's
+ * `ANNOTATION_COLOR_MEANINGS`).
+ */
 export const ANNOTATION_COLORS = [
   { name: "Yellow", value: "#FFD54F" },
   { name: "Red", value: "#FF6B6B" },
@@ -21,5 +25,8 @@ export const INK_WIDTHS = [1, 2, 4, 8] as const;
 /** Highlighter pen widths, in points (a line of body text is about 12). */
 export const HIGHLIGHTER_WIDTHS = [8, 12, 18, 24] as const;
 
-/** The tools whose colours and widths show in the options row (navigation/ToolOptions). */
-export const TOOLS_WITH_OPTIONS: ReadonlySet<string> = new Set(["highlight", "ink-highlight", "ink"]);
+/** Text box sizes, in points. */
+export const FONT_SIZES = [10, 12, 16, 24] as const;
+
+/** The tools whose options show in the row above the pill (navigation/ToolOptions). */
+export const TOOLS_WITH_OPTIONS: ReadonlySet<string> = new Set(["highlight", "ink-highlight", "ink", "square", "free-text", "eraser"]);

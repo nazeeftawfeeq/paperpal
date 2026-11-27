@@ -17,11 +17,14 @@ from .views import (
     CancelExportView,
     GenerateWebCitationView,
     VoiceQueryView,
+    TagViewSet,
+    ColorLabelsView,
 )
 
 router = DefaultRouter()
 router.register(r"documents", DocumentViewSet, basename="document")
 router.register(r"annotations", AnnotationViewSet, basename="annotation")
+router.register(r"tags", TagViewSet, basename="tag")
 router.register(r"folders", FolderViewSet, basename="folder")
 router.register(r"folder-shares", FolderShareViewSet, basename="folder-share")
 router.register(r"document-shares", DocumentShareViewSet, basename="document-share")
@@ -38,4 +41,5 @@ urlpatterns = [
     path("exports/<str:task_id>/cancel/", CancelExportView.as_view(), name="cancel-export"),
     path("citations/generate-web/", GenerateWebCitationView.as_view(), name="generate-web-citation"),
     path("voice-query/", VoiceQueryView.as_view(), name="voice-query"),
+    path("color-labels/", ColorLabelsView.as_view(), name="color-labels"),
 ]

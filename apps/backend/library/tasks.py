@@ -669,6 +669,7 @@ def export_pdf_with_annotations_task(self, document_id: int, user_id: int, optio
                 'text': a.text,
                 'comment': a.comment,
                 'color': a.color,
+                'font_size': a.font_size,
                 'created_at': a.created_at,
                 'updated_at': a.updated_at,
                 'user': {

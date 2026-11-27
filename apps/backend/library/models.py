@@ -1,4 +1,5 @@
 from django.db import models, transaction, IntegrityError
+from django.db.models.functions import Lower
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
@@ -307,6 +308,12 @@ class Annotation(models.Model):
     - `client_id`: the engine's annotation name (`/NM`), made by the client.
       Engine refs change between sessions, this doesn't.
     - `sort_key`: reading order (page, then top, then left), set on save.
+    - `comment`: the author's comment; for `freetext` it is the text in the box
+      (the PDF's `/Contents` in both cases).
+    - `font_size`: the text size in points, for `freetext` only.
+    - `tags`: the author's own tags (`Tag`); others see their names.
+    - `kind` is fixed once created, except that text markup can change into
+      another text markup kind (a highlight into an underline, ...).
     """
 
     document = models.ForeignKey(
@@ -325,6 +332,8 @@ class Annotation(models.Model):
     # The author's comment (Markdown).
     comment = models.TextField(blank=True)
     color = models.CharField(max_length=7, default="#FFD54F")
+    font_size = models.FloatField(null=True, blank=True)
+    tags = models.ManyToManyField("Tag", blank=True, related_name="annotations")
     sort_key = models.CharField(max_length=32, editable=False, db_index=True)
 
     created_at = models.DateTimeField(auto_now_add=True)
@@ -352,6 +361,60 @@ class Annotation(models.Model):
 
     def __str__(self) -> str:
         return f"{self.get_kind_display()} on {self.document.title} (Page {self.page_index + 1})"
+
+
+# The annotation colours (the viewer's palette, `annotations/palette.ts`) and what each
+# means until the user renames it, as in Zotero.
+ANNOTATION_COLOR_MEANINGS = {
+    "#FFD54F": "Important",
+    "#FF6B6B": "Disagree",
+    "#51CF66": "Method",
+    "#4DABF7": "Definition",
+    "#B197FC": "Follow up",
+}
+
+
+class Tag(models.Model):
+    """
+    One user's tag for annotations. Tags are private to their user: an annotation carries
+    its author's tags, and others see only their names on it. Names are unique per user,
+    ignoring case.
+    """
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="annotation_tags")
+    name = models.CharField(max_length=50)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = [Lower("name")]
+        constraints = [
+            models.UniqueConstraint(
+                Lower("name"), "user", name="tag_name_per_user_ci",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class ColorLabel(models.Model):
+    """
+    What one annotation colour means to one user ("Important", "Method"...), when they
+    renamed it. Colours without a row keep their default (`ANNOTATION_COLOR_MEANINGS`).
+    """
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="color_labels")
+    color = models.CharField(max_length=7)
+    label = models.CharField(max_length=40)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["user", "color"], name="color_label_per_user"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.color} = {self.label}"
 
 
 class ZoomMode(models.TextChoices):

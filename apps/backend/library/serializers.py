@@ -6,6 +6,7 @@ from .models import (
     AnnotationKind,
     Document, Annotation, Folder, FolderShare, DocumentShare, ShareRole,
     ChatMessage, AIConversation, WebClip, WebClipChunk, ReadingState, ZoomMode,
+    Tag, ANNOTATION_COLOR_MEANINGS,
 )
 from .permissions import effective_role_for_folder, effective_role_for_document, ShareRole as SR, ROLE_ORDER
 
@@ -181,8 +182,17 @@ ANNOTATION_MAX_RECTS = 500
 ANNOTATION_MAX_STROKES = 200
 ANNOTATION_MAX_POINTS_PER_STROKE = 5000
 ANNOTATION_MAX_POINTS = 20000
+ANNOTATION_MAX_TAGS = 20
+TAG_MAX_CHARS = 50
 TEXT_MARKUP_KINDS = {"highlight", "underline", "strikeout", "squiggly"}
 INK_KINDS = {"ink", "ink_highlight"}
+# Kinds placed as one box: an area, a note's icon, a text box.
+SINGLE_BOX_KINDS = {"area", "note", "freetext"}
+
+
+def clean_tag_name(value: str) -> str:
+    """A tag name with its spaces tidied: no leading or trailing ones, no runs of them."""
+    return " ".join(str(value).split())
 
 
 class AnnotationSerializer(serializers.ModelSerializer):
@@ -201,12 +211,18 @@ class AnnotationSerializer(serializers.ModelSerializer):
         required=False, allow_blank=True, trim_whitespace=False,
         validators=[max_chars_validator("MAX_ANNOTATION_COMMENT_CHARS", "Comment")],
     )
+    font_size = serializers.FloatField(required=False, allow_null=True, min_value=4, max_value=144)
+    # The author's tags, by name: new names become tags of the author's.
+    tags = serializers.ListField(
+        child=serializers.CharField(max_length=TAG_MAX_CHARS, trim_whitespace=True),
+        required=False, max_length=ANNOTATION_MAX_TAGS, write_only=True,
+    )
 
     class Meta:
         model = Annotation
         fields = [
             "id", "client_id", "document", "user", "kind", "page_index",
-            "rects", "ink", "text", "comment", "color", "sort_key",
+            "rects", "ink", "text", "comment", "color", "font_size", "tags", "sort_key",
             "created_at", "updated_at",
         ]
         read_only_fields = ["user", "sort_key", "created_at", "updated_at"]
@@ -215,10 +231,34 @@ class AnnotationSerializer(serializers.ModelSerializer):
 
     def get_fields(self):
         fields = super().get_fields()
-        if self.instance is not None:  # updates can't move an annotation to another document, kind or page
-            for name in ("document", "client_id", "kind", "page_index"):
+        if self.instance is not None:  # updates can't move an annotation to another document or page
+            for name in ("document", "client_id", "page_index"):
                 fields[name].read_only = True
         return fields
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        data["tags"] = [t.name for t in instance.tags.all()]
+        return data
+
+    def validate_kind(self, value):
+        before = getattr(self.instance, "kind", None)
+        # Text markup may become another text markup kind (the engine keeps it the same
+        # annotation); nothing else changes kind.
+        if before is not None and value != before and not (before in TEXT_MARKUP_KINDS and value in TEXT_MARKUP_KINDS):
+            raise serializers.ValidationError("Only text markup can change kind, and only into another text markup kind.")
+        return value
+
+    def validate_tags(self, value):
+        names, seen = [], set()
+        for raw in value:
+            name = clean_tag_name(raw)
+            if not name:
+                raise serializers.ValidationError("Tags can't be empty.")
+            if name.lower() not in seen:
+                seen.add(name.lower())
+                names.append(name)
+        return names
 
     def validate_page_index(self, value):
         document = self.initial_data.get("document")
@@ -286,11 +326,73 @@ class AnnotationSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError({"ink": "Only ink annotations have strokes."})
         if kind not in TEXT_MARKUP_KINDS and data.get("text"):
             raise serializers.ValidationError({"text": "Only text markup annotations quote text."})
+        if kind in SINGLE_BOX_KINDS and len(rects) != 1:
+            raise serializers.ValidationError({"rects": "This kind of annotation is one box."})
+        if kind != "freetext" and data.get("font_size") is not None:
+            raise serializers.ValidationError({"font_size": "Only text boxes have a font size."})
         if self.instance is None:
             document = data["document"]
             if Annotation.objects.filter(document=document, client_id=data["client_id"]).exists():
                 raise serializers.ValidationError({"client_id": "An annotation with this client_id already exists."})
         return data
+
+    def _set_tags(self, annotation, names):
+        owner = annotation.user
+        tags = []
+        for name in names:
+            tag = Tag.objects.filter(user=owner, name__iexact=name).first() or Tag.objects.create(user=owner, name=name)
+            tags.append(tag)
+        annotation.tags.set(tags)
+
+    def create(self, validated_data):
+        names = validated_data.pop("tags", None)
+        annotation = super().create(validated_data)
+        if names:
+            self._set_tags(annotation, names)
+        return annotation
+
+    def update(self, instance, validated_data):
+        names = validated_data.pop("tags", None)
+        # Saving bumps updated_at, so other readers' polling sees a change of tags too.
+        annotation = super().update(instance, validated_data)
+        if names is not None:
+            self._set_tags(annotation, names)
+        return annotation
+
+
+class TagSerializer(serializers.ModelSerializer):
+    """One of the user's tags, with how many annotations carry it (GET/PATCH/DELETE tags/)."""
+    name = serializers.CharField(max_length=TAG_MAX_CHARS)
+    annotation_count = serializers.IntegerField(read_only=True)
+
+    class Meta:
+        model = Tag
+        fields = ["id", "name", "annotation_count", "created_at"]
+        read_only_fields = ["created_at"]
+
+    def validate_name(self, value):
+        name = clean_tag_name(value)
+        if not name:
+            raise serializers.ValidationError("Tags can't be empty.")
+        user = self.context["request"].user
+        clash = Tag.objects.filter(user=user, name__iexact=name)
+        if self.instance is not None:
+            clash = clash.exclude(pk=self.instance.pk)
+        if clash.exists():
+            raise serializers.ValidationError("You already have a tag with this name.")
+        return name
+
+
+class ColorLabelSerializer(serializers.Serializer):
+    """Body of PUT color-labels/: rename one palette colour; a blank label restores its default."""
+    color = serializers.ChoiceField(choices=list(ANNOTATION_COLOR_MEANINGS))
+    label = serializers.CharField(max_length=40, allow_blank=True, trim_whitespace=True)
+
+    def to_internal_value(self, data):
+        # Colours are compared in upper case, as the viewer stores them.
+        if isinstance(data, dict) and isinstance(data.get("color"), str):
+            data = {**data, "color": data["color"].upper()}
+        return super().to_internal_value(data)
 
 
 class ReadingStateSerializer(serializers.ModelSerializer):

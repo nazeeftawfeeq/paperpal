@@ -3,7 +3,8 @@ Seed the throwaway users and documents the web end-to-end tests use (apps/web/e2
 
 Local development only: it refuses to run unless DEBUG is on. Every run puts the e2e data
 back the way the tests expect: it sets the users' password, deletes the e2e owner's
-documents and makes them again, with their shares and one annotation. No Celery task runs,
+documents and makes them again, with their shares and one annotation, and clears the
+users' tags and colour meanings. No Celery task runs,
 so seeding costs no AI money. Deleting the documents also deletes everyone's reading state
 in them, so the viewer opens them at the first page again.
 
@@ -23,7 +24,7 @@ from django.utils import timezone
 from reportlab.lib.pagesizes import letter
 from reportlab.pdfgen import canvas
 
-from library.models import Annotation, Document, DocumentShare, ProcessingStatus, ShareRole
+from library.models import Annotation, ColorLabel, Document, DocumentShare, ProcessingStatus, ShareRole, Tag
 
 OWNER, COMMENTER, VIEWER = "e2e_owner", "e2e_commenter", "e2e_viewer"
 DEFAULT_PASSWORD = "paperpal-e2e-local"
@@ -127,6 +128,9 @@ class Command(BaseCommand):
             raise CommandError("seed_e2e only runs with DEBUG=True (local development).")
         with transaction.atomic():
             users = {name: self._user(name, options["password"]) for name in (OWNER, COMMENTER, VIEWER)}
+            # Tags and colour meanings start from the defaults on every run too.
+            Tag.objects.filter(user__in=users.values()).delete()
+            ColorLabel.objects.filter(user__in=users.values()).delete()
             for doc in Document.objects.filter(owner=users[OWNER]):
                 doc.file.delete(save=False)
                 doc.delete()

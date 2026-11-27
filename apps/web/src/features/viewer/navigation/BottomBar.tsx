@@ -1,7 +1,8 @@
 /**
- * The floating pill at the bottom of the page area: page number, zoom, the tools, and undo and
- * redo. Below `md` it becomes a full-width bar. The active tool's colours and widths float above
- * it (ToolOptions).
+ * The floating pill at the bottom of the page area: page number, zoom, the tools in two groups
+ * (marking: highlight, draw, erase; adding: note, text box, area), and undo and redo. Below
+ * `md` it becomes a full-width bar with the adding tools behind one button, and undo and redo
+ * float above it. The active tool's options float above it too (ToolOptions).
  */
 import { useEffect, useState } from "react";
 import {
@@ -18,8 +19,11 @@ import {
   Redo2,
   RotateCcw,
   RotateCw,
+  SquareDashed,
   StickyNote,
+  Type,
   Undo2,
+  type LucideIcon,
 } from "lucide-react";
 import { useStage, useStageState } from "@embedpdf/react/stage";
 import { useInteraction, useInteractionState } from "@embedpdf/react/interaction";
@@ -189,7 +193,11 @@ function ToolButton({
         size="icon-sm"
         aria-label={label}
         aria-pressed={active}
-        className={cn("tw:relative", active && "tw:bg-primary tw:text-primary-foreground tw:hover:bg-primary/90 tw:hover:text-primary-foreground")}
+        className={cn(
+          "tw:relative",
+          // A soft tint for the tool in use, rather than a solid block.
+          active && "tw:bg-primary/12 tw:text-primary tw:ring-1 tw:ring-primary/25 tw:hover:bg-primary/18 tw:hover:text-primary",
+        )}
         onClick={onClick}
       >
         {children}
@@ -205,12 +213,65 @@ function ToolButton({
   );
 }
 
+interface ToolSpec {
+  tool: string;
+  label: string;
+  /** The short name in the phone's Add menu. */
+  name: string;
+  Icon: LucideIcon;
+  swatch?: string;
+}
+
+/** On phones: one button for the adding tools (note, text box, area), showing the one in use. */
+function AddMenu({ tools, active, use }: { tools: ToolSpec[]; active: string | null; use: (tool: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const current = tools.find((t) => t.tool === active);
+  const Icon = current?.Icon ?? Plus;
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label={current ? `${current.name} (add tools)` : "Add a note, text box or area"}
+          aria-pressed={!!current}
+          className={cn("tw:relative", current && "tw:bg-primary/12 tw:text-primary tw:ring-1 tw:ring-primary/25")}
+        >
+          <Icon />
+          <ChevronDown aria-hidden className="tw:absolute tw:right-0.5 tw:bottom-0.5 tw:size-2.5! tw:opacity-60" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent side="top" align="end" className="tw:w-48 tw:p-1">
+        {tools.map(({ tool, name, Icon: I }) => (
+          <button
+            key={tool}
+            type="button"
+            aria-pressed={active === tool}
+            className={cn(
+              "tw:flex tw:min-h-11 tw:w-full tw:items-center tw:gap-2 tw:rounded-md tw:px-2 tw:text-left tw:text-sm tw:hover:bg-accent tw:[&_svg]:size-4",
+              active === tool && "tw:text-primary",
+            )}
+            onClick={() => {
+              setOpen(false);
+              use(tool);
+            }}
+          >
+            <I /> {name}
+          </button>
+        ))}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 function ToolPalette() {
   const { role, highlightTool, toolOptionsOpen, setToolOptionsOpen } = useViewer();
   const interaction = useInteraction();
   const active = useInteractionState((s) => s.activeToolId);
   const highlightDefaults = useAnnotationDefaults("highlight") as { color?: string };
   const inkDefaults = useAnnotationDefaults("ink") as { color?: string };
+  const areaDefaults = useAnnotationDefaults("square") as { color?: string };
+  const textDefaults = useAnnotationDefaults("free-text") as { fontColor?: string };
   if (!canAnnotate(role)) return null;
 
   const highlighting = active === "highlight" || active === "ink-highlight";
@@ -220,29 +281,43 @@ function ToolPalette() {
     else if (isActive) interaction.activateTool("pointer");
     else if (interaction.hasTool(tool)) interaction.activateTool(tool);
   };
+  const adding: ToolSpec[] = [
+    { tool: "note", label: "Note (N)", name: "Note", Icon: StickyNote },
+    { tool: "free-text", label: "Text box (T)", name: "Text box", Icon: Type, swatch: textDefaults.fontColor },
+    { tool: "square", label: "Area (A): box a figure or a passage, also on scans", name: "Area", Icon: SquareDashed, swatch: areaDefaults.color },
+  ];
 
   return (
-    <div className="tw:flex tw:shrink-0 tw:items-center tw:gap-0.5">
+    <div className="tw:flex tw:shrink-0 tw:items-center tw:gap-1">
       <ToolButton label="Select (V)" active={active === "pointer"} onClick={() => use("pointer")}>
         <MousePointer2 />
       </ToolButton>
-      <ToolButton
-        label="Highlight (H)"
-        active={highlighting}
-        swatch={highlightDefaults.color}
-        onClick={() => use(highlightTool, highlighting)}
-      >
-        <Highlighter />
-      </ToolButton>
-      <ToolButton label="Note (N)" active={active === "note"} onClick={() => use("note")}>
-        <StickyNote />
-      </ToolButton>
-      <ToolButton label="Draw (D)" active={active === "ink"} swatch={inkDefaults.color} onClick={() => use("ink")}>
-        <PenLine />
-      </ToolButton>
-      <ToolButton label="Eraser (E): drag over your drawings and highlights" active={active === ERASER_TOOL} onClick={() => use(ERASER_TOOL)}>
-        <Eraser />
-      </ToolButton>
+      <div role="group" aria-label="Mark" className="tw:flex tw:items-center tw:gap-0.5 tw:md:border-l tw:md:border-border tw:md:pl-1">
+        <ToolButton
+          label="Highlight (H)"
+          active={highlighting}
+          swatch={highlightDefaults.color}
+          onClick={() => use(highlightTool, highlighting)}
+        >
+          <Highlighter />
+        </ToolButton>
+        <ToolButton label="Draw (D)" active={active === "ink"} swatch={inkDefaults.color} onClick={() => use("ink")}>
+          <PenLine />
+        </ToolButton>
+        <ToolButton label="Eraser (E)" active={active === ERASER_TOOL} onClick={() => use(ERASER_TOOL)}>
+          <Eraser />
+        </ToolButton>
+      </div>
+      <div role="group" aria-label="Add" className="tw:hidden tw:items-center tw:gap-0.5 tw:border-l tw:border-border tw:pl-1 tw:md:flex">
+        {adding.map(({ tool, label, Icon, swatch }) => (
+          <ToolButton key={tool} label={label} active={active === tool} swatch={swatch} onClick={() => use(tool)}>
+            <Icon />
+          </ToolButton>
+        ))}
+      </div>
+      <div className="tw:md:hidden">
+        <AddMenu tools={adding} active={active} use={use} />
+      </div>
     </div>
   );
 }
@@ -297,7 +372,7 @@ export function BottomBar() {
         className={cn(
           "pp-ui tw:pointer-events-auto tw:flex tw:items-center tw:gap-1 tw:border-border tw:bg-popover/95 tw:text-popover-foreground tw:backdrop-blur",
           // phone: a full-width bar; md+: a floating pill
-          "tw:w-full tw:justify-between tw:overflow-x-auto tw:border-t tw:px-0.5 tw:py-1 tw:pb-[max(0.25rem,env(safe-area-inset-bottom))]",
+          "tw:w-full tw:justify-between tw:overflow-x-auto tw:border-t tw:px-0.5 tw:pt-px tw:pb-[max(1px,env(safe-area-inset-bottom))]",
           "tw:md:w-auto tw:md:justify-start tw:md:rounded-full tw:md:border tw:md:px-2 tw:md:py-1 tw:md:shadow-lg",
         )}
       >

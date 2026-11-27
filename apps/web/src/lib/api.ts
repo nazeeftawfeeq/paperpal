@@ -272,15 +272,26 @@ export interface Annotation {
   ink: InkStroke[];
   /** The quoted text under a text markup annotation. */
   text: string;
+  /** The author's comment; for a text box (`freetext`), the text in the box. */
   comment: string;
   color: string;
+  /** A text box's font size in points; null for every other kind. */
+  font_size: number | null;
+  /** The author's tags, by name. */
+  tags: string[];
   sort_key: string;
   created_at: string;
   updated_at: string;
 }
-export type AnnotationCreate = Pick<Annotation, "client_id" | "document" | "kind" | "page_index" | "rects" | "ink" | "text" | "comment" | "color">;
-/** What a PATCH may change; the identity fields are fixed. */
-export type AnnotationPatch = Pick<Annotation, "rects" | "ink" | "comment" | "color">;
+export type AnnotationCreate = Pick<
+  Annotation,
+  "client_id" | "document" | "kind" | "page_index" | "rects" | "ink" | "text" | "comment" | "color" | "font_size"
+> & { tags?: string[] };
+/**
+ * What a PATCH may change. The document, client id and page are fixed, and the kind too,
+ * except that text markup can become another text markup kind.
+ */
+export type AnnotationPatch = Pick<Annotation, "kind" | "rects" | "ink" | "comment" | "color" | "font_size">;
 
 export type Folder = {
   id: number;
@@ -591,7 +602,7 @@ export async function createAnnotation(data: AnnotationCreate) {
   return r.data;
 }
 
-export async function updateAnnotation(id: number, data: Partial<AnnotationPatch>) {
+export async function updateAnnotation(id: number, data: Partial<AnnotationPatch> & { tags?: string[] }) {
   const r = await api.patch<Annotation>(`/library/annotations/${id}/`, data);
   return r.data;
 }
@@ -602,6 +613,47 @@ export async function deleteAnnotation(id: number) {
 
 export async function bulkDeleteAnnotations(ids: number[]) {
   await api.post("/library/annotations/bulk_delete/", { ids });
+}
+
+/** One of the user's own annotation tags. Tags are made by naming them on an annotation. */
+export interface AnnotationTag {
+  id: number;
+  name: string;
+  annotation_count: number;
+  created_at: string;
+}
+
+export async function listTags() {
+  const r = await api.get<AnnotationTag[]>("/library/tags/");
+  return r.data;
+}
+
+export async function renameTag(id: number, name: string) {
+  const r = await api.patch<AnnotationTag>(`/library/tags/${id}/`, { name });
+  return r.data;
+}
+
+export async function deleteTag(id: number) {
+  await api.delete(`/library/tags/${id}/`);
+}
+
+/** What an annotation colour means to the user ("Important"), Zotero-style. */
+export interface ColorLabel {
+  color: string;
+  label: string;
+  default_label: string;
+  is_default: boolean;
+}
+
+export async function getColorLabels() {
+  const r = await api.get<ColorLabel[]>("/library/color-labels/");
+  return r.data;
+}
+
+/** Rename a colour; a blank label puts its default back. Answers with every colour. */
+export async function setColorLabel(color: string, label: string) {
+  const r = await api.put<ColorLabel[]>("/library/color-labels/", { color, label });
+  return r.data;
 }
 
 /* ---------------- Reading state ---------------- */

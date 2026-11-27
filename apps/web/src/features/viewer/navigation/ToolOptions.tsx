@@ -1,55 +1,68 @@
 /**
- * The active drawing tool's options, in a row that floats above the tool pill (above the bar
- * on phones): the highlighter's mode (text or freehand), colours and widths. It opens whenever
- * another tool is picked (ToolSettings) and a tap on the active tool's button hides or shows it.
+ * The active tool's options, in a row that floats above the tool pill (above the bar on phones):
+ * the highlighter's mode (text or freehand), colours and widths; the pen's colours and widths;
+ * an area's colour; a text box's colour and size; the eraser's mode (whole or part). It opens
+ * whenever another tool is picked (ToolSettings) and a tap on the active tool's button hides or
+ * shows it. Palette colours show their meaning (ColorMeanings) on hover.
  */
-import { Brush, TextCursor } from "lucide-react";
+import { Brush, Eraser, Scissors, TextCursor, type LucideIcon } from "lucide-react";
 import { useAnnotation, useAnnotationDefaults } from "@embedpdf/react/annotation";
 import { useInteraction, useInteractionState } from "@embedpdf/react/interaction";
 
 import { Separator } from "../../../components/ui/separator";
 import { cn } from "../../../lib/utils";
-import { useViewer, type HighlightTool } from "../store";
-import { ANNOTATION_COLORS, HIGHLIGHTER_WIDTHS, INK_COLORS, INK_WIDTHS, TOOLS_WITH_OPTIONS } from "../annotations/palette";
+import { useViewer, type EraserMode, type HighlightTool } from "../store";
+import { ANNOTATION_COLORS, FONT_SIZES, HIGHLIGHTER_WIDTHS, INK_COLORS, INK_WIDTHS, TOOLS_WITH_OPTIONS } from "../annotations/palette";
+import { Swatches } from "../annotations/controls";
+import { ERASER_TOOL } from "../annotations/eraserGeometry";
+import { FREETEXT_DEFAULT_COLOR, FREETEXT_DEFAULT_SIZE } from "../annotations/sync";
 
-type Defaults = { color?: string; strokeWidth?: number };
+type Defaults = { color?: string; strokeWidth?: number; fontColor?: string; fontSize?: number };
 
-function Swatches({
+/** The tools that share the highlighter's colour. */
+const HIGHLIGHT_COLOR_TOOLS = ["highlight", "ink-highlight", "underline", "strikeout", "squiggly"];
+
+const HIGHLIGHT_MODES = [
+  { value: "highlight" as const, label: "Text", hint: "Highlight text you select", Icon: TextCursor },
+  { value: "ink-highlight" as const, label: "Freehand", hint: "Highlight freehand, like a marker (for scans and figures)", Icon: Brush },
+];
+
+const ERASER_MODES = [
+  { value: "whole" as const, label: "Whole", hint: "Erase whole drawings and highlights", Icon: Eraser },
+  { value: "part" as const, label: "Part", hint: "Erase only the part of a drawing you drag over", Icon: Scissors },
+];
+
+/** Two modes as one pill-shaped radio group. Icons only on phones, so the modes and the colours share a line. */
+function Modes<T extends string>({
   label,
-  colors,
   value,
+  modes,
   onPick,
 }: {
   label: string;
-  colors: readonly { name: string; value: string }[];
-  value: string;
-  onPick: (color: string) => void;
+  value: T;
+  modes: readonly { value: T; label: string; hint: string; Icon: LucideIcon }[];
+  onPick: (value: T) => void;
 }) {
   return (
-    <div className="tw:flex tw:items-center tw:gap-0.5" role="radiogroup" aria-label={label}>
-      {colors.map((c) => {
-        const on = value.toUpperCase() === c.value;
-        return (
-          <button
-            key={c.value}
-            type="button"
-            role="radio"
-            aria-checked={on}
-            aria-label={c.name}
-            title={c.name}
-            className="tw:flex tw:size-8 tw:items-center tw:justify-center tw:rounded-full tw:hover:bg-accent"
-            onClick={() => onPick(c.value)}
-          >
-            <span
-              className={cn(
-                "tw:block tw:size-5 tw:rounded-full tw:ring-1 tw:ring-black/15 tw:transition-transform",
-                on && "tw:scale-110 tw:ring-2 tw:ring-ring tw:ring-offset-2 tw:ring-offset-popover",
-              )}
-              style={{ background: c.value }}
-            />
-          </button>
-        );
-      })}
+    <div className="tw:flex tw:items-center tw:gap-0.5 tw:rounded-full tw:bg-muted tw:p-0.5" role="radiogroup" aria-label={label}>
+      {modes.map(({ value: v, label: l, hint, Icon }) => (
+        <button
+          key={v}
+          type="button"
+          role="radio"
+          aria-checked={value === v}
+          aria-label={l}
+          title={hint}
+          className={cn(
+            "tw:flex tw:h-7 tw:items-center tw:gap-1 tw:rounded-full tw:px-2.5 tw:text-xs tw:font-medium tw:text-muted-foreground tw:hover:text-foreground",
+            value === v && "tw:bg-background tw:text-foreground tw:shadow-sm",
+          )}
+          onClick={() => onPick(v)}
+        >
+          <Icon className="tw:size-3.5" /> <span className="tw:hidden tw:md:inline">{l}</span>
+        </button>
+      ))}
     </div>
   );
 }
@@ -98,29 +111,24 @@ function Widths({
   );
 }
 
-function HighlightMode({ value, onPick }: { value: HighlightTool; onPick: (tool: HighlightTool) => void }) {
-  const modes = [
-    { tool: "highlight" as const, label: "Text", hint: "Highlight text you select", Icon: TextCursor },
-    { tool: "ink-highlight" as const, label: "Freehand", hint: "Highlight freehand, like a marker (for scans and figures)", Icon: Brush },
-  ];
+function FontSizes({ value, onPick }: { value: number; onPick: (size: number) => void }) {
   return (
-    <div className="tw:flex tw:items-center tw:gap-0.5 tw:rounded-full tw:bg-muted tw:p-0.5" role="radiogroup" aria-label="Highlighter">
-      {modes.map(({ tool, label, hint, Icon }) => (
+    <div className="tw:flex tw:items-center tw:gap-0.5" role="radiogroup" aria-label="Text size">
+      {FONT_SIZES.map((s) => (
         <button
-          key={tool}
+          key={s}
           type="button"
           role="radio"
-          aria-checked={value === tool}
-          aria-label={label}
-          title={hint}
+          aria-checked={value === s}
+          aria-label={`${s} pt`}
+          title={`${s} pt`}
           className={cn(
-            "tw:flex tw:h-7 tw:items-center tw:gap-1 tw:rounded-full tw:px-2.5 tw:text-xs tw:font-medium tw:text-muted-foreground tw:hover:text-foreground",
-            value === tool && "tw:bg-background tw:text-foreground tw:shadow-sm",
+            "tw:flex tw:h-8 tw:min-w-8 tw:items-center tw:justify-center tw:rounded-md tw:px-1 tw:text-xs tw:tabular-nums tw:hover:bg-accent",
+            value === s && "tw:bg-accent tw:font-semibold tw:ring-1 tw:ring-ring",
           )}
-          onClick={() => onPick(tool)}
+          onClick={() => onPick(s)}
         >
-          {/* Icons only on phones, so the mode and the colours share one line. */}
-          <Icon className="tw:size-3.5" /> <span className="tw:hidden tw:md:inline">{label}</span>
+          {s}
         </button>
       ))}
     </div>
@@ -128,13 +136,15 @@ function HighlightMode({ value, onPick }: { value: HighlightTool; onPick: (tool:
 }
 
 export function ToolOptions() {
-  const { setHighlightTool, toolOptionsOpen } = useViewer();
+  const { setHighlightTool, toolOptionsOpen, eraserMode, setEraserMode } = useViewer();
   const interaction = useInteraction();
   const annotation = useAnnotation();
   const active = useInteractionState((s) => s.activeToolId);
   const highlight = useAnnotationDefaults("highlight") as Defaults;
   const marker = useAnnotationDefaults("ink-highlight") as Defaults;
   const ink = useAnnotationDefaults("ink") as Defaults;
+  const area = useAnnotationDefaults("square") as Defaults;
+  const text = useAnnotationDefaults("free-text") as Defaults;
   if (!toolOptionsOpen || !active || !TOOLS_WITH_OPTIONS.has(active)) return null;
 
   const row = (label: string, children: React.ReactNode) => (
@@ -152,6 +162,33 @@ export function ToolOptions() {
     </div>
   );
   const divider = <Separator orientation="vertical" className="tw:hidden tw:h-5 tw:md:block" />;
+
+  if (active === ERASER_TOOL) {
+    return row("Eraser options", <Modes<EraserMode> label="Eraser" value={eraserMode} modes={ERASER_MODES} onPick={setEraserMode} />);
+  }
+
+  if (active === "square") {
+    return row(
+      "Area options",
+      <Swatches label="Area colour" colors={ANNOTATION_COLORS} value={area.color ?? ""} onPick={(color) => annotation.tools.updateDefaults("square", { color })} />,
+    );
+  }
+
+  if (active === "free-text") {
+    return row(
+      "Text box options",
+      <>
+        <Swatches
+          label="Text colour"
+          colors={INK_COLORS}
+          value={text.fontColor ?? FREETEXT_DEFAULT_COLOR}
+          onPick={(fontColor) => annotation.tools.updateDefaults("free-text", { fontColor })}
+        />
+        {divider}
+        <FontSizes value={text.fontSize ?? FREETEXT_DEFAULT_SIZE} onPick={(fontSize) => annotation.tools.updateDefaults("free-text", { fontSize })} />
+      </>,
+    );
+  }
 
   if (active === "ink") {
     return row(
@@ -175,8 +212,10 @@ export function ToolOptions() {
   return row(
     "Highlighter options",
     <>
-      <HighlightMode
+      <Modes<HighlightTool>
+        label="Highlighter"
         value={active as HighlightTool}
+        modes={HIGHLIGHT_MODES}
         onPick={(tool) => {
           setHighlightTool(tool);
           interaction.activateTool(tool);
@@ -187,10 +226,9 @@ export function ToolOptions() {
         label="Highlighter colour"
         colors={ANNOTATION_COLORS}
         value={color}
-        // One colour for both modes, so switching mode keeps it.
+        // One colour for both modes, and for the underline, strike-through and squiggle.
         onPick={(c) => {
-          annotation.tools.updateDefaults("highlight", { color: c });
-          annotation.tools.updateDefaults("ink-highlight", { color: c });
+          for (const tool of HIGHLIGHT_COLOR_TOOLS) annotation.tools.updateDefaults(tool, { color: c });
         }}
       />
       {active === "ink-highlight" && (
