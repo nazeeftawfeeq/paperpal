@@ -5,7 +5,7 @@ from django.contrib.auth import get_user_model
 from .models import (
     AnnotationKind,
     Document, Annotation, Folder, FolderShare, DocumentShare, ShareRole,
-    ChatMessage, AIConversation, WebClip, WebClipChunk
+    ChatMessage, AIConversation, WebClip, WebClipChunk, ReadingState, ZoomMode,
 )
 from .permissions import effective_role_for_folder, effective_role_for_document, ShareRole as SR, ROLE_ORDER
 
@@ -281,6 +281,31 @@ class AnnotationSerializer(serializers.ModelSerializer):
             if Annotation.objects.filter(document=document, client_id=data["client_id"]).exists():
                 raise serializers.ValidationError({"client_id": "An annotation with this client_id already exists."})
         return data
+
+
+class ReadingStateSerializer(serializers.ModelSerializer):
+    """
+    Body and answer of GET/PUT documents/<id>/reading-state/ (see `ReadingState`). Every
+    field is required on PUT: the viewer always sends the whole state.
+    """
+    page_index = serializers.IntegerField(min_value=0, max_value=100_000)
+    position_x = serializers.FloatField(min_value=0, max_value=1)
+    position_y = serializers.FloatField(min_value=0, max_value=1)
+    zoom = serializers.FloatField(min_value=0.05, max_value=64)
+    zoom_mode = serializers.ChoiceField(choices=ZoomMode.choices)
+    rotation = serializers.ChoiceField(choices=[0, 90, 180, 270])
+
+    class Meta:
+        model = ReadingState
+        fields = ["page_index", "position_x", "position_y", "zoom", "zoom_mode", "rotation", "updated_at"]
+        read_only_fields = ["updated_at"]
+
+    def validate_page_index(self, value: int) -> int:
+        # page_count is 0 until processing has counted the pages; then a page past the end is refused.
+        document = self.context.get("document")
+        if document is not None and document.page_count and value >= document.page_count:
+            raise serializers.ValidationError(f"The document has {document.page_count} pages.")
+        return value
 
 
 class FolderSerializer(serializers.ModelSerializer):

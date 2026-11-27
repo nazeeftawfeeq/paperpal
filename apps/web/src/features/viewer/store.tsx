@@ -1,8 +1,9 @@
 /**
- * Viewer UI state that several parts of the page share: theme, the right panel and its
- * tab, a question handed to the AI tab, the citation flash, which highlighter the Highlight button
+ * Viewer UI state that several parts of the page share: theme and focus mode, the left rail
+ * and its tab, the right panel and its tab, the command palette and the shortcuts sheet, a
+ * question handed to the AI tab, the citation flash, which highlighter the Highlight button
  * picks (text or freehand) and whether the active tool's options row is open. Engine state
- * (zoom, page, active tool, annotations) stays in EmbedPDF and is read through its hooks.
+ * (zoom, page, active tool, annotations, search) stays in EmbedPDF and is read through its hooks.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Document } from "../../lib/api";
@@ -10,10 +11,16 @@ import type { User } from "../../contexts/UserContext";
 import type { Role } from "./annotations/sync";
 
 export type PanelTab = "ai" | "chat";
-export type Theme = "light" | "dark";
+/** The left rail's tabs: page thumbnails, the PDF's outline, and search hits. */
+export type RailTab = "thumbnails" | "outline" | "search";
+export const THEMES = ["light", "sepia", "dark"] as const;
+export type Theme = (typeof THEMES)[number];
 /** The Highlight button's two modes: highlight selected text, or a freehand highlighter pen. */
 export type HighlightTool = "highlight" | "ink-highlight";
 export type Flash = { pageIndex: number; rect?: { x: number; y: number; width: number; height: number } } | null;
+
+export const PHONE_QUERY = "(max-width: 767.98px)";
+const isPhone = () => window.matchMedia(PHONE_QUERY).matches;
 
 interface ViewerState {
   doc: Document;
@@ -21,12 +28,29 @@ interface ViewerState {
   role: Role;
   theme: Theme;
   setTheme: (theme: Theme) => void;
+  /** Focus mode: only the pages; the bars come back while the pointer is near them. */
+  focusMode: boolean;
+  setFocusMode: (on: boolean) => void;
+  /** The top bar slid away while reading (shell/AutoHideBar decides). */
+  barHidden: boolean;
+  setBarHidden: (hidden: boolean) => void;
+  railOpen: boolean;
+  setRailOpen: (open: boolean) => void;
+  railTab: RailTab;
+  openRail: (tab: RailTab) => void;
+  /** Each ask for the search box (Ctrl+F, the palette) is a new object, so the box takes focus. */
+  searchRequest: { query?: string } | null;
+  focusSearch: (query?: string) => void;
   panelOpen: boolean;
   setPanelOpen: (open: boolean) => void;
   tab: PanelTab;
   openPanel: (tab: PanelTab) => void;
   panelWidth: number;
   setPanelWidth: (width: number) => void;
+  paletteOpen: boolean;
+  setPaletteOpen: (open: boolean) => void;
+  shortcutsOpen: boolean;
+  setShortcutsOpen: (open: boolean) => void;
   askQuery: string | null;
   askAI: (question: string) => void;
   clearAsk: () => void;
@@ -50,17 +74,22 @@ export const PANEL_MAX = 720;
 
 export function ViewerProvider({ doc, me, children }: { doc: Document; me: User; children: ReactNode }) {
   const [theme, setThemeState] = useState<Theme>(() =>
-    stored("pp-viewer-theme", ["light", "dark"] as const, window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light"),
+    stored("pp-viewer-theme", THEMES, window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light"),
   );
-  // On phones the panel is a sheet over the page, so it starts closed there.
-  const [panelOpen, setPanelOpenState] = useState(
-    () => localStorage.getItem("pp-viewer-panel-open") === "1" && !window.matchMedia("(max-width: 767.98px)").matches,
-  );
+  const [focusMode, setFocusMode] = useState(false);
+  const [barHidden, setBarHidden] = useState(false);
+  // On phones the rail and the panel are sheets over the page, so they start closed there.
+  const [railOpen, setRailOpenState] = useState(() => localStorage.getItem("pp-viewer-rail-open") === "1" && !isPhone());
+  const [railTab, setRailTab] = useState<RailTab>(() => stored("pp-viewer-rail-tab", ["thumbnails", "outline", "search"] as const, "thumbnails"));
+  const [searchRequest, setSearchRequest] = useState<{ query?: string } | null>(null);
+  const [panelOpen, setPanelOpenState] = useState(() => localStorage.getItem("pp-viewer-panel-open") === "1" && !isPhone());
   const [tab, setTab] = useState<PanelTab>(() => stored("pp-viewer-tab", ["ai", "chat"] as const, "ai"));
   const [panelWidth, setPanelWidthState] = useState(() => {
     const w = Number(localStorage.getItem("pp-viewer-panel-width"));
     return Number.isFinite(w) && w >= PANEL_MIN && w <= PANEL_MAX ? w : 400;
   });
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [askQuery, setAskQuery] = useState<string | null>(null);
   const [flash, setFlash] = useState<Flash>(null);
   const [highlightTool, setHighlightToolState] = useState<HighlightTool>(() =>
@@ -83,15 +112,39 @@ export function ViewerProvider({ doc, me, children }: { doc: Document; me: User;
     localStorage.setItem("pp-viewer-theme", t);
     setThemeState(t);
   }, []);
+  const setRailOpen = useCallback((open: boolean) => {
+    localStorage.setItem("pp-viewer-rail-open", open ? "1" : "0");
+    setRailOpenState(open);
+    // Phones show one sheet at a time.
+    if (open && isPhone()) setPanelOpenState(false);
+  }, []);
+  const openRail = useCallback(
+    (t: RailTab) => {
+      localStorage.setItem("pp-viewer-rail-tab", t);
+      setRailTab(t);
+      setRailOpen(true);
+      setFocusMode(false);
+    },
+    [setRailOpen],
+  );
+  const focusSearch = useCallback(
+    (query?: string) => {
+      openRail("search");
+      setSearchRequest({ query });
+    },
+    [openRail],
+  );
   const setPanelOpen = useCallback((open: boolean) => {
     localStorage.setItem("pp-viewer-panel-open", open ? "1" : "0");
     setPanelOpenState(open);
+    if (open && isPhone()) setRailOpenState(false);
   }, []);
   const openPanel = useCallback(
     (t: PanelTab) => {
       localStorage.setItem("pp-viewer-tab", t);
       setTab(t);
       setPanelOpen(true);
+      setFocusMode(false);
     },
     [setPanelOpen],
   );
@@ -116,12 +169,15 @@ export function ViewerProvider({ doc, me, children }: { doc: Document; me: User;
   const role: Role = doc.my_role ?? null;
   const value = useMemo<ViewerState>(
     () => ({
-      doc, me, role, theme, setTheme, panelOpen, setPanelOpen, tab, openPanel, panelWidth, setPanelWidth,
-      askQuery, askAI, clearAsk, flash, setFlash, highlightTool, setHighlightTool, toolOptionsOpen, setToolOptionsOpen,
+      doc, me, role, theme, setTheme, focusMode, setFocusMode, barHidden, setBarHidden, railOpen, setRailOpen, railTab, openRail, searchRequest, focusSearch,
+      panelOpen, setPanelOpen, tab, openPanel, panelWidth, setPanelWidth, paletteOpen, setPaletteOpen, shortcutsOpen,
+      setShortcutsOpen, askQuery, askAI, clearAsk, flash, setFlash, highlightTool, setHighlightTool, toolOptionsOpen,
+      setToolOptionsOpen,
     }),
     [
-      doc, me, role, theme, setTheme, panelOpen, setPanelOpen, tab, openPanel, panelWidth, setPanelWidth, askQuery, askAI, clearAsk,
-      flash, highlightTool, setHighlightTool, toolOptionsOpen,
+      doc, me, role, theme, setTheme, focusMode, barHidden, railOpen, setRailOpen, railTab, openRail, searchRequest, focusSearch, panelOpen,
+      setPanelOpen, tab, openPanel, panelWidth, setPanelWidth, paletteOpen, shortcutsOpen, askQuery, askAI, clearAsk, flash,
+      highlightTool, setHighlightTool, toolOptionsOpen,
     ],
   );
   return <ViewerContext.Provider value={value}>{children}</ViewerContext.Provider>;

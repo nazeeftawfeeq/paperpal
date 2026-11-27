@@ -1,20 +1,31 @@
 /**
  * The viewer's top bar: back to the library, the title, collaborators, and the document
- * actions (share, cite, export, theme, AI and chat). Below `md` the secondary actions
- * fold into a "more" menu.
+ * actions (share, cite, export, appearance, commands, AI and chat). Below `md` the secondary
+ * actions fold into a "more" menu, with search, pages and contents. It floats over the pages and
+ * slides away while you read (AutoHideBar).
  */
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   ArrowLeft,
   BotMessageSquare,
+  Check,
+  Command,
   FileDown,
+  Focus,
+  Keyboard,
+  LayoutList,
+  ListTree,
   MessagesSquare,
+  Minimize2,
   Moon,
   MoreHorizontal,
   Quote,
+  Search,
   Share2,
   Sun,
+  SunMedium,
+  type LucideIcon,
 } from "lucide-react";
 
 import { Button } from "../../../components/ui/button";
@@ -22,6 +33,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "../../../components/ui/dropdown-menu";
@@ -31,7 +43,31 @@ import { listDocumentShares } from "../../../lib/api";
 import { cn } from "../../../lib/utils";
 import { ExportList } from "../../export/ExportList";
 import { isActive, type ExportItem } from "../../export/useExports";
-import { useViewer, type PanelTab } from "../store";
+import { shortcutText as keys } from "../commands/keys";
+import { THEMES, useViewer, type PanelTab, type Theme } from "../store";
+
+const THEME_META: Record<Theme, { label: string; icon: LucideIcon }> = {
+  light: { label: "Light", icon: Sun },
+  sepia: { label: "Sepia", icon: SunMedium },
+  dark: { label: "Dark", icon: Moon },
+};
+
+function ThemeItems() {
+  const { theme, setTheme } = useViewer();
+  return (
+    <>
+      {THEMES.map((t) => {
+        const { label, icon: Icon } = THEME_META[t];
+        return (
+          <DropdownMenuItem key={t} onSelect={() => setTheme(t)} aria-checked={theme === t} role="menuitemradio">
+            <Icon /> {label}
+            {theme === t && <Check className="tw:ml-auto" />}
+          </DropdownMenuItem>
+        );
+      })}
+    </>
+  );
+}
 
 type Person = { id: number; username: string; first_name?: string; last_name?: string };
 type Collaborator = { user: Person; role: string };
@@ -82,7 +118,9 @@ export function TopBar({
   exportActions: Omit<React.ComponentProps<typeof ExportList>, "exports">;
   sharesVersion: number;
 }) {
-  const { doc, me, theme, setTheme, panelOpen, tab, openPanel, setPanelOpen } = useViewer();
+  const { doc, me, theme, panelOpen, tab, openPanel, setPanelOpen, barHidden, focusMode, setFocusMode } = useViewer();
+  const { openRail, focusSearch, setPaletteOpen, setShortcutsOpen } = useViewer();
+  const ThemeIcon = THEME_META[theme].icon;
   const [people, setPeople] = useState<Collaborator[]>([]);
   const title = doc.extracted_title || doc.title;
   const back = doc.folder && doc.my_role === "owner" ? `/library/f/${doc.folder}` : "/library";
@@ -108,7 +146,14 @@ export function TopBar({
   const running = exports.filter(isActive).length;
 
   return (
-    <header className="pp-ui tw:flex tw:h-12 tw:shrink-0 tw:items-center tw:gap-1 tw:border-b tw:border-border tw:bg-background tw:px-2 tw:pt-[env(safe-area-inset-top)] tw:text-foreground">
+    <header
+      data-topbar
+      data-hidden={barHidden || undefined}
+      className={cn(
+        "pp-ui tw:absolute tw:inset-x-0 tw:top-0 tw:z-30 tw:flex tw:h-12 tw:items-center tw:gap-1 tw:border-b tw:border-border tw:bg-background/95 tw:px-2 tw:pt-[env(safe-area-inset-top)] tw:text-foreground tw:backdrop-blur tw:transition-transform tw:duration-200 tw:ease-out",
+        barHidden && "tw:-translate-y-full tw:shadow-none",
+      )}
+    >
       <Tip label="Back to library">
         <Button variant="ghost" size="icon-sm" asChild>
           <Link to={back} aria-label="Back to library">
@@ -160,15 +205,38 @@ export function TopBar({
         </Popover>
       )}
 
-      <Tip label={theme === "dark" ? "Light theme" : "Dark theme"}>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label={theme === "dark" ? "Light theme" : "Dark theme"}
-          className="tw:hidden tw:md:inline-flex"
-          onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-        >
-          {theme === "dark" ? <Sun /> : <Moon />}
+      {focusMode && (
+        <Button variant="secondary" size="sm" onClick={() => setFocusMode(false)}>
+          <Minimize2 /> <span className="tw:hidden tw:sm:inline">Leave focus mode</span>
+        </Button>
+      )}
+
+      <DropdownMenu>
+        <Tip label="Appearance">
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost" size="icon-sm" aria-label="Appearance" className="tw:hidden tw:md:inline-flex">
+              <ThemeIcon />
+            </Button>
+          </DropdownMenuTrigger>
+        </Tip>
+        <DropdownMenuContent align="end" className="tw:w-56">
+          <DropdownMenuLabel>Theme</DropdownMenuLabel>
+          <ThemeItems />
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onSelect={() => setFocusMode(!focusMode)}>
+            <Focus /> {focusMode ? "Leave focus mode" : "Focus mode"}
+            <span className="tw:ml-auto tw:text-xs tw:text-muted-foreground">F</span>
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => setShortcutsOpen(true)}>
+            <Keyboard /> Keyboard shortcuts
+            <span className="tw:ml-auto tw:text-xs tw:text-muted-foreground">?</span>
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+
+      <Tip label={`Commands (${keys("Mod+K")})`}>
+        <Button variant="ghost" size="icon-sm" aria-label="Commands" className="tw:hidden tw:md:inline-flex" onClick={() => setPaletteOpen(true)}>
+          <Command />
         </Button>
       </Tip>
 
@@ -198,7 +266,10 @@ export function TopBar({
         </Button>
       </Tip>
 
-      {/* phones: the rest in a menu */}
+      {/* phones: search, and the rest in a menu */}
+      <Button variant="ghost" size="icon-sm" aria-label="Search in document" className="tw:md:hidden" onClick={() => focusSearch()}>
+        <Search />
+      </Button>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button variant="ghost" size="icon-sm" aria-label="More" className="tw:md:hidden">
@@ -216,8 +287,16 @@ export function TopBar({
             <FileDown /> Export PDF
           </DropdownMenuItem>
           <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={() => setTheme(theme === "dark" ? "light" : "dark")}>
-            {theme === "dark" ? <Sun /> : <Moon />} {theme === "dark" ? "Light theme" : "Dark theme"}
+          <DropdownMenuItem onSelect={() => openRail("thumbnails")}>
+            <LayoutList /> Pages
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => openRail("outline")}>
+            <ListTree /> Contents
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <ThemeItems />
+          <DropdownMenuItem onSelect={() => setFocusMode(!focusMode)}>
+            <Focus /> {focusMode ? "Leave focus mode" : "Focus mode"}
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>

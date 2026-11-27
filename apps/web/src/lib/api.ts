@@ -602,6 +602,52 @@ export async function bulkDeleteAnnotations(ids: number[]) {
   await api.post("/library/annotations/bulk_delete/", { ids });
 }
 
+/* ---------------- Reading state ---------------- */
+
+/** How the viewer sizes pages: a fixed level, or a fit mode that re-fits on any screen. */
+export type ZoomModeName = "custom" | "automatic" | "fit-width" | "fit-page";
+
+/**
+ * Where the user last was in a document (`documents/<id>/reading-state/`), private to them.
+ * `position_x`/`position_y` are the point of the page at the view's top-left, as fractions
+ * of the page (the engine's anchor). `zoom` is the level used when `zoom_mode` is `custom`.
+ */
+export interface ReadingState {
+  page_index: number;
+  position_x: number;
+  position_y: number;
+  zoom: number;
+  zoom_mode: ZoomModeName;
+  rotation: 0 | 90 | 180 | 270;
+  updated_at?: string;
+}
+
+/** The saved state, or null when the user has never opened the document (204). */
+export async function getReadingState(documentId: number): Promise<ReadingState | null> {
+  const r = await api.get<ReadingState | "">(`/library/documents/${documentId}/reading-state/`);
+  return r.status === 204 || !r.data ? null : r.data;
+}
+
+export async function saveReadingState(documentId: number, state: ReadingState) {
+  const r = await api.put<ReadingState>(`/library/documents/${documentId}/reading-state/`, state);
+  return r.data;
+}
+
+/**
+ * The same save, for when the page is going away (tab closed, reload): `keepalive` lets the
+ * request finish after the page is gone, which axios can't do. Best effort, no token refresh.
+ */
+export function saveReadingStateOnExit(documentId: number, state: ReadingState) {
+  const access = getAccess();
+  if (!access) return;
+  void fetch(`${API_BASE}/library/documents/${documentId}/reading-state/`, {
+    method: "PUT",
+    keepalive: true,
+    headers: { Authorization: `Bearer ${access}`, "Content-Type": "application/json" },
+    body: JSON.stringify(state),
+  }).catch(() => undefined);
+}
+
 
 
 export async function listSharedWithMe() {

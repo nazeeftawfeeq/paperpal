@@ -7,13 +7,16 @@
  * a PDF's JavaScript can run. Links only open http(s), mailto and tel addresses.
  */
 import { localEngine } from "@embedpdf/engine";
-import { stagePlugin } from "@embedpdf/react/stage";
+import { createCapabilityToken } from "@embedpdf/react/runtime";
+import { stagePlugin, type StageCapability } from "@embedpdf/react/stage";
 import { renderPlugin } from "@embedpdf/react/render";
 import { interactionPlugin } from "@embedpdf/react/interaction";
 import { selectionPlugin } from "@embedpdf/react/selection";
 import { annotationPlugin } from "@embedpdf/react/annotation";
 import { linkPlugin } from "@embedpdf/react/link";
 import { historyPlugin } from "@embedpdf/react/history";
+import { searchPlugin } from "@embedpdf/react/search";
+import { outlinePlugin } from "@embedpdf/react/outline";
 
 export const engine = localEngine({
   // Noto Hebrew/Arabic fallback fonts (~210 KB gzip) only matter for PDFs that use those
@@ -27,8 +30,42 @@ export const engine = localEngine({
  */
 export const TEXT_SELECTION_COLOR = "#B4D7FF";
 
+/** The top bar floats over the pages (it hides while you read), so the pages start below it. */
+export const TOP_BAR_HEIGHT = 48;
+/** Room under the last page for the floating pill (desktop), so it never covers the end. */
+const PILL_ROOM = 72;
+
+/**
+ * The thumbnail strip in the left rail is a second view (lens) of the same document, with its
+ * own camera: `<Stage token={ThumbsToken}>`, `useStage(ThumbsToken)`. It mounts only the
+ * thumbnails on screen, and never selects text or draws.
+ */
+export const ThumbsToken = createCapabilityToken<StageCapability>("stage-thumbs");
+export const THUMB_WIDTH = 132;
+/** Below each thumbnail: its page number. */
+export const THUMB_LABEL = 22;
+
 export const plugins = [
-  stagePlugin(),
+  stagePlugin({
+    padding: { top: TOP_BAR_HEIGHT + 16, right: 24, bottom: PILL_ROOM, left: 24 },
+    // In a narrow box (a phone, or a desktop window with both panels open) the gutter is thin, as
+    // EmbedPDF's own default rule makes it, but the top still clears the bar.
+    responsive: [{ name: "compact", when: { maxWidth: 600 }, settings: { padding: { top: TOP_BAR_HEIGHT + 4, right: 4, bottom: 8, left: 4 } } }],
+  }),
+  stagePlugin({
+    id: "stage-thumbs",
+    token: ThumbsToken,
+    layout: "vertical",
+    zoom: { pageWidth: THUMB_WIDTH },
+    gap: { px: 10 },
+    padding: { top: 12, right: 12, bottom: 12, left: 12 },
+    pageFrame: { bottom: THUMB_LABEL },
+    fitAlign: { x: "center", y: "start" },
+    interaction: false,
+    zoomGestures: false,
+    scrollChaining: false,
+    responsive: [],
+  }),
   renderPlugin(),
   interactionPlugin(),
   selectionPlugin({ color: TEXT_SELECTION_COLOR }),
@@ -73,6 +110,13 @@ export const plugins = [
     ],
   }),
   linkPlugin(),
+  // In-document search: hits in yellow, the active one in orange, multiplied with the page so
+  // the words stay readable (Chrome's colours). The hit list is in the left rail.
+  searchPlugin({ highlight: { color: "#FFE066", activeColor: "#FF9632", blendMode: "multiply" } }),
+  // The PDF's own outline (bookmarks). It's read only when the Contents tab first asks for it.
+  // An item's action goes through the link plugin (there is no actions plugin), so it can only
+  // move the view or open an http(s), mailto or tel address, like a link.
+  outlinePlugin(),
   // Undo and redo of annotation changes. Rows loaded from our API come in through
   // `import(…, { history: false })`, so only the user's own changes are steps.
   historyPlugin(),

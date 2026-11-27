@@ -4,7 +4,8 @@ Seed the throwaway users and documents the web end-to-end tests use (apps/web/e2
 Local development only: it refuses to run unless DEBUG is on. Every run puts the e2e data
 back the way the tests expect: it sets the users' password, deletes the e2e owner's
 documents and makes them again, with their shares and one annotation. No Celery task runs,
-so seeding costs no AI money.
+so seeding costs no AI money. Deleting the documents also deletes everyone's reading state
+in them, so the viewer opens them at the first page again.
 
     python manage.py seed_e2e [--password PW]   # prints what it made, as JSON
 """
@@ -50,6 +51,51 @@ def text_pdf(pages: int = 2) -> bytes:
     return buf.getvalue()
 
 
+# The reading document (thumbnails, outline, search): six pages, a search word on known pages.
+READING_PAGES = 6
+SEARCH_WORD = "zebrafish"
+# 1-based page → the line numbers (0-based) that carry SEARCH_WORD.
+SEARCH_HITS = {3: (4, 11), 5: (7,)}
+OUTLINE = [  # (title, 1-based page, children); "Discussion" goes through an /A GoTo action
+    ("1 Introduction", 1, []),
+    ("2 Methods", 2, [("2.1 Data", 3), ("2.2 Model", 4)]),
+    ("3 Results", 5, []),
+    ("4 Discussion", 6, []),
+]
+
+
+def reading_pdf() -> bytes:
+    """Six pages of text with an outline (bookmarks) and SEARCH_WORD on the pages in SEARCH_HITS."""
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=letter)
+    width, height = letter
+    for page in range(1, READING_PAGES + 1):
+        c.setFont("Helvetica-Bold", 16)
+        c.drawString(72, height - 72, f"Reading test page {page}")
+        c.setFont("Helvetica", 11)
+        for line in range(30):
+            words = [WORDS[(line + i) % len(WORDS)] for i in range(10)]
+            if line in SEARCH_HITS.get(page, ()):
+                words[3] = SEARCH_WORD
+            c.drawString(72, height - FIRST_LINE_TOP - LINE_HEIGHT * line, f"{line + 1}. {' '.join(words)}")
+        c.showPage()
+    c.save()
+    pdf = pikepdf.open(io.BytesIO(buf.getvalue()))
+    with pdf.open_outline() as outline:
+        for title, page, children in OUTLINE:
+            if title.endswith("Discussion"):
+                action = pikepdf.Dictionary(S=pikepdf.Name.GoTo, D=[pdf.pages[page - 1].obj, pikepdf.Name.Fit])
+                item = pikepdf.OutlineItem(title, action=action)
+            else:
+                item = pikepdf.OutlineItem(title, page - 1)
+            for child_title, child_page in children:
+                item.children.append(pikepdf.OutlineItem(child_title, child_page - 1))
+            outline.root.append(item)
+    out = io.BytesIO()
+    pdf.save(out)
+    return out.getvalue()
+
+
 def js_payload_pdf() -> bytes:
     """A one-page PDF that tries to run JavaScript when it opens and from a link."""
     pdf = pikepdf.open(io.BytesIO(text_pdf(pages=1)))
@@ -86,7 +132,8 @@ class Command(BaseCommand):
                 doc.delete()
             two_column = self._document(users[OWNER], "[e2e] text.pdf", text_pdf(), pages=2)
             js_payload = self._document(users[OWNER], "[e2e] js-payload.pdf", js_payload_pdf(), pages=1)
-            for doc in (two_column, js_payload):
+            reading = self._document(users[OWNER], "[e2e] reading.pdf", reading_pdf(), pages=READING_PAGES)
+            for doc in (two_column, js_payload, reading):
                 DocumentShare.objects.create(document=doc, user=users[COMMENTER], role=ShareRole.COMMENTER, created_by=users[OWNER])
                 DocumentShare.objects.create(document=doc, user=users[VIEWER], role=ShareRole.VIEWER, created_by=users[OWNER])
             top = FIRST_LINE_TOP - 11
@@ -103,7 +150,7 @@ class Command(BaseCommand):
             )
         self.stdout.write(json.dumps({
             "users": {"owner": OWNER, "commenter": COMMENTER, "viewer": VIEWER},
-            "documents": {"text": two_column.id, "js_payload": js_payload.id},
+            "documents": {"text": two_column.id, "js_payload": js_payload.id, "reading": reading.id},
             "annotations": {"commenter_highlight": str(seeded.client_id)},
         }))
 

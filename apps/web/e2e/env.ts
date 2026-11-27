@@ -12,7 +12,7 @@ export type Role = (typeof ROLES)[number]
 export interface Seed {
   users: Record<Role, string>
   userIds: Record<Role, number>
-  documents: { text: number; js_payload: number }
+  documents: { text: number; js_payload: number; reading: number }
   annotations: { commenter_highlight: string }
 }
 
@@ -69,6 +69,33 @@ export function api<T = unknown>(page: Page, method: string, path: string, body?
     },
     { base: API_BASE, method, path, body },
   ) as Promise<{ status: number; data: T }>
+}
+
+/** Call our API as a test user from the test itself, with no page needed (their saved token). */
+export async function apiAs<T = unknown>(role: Role, method: string, path: string, body?: unknown): Promise<{ status: number; data: T }> {
+  const state = JSON.parse(readFileSync(storageState(role), 'utf8')) as { origins: { localStorage: { name: string; value: string }[] }[] }
+  const access = state.origins[0].localStorage.find((e) => e.name === 'access')?.value
+  const r = await fetch(API_BASE + path, {
+    method,
+    headers: { Authorization: `Bearer ${access}`, 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  const text = await r.text()
+  return { status: r.status, data: text ? JSON.parse(text) : null }
+}
+
+/** The page number the visible pill (or phone bar) shows, 1-based. */
+export async function shownPage(page: Page): Promise<number> {
+  return Number(await page.locator('input[aria-label="Page number"]:visible').inputValue())
+}
+
+/** The main view's state, from the engine. */
+export function stageState(page: Page) {
+  return page.evaluate(() => {
+    type S = { getCurrentPageIndex(): number; getZoomLevel(): number; getZoomMode(): string; getViewRotation(): number }
+    const s = (window as unknown as { __ppTest: { stage: S } }).__ppTest.stage
+    return { pageIndex: s.getCurrentPageIndex(), zoom: s.getZoomLevel(), mode: s.getZoomMode(), rotation: s.getViewRotation() }
+  })
 }
 
 export interface Row {
