@@ -19,6 +19,7 @@ import {
   Hash,
   Highlighter,
   Keyboard,
+  LayoutList,
   GalleryVerticalEnd,
   TableOfContents,
   Maximize,
@@ -60,6 +61,8 @@ import { canAnnotate } from "../annotations/sync";
 import { ERASER_TOOL } from "../annotations/eraserGeometry";
 import { useColorMeanings } from "../annotations/ColorMeanings";
 import { useAnnotationRows } from "../annotations/useAnnotationSync";
+import { filterAnnotations, stepAnnotation } from "../panels/annotations/model";
+import { useJumpToAnnotation } from "../panels/annotations/useJumpToAnnotation";
 
 export type CommandGroup = "Navigate" | "Zoom & view" | "Search" | "Tools" | "Panels" | "Appearance" | "Document";
 export const COMMAND_GROUPS: CommandGroup[] = ["Navigate", "Zoom & view", "Search", "Tools", "Panels", "Appearance", "Document"];
@@ -102,17 +105,24 @@ export function useViewerCommands({ onShare, onCite, onExport }: DocumentActions
   const navigate = useNavigate();
   const viewer = useViewer();
   const { doc, role, theme, setTheme, focusMode, setFocusMode, railOpen, railTab, openRail, setRailOpen, focusSearch } = viewer;
-  const { panelOpen, tab, openPanel, setPanelOpen, setPaletteOpen, setShortcutsOpen, highlightTool } = viewer;
+  const { panelOpen, tab, openPanel, setPanelOpen, setPaletteOpen, setShortcutsOpen, highlightTool, activeAnnotationId, annotationFilters } = viewer;
   const canUndo = useHistoryState((s) => s.canUndo);
   const canRedo = useHistoryState((s) => s.canRedo);
   const hitCount = useSearchState((s) => s.hitCount);
   const pageCount = useStageState((s) => s.pageCount);
   const editable = canAnnotate(role);
-  const { openEditor: openColorMeanings } = useColorMeanings();
+  const { meaningOf, openEditor: openColorMeanings } = useColorMeanings();
   const sync = useAnnotationRows();
+  const jumpToAnnotation = useJumpToAnnotation();
   const selected = useAnnotationState((s) => s.selected);
   // The one selected annotation, when the user may delete it.
   const deletable = selected.length === 1 && sync.canDelete(selected[0]) ? selected[0] : null;
+  // When the Annotations panel is open, `[` / `]` step through its filtered & sorted list;
+  // otherwise through every annotation in reading order.
+  const stepList = useMemo(
+    () => (panelOpen && tab === "annotations" ? filterAnnotations(sync.rows, annotationFilters, meaningOf) : sync.rows),
+    [panelOpen, tab, sync.rows, annotationFilters, meaningOf],
+  );
 
   return useMemo<ViewerCommand[]>(() => {
     const page = (delta: number) => () => stage.scrollBy({ top: delta * stage.getViewportSize().height * 0.9, behavior: "smooth" });
@@ -122,6 +132,11 @@ export function useViewerCommands({ onShare, onCite, onExport }: DocumentActions
     const toggleRail = (t: typeof railTab) => () => (railOpen && railTab === t ? setRailOpen(false) : openRail(t));
     const togglePanel = (t: typeof tab) => () => (panelOpen && tab === t ? setPanelOpen(false) : openPanel(t));
     const back = doc.folder && doc.my_role === "owner" ? `/library/f/${doc.folder}` : "/library";
+    const stepAnn = (dir: 1 | -1) => () => {
+      const currentId = (selected.length === 1 ? selected[0].nm : null) ?? activeAnnotationId;
+      const target = stepAnnotation(stepList, currentId, stage.getCurrentPageIndex(), dir);
+      if (target) jumpToAnnotation(target);
+    };
 
     const list: ViewerCommand[] = [
       // Navigate
@@ -139,6 +154,8 @@ export function useViewerCommands({ onShare, onCite, onExport }: DocumentActions
         // The page number box in the pill (the bar on phones).
         run: () => document.querySelector<HTMLInputElement>('input[aria-label="Page number"]')?.focus(),
       },
+      { id: "annotation:previous", label: "Previous annotation", group: "Navigate", icon: ChevronLeft, keys: ["["], run: stepAnn(-1), enabled: stepList.length > 0, keywords: ["highlights", "notes", "jump"] },
+      { id: "annotation:next", label: "Next annotation", group: "Navigate", icon: ChevronRight, keys: ["]"], run: stepAnn(1), enabled: stepList.length > 0, keywords: ["highlights", "notes", "jump"] },
       { id: "scroll:down", label: "Scroll down", group: "Navigate", keys: ["ArrowDown"], run: () => stage.scrollBy({ top: SCROLL_STEP }), paletteHidden: true, repeat: true },
       { id: "scroll:up", label: "Scroll up", group: "Navigate", keys: ["ArrowUp"], run: () => stage.scrollBy({ top: -SCROLL_STEP }), paletteHidden: true, repeat: true },
       { id: "scroll:page-down", label: "Down one screen", group: "Navigate", keys: ["PageDown", "Space"], run: page(1), paletteHidden: true, repeat: true },
@@ -163,6 +180,7 @@ export function useViewerCommands({ onShare, onCite, onExport }: DocumentActions
       { id: "rail:outline", label: "Contents (outline)", group: "Panels", icon: TableOfContents, keys: ["Alt+2"], run: toggleRail("outline"), whileTyping: true, keywords: ["bookmarks", "toc", "table of contents"] },
       { id: "rail:toggle", label: railOpen ? "Hide the left sidebar" : "Show the left sidebar", group: "Panels", icon: PanelLeft, run: () => setRailOpen(!railOpen) },
       { id: "panel:ai", label: "Ask PaperPal (AI)", group: "Panels", icon: Sparkles, keys: ["Alt+A"], run: togglePanel("ai"), keywords: ["assistant", "question", "chat"] },
+      { id: "panel:annotations", label: "Annotations", group: "Panels", icon: LayoutList, keys: ["Alt+L"], run: togglePanel("annotations"), keywords: ["highlights", "notes", "log", "list"] },
       { id: "panel:chat", label: "Chat with collaborators", group: "Panels", icon: MessageCircle, run: togglePanel("chat") },
       { id: "panel:toggle", label: panelOpen ? "Hide the right panel" : "Show the right panel", group: "Panels", icon: PanelRight, run: () => setPanelOpen(!panelOpen) },
       { id: "help:palette", label: "Command palette", group: "Panels", icon: Search, keys: ["Mod+K"], run: () => setPaletteOpen(true), whileTyping: true, paletteHidden: true },
@@ -235,5 +253,6 @@ export function useViewerCommands({ onShare, onCite, onExport }: DocumentActions
     stage, search, interaction, annotation, history, navigate, doc.folder, doc.my_role, theme, setTheme, focusMode, setFocusMode,
     railOpen, railTab, openRail, setRailOpen, focusSearch, panelOpen, tab, openPanel, setPanelOpen, setPaletteOpen, setShortcutsOpen,
     highlightTool, canUndo, canRedo, hitCount, pageCount, editable, role, onShare, onCite, onExport, openColorMeanings, sync, deletable,
+    selected, activeAnnotationId, stepList, jumpToAnnotation,
   ]);
 }
