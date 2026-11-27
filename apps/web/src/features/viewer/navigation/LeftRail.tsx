@@ -3,7 +3,7 @@
  * shortcuts sheet) and, when one is picked, its panel beside the pages. Its tab and open state
  * are remembered. Below `md` it is a bottom sheet with the same tabs, opened from the top bar.
  */
-import { Keyboard, LayoutList, ListTree, Search, X, type LucideIcon } from "lucide-react";
+import { Keyboard, GalleryVerticalEnd, TableOfContents, Search, X, type LucideIcon } from "lucide-react";
 
 import { Button } from "../../../components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../../components/ui/tabs";
@@ -17,8 +17,8 @@ import { SearchPanel } from "./SearchPanel";
 import { Thumbnails } from "./Thumbnails";
 
 const TABS: { id: RailTab; label: string; short: string; icon: LucideIcon; keys: string }[] = [
-  { id: "thumbnails", label: "Page thumbnails", short: "Pages", icon: LayoutList, keys: "Alt+1" },
-  { id: "outline", label: "Contents", short: "Contents", icon: ListTree, keys: "Alt+2" },
+  { id: "thumbnails", label: "Page thumbnails", short: "Pages", icon: GalleryVerticalEnd, keys: "Alt+1" },
+  { id: "outline", label: "Contents", short: "Contents", icon: TableOfContents, keys: "Alt+2" },
   { id: "search", label: "Search", short: "Search", icon: Search, keys: "Mod+F" },
 ];
 

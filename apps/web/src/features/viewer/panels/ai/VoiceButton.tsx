@@ -181,7 +181,7 @@ export function VoiceButton({
           variant={isRecording ? 'destructive' : 'ghost'}
           size="icon-sm"
           aria-label={label}
-          className={cn('tw:rounded-lg', isRecording && 'tw:animate-pulse')}
+          className={cn('tw:rounded-full tw:text-muted-foreground', isRecording && 'tw:animate-pulse tw:text-white')}
           onClick={toggleRecording}
           disabled={disabled || isProcessing}
         >

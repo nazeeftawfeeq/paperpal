@@ -1,8 +1,14 @@
-/** Pieces the AI and chat tabs share: page citation chips, the composer, empty states. */
-import { useEffect, useRef, type ReactNode } from "react";
-import { ArrowUp, Loader2 } from "lucide-react";
+/**
+ * Pieces the AI and chat tabs share: page citation chips, the composer, the question bubble,
+ * empty states, a confirm dialog, and `PanelActions`, which puts a panel's own buttons (its ⋯
+ * menu) into the panel header that shell/RightPanel draws.
+ */
+import { createContext, useContext, useEffect, useRef, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { ArrowUp, Loader2, Quote, X } from "lucide-react";
 
 import { Button } from "../../../components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../../../components/ui/dialog";
 import { cn } from "../../../lib/utils";
 import { useGoToPage } from "../navigation/useGoToPage";
 
@@ -46,7 +52,38 @@ export function EmptyState({ icon, title, children }: { icon: ReactNode; title: 
   );
 }
 
-/** A growing textarea with a send button. Enter sends, Shift+Enter makes a new line. */
+/** A quoted passage: in a question bubble, or as the removable chip above the composer. */
+export function QuoteBlock({ text, className, lines = 3 }: { text: string; className?: string; lines?: number }) {
+  return (
+    <p
+      className={cn("tw:border-l-2 tw:border-foreground/25 tw:pl-2 tw:text-muted-foreground tw:italic", className)}
+      style={{ display: "-webkit-box", WebkitLineClamp: lines, WebkitBoxOrient: "vertical", overflow: "hidden" }}
+    >
+      {text}
+    </p>
+  );
+}
+
+/** Your own message: a quiet bubble on the right, with the passage it quotes above it. */
+export function UserBubble({ children, quote, className }: { children: ReactNode; quote?: string; className?: string }) {
+  return (
+    <div
+      className={cn(
+        "tw:ml-auto tw:w-fit tw:max-w-[85%] tw:rounded-2xl tw:rounded-br-md tw:bg-muted tw:px-3.5 tw:py-2 tw:text-sm tw:whitespace-pre-wrap tw:text-foreground",
+        className,
+      )}
+    >
+      {quote && <QuoteBlock text={quote} className="tw:mb-1.5 tw:text-xs" />}
+      {children}
+    </div>
+  );
+}
+
+/**
+ * A rounded, growing text box with the send button (and `extra`, such as the mic) inside it.
+ * Enter sends, Shift+Enter makes a new line. `quote` is a passage shown as a removable chip at
+ * the top of the box; with one, the box may be sent empty.
+ */
 export function Composer({
   value,
   onChange,
@@ -55,6 +92,9 @@ export function Composer({
   placeholder,
   autoFocusKey,
   extra,
+  hint,
+  quote,
+  onRemoveQuote,
   maxLength = 1000,
 }: {
   value: string;
@@ -62,12 +102,17 @@ export function Composer({
   onSend: () => void;
   busy?: boolean;
   placeholder: string;
-  /** Focus the box whenever this changes (a question handed over from a selection). */
+  /** Focus the box whenever this changes (a passage handed over from a selection). */
   autoFocusKey?: unknown;
   extra?: ReactNode;
+  /** A line under the box (who sees the messages). */
+  hint?: string;
+  quote?: string | null;
+  onRemoveQuote?: () => void;
   maxLength?: number;
 }) {
   const ref = useRef<HTMLTextAreaElement>(null);
+  const canSend = !busy && (!!value.trim() || !!quote);
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -79,29 +124,93 @@ export function Composer({
   }, [autoFocusKey]);
 
   return (
-    <div className="tw:border-t tw:border-border tw:bg-background tw:p-3 tw:pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-      <div className="tw:flex tw:items-end tw:gap-2 tw:rounded-xl tw:border tw:border-input tw:bg-background tw:p-1.5 tw:shadow-xs tw:focus-within:border-ring tw:focus-within:ring-[3px] tw:focus-within:ring-ring/30">
-        <textarea
-          ref={ref}
-          rows={1}
-          value={value}
-          maxLength={maxLength}
-          placeholder={placeholder}
-          disabled={busy}
-          onChange={(e) => onChange(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) {
-              e.preventDefault();
-              if (value.trim() && !busy) onSend();
-            }
-          }}
-          className="tw:max-h-40 tw:min-h-9 tw:flex-1 tw:resize-none tw:bg-transparent tw:px-2 tw:py-1.5 tw:text-sm tw:outline-none tw:placeholder:text-muted-foreground"
-        />
-        {extra}
-        <Button size="icon-sm" className="tw:rounded-lg" aria-label="Send" disabled={busy || !value.trim()} onClick={onSend}>
-          {busy ? <Loader2 className="tw:animate-spin" /> : <ArrowUp />}
-        </Button>
+    <div className="tw:bg-background tw:px-3 tw:pt-2 tw:pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+      <div className="tw:rounded-3xl tw:border tw:border-input tw:bg-card tw:shadow-xs tw:transition-[border-color,box-shadow] tw:focus-within:border-ring tw:focus-within:ring-[3px] tw:focus-within:ring-ring/25">
+        {quote && (
+          <div className="tw:mx-2 tw:mt-2 tw:flex tw:items-start tw:gap-2 tw:rounded-2xl tw:bg-muted tw:py-1.5 tw:pr-1 tw:pl-2.5" data-testid="quote-chip">
+            <Quote className="tw:mt-0.5 tw:size-3.5 tw:shrink-0 tw:text-muted-foreground" aria-hidden />
+            <QuoteBlock text={quote} lines={2} className="tw:min-w-0 tw:flex-1 tw:border-0 tw:pl-0 tw:text-xs" />
+            <Button variant="ghost" size="icon-sm" className="tw:size-6 tw:rounded-full" aria-label="Remove the quoted passage" onClick={onRemoveQuote}>
+              <X className="tw:size-3.5" />
+            </Button>
+          </div>
+        )}
+        <div className="tw:flex tw:items-end tw:gap-1 tw:p-1.5 tw:pl-3">
+          <textarea
+            ref={ref}
+            rows={1}
+            value={value}
+            maxLength={maxLength}
+            placeholder={placeholder}
+            disabled={busy}
+            onChange={(e) => onChange(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                if (canSend) onSend();
+              }
+            }}
+            className="tw:max-h-40 tw:min-h-9 tw:flex-1 tw:resize-none tw:bg-transparent tw:py-2 tw:text-sm tw:outline-none tw:placeholder:text-muted-foreground"
+          />
+          {extra}
+          <Button size="icon-sm" className="tw:rounded-full" aria-label="Send" disabled={!canSend} onClick={onSend}>
+            {busy ? <Loader2 className="tw:animate-spin" /> : <ArrowUp />}
+          </Button>
+        </div>
       </div>
+      {hint && <p className="tw:mt-1.5 tw:px-2 tw:text-center tw:text-[11px] tw:leading-tight tw:text-muted-foreground">{hint}</p>}
     </div>
   );
+}
+
+/** A yes/no dialog for something that can't be undone (instead of `window.confirm`). */
+export function ConfirmDialog({
+  open,
+  onOpenChange,
+  title,
+  description,
+  confirmLabel,
+  onConfirm,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  title: string;
+  description: string;
+  confirmLabel: string;
+  onConfirm: () => void;
+}) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="tw:sm:max-w-sm" showCloseButton={false}>
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>{description}</DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)}>
+            Cancel
+          </Button>
+          <Button
+            variant="destructive"
+            onClick={() => {
+              onOpenChange(false);
+              onConfirm();
+            }}
+          >
+            {confirmLabel}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Where the open panel's header keeps room for the panel's own buttons (shell/RightPanel). */
+// eslint-disable-next-line react-refresh/only-export-components
+export const PanelActionsSlot = createContext<HTMLElement | null>(null);
+
+/** A panel's own buttons, drawn in the header of the panel (or the phone sheet) around it. */
+export function PanelActions({ children }: { children: ReactNode }) {
+  const slot = useContext(PanelActionsSlot);
+  return slot ? createPortal(children, slot) : null;
 }

@@ -258,7 +258,7 @@ export default function ShareModal({
 
         {/* Full-screen modal */}
         <div
-          className="position-fixed top-0 start-0 w-100 h-100 bg-white d-flex flex-column"
+          className="position-fixed top-0 start-0 w-100 h-100 bg-body d-flex flex-column"
           style={{
             zIndex: 1051,
             paddingTop: "env(safe-area-inset-top)",
@@ -277,7 +277,7 @@ export default function ShareModal({
               style={{
                 background: "none",
                 border: "none",
-                color: "#6c757d",
+                color: "var(--bs-secondary-color)",
                 width: "32px",
                 height: "32px",
                 borderRadius: "50%",
@@ -336,7 +336,7 @@ export default function ShareModal({
                   {/* Suggestions dropdown */}
                   {showSuggestions && suggestions.length > 0 && (
                     <div
-                      className="position-absolute w-100 bg-white border rounded shadow-sm mt-1"
+                      className="position-absolute w-100 bg-body border rounded shadow-sm mt-1"
                       style={{ zIndex: 1052, maxHeight: 240, overflowY: "auto" }}
                     >
                       {suggestions.map((person) => (
@@ -410,14 +410,13 @@ export default function ShareModal({
             </div>
 
             <div
-              className="border rounded"
-              style={{ padding: 8, backgroundColor: "#fafbfc" }}
+              className="d-flex flex-column gap-1"
             >
               {/* Owner */}
               {owner && (
                 <div
                   className="d-flex align-items-center gap-2 p-2 mb-1 rounded"
-                  style={{ backgroundColor: "white" }}
+                  style={{ backgroundColor: "var(--bs-body-bg)" }}
                 >
                   <div
                     className="rounded-circle bg-success text-white d-flex align-items-center justify-content-center flex-shrink-0"
@@ -451,7 +450,7 @@ export default function ShareModal({
                   <div
                     key={share.id}
                     className="d-flex align-items-center gap-2 p-2 mb-1 rounded"
-                    style={{ backgroundColor: "white" }}
+                    style={{ backgroundColor: "var(--bs-body-bg)" }}
                   >
                     <div
                       className="rounded-circle bg-primary text-white d-flex align-items-center justify-content-center flex-shrink-0"
@@ -536,13 +535,13 @@ export default function ShareModal({
   return (
     <div
       className="position-fixed top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center"
-      style={{ backgroundColor: "rgba(0,0,0,0.5)", zIndex: 1050 }}
+      style={{ backgroundColor: "rgba(0,0,0,0.4)", backdropFilter: "blur(2px)", zIndex: 1050 }}
       onClick={onClose}
     >
       <div
-        className="bg-white rounded shadow-lg"
+        className="bg-body rounded-4 shadow-lg border overflow-hidden"
         style={{
-          width: 540,
+          width: 480,
           maxWidth: "92vw",
           maxHeight: "85vh",
           display: "flex",
@@ -551,8 +550,8 @@ export default function ShareModal({
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="px-4 pt-4 pb-3 border-bottom">
-          <h5 className="mb-0 fw-semibold">{title}</h5>
+        <div className="px-4 pt-4 pb-1">
+          <h5 className="mb-0 fw-semibold text-truncate" style={{ fontSize: "1.05rem" }}>{title}</h5>
         </div>
 
         {error && (
@@ -596,7 +595,7 @@ export default function ShareModal({
                 {/* Suggestions dropdown */}
                 {showSuggestions && suggestions.length > 0 && (
                   <div
-                    className="position-absolute w-100 bg-white border rounded shadow-sm mt-1"
+                    className="position-absolute w-100 bg-body border rounded shadow-sm mt-1"
                     style={{ zIndex: 1051, maxHeight: 240, overflowY: "auto" }}
                   >
                     {suggestions.map((person) => (
@@ -673,14 +672,13 @@ export default function ShareModal({
           </div>
 
           <div
-            className="border rounded"
-            style={{ padding: 8, backgroundColor: "#fafbfc" }}
+            className="d-flex flex-column gap-1"
           >
             {/* Owner */}
             {owner && (
               <div
                 className="d-flex align-items-center gap-2 p-2 mb-1 rounded"
-                style={{ backgroundColor: "white" }}
+                style={{ backgroundColor: "var(--bs-body-bg)" }}
               >
                 <div
                   className="rounded-circle bg-success text-white d-flex align-items-center justify-content-center flex-shrink-0"
@@ -714,7 +712,7 @@ export default function ShareModal({
                 <div
                   key={share.id}
                   className="d-flex align-items-center gap-2 p-2 mb-1 rounded"
-                  style={{ backgroundColor: "white" }}
+                  style={{ backgroundColor: "var(--bs-body-bg)" }}
                 >
                   <div
                     className="rounded-circle bg-primary text-white d-flex align-items-center justify-content-center flex-shrink-0"
@@ -776,12 +774,11 @@ export default function ShareModal({
         </div>
 
         {/* Footer */}
-        <div className="px-4 py-3 border-top bg-light">
+        <div className="px-4 pt-2 pb-4">
           <div className="d-flex justify-content-end">
             <button
-              className="btn btn-primary"
+              className="btn btn-primary rounded-pill px-4"
               onClick={onClose}
-              style={{ minWidth: 100 }}
             >
               Done
             </button>

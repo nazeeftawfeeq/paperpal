@@ -548,6 +548,15 @@ class AIConversation(models.Model):
         blank=True,
         help_text="List of related documents found during this conversation"
     )
+    sources = models.JSONField(
+        default=list,
+        blank=True,
+        help_text=(
+            "The excerpts the answer was written from, numbered as the prompt numbered them: "
+            "[{index, page, text}] with index from 1, page 1-based and text at most 500 characters. "
+            "The answer cites them inline as [n]."
+        ),
+    )
     ai_model = models.CharField(
         max_length=50,
         default="gpt-4o-mini",

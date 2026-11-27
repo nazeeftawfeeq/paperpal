@@ -198,6 +198,8 @@ export type Document = {
   pages?: string;
   url?: string;
   publisher?: string;
+  /** A few of its technical terms (the AI tab suggests asking about one). */
+  key_terms?: string[];
 };
 
 export type SearchResult = Document & {
