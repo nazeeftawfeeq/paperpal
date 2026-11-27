@@ -5,10 +5,12 @@
  * the Stage overlay through EmbedPDF's <SelectionMenu>, which places it and hides it mid-drag.
  * Viewers only get Ask and Copy.
  */
-import { Copy, MessageSquarePlus, Sparkles } from "lucide-react";
+import { Copy, MessageSquarePlus, NotebookPen, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import { useAnnotation, useAnnotationDefaults } from "@embedpdf/react/annotation";
+import { usePageList } from "@embedpdf/react/runtime";
 import { useSelection } from "@embedpdf/react/selection";
+import { useStage } from "@embedpdf/react/stage";
 
 import { Button } from "../../../components/ui/button";
 import { Separator } from "../../../components/ui/separator";
@@ -23,9 +25,11 @@ import { MAX_QUOTE_CHARS } from "../panels/ai/citations";
 const MARKUP_TOOLS: TextMarkupKind[] = ["highlight", "underline", "strikeout", "squiggly"];
 
 export function SelectionToolbar() {
-  const { role, askAI } = useViewer();
+  const { role, askAI, addQuoteToNotebook, requestFocusComment } = useViewer();
   const annotation = useAnnotation();
   const selection = useSelection();
+  const pages = usePageList();
+  const stage = useStage();
   const { describe } = useColorMeanings();
   const current = ((useAnnotationDefaults("highlight") as { color?: string }).color ?? ANNOTATION_COLORS[0].value).toUpperCase();
   const editable = canAnnotate(role);
@@ -34,7 +38,55 @@ export function SelectionToolbar() {
   const mark = async (kind: TextMarkupKind, color = current, select = false) => {
     for (const tool of [...MARKUP_TOOLS, "ink-highlight"]) annotation.tools.updateDefaults(tool, { color });
     const { annotations } = await annotation.createFromSelection(kind);
-    if (select && annotations[0]) annotation.selection.select([annotations[0].ref]);
+    if (select && annotations[0]) {
+      if (annotations[0].nm) requestFocusComment(annotations[0].nm);
+      annotation.selection.select([annotations[0].ref]);
+    }
+  };
+
+  /** Add the selected passage directly to the notebook as a linked quote block (works for any role). */
+  const quoteToNotebook = async () => {
+    const snapshot = selection.getSnapshot();
+    const anchor = selection.getAnchor();
+    const text = (await selection.readText()).trim();
+    if (!text) return;
+
+    const firstPageEntry = snapshot.pages[0];
+    const targetPageRef = firstPageEntry?.page ?? anchor?.page;
+    const foundIndex = targetPageRef ? pages.findIndex((p) => p.ref.objectNumber === targetPageRef.objectNumber) : -1;
+    const pageIndex = foundIndex >= 0 ? foundIndex : stage.getCurrentPageIndex();
+
+    let rect = anchor?.bounds
+      ? { x: anchor.bounds.x, y: anchor.bounds.y, width: anchor.bounds.width, height: anchor.bounds.height }
+      : null;
+    if (firstPageEntry?.segments.length) {
+      let x0 = Infinity;
+      let y0 = Infinity;
+      let x1 = -Infinity;
+      let y1 = -Infinity;
+      for (const seg of firstPageEntry.segments) {
+        const r = seg.rect;
+        x0 = Math.min(x0, r.x);
+        y0 = Math.min(y0, r.y);
+        x1 = Math.max(x1, r.x + r.width);
+        y1 = Math.max(y1, r.y + r.height);
+      }
+      if (Number.isFinite(x0)) {
+        rect = { x: x0, y: y0, width: Math.max(0, x1 - x0), height: Math.max(0, y1 - y0) };
+      }
+    }
+
+    addQuoteToNotebook({
+      annotationId: "",
+      pageIndex,
+      rect,
+      kind: "quote",
+      color: "",
+      quote: text,
+      comment: "",
+      author: "",
+    });
+    selection.clear();
   };
 
   return (
@@ -84,6 +136,17 @@ export function SelectionToolbar() {
           <Separator orientation="vertical" className="tw:mx-0.5 tw:h-5" />
         </>
       )}
+      <Tip label="Add to notebook as quote">
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className="tw:rounded-full"
+          aria-label="Add to notebook"
+          onClick={() => void quoteToNotebook()}
+        >
+          <NotebookPen />
+        </Button>
+      </Tip>
       <Tip label="Ask PaperPal about this">
         <Button
           variant="ghost"

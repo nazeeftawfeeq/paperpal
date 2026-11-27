@@ -19,6 +19,7 @@ import {
   Ellipsis,
   Highlighter,
   LayoutList,
+  NotebookPen,
   Palette,
   PenLine,
   Search,
@@ -357,6 +358,7 @@ export function AnnotationsPanel() {
     doc,
     role,
     askAI,
+    addToNotebook,
     setPanelOpen,
     activeAnnotationId,
     setActiveAnnotationId,
@@ -986,6 +988,22 @@ export function AnnotationsPanel() {
               </button>
 
               <div className="tw:ml-auto tw:flex tw:items-center tw:gap-0.5">
+                <Tip label="Add selected to notebook">
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    className="pp-compact-icon tw:size-7"
+                    aria-label="Add selected to notebook"
+                    disabled={selectedRows.length === 0}
+                    onClick={() => {
+                      addToNotebook(selectedRows);
+                      setSelectedIds(new Set());
+                      setSelectMode(false);
+                    }}
+                  >
+                    <NotebookPen className="tw:size-3.5" />
+                  </Button>
+                </Tip>
                 <Tip label="Copy as Markdown">
                   <Button
                     variant="ghost"
@@ -1071,6 +1089,7 @@ export function AnnotationsPanel() {
                       }))
                     }
                     onAskAI={askAI}
+                    onAddToNotebook={addToNotebook}
                   />
                 </div>
               ))

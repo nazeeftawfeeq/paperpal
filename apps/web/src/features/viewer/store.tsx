@@ -9,11 +9,12 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import type { Document } from "../../lib/api";
 import type { User } from "../../contexts/UserContext";
-import type { Role } from "./annotations/sync";
+import type { AnnotationRow, Role } from "./annotations/sync";
 import { DEFAULT_FILTERS, type AnnotationFilters } from "./panels/annotations/model";
+import { annotationToQuoteAttrs, type AnnotationQuoteAttrs } from "./panels/notes/quote";
 
 /** The right panel's panels, switched from the right icon rail (shell/panels.tsx lists them). */
-const PANEL_TABS = ["ai", "annotations", "chat"] as const;
+const PANEL_TABS = ["ai", "notes", "annotations", "chat"] as const;
 export type PanelTab = (typeof PANEL_TABS)[number];
 /** A passage handed to the AI tab; each hand-over is a new object, so the composer takes focus. */
 export type AskRequest = { quote: string };
@@ -78,6 +79,17 @@ interface ViewerState {
   annotationFilters: AnnotationFilters;
   setAnnotationFilters: Dispatch<SetStateAction<AnnotationFilters>>;
   resetAnnotationFilters: () => void;
+  /** Annotation quotes queued to be inserted into the Notes panel once it mounts and loads. */
+  pendingNoteInserts: readonly AnnotationQuoteAttrs[];
+  /** Open Notes and append one or more annotations as quote blocks that link back to their pages. */
+  addToNotebook: (rows: AnnotationRow | readonly AnnotationRow[]) => void;
+  /** Open Notes and append already-serialised quote attributes (e.g. from drag-and-drop). */
+  addQuoteToNotebook: (quotes: AnnotationQuoteAttrs | readonly AnnotationQuoteAttrs[]) => void;
+  clearNoteInserts: () => void;
+  /** Annotation `nm` whose comment box should take focus as soon as its popover opens (e.g. "Highlight and comment"). */
+  focusCommentNm: string | null;
+  requestFocusComment: (nm: string) => void;
+  clearFocusComment: () => void;
 }
 
 const ViewerContext = createContext<ViewerState | null>(null);
@@ -118,6 +130,8 @@ export function ViewerProvider({ doc, me, children }: { doc: Document; me: User;
   const [activeAnnotationId, setActiveAnnotationId] = useState<string | null>(null);
   const [annotationFilters, setAnnotationFilters] = useState<AnnotationFilters>(DEFAULT_FILTERS);
   const resetAnnotationFilters = useCallback(() => setAnnotationFilters(DEFAULT_FILTERS), []);
+  const [pendingNoteInserts, setPendingNoteInserts] = useState<readonly AnnotationQuoteAttrs[]>([]);
+  const [focusCommentNm, setFocusCommentNm] = useState<string | null>(null);
 
   // Theme tokens live on :root so dialogs and menus (portals) follow them too. The Bootstrap
   // dialogs the viewer still opens (Share, Cite) follow through data-bs-theme and the --bs-*
@@ -188,6 +202,26 @@ export function ViewerProvider({ doc, me, children }: { doc: Document; me: User;
     [openPanel],
   );
   const clearAsk = useCallback(() => setAskRequest(null), []);
+  const addQuoteToNotebook = useCallback(
+    (quotes: AnnotationQuoteAttrs | readonly AnnotationQuoteAttrs[]) => {
+      const list = Array.isArray(quotes) ? quotes : [quotes];
+      if (!list.length) return;
+      setPendingNoteInserts((prev) => [...prev, ...list]);
+      openPanel("notes");
+    },
+    [openPanel],
+  );
+  const addToNotebook = useCallback(
+    (rows: AnnotationRow | readonly AnnotationRow[]) => {
+      const list = Array.isArray(rows) ? rows : [rows];
+      if (!list.length) return;
+      addQuoteToNotebook(list.map(annotationToQuoteAttrs));
+    },
+    [addQuoteToNotebook],
+  );
+  const clearNoteInserts = useCallback(() => setPendingNoteInserts([]), []);
+  const requestFocusComment = useCallback((nm: string) => setFocusCommentNm(nm), []);
+  const clearFocusComment = useCallback(() => setFocusCommentNm(null), []);
   const setHighlightTool = useCallback((t: HighlightTool) => {
     localStorage.setItem("pp-viewer-highlighter", t);
     setHighlightToolState(t);
@@ -205,13 +239,15 @@ export function ViewerProvider({ doc, me, children }: { doc: Document; me: User;
       panelOpen, setPanelOpen, tab, openPanel, panelWidth, setPanelWidth, paletteOpen, setPaletteOpen, shortcutsOpen,
       setShortcutsOpen, askRequest, askAI, clearAsk, flash, setFlash, highlightTool, setHighlightTool, eraserMode, setEraserMode,
       toolOptionsOpen, setToolOptionsOpen, activeAnnotationId, setActiveAnnotationId, annotationFilters, setAnnotationFilters,
-      resetAnnotationFilters,
+      resetAnnotationFilters, pendingNoteInserts, addToNotebook, addQuoteToNotebook, clearNoteInserts,
+      focusCommentNm, requestFocusComment, clearFocusComment,
     }),
     [
       doc, me, role, theme, setTheme, focusMode, barHidden, railOpen, setRailOpen, railTab, openRail, searchRequest, focusSearch, panelOpen,
       setPanelOpen, tab, openPanel, panelWidth, setPanelWidth, paletteOpen, shortcutsOpen, askRequest, askAI, clearAsk, flash,
       highlightTool, setHighlightTool, eraserMode, setEraserMode, toolOptionsOpen, activeAnnotationId, annotationFilters,
-      resetAnnotationFilters,
+      resetAnnotationFilters, pendingNoteInserts, addToNotebook, addQuoteToNotebook, clearNoteInserts,
+      focusCommentNm, requestFocusComment, clearFocusComment,
     ],
   );
   return <ViewerContext.Provider value={value}>{children}</ViewerContext.Provider>;
