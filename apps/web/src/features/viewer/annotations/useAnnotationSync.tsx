@@ -59,14 +59,30 @@ function apiError(e: unknown): string {
 }
 
 interface AnnotationSyncApi {
+  /** Every synced annotation on this document, in reading order. */
+  rows: readonly AnnotationRow[];
+  /** True once the initial list of annotations has finished loading. */
+  loaded: boolean;
   /** Our row for an engine annotation, when it's one of ours. */
   rowFor: (a: EngineAnnotation | null | undefined) => AnnotationRow | undefined;
+  /** The engine's live annotation for one of our rows, if present. */
+  engineFor: (clientId: string) => EngineAnnotation | null;
   canEdit: (a: EngineAnnotation | null | undefined) => boolean;
   canDelete: (a: EngineAnnotation | null | undefined) => boolean;
+  canEditRow: (row: AnnotationRow) => boolean;
+  canDeleteRow: (row: AnnotationRow) => boolean;
   /** Delete an annotation, unlocking it first when the document owner removes someone else's. */
   remove: (a: EngineAnnotation) => Promise<void>;
+  /** Delete an annotation by its stored row (used by the Annotations log). */
+  removeRow: (row: AnnotationRow) => Promise<void>;
+  /** Change an annotation's comment (or a text box's text) through the engine so it syncs and supports undo. */
+  setComment: (row: AnnotationRow, comment: string) => Promise<void>;
+  /** Recolour an annotation through the engine so it syncs and supports undo. */
+  setColor: (row: AnnotationRow, color: string) => Promise<void>;
   /** Replace the tags on one of the user's annotations (tags live only in our API, not the engine). */
   setTags: (a: EngineAnnotation, tags: string[]) => Promise<void>;
+  /** Replace the tags on one of the user's annotations by its stored row. */
+  setTagsForRow: (row: AnnotationRow, tags: string[]) => Promise<void>;
   /** Bumps whenever rows change, for components that show row data. */
   version: number;
 }
@@ -93,6 +109,7 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
   const thumbs = useStage(ThumbsToken);
   const search = useSearch();
   const [version, setVersion] = useState(0);
+  const [isLoaded, setIsLoaded] = useState(false);
 
   const rows = useRef(new Map<string, AnnotationRow>()); // client_id → the server's row
   const nmByRef = useRef(new Map<string, string>()); // engine ref → client_id
@@ -185,8 +202,12 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
       const fresh = await listAnnotations(doc.id);
       for (const row of fresh) rows.current.set(row.client_id, row);
       await addToEngine(fresh);
+      setIsLoaded(true);
       bump();
-    })().catch((e) => toast.error("Couldn't load annotations", { description: apiError(e) }));
+    })().catch((e) => {
+      setIsLoaded(true);
+      toast.error("Couldn't load annotations", { description: apiError(e) });
+    });
   }, [status, pages, annotation, doc.id, addToEngine, history, bump]);
 
   // 2. Poll for others' changes while the tab is visible.
@@ -419,6 +440,20 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
     [version],
   );
 
+  const engineFor = useCallback(
+    (clientId: string): EngineAnnotation | null => {
+      const ref = refByNm.current.get(clientId);
+      if (ref) {
+        const hit = annotation.get(ref);
+        if (hit) return hit;
+      }
+      const found = annotation.list().find((a) => a.nm === clientId) ?? null;
+      if (found) track(found, clientId);
+      return found;
+    },
+    [annotation, track],
+  );
+
   const remove = useCallback(
     async (a: EngineAnnotation) => {
       const row = rowFor(a);
@@ -432,12 +467,60 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
     [rowFor, me.id, role, quietly, annotation, history],
   );
 
+  const removeRow = useCallback(
+    async (row: AnnotationRow) => {
+      if (!canDeleteRow(row, me.id, role)) return;
+      const eng = engineFor(row.client_id);
+      if (eng) {
+        await remove(eng);
+        return;
+      }
+      await deleteRemote(row.client_id);
+    },
+    [me.id, role, engineFor, remove, deleteRemote],
+  );
+
+  const setComment = useCallback(
+    async (row: AnnotationRow, comment: string) => {
+      if (!canEditRow(row, me.id, role)) return;
+      const eng = engineFor(row.client_id);
+      if (eng) {
+        await annotation.update(eng.ref, { contents: comment });
+        return;
+      }
+      try {
+        rows.current.set(row.client_id, await updateAnnotation(row.id, { comment }));
+        bump();
+      } catch (e) {
+        toast.error("Couldn't save the comment", { description: apiError(e) });
+      }
+    },
+    [me.id, role, engineFor, annotation, bump],
+  );
+
+  const setColor = useCallback(
+    async (row: AnnotationRow, color: string) => {
+      if (!canEditRow(row, me.id, role)) return;
+      const eng = engineFor(row.client_id);
+      if (eng) {
+        await annotation.update(eng.ref, row.kind === "freetext" ? { fontColor: color } : { color });
+        return;
+      }
+      try {
+        rows.current.set(row.client_id, await updateAnnotation(row.id, { color }));
+        bump();
+      } catch (e) {
+        toast.error("Couldn't save the colour", { description: apiError(e) });
+      }
+    },
+    [me.id, role, engineFor, annotation, bump],
+  );
+
   // Tag saves go one after another, so quick edits arrive in the order they were made.
   const tagQueue = useRef<Promise<void>>(Promise.resolve());
-  const setTags = useCallback(
-    (a: EngineAnnotation, tags: string[]) => {
+  const enqueueTags = useCallback(
+    (clientId: string | undefined, tags: string[]) => {
       const save = async () => {
-        const clientId = a.nm ?? nmByRef.current.get(refKey(a.ref));
         const row = clientId ? await serverRow(clientId) : null;
         if (!row || !canEditRow(row, me.id, role)) return;
         try {
@@ -452,6 +535,13 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
     },
     [serverRow, me.id, role, bump],
   );
+
+  const setTags = useCallback(
+    (a: EngineAnnotation, tags: string[]) => enqueueTags(a.nm ?? nmByRef.current.get(refKey(a.ref)), tags),
+    [enqueueTags],
+  );
+
+  const setTagsForRow = useCallback((row: AnnotationRow, tags: string[]) => enqueueTags(row.client_id, tags), [enqueueTags]);
 
   // Development only: the end-to-end tests (apps/web/e2e) drive the engine through this.
   useEffect(() => {
@@ -474,9 +564,21 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
     };
   }, [annotation, history, interaction, selection, pages, stage, thumbs, search, version]);
 
+  const rowList = useMemo(
+    () =>
+      [...rows.current.values()].sort(
+        (a, b) => a.page_index - b.page_index || a.sort_key.localeCompare(b.sort_key) || a.created_at.localeCompare(b.created_at),
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [version],
+  );
+
   const value = useMemo<AnnotationSyncApi>(
     () => ({
+      rows: rowList,
+      loaded: isLoaded,
       rowFor,
+      engineFor,
       canEdit: (a) => {
         const row = rowFor(a);
         return !!row && canEditRow(row, me.id, role);
@@ -485,11 +587,17 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
         const row = rowFor(a);
         return !!row && canDeleteRow(row, me.id, role);
       },
+      canEditRow: (row) => canEditRow(row, me.id, role),
+      canDeleteRow: (row) => canDeleteRow(row, me.id, role),
       remove,
+      removeRow,
+      setComment,
+      setColor,
       setTags,
+      setTagsForRow,
       version,
     }),
-    [rowFor, remove, setTags, version, me.id, role],
+    [rowList, isLoaded, rowFor, engineFor, remove, removeRow, setComment, setColor, setTags, setTagsForRow, version, me.id, role],
   );
 
   return <SyncContext.Provider value={value}>{children}</SyncContext.Provider>;
