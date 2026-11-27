@@ -2076,9 +2076,176 @@ class SeedE2ECommandTestCase(TestCase):
                 self.assertEqual(page.extract_text().count(SEARCH_WORD), len(SEARCH_HITS.get(number, ())))
 
     def test_reseeding_resets_reading_state(self):
-        from .models import ReadingState
+        from .models import DocumentNote, ReadingState
         seeded = self.run_seed()
         owner = get_user_model().objects.get(username="e2e_owner")
         ReadingState.objects.create(user=owner, document_id=seeded["documents"]["reading"], page_index=4)
+        DocumentNote.objects.create(
+            user=owner, document_id=seeded["documents"]["reading"],
+            content={"type": "doc", "content": []}, content_text="old note",
+        )
         self.run_seed()
         self.assertFalse(ReadingState.objects.filter(user=owner).exists())
+        self.assertFalse(DocumentNote.objects.filter(user=owner).exists())
+
+
+class DocumentNoteTestCase(TestCase):
+    """GET/PUT documents/<id>/note/: private per-user notebook with validation and size caps."""
+
+    SAMPLE_DOC = {
+        "type": "doc",
+        "content": [
+            {"type": "heading", "attrs": {"level": 2}, "content": [{"type": "text", "text": "Key takeaways"}]},
+            {
+                "type": "paragraph",
+                "content": [
+                    {"type": "text", "text": "See "},
+                    {
+                        "type": "text",
+                        "text": "the paper",
+                        "marks": [{"type": "link", "attrs": {"href": "https://example.org/paper"}}],
+                    },
+                    {"type": "text", "text": " for details."},
+                ],
+            },
+            {
+                "type": "annotationQuote",
+                "attrs": {
+                    "annotationId": "11111111-1111-1111-1111-111111111111",
+                    "pageIndex": 2,
+                    "rect": {"x": 72, "y": 100, "width": 200, "height": 14},
+                    "kind": "highlight",
+                    "color": "#FFD54F",
+                    "quote": "Transformers scale cleanly.",
+                    "comment": "Important claim",
+                    "author": "Owner",
+                },
+            },
+        ],
+    }
+
+    def setUp(self):
+        self.owner = User.objects.create_user(username="note_owner", password="testpass123")
+        self.commenter = User.objects.create_user(username="note_commenter", password="testpass123")
+        self.viewer = User.objects.create_user(username="note_viewer", password="testpass123")
+        self.stranger = User.objects.create_user(username="note_stranger", password="testpass123")
+        self.document = Document.objects.create(
+            owner=self.owner, title="Notebook paper", page_count=6,
+            file=SimpleUploadedFile("n.pdf", b"%PDF-1.4", content_type="application/pdf"),
+        )
+        DocumentShare.objects.create(document=self.document, user=self.commenter, role="commenter", created_by=self.owner)
+        DocumentShare.objects.create(document=self.document, user=self.viewer, role="viewer", created_by=self.owner)
+        self.url = f"/api/v1/library/documents/{self.document.id}/note/"
+        self.client = APIClient()
+
+    def as_user(self, user):
+        self.client.force_authenticate(user=user)
+        return self.client
+
+    def test_requires_authentication(self):
+        r = self.client.get(self.url)
+        self.assertEqual(r.status_code, 401)
+        r = self.client.put(self.url, {"content": self.SAMPLE_DOC}, format="json")
+        self.assertEqual(r.status_code, 401)
+
+    def test_nothing_saved_yet_returns_204(self):
+        for user in (self.owner, self.commenter, self.viewer):
+            r = self.as_user(user).get(self.url)
+            self.assertEqual(r.status_code, 204)
+
+    def test_put_saves_and_extracts_plain_text(self):
+        r = self.as_user(self.owner).put(self.url, {"content": self.SAMPLE_DOC}, format="json")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.data["content"], self.SAMPLE_DOC)
+        self.assertIn("Key takeaways", r.data["content_text"])
+        self.assertIn("See the paper for details.", r.data["content_text"])
+        self.assertIn("Transformers scale cleanly.", r.data["content_text"])
+        self.assertIn("Important claim", r.data["content_text"])
+
+        fetched = self.as_user(self.owner).get(self.url)
+        self.assertEqual(fetched.status_code, 200)
+        self.assertEqual(fetched.data["content"], self.SAMPLE_DOC)
+
+    def test_put_updates_in_place_without_duplicates(self):
+        from .models import DocumentNote
+        self.as_user(self.owner).put(self.url, {"content": self.SAMPLE_DOC}, format="json")
+        updated = {"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Revised"}]}]}
+        r = self.as_user(self.owner).put(self.url, {"content": updated}, format="json")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.data["content_text"], "Revised")
+        self.assertEqual(DocumentNote.objects.filter(user=self.owner, document=self.document).count(), 1)
+
+    def test_private_per_user_across_all_roles(self):
+        for user, word in ((self.owner, "owner-secret"), (self.commenter, "commenter-secret"), (self.viewer, "viewer-secret")):
+            doc = {"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": word}]}]}
+            r = self.as_user(user).put(self.url, {"content": doc}, format="json")
+            self.assertEqual(r.status_code, 200)
+
+        for user, word in ((self.owner, "owner-secret"), (self.commenter, "commenter-secret"), (self.viewer, "viewer-secret")):
+            r = self.as_user(user).get(self.url)
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(r.data["content_text"], word)
+
+    def test_stranger_cannot_read_or_write(self):
+        self.as_user(self.owner).put(self.url, {"content": self.SAMPLE_DOC}, format="json")
+        self.assertEqual(self.as_user(self.stranger).get(self.url).status_code, 404)
+        self.assertEqual(self.as_user(self.stranger).put(self.url, {"content": self.SAMPLE_DOC}, format="json").status_code, 404)
+
+    def test_rejects_invalid_structure(self):
+        bad_payloads = [
+            {"content": "plain string"},
+            {"content": {"type": "paragraph", "content": []}},
+            {"content": {"type": "doc", "content": "not-a-list"}},
+            {"content": {"type": "doc", "content": [{"type": ""}]}},
+        ]
+        for payload in bad_payloads:
+            r = self.as_user(self.owner).put(self.url, payload, format="json")
+            self.assertEqual(r.status_code, 400)
+            self.assertIn("detail", r.data)
+
+    def test_rejects_unsafe_link_protocols(self):
+        for bad_href in ("javascript:alert(1)", "data:text/html,<script>", "vbscript:msgbox(1)"):
+            doc = {
+                "type": "doc",
+                "content": [{
+                    "type": "paragraph",
+                    "content": [{
+                        "type": "text",
+                        "text": "click",
+                        "marks": [{"type": "link", "attrs": {"href": bad_href}}],
+                    }],
+                }],
+            }
+            r = self.as_user(self.owner).put(self.url, {"content": doc}, format="json")
+            self.assertEqual(r.status_code, 400, f"expected 400 for {bad_href}")
+
+        ok_doc = {
+            "type": "doc",
+            "content": [{
+                "type": "paragraph",
+                "content": [{
+                    "type": "text",
+                    "text": "mail",
+                    "marks": [{"type": "link", "attrs": {"href": "mailto:reader@example.org"}}],
+                }],
+            }],
+        }
+        self.assertEqual(self.as_user(self.owner).put(self.url, {"content": ok_doc}, format="json").status_code, 200)
+
+    def test_rejects_excessive_nesting(self):
+        node = {"type": "paragraph", "content": [{"type": "text", "text": "deep"}]}
+        for _ in range(40):
+            node = {"type": "blockquote", "content": [node]}
+        r = self.as_user(self.owner).put(self.url, {"content": {"type": "doc", "content": [node]}}, format="json")
+        self.assertEqual(r.status_code, 400)
+
+    def test_enforces_json_byte_and_text_caps(self):
+        big_doc = {"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "a" * 500}]}]}
+        with override_settings(MAX_NOTE_JSON_BYTES=200):
+            r = self.as_user(self.owner).put(self.url, {"content": big_doc}, format="json")
+            self.assertEqual(r.status_code, 400)
+            self.assertIn("too large", r.data["detail"])
+        with override_settings(MAX_NOTE_TEXT_CHARS=100):
+            r = self.as_user(self.owner).put(self.url, {"content": big_doc}, format="json")
+            self.assertEqual(r.status_code, 400)
+            self.assertIn("too long", r.data["detail"])
