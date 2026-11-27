@@ -1,7 +1,9 @@
+import math
 from rest_framework import serializers
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from .models import (
+    AnnotationKind,
     Document, Annotation, Folder, FolderShare, DocumentShare, ShareRole,
     ChatMessage, AIConversation, WebClip, WebClipChunk
 )
@@ -143,38 +145,141 @@ class SearchResultSerializer(DocumentSerializer):
         fields = DocumentSerializer.Meta.fields + ['similarity_score', 'matching_chunks', 'best_page']
 
 
+def max_chars_validator(setting_name: str, label: str):
+    """Reject strings longer than settings.<setting_name> characters."""
+    def validate(value: str) -> None:
+        limit = getattr(settings, setting_name)
+        if len(value) > limit:
+            raise serializers.ValidationError(
+                f"{label} is too long ({len(value):,} characters). The limit is {limit:,}."
+            )
+    return validate
+
+
+def _coordinate(value) -> float:
+    """A finite number within a generous page range (PDF pages are at most 14,400 pt)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise serializers.ValidationError("Coordinates must be numbers.")
+    if not math.isfinite(value) or not -ANNOTATION_COORD_LIMIT <= value <= ANNOTATION_COORD_LIMIT:
+        raise serializers.ValidationError("Coordinate out of range.")
+    return round(float(value), 2)
+
+
+# Caps on annotation geometry, so one row can't be made huge.
+ANNOTATION_COORD_LIMIT = 20000
+ANNOTATION_MAX_RECTS = 500
+ANNOTATION_MAX_STROKES = 200
+ANNOTATION_MAX_POINTS_PER_STROKE = 5000
+ANNOTATION_MAX_POINTS = 20000
+TEXT_MARKUP_KINDS = {"highlight", "underline", "strikeout", "squiggly"}
+INK_KINDS = {"ink", "ink_highlight"}
+
+
 class AnnotationSerializer(serializers.ModelSerializer):
+    """
+    An annotation in page space (see `Annotation`). `document`, `client_id`,
+    `kind` and `page_index` are fixed once created.
+    """
     user = SimpleUserSerializer(read_only=True)
-    document_title = serializers.ReadOnlyField(source="document.title")
+    client_id = serializers.UUIDField()
+    color = serializers.RegexField(r"^#[0-9A-Fa-f]{6}$", required=False)
+    text = serializers.CharField(
+        required=False, allow_blank=True, trim_whitespace=False,
+        validators=[max_chars_validator("MAX_ANNOTATION_TEXT_CHARS", "Quoted text")],
+    )
+    comment = serializers.CharField(
+        required=False, allow_blank=True, trim_whitespace=False,
+        validators=[max_chars_validator("MAX_ANNOTATION_COMMENT_CHARS", "Comment")],
+    )
 
     class Meta:
         model = Annotation
         fields = [
-            "id", "document", "document_title", "user", "type",
-            "page_index", "text", "note", "position", "drawing_path",
-            "color", "stroke_width", "created_at", "updated_at"
+            "id", "client_id", "document", "user", "kind", "page_index",
+            "rects", "ink", "text", "comment", "color", "sort_key",
+            "created_at", "updated_at",
         ]
-        read_only_fields = ["user", "document_title", "created_at", "updated_at"]
+        read_only_fields = ["user", "sort_key", "created_at", "updated_at"]
+        # The unique (document, client_id) check is in validate(), with a clearer message.
+        validators = []
 
-    def validate_type(self, value):
-        valid_types = ['highlight', 'note', 'draw', 'append']
-        if value not in valid_types:
-            raise serializers.ValidationError(f"Type must be one of {valid_types}")
+    def get_fields(self):
+        fields = super().get_fields()
+        if self.instance is not None:  # updates can't move an annotation to another document, kind or page
+            for name in ("document", "client_id", "kind", "page_index"):
+                fields[name].read_only = True
+        return fields
+
+    def validate_page_index(self, value):
+        document = self.initial_data.get("document")
+        try:
+            page_count = Document.objects.only("page_count").get(pk=document).page_count
+        except (Document.DoesNotExist, ValueError, TypeError):
+            return value
+        if page_count and value >= page_count:
+            raise serializers.ValidationError("Page index is past the last page.")
         return value
 
-    def validate_position(self, value):
-        required = ['x', 'y', 'width', 'height', 'pageWidth', 'pageHeight']
-        for key in required:
-            if key not in value:
-                raise serializers.ValidationError(f"Position must include '{key}'")
-        return value
+    def validate_rects(self, value):
+        if not isinstance(value, list):
+            raise serializers.ValidationError("Rects must be a list of [x0, y0, x1, y1].")
+        if len(value) > ANNOTATION_MAX_RECTS:
+            raise serializers.ValidationError(f"At most {ANNOTATION_MAX_RECTS} rects.")
+        rects = []
+        for rect in value:
+            if not isinstance(rect, list) or len(rect) != 4:
+                raise serializers.ValidationError("Each rect must be [x0, y0, x1, y1].")
+            x0, y0, x1, y1 = (_coordinate(v) for v in rect)
+            if x1 < x0 or y1 < y0:
+                raise serializers.ValidationError("Each rect needs x0 <= x1 and y0 <= y1.")
+            rects.append([x0, y0, x1, y1])
+        return rects
+
+    def validate_ink(self, value):
+        if not isinstance(value, list):
+            raise serializers.ValidationError("Ink must be a list of strokes.")
+        if len(value) > ANNOTATION_MAX_STROKES:
+            raise serializers.ValidationError(f"At most {ANNOTATION_MAX_STROKES} strokes.")
+        strokes, total = [], 0
+        for stroke in value:
+            if not isinstance(stroke, dict) or not isinstance(stroke.get("points"), list):
+                raise serializers.ValidationError('Each stroke must be {"points": [[x, y], ...], "width": w}.')
+            points = stroke["points"]
+            if not 1 <= len(points) <= ANNOTATION_MAX_POINTS_PER_STROKE:
+                raise serializers.ValidationError(
+                    f"A stroke needs 1 to {ANNOTATION_MAX_POINTS_PER_STROKE} points."
+                )
+            total += len(points)
+            if total > ANNOTATION_MAX_POINTS:
+                raise serializers.ValidationError(f"At most {ANNOTATION_MAX_POINTS} points in all.")
+            clean = []
+            for point in points:
+                if not isinstance(point, list) or len(point) != 2:
+                    raise serializers.ValidationError("Each point must be [x, y].")
+                clean.append([_coordinate(point[0]), _coordinate(point[1])])
+            width = stroke.get("width", 1)
+            if isinstance(width, bool) or not isinstance(width, (int, float)) or not 0.1 <= width <= 100:
+                raise serializers.ValidationError("Stroke width must be between 0.1 and 100.")
+            strokes.append({"points": clean, "width": round(float(width), 2)})
+        return strokes
 
     def validate(self, data):
-        t = data.get('type')
-        if t == 'note' and not data.get('note'):
-            raise serializers.ValidationError({"note": "Note content is required for note type annotations"})
-        if t == 'draw' and not data.get('drawing_path'):
-            raise serializers.ValidationError({"drawing_path": "Drawing path is required for draw type annotations"})
+        kind = data.get("kind", getattr(self.instance, "kind", None))
+        rects = data.get("rects", getattr(self.instance, "rects", []))
+        ink = data.get("ink", getattr(self.instance, "ink", []))
+        if not rects:
+            raise serializers.ValidationError({"rects": "At least one rect is required."})
+        if kind in INK_KINDS:
+            if not ink:
+                raise serializers.ValidationError({"ink": "Ink annotations need at least one stroke."})
+        elif ink:
+            raise serializers.ValidationError({"ink": "Only ink annotations have strokes."})
+        if kind not in TEXT_MARKUP_KINDS and data.get("text"):
+            raise serializers.ValidationError({"text": "Only text markup annotations quote text."})
+        if self.instance is None:
+            document = data["document"]
+            if Annotation.objects.filter(document=document, client_id=data["client_id"]).exists():
+                raise serializers.ValidationError({"client_id": "An annotation with this client_id already exists."})
         return data
 
 
@@ -410,15 +515,42 @@ class WebClipSearchResultSerializer(serializers.Serializer):
 # Limits are read from settings at validation time (see config/settings.py).
 # ---------------------------------------------------------------------------
 
-def max_chars_validator(setting_name: str, label: str):
-    """Reject strings longer than settings.<setting_name> characters."""
-    def validate(value: str) -> None:
-        limit = getattr(settings, setting_name)
-        if len(value) > limit:
-            raise serializers.ValidationError(
-                f"{label} is too long ({len(value):,} characters). The limit is {limit:,}."
-            )
-    return validate
+class ExportAnnotationFiltersSerializer(serializers.Serializer):
+    kinds = serializers.ListField(
+        child=serializers.ChoiceField(choices=AnnotationKind.choices), required=False, max_length=20,
+    )
+    include_own = serializers.BooleanField(required=False, default=True)
+    include_others = serializers.BooleanField(required=False, default=False)
+
+
+class ExportPageRangeSerializer(serializers.Serializer):
+    mode = serializers.ChoiceField(choices=["all", "custom"], required=False, default="all")
+    pages = serializers.RegexField(r"^[0-9,\-\s]*$", required=False, allow_blank=True, max_length=200)
+
+
+class ExportWatermarkSerializer(serializers.Serializer):
+    enabled = serializers.BooleanField(required=False, default=False)
+    type = serializers.ChoiceField(choices=["text"], required=False, default="text")
+    text = serializers.CharField(required=False, allow_blank=True, max_length=200, default="DRAFT")
+    position = serializers.ChoiceField(
+        choices=["diagonal", "header", "footer", "corner"], required=False, default="diagonal",
+    )
+    opacity = serializers.IntegerField(required=False, min_value=0, max_value=100, default=30)
+    color = serializers.RegexField(r"^#[0-9A-Fa-f]{6}$", required=False, default="#888888")
+    font_size = serializers.IntegerField(required=False, min_value=6, max_value=200, default=60)
+    font = serializers.ChoiceField(
+        choices=["helvetica", "helvetica-bold", "times", "times-bold", "courier", "courier-bold"],
+        required=False, default="helvetica-bold",
+    )
+
+
+class ExportOptionsSerializer(serializers.Serializer):
+    """Body of POST documents/<id>/export/ (see services/pdf_export.py)."""
+    include_annotations = serializers.BooleanField(required=False, default=True)
+    annotation_filters = ExportAnnotationFiltersSerializer(required=False)
+    page_range = ExportPageRangeSerializer(required=False)
+    show_author_names = serializers.BooleanField(required=False, default=True)
+    watermark = ExportWatermarkSerializer(required=False)
 
 
 def first_error_message(errors) -> str:

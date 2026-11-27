@@ -277,16 +277,37 @@ class DocumentChunk(models.Model):
         return f"Chunk {self.chunk_index} of {self.document.title}"
 
 
+class AnnotationKind(models.TextChoices):
+    HIGHLIGHT = "highlight", "Highlight"
+    UNDERLINE = "underline", "Underline"
+    STRIKEOUT = "strikeout", "Strike-through"
+    SQUIGGLY = "squiggly", "Squiggly"
+    AREA = "area", "Area"
+    INK = "ink", "Ink"
+    INK_HIGHLIGHT = "ink_highlight", "Highlighter pen"
+    NOTE = "note", "Note"
+    FREETEXT = "freetext", "Free text"
+
+
 class Annotation(models.Model):
     """
-    Stores user annotations (highlights, notes, drawings) on PDF documents.
+    One annotation on one page of a document.
+
+    Geometry is in **page space**: unscaled PDF points measured from the
+    top-left corner of the page *as displayed* (the page's own /Rotate applied,
+    no view rotation, origin at the CropBox corner), with y going down. This is
+    the space the viewer engine (EmbedPDF) reports. `services/pdf_export.py`
+    converts it to PDF user space.
+
+    - `rects`: `[[x0, y0, x1, y1], ...]`. One per text line for text markup,
+      one box for area, note and free text, and the bounding box for ink.
+    - `ink`: `[{"points": [[x, y], ...], "width": w}, ...]`, for `ink` and
+      `ink_highlight` only. `ink_highlight` is a freehand highlighter: ink drawn
+      multiplied with the page, so text under it stays readable (`/IT /InkHighlight`).
+    - `client_id`: the engine's annotation name (`/NM`), made by the client.
+      Engine refs change between sessions, this doesn't.
+    - `sort_key`: reading order (page, then top, then left), set on save.
     """
-    ANNOTATION_TYPES = [
-        ("highlight", "Highlight"),
-        ("note", "Note"),
-        ("draw", "Drawing"),
-        ("append", "Append"),
-    ]
 
     document = models.ForeignKey(
         Document, on_delete=models.CASCADE, related_name="annotations"
@@ -294,39 +315,43 @@ class Annotation(models.Model):
     user = models.ForeignKey(
         User, on_delete=models.CASCADE, related_name="annotations"
     )
-    type = models.CharField(max_length=20, choices=ANNOTATION_TYPES)
-    page_index = models.IntegerField(help_text="Zero-based page index")
-
-    # Selected text (for highlights and notes)
+    client_id = models.UUIDField()
+    kind = models.CharField(max_length=16, choices=AnnotationKind.choices)
+    page_index = models.PositiveIntegerField(help_text="Zero-based page index")
+    rects = models.JSONField(default=list)
+    ink = models.JSONField(default=list, blank=True)
+    # The quoted text under a text markup annotation.
     text = models.TextField(blank=True)
-
-    # Note content (for note type)
-    note = models.TextField(blank=True)
-
-    # Position data stored as JSON: {x, y, width, height, pageWidth, pageHeight}
-    position = models.JSONField()
-
-    # Drawing path for draw type (array of {x, y} points)
-    drawing_path = models.JSONField(null=True, blank=True)
-
-    # Color (hex code)
-    color = models.CharField(max_length=7, default="#FFD700")
-
-    # Stroke width for drawing annotations
-    stroke_width = models.IntegerField(default=4, help_text="Stroke width in pixels for drawing annotations")
+    # The author's comment (Markdown).
+    comment = models.TextField(blank=True)
+    color = models.CharField(max_length=7, default="#FFD54F")
+    sort_key = models.CharField(max_length=32, editable=False, db_index=True)
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        ordering = ["-created_at"]
+        ordering = ["sort_key", "created_at"]
+        constraints = [
+            models.UniqueConstraint(fields=["document", "client_id"], name="annotation_client_id_per_document"),
+        ]
         indexes = [
-            models.Index(fields=["document", "user"]),
-            models.Index(fields=["document", "page_index"]),
+            models.Index(fields=["document", "user"], name="annotation_doc_user_idx"),
+            models.Index(fields=["document", "sort_key"], name="annotation_doc_sort_idx"),
         ]
 
+    @staticmethod
+    def make_sort_key(page_index: int, rects: list) -> str:
+        top = min((r[1] for r in rects), default=0.0)
+        left = min((r[0] for r in rects), default=0.0)
+        return f"{page_index:06d}:{max(top, 0):09.2f}:{max(left, 0):09.2f}"
+
+    def save(self, *args, **kwargs):
+        self.sort_key = self.make_sort_key(self.page_index, self.rects or [])
+        super().save(*args, **kwargs)
+
     def __str__(self) -> str:
-        return f"{self.get_type_display()} on {self.document.title} (Page {self.page_index + 1})"
+        return f"{self.get_kind_display()} on {self.document.title} (Page {self.page_index + 1})"
     
 @receiver(post_delete, sender=Document)
 def delete_document_file_from_storage(sender, instance: Document, **kwargs):
