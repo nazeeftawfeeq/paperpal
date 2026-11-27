@@ -2,7 +2,8 @@
  * Viewer UI state that several parts of the page share: theme and focus mode, the left rail
  * and its tab, the right panel and its tab, the command palette and the shortcuts sheet, a
  * passage handed to the AI tab ("Ask" on selected text), the citation flash, which highlighter the Highlight button
- * picks (text or freehand) and whether the active tool's options row is open. Engine state
+ * picks (text or freehand), what the eraser removes (whole drawings or the part it passes over) and
+ * whether the active tool's options row is open. Engine state
  * (zoom, page, active tool, annotations, search) stays in EmbedPDF and is read through its hooks.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
@@ -21,6 +22,8 @@ export const THEMES = ["light", "sepia", "dark"] as const;
 export type Theme = (typeof THEMES)[number];
 /** The Highlight button's two modes: highlight selected text, or a freehand highlighter pen. */
 export type HighlightTool = "highlight" | "ink-highlight";
+/** The eraser's two modes: remove whole annotations, or cut the part of a stroke it passes over. */
+export type EraserMode = "whole" | "part";
 export type Flash = { pageIndex: number; rect?: { x: number; y: number; width: number; height: number } } | null;
 
 export const PHONE_QUERY = "(max-width: 767.98px)";
@@ -63,6 +66,8 @@ interface ViewerState {
   setFlash: (flash: Flash) => void;
   highlightTool: HighlightTool;
   setHighlightTool: (tool: HighlightTool) => void;
+  eraserMode: EraserMode;
+  setEraserMode: (mode: EraserMode) => void;
   toolOptionsOpen: boolean;
   setToolOptionsOpen: (open: boolean) => void;
 }
@@ -100,6 +105,7 @@ export function ViewerProvider({ doc, me, children }: { doc: Document; me: User;
   const [highlightTool, setHighlightToolState] = useState<HighlightTool>(() =>
     stored("pp-viewer-highlighter", ["highlight", "ink-highlight"] as const, "highlight"),
   );
+  const [eraserMode, setEraserModeState] = useState<EraserMode>(() => stored("pp-viewer-eraser", ["whole", "part"] as const, "whole"));
   const [toolOptionsOpen, setToolOptionsOpen] = useState(true);
 
   // Theme tokens live on :root so dialogs and menus (portals) follow them too. The Bootstrap
@@ -176,18 +182,23 @@ export function ViewerProvider({ doc, me, children }: { doc: Document; me: User;
     setHighlightToolState(t);
   }, []);
 
+  const setEraserMode = useCallback((m: EraserMode) => {
+    localStorage.setItem("pp-viewer-eraser", m);
+    setEraserModeState(m);
+  }, []);
+
   const role: Role = doc.my_role ?? null;
   const value = useMemo<ViewerState>(
     () => ({
       doc, me, role, theme, setTheme, focusMode, setFocusMode, barHidden, setBarHidden, railOpen, setRailOpen, railTab, openRail, searchRequest, focusSearch,
       panelOpen, setPanelOpen, tab, openPanel, panelWidth, setPanelWidth, paletteOpen, setPaletteOpen, shortcutsOpen,
-      setShortcutsOpen, askRequest, askAI, clearAsk, flash, setFlash, highlightTool, setHighlightTool, toolOptionsOpen,
-      setToolOptionsOpen,
+      setShortcutsOpen, askRequest, askAI, clearAsk, flash, setFlash, highlightTool, setHighlightTool, eraserMode, setEraserMode,
+      toolOptionsOpen, setToolOptionsOpen,
     }),
     [
       doc, me, role, theme, setTheme, focusMode, barHidden, railOpen, setRailOpen, railTab, openRail, searchRequest, focusSearch, panelOpen,
       setPanelOpen, tab, openPanel, panelWidth, setPanelWidth, paletteOpen, shortcutsOpen, askRequest, askAI, clearAsk, flash,
-      highlightTool, setHighlightTool, toolOptionsOpen,
+      highlightTool, setHighlightTool, eraserMode, setEraserMode, toolOptionsOpen,
     ],
   );
   return <ViewerContext.Provider value={value}>{children}</ViewerContext.Provider>;

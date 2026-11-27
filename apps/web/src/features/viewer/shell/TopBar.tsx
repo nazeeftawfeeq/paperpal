@@ -19,6 +19,7 @@ import {
   GalleryVerticalEnd,
   Keyboard,
   Minimize2,
+  Palette,
   Search,
   Sparkles,
   SunMoon,
@@ -51,6 +52,7 @@ import { isActive, type ExportItem } from "../../export/useExports";
 import { shortcutText as keys } from "../commands/keys";
 import { THEMES, useViewer, type Theme } from "../store";
 import { useIsPhone } from "./RightPanel";
+import { useColorMeanings } from "../annotations/ColorMeanings";
 
 /** Each theme as a swatch of its paper and ink, like a reading app's theme picker. */
 const THEME_META: Record<Theme, { label: string; paper: string; ink: string }> = {
@@ -155,6 +157,7 @@ export function TopBar({
 }) {
   const { doc, role, theme, setTheme, panelOpen, tab, openPanel, setPanelOpen, barHidden, focusMode, setFocusMode } = useViewer();
   const { openRail, focusSearch, setPaletteOpen, setShortcutsOpen } = useViewer();
+  const { openEditor: openColorMeanings } = useColorMeanings();
   const phone = useIsPhone();
   const people = useCollaborators(sharesVersion);
   const title = doc.extracted_title || doc.title;
@@ -280,6 +283,9 @@ export function TopBar({
                 </DropdownMenuRadioGroup>
               </DropdownMenuSubContent>
             </DropdownMenuSub>
+            <DropdownMenuItem onSelect={openColorMeanings}>
+              <Palette /> Colour meanings
+            </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => setFocusMode(!focusMode)}>
               <BookOpen /> {focusMode ? "Leave focus mode" : "Focus mode"}
               {!phone && <Keys k="F" />}

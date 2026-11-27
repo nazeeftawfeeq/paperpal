@@ -5,6 +5,7 @@ import logging
 from django.db import transaction
 from django.db.models import Q, F
 from django.conf import settings
+from django.utils import timezone
 from pgvector.django import CosineDistance
 from rest_framework import viewsets, permissions, status
 from rest_framework.decorators import action
@@ -14,6 +15,7 @@ from rest_framework.views import APIView
 from rest_framework.exceptions import PermissionDenied
 
 from .models import Document, DocumentChunk, Annotation, Folder, FolderShare, DocumentShare, ProcessingStatus, ChatMessage, AIConversation, WebClip, WebClipChunk, ReadingState
+from .models import Tag, ColorLabel, ANNOTATION_COLOR_MEANINGS
 from .serializers import (
     DocumentSerializer,
     SearchResultSerializer,
@@ -31,6 +33,8 @@ from .serializers import (
     VoiceQuerySerializer,
     ExportOptionsSerializer,
     ReadingStateSerializer,
+    TagSerializer,
+    ColorLabelSerializer,
     first_error_message,
 )
 from .permissions import (
@@ -907,7 +911,11 @@ class AnnotationViewSet(viewsets.ModelViewSet):
             except ValueError:
                 queryset = queryset.none()
 
-        return queryset.select_related('user').order_by('sort_key', 'created_at')
+        tag = self.request.query_params.get('tag', None)
+        if tag:
+            queryset = queryset.filter(tags__name__iexact=tag)
+
+        return queryset.select_related('user').prefetch_related('tags').order_by('sort_key', 'created_at')
 
     def perform_create(self, serializer):
         document = serializer.validated_data['document']
@@ -934,6 +942,68 @@ class AnnotationViewSet(viewsets.ModelViewSet):
             "deleted_count": deleted_count,
             "message": f"Successfully deleted {deleted_count} annotation(s)"
         })
+
+
+class TagViewSet(viewsets.ModelViewSet):
+    """
+    The user's own annotation tags (tags/): list them with how many annotations carry each,
+    rename one, or delete one (it comes off every annotation). Tags are made by naming them
+    on an annotation (`AnnotationSerializer.tags`), so there is no create here.
+    """
+    serializer_class = TagSerializer
+    permission_classes = [permissions.IsAuthenticated]
+    http_method_names = ["get", "patch", "delete", "head", "options"]
+
+    def get_queryset(self):
+        from django.db.models import Count
+        from django.db.models.functions import Lower
+        return (
+            Tag.objects.filter(user=self.request.user)
+            .annotate(annotation_count=Count("annotations"))
+            .order_by(Lower("name"))
+        )
+
+    def perform_update(self, serializer):
+        tag = serializer.save()
+        # Readers of the annotations it is on see the new name at their next poll.
+        Annotation.objects.filter(tags=tag).update(updated_at=timezone.now())
+
+    def perform_destroy(self, instance):
+        Annotation.objects.filter(tags=instance).update(updated_at=timezone.now())
+        instance.delete()
+
+
+class ColorLabelsView(APIView):
+    """
+    What each annotation colour means to the user (color-labels/), Zotero-style: GET lists
+    the palette with each colour's label (theirs, or the default); PUT {color, label}
+    renames one, and a blank label puts the default back.
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def _labels(self, user):
+        mine = dict(ColorLabel.objects.filter(user=user).values_list("color", "label"))
+        return [
+            {"color": color, "label": mine.get(color) or default, "default_label": default, "is_default": color not in mine}
+            for color, default in ANNOTATION_COLOR_MEANINGS.items()
+        ]
+
+    def get(self, request):
+        return Response(self._labels(request.user))
+
+    def put(self, request):
+        serializer = ColorLabelSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(
+                {"detail": first_error_message(serializer.errors), "errors": serializer.errors},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        color, label = serializer.validated_data["color"], serializer.validated_data["label"]
+        if not label or label == ANNOTATION_COLOR_MEANINGS[color]:
+            ColorLabel.objects.filter(user=request.user, color=color).delete()
+        else:
+            ColorLabel.objects.update_or_create(user=request.user, color=color, defaults={"label": label})
+        return Response(self._labels(request.user))
 
 
 class FolderViewSet(viewsets.ModelViewSet):

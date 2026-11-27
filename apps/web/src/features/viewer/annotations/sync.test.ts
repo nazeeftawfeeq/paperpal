@@ -9,6 +9,7 @@ import {
   createFromEngine,
   diffRows,
   draftFromRow,
+  isTextMarkup,
   kindOf,
   kindOfSubtype,
   newClientId,
@@ -58,6 +59,8 @@ function row(fields: Partial<AnnotationRow> = {}): AnnotationRow {
     text: "quoted",
     comment: "",
     color: "#FFD54F",
+    font_size: null,
+    tags: [],
     sort_key: "",
     created_at: "2026-11-26T00:00:00Z",
     updated_at: "2026-11-26T00:00:00Z",
@@ -66,13 +69,23 @@ function row(fields: Partial<AnnotationRow> = {}): AnnotationRow {
 }
 
 describe("kinds", () => {
-  it("maps the Phase 1 subtypes and ignores the rest", () => {
+  it("maps the subtypes we store and ignores the rest", () => {
     expect(kindOfSubtype("highlight")).toBe("highlight");
+    expect(kindOfSubtype("underline")).toBe("underline");
+    expect(kindOfSubtype("strikeout")).toBe("strikeout");
+    expect(kindOfSubtype("squiggly")).toBe("squiggly");
+    expect(kindOfSubtype("square")).toBe("area");
+    expect(kindOfSubtype("free-text")).toBe("freetext");
     expect(kindOfSubtype("ink")).toBe("ink");
     expect(kindOfSubtype("text")).toBe("note");
     expect(kindOfSubtype("link")).toBeNull();
     expect(kindOfSubtype("popup")).toBeNull();
-    expect(kindOfSubtype("underline")).toBeNull(); // Phase 3
+    expect(kindOfSubtype("circle")).toBeNull();
+  });
+  it("knows the text markup kinds", () => {
+    expect(["highlight", "underline", "strikeout", "squiggly"].every(isTextMarkup)).toBe(true);
+    expect(isTextMarkup("area")).toBe(false);
+    expect(isTextMarkup(null)).toBe(false);
   });
 });
 
@@ -107,6 +120,32 @@ describe("createFromEngine", () => {
       ink: [],
       comment: "",
       color: "#FFD54F",
+      font_size: null,
+    });
+  });
+  it("keeps the quote for every text markup kind", () => {
+    for (const subtype of ["underline", "strikeout", "squiggly"]) {
+      const body = createFromEngine(engine({ ...highlight, subtype, color: "#ff6b6b" }), {
+        documentId: 7, pageIndex: 0, clientId: "nm-1", quote: "words",
+      });
+      expect(body).toMatchObject({ kind: subtype, text: "words", color: "#FF6B6B", rects: [[54, 117.66, 265.86, 128.37], [54, 129.66, 239.48, 140.37]] });
+    }
+  });
+  it("makes an area body from its box", () => {
+    const area = engine({ subtype: "square", rect: { x: 99, y: 99, width: 202, height: 102 }, box: { x: 100, y: 100, width: 200, height: 100 }, contents: "Fig. 2" });
+    const body = createFromEngine(area, { documentId: 7, pageIndex: 1, clientId: "nm-4", quote: "ignored" });
+    expect(body).toMatchObject({ kind: "area", rects: [[100, 100, 300, 200]], comment: "Fig. 2", text: "", ink: [], font_size: null });
+  });
+  it("makes a text box body: its text as the comment, its text colour and size", () => {
+    const box = engine({
+      subtype: "free-text", rect: { x: 72, y: 72, width: 180, height: 40 }, box: { x: 72, y: 72, width: 180, height: 40 },
+      contents: "Typed", fontColor: "#1c7ed6", fontSize: 14, color: "#000000",
+    });
+    expect(createFromEngine(box, { documentId: 7, pageIndex: 0, clientId: "nm-5" })).toMatchObject({
+      kind: "freetext", rects: [[72, 72, 252, 112]], comment: "Typed", color: "#1C7ED6", font_size: 14, text: "",
+    });
+    expect(patchFromEngine(engine({ subtype: "free-text", rect: { x: 0, y: 0, width: 1, height: 1 }, fontColor: null }))).toMatchObject({
+      color: "#212529", font_size: 12,
     });
   });
   it("makes an ink body with strokes and its bounding box", () => {
@@ -147,6 +186,12 @@ describe("changedFields", () => {
     const patch = { ...patchFromEngine(highlight)!, comment: "new", color: "#4DABF7" };
     expect(changedFields(row({ rects: patch.rects }), patch)).toEqual({ comment: "new", color: "#4DABF7" });
   });
+  it("sends a change of markup kind and of font size", () => {
+    const patch = patchFromEngine(engine({ ...highlight, subtype: "squiggly" }))!;
+    expect(changedFields(row({ rects: patch.rects }), patch)).toEqual({ kind: "squiggly" });
+    const box = patchFromEngine(engine({ subtype: "free-text", rect: { x: 0, y: 0, width: 10, height: 10 }, fontSize: 18, fontColor: "#212529", contents: "a" }))!;
+    expect(changedFields(row({ kind: "freetext", rects: box.rects, comment: "a", color: "#212529", font_size: 12, text: "" }), box)).toEqual({ font_size: 18 });
+  });
 });
 
 describe("draftFromRow", () => {
@@ -171,9 +216,20 @@ describe("draftFromRow", () => {
     const noteDraft = draftFromRow(row({ kind: "note", rects: [[566, 47, 586, 67]], comment: "" }), { editable: true });
     expect(noteDraft).toMatchObject({ subtype: "text", rect: { x: 566, y: 47, width: 20, height: 20 }, contents: null });
   });
+  it("rebuilds text markup, areas and text boxes", () => {
+    expect(draftFromRow(row({ kind: "strikeout" }), { editable: true })).toMatchObject({ subtype: "strikeout", quadPoints: [rectToQuad([54, 117.66, 265.86, 128.37])] });
+    const area = draftFromRow(row({ kind: "area", rects: [[10, 20, 110, 70]], text: "", color: "#51cf66" }), { editable: true });
+    expect(area).toMatchObject({ subtype: "square", rect: { x: 10, y: 20, width: 100, height: 50 }, strokeWidth: 2, color: "#51CF66", interiorColor: null });
+    const box = draftFromRow(row({ kind: "freetext", rects: [[10, 20, 190, 60]], text: "", comment: "Hello", color: "#1C7ED6", font_size: 16 }), { editable: false });
+    expect(box).toMatchObject({
+      subtype: "free-text", rect: { x: 10, y: 20, width: 180, height: 40 }, contents: "Hello", fontColor: "#1C7ED6", fontSize: 16,
+      strokeWidth: 0, locked: true, lockedContents: true,
+    });
+    expect(draftFromRow(row({ kind: "freetext", rects: [[0, 0, 1, 1]], comment: "", font_size: null }), { editable: true })).toMatchObject({ contents: "", fontSize: 12 });
+  });
   it("refuses rows it can't draw", () => {
     expect(draftFromRow(row({ kind: "ink", ink: [] }), { editable: true })).toBeNull();
-    expect(draftFromRow(row({ kind: "area" }), { editable: true })).toBeNull();
+    expect(draftFromRow(row({ kind: "area", rects: [] }), { editable: true })).toBeNull();
   });
 });
 

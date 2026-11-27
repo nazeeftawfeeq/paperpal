@@ -26,6 +26,7 @@ import {
   Minus,
   Moon,
   MousePointer2,
+  Palette,
   MoveHorizontal,
   PanelLeft,
   PanelRight,
@@ -38,22 +39,27 @@ import {
   Scan,
   Search,
   Share2,
+  SquareDashed,
   StickyNote,
   Sun,
   SunMedium,
+  Trash2,
+  Type,
   Undo2,
   type LucideIcon,
 } from "lucide-react";
 import { useStage, useStageState } from "@embedpdf/react/stage";
 import { useSearch, useSearchState } from "@embedpdf/react/search";
 import { useInteraction } from "@embedpdf/react/interaction";
-import { useAnnotation } from "@embedpdf/react/annotation";
+import { useAnnotation, useAnnotationState } from "@embedpdf/react/annotation";
 import { useOptionalCapability } from "@embedpdf/react/runtime";
 import { HistoryToken, useHistoryState } from "@embedpdf/react/history";
 
 import { useViewer, type Theme } from "../store";
 import { canAnnotate } from "../annotations/sync";
 import { ERASER_TOOL } from "../annotations/eraserGeometry";
+import { useColorMeanings } from "../annotations/ColorMeanings";
+import { useAnnotationRows } from "../annotations/useAnnotationSync";
 
 export type CommandGroup = "Navigate" | "Zoom & view" | "Search" | "Tools" | "Panels" | "Appearance" | "Document";
 export const COMMAND_GROUPS: CommandGroup[] = ["Navigate", "Zoom & view", "Search", "Tools", "Panels", "Appearance", "Document"];
@@ -102,6 +108,11 @@ export function useViewerCommands({ onShare, onCite, onExport }: DocumentActions
   const hitCount = useSearchState((s) => s.hitCount);
   const pageCount = useStageState((s) => s.pageCount);
   const editable = canAnnotate(role);
+  const { openEditor: openColorMeanings } = useColorMeanings();
+  const sync = useAnnotationRows();
+  const selected = useAnnotationState((s) => s.selected);
+  // The one selected annotation, when the user may delete it.
+  const deletable = selected.length === 1 && sync.canDelete(selected[0]) ? selected[0] : null;
 
   return useMemo<ViewerCommand[]>(() => {
     const page = (delta: number) => () => stage.scrollBy({ top: delta * stage.getViewportSize().height * 0.9, behavior: "smooth" });
@@ -168,6 +179,7 @@ export function useViewerCommands({ onShare, onCite, onExport }: DocumentActions
         keywords: ["theme", "colour", "color", "mode"],
       })),
       { id: "view:focus", label: focusMode ? "Leave focus mode" : "Focus mode", group: "Appearance", icon: BookOpen, keys: ["F"], run: () => setFocusMode(!focusMode), keywords: ["distraction", "zen", "fullscreen", "reading"] },
+      { id: "annotations:colors", label: "Colour meanings…", group: "Appearance", icon: Palette, run: openColorMeanings, keywords: ["color", "highlight", "labels", "rename", "important"] },
 
       // Document
       { id: "doc:back", label: "Back to library", group: "Document", icon: ArrowLeft, run: () => navigate(back) },
@@ -182,7 +194,18 @@ export function useViewerCommands({ onShare, onCite, onExport }: DocumentActions
         { id: "tool:highlight", label: "Highlight", group: "Tools", icon: Highlighter, keys: ["H"], run: tool(highlightTool), keywords: ["marker"] },
         { id: "tool:note", label: "Note", group: "Tools", icon: StickyNote, keys: ["N"], run: tool("note"), keywords: ["comment", "sticky"] },
         { id: "tool:draw", label: "Draw", group: "Tools", icon: PenLine, keys: ["D"], run: tool("ink"), keywords: ["pen", "ink"] },
-        { id: "tool:eraser", label: "Eraser", group: "Tools", icon: Eraser, keys: ["E"], run: tool(ERASER_TOOL) },
+        { id: "tool:eraser", label: "Eraser", group: "Tools", icon: Eraser, keys: ["E"], run: tool(ERASER_TOOL), keywords: ["delete", "remove"] },
+        { id: "tool:text", label: "Text box", group: "Tools", icon: Type, keys: ["T"], run: tool("free-text"), keywords: ["type", "free text", "write"] },
+        { id: "tool:area", label: "Area", group: "Tools", icon: SquareDashed, keys: ["A"], run: tool("square"), keywords: ["rectangle", "box", "figure", "image", "scan"] },
+        {
+          id: "annotation:delete",
+          label: "Delete the selected annotation",
+          group: "Tools",
+          icon: Trash2,
+          keys: ["Delete", "Backspace"],
+          run: () => deletable && void sync.remove(deletable),
+          enabled: !!deletable,
+        },
         { id: "history:undo", label: "Undo", group: "Tools", icon: Undo2, keys: ["Mod+Z"], run: () => history?.undo(), enabled: canUndo },
         { id: "history:redo", label: "Redo", group: "Tools", icon: Redo2, keys: ["Mod+Shift+Z", "Ctrl+Y"], run: () => history?.redo(), enabled: canRedo },
       );
@@ -211,6 +234,6 @@ export function useViewerCommands({ onShare, onCite, onExport }: DocumentActions
   }, [
     stage, search, interaction, annotation, history, navigate, doc.folder, doc.my_role, theme, setTheme, focusMode, setFocusMode,
     railOpen, railTab, openRail, setRailOpen, focusSearch, panelOpen, tab, openPanel, setPanelOpen, setPaletteOpen, setShortcutsOpen,
-    highlightTool, canUndo, canRedo, hitCount, pageCount, editable, role, onShare, onCite, onExport,
+    highlightTool, canUndo, canRedo, hitCount, pageCount, editable, role, onShare, onCite, onExport, openColorMeanings, sync, deletable,
   ]);
 }
