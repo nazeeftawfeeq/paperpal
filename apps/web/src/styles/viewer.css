@@ -102,6 +102,40 @@
   --canvas: oklch(0.16 0.004 285);
 }
 
+/* Sepia: warm paper and ink for long reading. The pages are tinted too (--page-tint, multiplied
+   with each page in navigation/PageLayers). */
+[data-theme="sepia"] {
+  --background: oklch(0.965 0.02 85);
+  --foreground: oklch(0.3 0.03 60);
+  --card: oklch(0.975 0.018 85);
+  --card-foreground: oklch(0.3 0.03 60);
+  --popover: oklch(0.975 0.018 85);
+  --popover-foreground: oklch(0.3 0.03 60);
+  --primary: oklch(0.52 0.12 50);
+  --primary-foreground: oklch(0.985 0.01 85);
+  --secondary: oklch(0.92 0.025 80);
+  --secondary-foreground: oklch(0.3 0.03 60);
+  --muted: oklch(0.92 0.025 80);
+  --muted-foreground: oklch(0.5 0.03 60);
+  --accent: oklch(0.9 0.03 78);
+  --accent-foreground: oklch(0.3 0.03 60);
+  --border: oklch(0.86 0.03 78);
+  --input: oklch(0.86 0.03 78);
+  --ring: oklch(0.6 0.1 55);
+  --canvas: oklch(0.9 0.03 80);
+  --page-tint: #f4ecd8;
+}
+
+/* A page's skeleton fades in only if its picture takes a moment, so a fast page never flashes it. */
+.pp-page-skeleton {
+  animation: pp-skeleton-in 200ms ease-out 150ms both;
+}
+@keyframes pp-skeleton-in {
+  from {
+    opacity: 0;
+  }
+}
+
 /* Scoped stand-in for Preflight. :where() keeps it at zero specificity. */
 :where(.pp-ui),
 :where(.pp-ui) *,

@@ -4,7 +4,23 @@
  * it (ToolOptions).
  */
 import { useEffect, useState } from "react";
-import { ChevronDown, Eraser, Highlighter, Minus, MousePointer2, MoveHorizontal, PenLine, Plus, Redo2, StickyNote, Undo2 } from "lucide-react";
+import {
+  Check,
+  ChevronDown,
+  Eraser,
+  Highlighter,
+  Maximize,
+  Minus,
+  MousePointer2,
+  MoveHorizontal,
+  PenLine,
+  Plus,
+  Redo2,
+  RotateCcw,
+  RotateCw,
+  StickyNote,
+  Undo2,
+} from "lucide-react";
 import { useStage, useStageState } from "@embedpdf/react/stage";
 import { useInteraction, useInteractionState } from "@embedpdf/react/interaction";
 import { useAnnotationDefaults } from "@embedpdf/react/annotation";
@@ -20,6 +36,7 @@ import { canAnnotate } from "../annotations/sync";
 import { TOOLS_WITH_OPTIONS } from "../annotations/palette";
 import { ERASER_TOOL } from "../annotations/eraserGeometry";
 import { ToolOptions } from "./ToolOptions";
+import { shortcutText as keys } from "../commands/keys";
 
 function PageInput() {
   const stage = useStage();
@@ -62,53 +79,89 @@ function PageInput() {
 function ZoomControls() {
   const stage = useStage();
   const zoom = useStageState((s) => s.zoomLevel);
+  const mode = useStageState((s) => s.zoomMode);
+  const rotation = useStageState((s) => s.viewRotation);
+  const [presetsOpen, setPresetsOpen] = useState(false);
+  const fittingWidth = mode === "fit-width";
+  const presets: { label: string; run: () => void; on: boolean; keys?: string }[] = [
+    { label: "Fit width", run: () => stage.fitWidth(), on: mode === "fit-width", keys: "Mod+2" },
+    { label: "Fit page", run: () => stage.fitPage(), on: mode === "fit-page", keys: "Mod+0" },
+    ...[0.5, 0.75, 1, 1.25, 1.5, 2, 3].map((level) => ({
+      label: `${level * 100}%`,
+      run: () => stage.zoomTo(level),
+      on: mode === "custom" && Math.abs(zoom - level) < 0.005,
+      keys: level === 1 ? "Mod+1" : undefined,
+    })),
+  ];
+  const row =
+    "tw:flex tw:w-full tw:items-center tw:gap-2 tw:rounded-md tw:px-2 tw:py-1.5 tw:text-left tw:text-sm tw:hover:bg-accent tw:[&_svg]:size-4 tw:[&_svg]:text-muted-foreground";
   return (
     <div className="tw:flex tw:shrink-0 tw:items-center">
-      <Tip label="Zoom out (Ctrl −)">
+      <Tip label={`Zoom out (${keys("Mod+-")})`}>
         {/* Phones pinch to zoom, so the buttons only show from md up. */}
         <Button variant="ghost" size="icon-sm" aria-label="Zoom out" className="tw:hidden tw:md:inline-flex" onClick={() => stage.zoomOut()}>
           <Minus />
         </Button>
       </Tip>
-      <Popover>
+      <Popover open={presetsOpen} onOpenChange={setPresetsOpen}>
         <PopoverTrigger asChild>
           <button
             type="button"
-            aria-label="Zoom presets"
+            aria-label="Zoom and rotation"
             className="tw:flex tw:h-8 tw:min-w-14 tw:items-center tw:justify-center tw:gap-0.5 tw:rounded-md tw:px-1 tw:text-sm tw:tabular-nums tw:hover:bg-accent"
           >
             {Math.round(zoom * 100)}%
             <ChevronDown className="tw:size-3 tw:text-muted-foreground" />
           </button>
         </PopoverTrigger>
-        <PopoverContent side="top" className="tw:w-40 tw:p-1">
-          {[
-            ["Fit width", () => stage.fitWidth()],
-            ["Fit page", () => stage.fitPage()],
-            ["50%", () => stage.zoomTo(0.5)],
-            ["100%", () => stage.zoomTo(1)],
-            ["150%", () => stage.zoomTo(1.5)],
-            ["200%", () => stage.zoomTo(2)],
-          ].map(([label, run]) => (
+        <PopoverContent side="top" className="tw:w-52 tw:p-1">
+          {presets.map(({ label, run, on, keys: k }) => (
             <button
-              key={label as string}
+              key={label}
               type="button"
-              className="tw:flex tw:w-full tw:rounded-md tw:px-2 tw:py-1.5 tw:text-left tw:text-sm tw:hover:bg-accent"
-              onClick={run as () => void}
+              aria-pressed={on}
+              className={row}
+              onClick={() => {
+                run();
+                setPresetsOpen(false);
+              }}
             >
-              {label as string}
+              <span className="tw:flex tw:size-4 tw:items-center">{on && <Check />}</span>
+              <span className="tw:flex-1">{label}</span>
+              {k && <span className="tw:text-xs tw:text-muted-foreground">{keys(k)}</span>}
             </button>
           ))}
+          <Separator className="tw:my-1" />
+          <button type="button" className={row} onClick={() => stage.rotateViewBy(-90)}>
+            <RotateCcw /> <span className="tw:flex-1">Rotate left</span>
+            <span className="tw:text-xs tw:text-muted-foreground">{keys("Shift+R")}</span>
+          </button>
+          <button type="button" className={row} onClick={() => stage.rotateViewBy(90)}>
+            <RotateCw /> <span className="tw:flex-1">Rotate right</span>
+            <span className="tw:text-xs tw:text-muted-foreground">R</span>
+          </button>
+          {rotation !== 0 && (
+            <p className="tw:px-2 tw:pt-1 tw:pb-0.5 tw:text-xs tw:text-muted-foreground">
+              Turned {rotation}°. Only your view turns; the PDF doesn't change.
+            </p>
+          )}
         </PopoverContent>
       </Popover>
-      <Tip label="Zoom in (Ctrl +)">
+      <Tip label={`Zoom in (${keys("Mod+=")})`}>
         <Button variant="ghost" size="icon-sm" aria-label="Zoom in" className="tw:hidden tw:md:inline-flex" onClick={() => stage.zoomIn()}>
           <Plus />
         </Button>
       </Tip>
-      <Tip label="Fit width">
-        <Button variant="ghost" size="icon-sm" aria-label="Fit width" className="tw:hidden tw:md:inline-flex" onClick={() => stage.fitWidth()}>
-          <MoveHorizontal />
+      {/* One button for the two fits: fit width, or the whole page when already fitting the width. */}
+      <Tip label={fittingWidth ? `Fit page (${keys("Mod+0")})` : `Fit width (${keys("Mod+2")})`}>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label={fittingWidth ? "Fit page" : "Fit width"}
+          className="tw:hidden tw:md:inline-flex"
+          onClick={() => (fittingWidth ? stage.fitPage() : stage.fitWidth())}
+        >
+          {fittingWidth ? <Maximize /> : <MoveHorizontal />}
         </Button>
       </Tip>
     </div>

@@ -1,6 +1,7 @@
 /**
  * The document viewer (specs/viewer.md): EmbedPDF renders the PDF; this file loads the
- * document and lays out the top bar, the pages, the bottom pill and the right panel.
+ * document and lays out the top bar (floating, auto-hiding), the left rail, the pages, the
+ * bottom pill and the right panel.
  */
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
@@ -11,10 +12,12 @@ import { RenderLayer } from "@embedpdf/react/render";
 import { SelectionLayer, SelectionMenu } from "@embedpdf/react/selection";
 import { AnnotationLayer, AnnotationMenu } from "@embedpdf/react/annotation";
 import { LinkLayer } from "@embedpdf/react/link";
+import { SearchLayer, useSearch } from "@embedpdf/react/search";
 
 import { Toaster } from "../../components/ui/sonner";
 import { TooltipProvider } from "../../components/ui/tooltip";
-import { getDocument, type Document } from "../../lib/api";
+import { getDocument, getReadingState, type Document, type ReadingState } from "../../lib/api";
+import { cn } from "../../lib/utils";
 import { useUser } from "../../contexts/UserContext";
 import ShareModal from "../library/components/ShareModal";
 import { ExportDialog } from "../export/ExportDialog";
@@ -26,9 +29,14 @@ import { AnnotationPopover } from "./annotations/AnnotationPopover";
 import { SelectionToolbar } from "./annotations/SelectionToolbar";
 import { Eraser } from "./annotations/Eraser";
 import { ToolSettings } from "./annotations/ToolSettings";
-import { useToolShortcuts } from "./annotations/useToolShortcuts";
 import { BottomBar } from "./navigation/BottomBar";
 import { FlashLayer } from "./navigation/FlashLayer";
+import { LeftRail } from "./navigation/LeftRail";
+import { PageSkeleton, PageTint, SkeletonLines } from "./navigation/PageLayers";
+import { ReadingPosition } from "./navigation/ReadingPosition";
+import { SearchPill } from "./navigation/SearchPanel";
+import { ViewerCommands } from "./commands/ViewerCommands";
+import { AutoHideBar, usePointerNearEdge } from "./shell/AutoHideBar";
 import { TopBar } from "./shell/TopBar";
 import { RightPanel } from "./shell/RightPanel";
 import { CitationsModal } from "../citations/CitationsModal";
@@ -41,8 +49,28 @@ function Centered({ children }: { children: React.ReactNode }) {
   );
 }
 
+/** While the PDF opens: two page-shaped cards with grey lines, where the pages will be. */
+function OpeningPages() {
+  return (
+    <div
+      aria-busy
+      aria-label="Opening the PDF"
+      className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col tw:items-center tw:gap-4 tw:overflow-hidden tw:bg-canvas tw:px-1 tw:pt-16 tw:md:px-6"
+    >
+      {[0, 1].map((i) => (
+        <div key={i} className="tw:relative tw:aspect-[8.5/11] tw:w-full tw:max-w-[816px] tw:shrink-0 tw:rounded-sm tw:bg-white tw:shadow-sm">
+          <SkeletonLines lines={18} className="tw:animate-pulse" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function Pages() {
-  useToolShortcuts();
+  const search = useSearch();
+  const { focusMode, barHidden } = useViewer();
+  // In focus mode the pill shows while the mouse is near the bottom edge.
+  const nearBottom = usePointerNearEdge("bottom", 140);
   return (
     <div className="tw:relative tw:min-h-0 tw:min-w-0 tw:flex-1 tw:bg-canvas">
       <Stage
@@ -62,6 +90,9 @@ function Pages() {
         {() => (
           <>
             <RenderLayer />
+            <PageTint />
+            <PageSkeleton />
+            <SearchLayer onHitClick={(hit) => search.goToHit(hit)} />
             {/* Multiplied with the page so selected words stay black (engine.ts TEXT_SELECTION_COLOR). */}
             <div aria-hidden style={{ position: "absolute", inset: 0, pointerEvents: "none", mixBlendMode: "multiply" }}>
               <SelectionLayer />
@@ -72,40 +103,51 @@ function Pages() {
           </>
         )}
       </Stage>
-      <div className="tw:pointer-events-none tw:absolute tw:inset-x-0 tw:bottom-4 tw:hidden tw:justify-center tw:md:flex">
+      <div
+        className={cn(
+          "tw:pointer-events-none tw:absolute tw:inset-x-0 tw:z-20 tw:flex tw:justify-center tw:transition-[top] tw:duration-200",
+          barHidden ? "tw:top-2" : "tw:top-14",
+        )}
+      >
+        <SearchPill />
+      </div>
+      <div
+        className={cn(
+          "tw:pointer-events-none tw:absolute tw:inset-x-0 tw:bottom-4 tw:hidden tw:justify-center tw:transition-opacity tw:duration-300 tw:md:flex",
+          focusMode && !nearBottom && "tw:opacity-0 tw:focus-within:opacity-100",
+        )}
+      >
         <BottomBar />
       </div>
     </div>
   );
 }
 
-function Layout() {
-  const { doc, role, theme } = useViewer();
+function Layout({ readingState }: { readingState: Promise<ReadingState | null> }) {
+  const { doc, role, theme, focusMode, barHidden } = useViewer();
   const { exports, start, remove, cancel, download } = useExports();
   const [shareOpen, setShareOpen] = useState(false);
   const [citeOpen, setCiteOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [sharesVersion, setSharesVersion] = useState(0);
   const title = doc.extracted_title || doc.title;
+  // Under the floating top bar while it shows: the rail and the right panel start below it.
+  const belowBar = cn("tw:flex tw:h-full tw:shrink-0 tw:transition-[padding] tw:duration-200", !barHidden && "tw:pt-12");
 
   return (
     <TooltipProvider>
       <div className="pp-ui tw:flex tw:h-dvh tw:flex-col tw:overflow-hidden tw:bg-canvas tw:text-foreground">
-        <TopBar
-          onShare={() => setShareOpen(true)}
-          onCite={() => setCiteOpen(true)}
-          onExport={() => setExportOpen(true)}
-          exports={exports}
-          exportActions={{ onDownload: download, onCancel: (id) => void cancel(id), onRemove: (id) => void remove(id) }}
-          sharesVersion={sharesVersion}
-        />
-        <div className="tw:flex tw:min-h-0 tw:flex-1">
+        <div className="tw:relative tw:flex tw:min-h-0 tw:flex-1">
+          <TopBar
+            onShare={() => setShareOpen(true)}
+            onCite={() => setCiteOpen(true)}
+            onExport={() => setExportOpen(true)}
+            exports={exports}
+            exportActions={{ onDownload: download, onCancel: (id) => void cancel(id), onRemove: (id) => void remove(id) }}
+            sharesVersion={sharesVersion}
+          />
           <DocumentGate
-            fallback={
-              <Centered>
-                <Loader2 className="tw:size-6 tw:animate-spin" /> Opening the PDF…
-              </Centered>
-            }
+            fallback={<OpeningPages />}
             error={() => (
               <Centered>
                 <p>This PDF couldn't be opened.</p>
@@ -118,13 +160,24 @@ function Layout() {
             <AnnotationSync>
               <Eraser />
               <ToolSettings />
+              <ReadingPosition saved={readingState} />
+              <AutoHideBar />
+              <ViewerCommands onShare={() => setShareOpen(true)} onCite={() => setCiteOpen(true)} onExport={() => setExportOpen(true)} />
+              <div className={belowBar}>
+                <LeftRail />
+              </div>
               <div className="tw:flex tw:min-h-0 tw:min-w-0 tw:flex-1 tw:flex-col">
                 <Pages />
-                <div className="tw:md:hidden">
-                  <BottomBar />
-                </div>
+                {/* Phones: the bar under the pages; focus mode puts it away with the top bar. */}
+                {!(focusMode && barHidden) && (
+                  <div className="tw:md:hidden">
+                    <BottomBar />
+                  </div>
+                )}
               </div>
-              <RightPanel />
+              <div className={belowBar}>
+                <RightPanel />
+              </div>
             </AnnotationSync>
           </DocumentGate>
         </div>
@@ -152,7 +205,7 @@ function Layout() {
         />
       )}
       {citeOpen && <CitationsModal isOpen={citeOpen} onClose={() => setCiteOpen(false)} document={doc} />}
-      <Toaster theme={theme} />
+      <Toaster theme={theme === "dark" ? "dark" : "light"} />
     </TooltipProvider>
   );
 }
@@ -163,6 +216,8 @@ export default function ViewerPage() {
   const { currentUser, isLoading: userLoading } = useUser();
   const [doc, setDoc] = useState<Document | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Asked for together with the document, so it's there by the time the pages are laid out.
+  const readingState = useMemo(() => getReadingState(documentId).catch(() => null), [documentId]);
 
   useEffect(() => {
     let alive = true;
@@ -218,7 +273,7 @@ export default function ViewerPage() {
         identity={{ userId: String(currentUser.id), displayName: currentUser.first_name || currentUser.username }}
         renderError={() => <Centered>The PDF engine couldn't start. Reload the page to try again.</Centered>}
       >
-        <Layout />
+        <Layout readingState={readingState} />
       </Viewer>
     </ViewerProvider>
   );

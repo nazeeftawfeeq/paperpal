@@ -8,16 +8,15 @@ import { BotMessageSquare, MessagesSquare, X } from "lucide-react";
 import { Button } from "../../../components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../../components/ui/tabs";
 import { cn } from "../../../lib/utils";
-import { useViewer, type PanelTab } from "../store";
+import { PHONE_QUERY, useViewer, type PanelTab } from "../store";
 import { AIPanel } from "../panels/ai/AIPanel";
 import { ChatPanel } from "../panels/chat/ChatPanel";
 
 // eslint-disable-next-line react-refresh/only-export-components
 export function useIsPhone() {
-  const query = "(max-width: 767.98px)";
-  const [phone, setPhone] = useState(() => window.matchMedia(query).matches);
+  const [phone, setPhone] = useState(() => window.matchMedia(PHONE_QUERY).matches);
   useEffect(() => {
-    const mq = window.matchMedia(query);
+    const mq = window.matchMedia(PHONE_QUERY);
     const on = () => setPhone(mq.matches);
     mq.addEventListener("change", on);
     return () => mq.removeEventListener("change", on);
@@ -54,11 +53,12 @@ function PanelTabs({ onClose }: { onClose: () => void }) {
 }
 
 export function RightPanel() {
-  const { panelOpen, setPanelOpen, panelWidth, setPanelWidth } = useViewer();
+  const { panelOpen, setPanelOpen, panelWidth, setPanelWidth, focusMode } = useViewer();
   const phone = useIsPhone();
   const drag = useRef<{ x: number; w: number } | null>(null);
 
-  if (!panelOpen) return null;
+  // Focus mode puts the docked panel away (it comes back as it was); a phone's sheet still opens.
+  if (!panelOpen || (focusMode && !phone)) return null;
 
   if (phone) {
     return (
