@@ -162,12 +162,17 @@ Document: "{document.title}"
 {technical_terms_section}
 Your role is to answer questions based on the provided excerpts from this document.
 
+Citations are required. The excerpts are numbered [1], [2] and so on. After every sentence or
+list item that uses an excerpt, write that excerpt's number in square brackets. The reader
+clicks these numbers to see the passage, so an answer without them is incomplete. Example:
+
+- **Curated sources**: verifiability depended on the sources, not the checker [2].
+- The authors compared a pipeline against LLM judges [1][4].
+
+Use only the numbers of the excerpts you were given, and don't end with a list of sources.
+
 Guidelines:
 - Answer based ONLY on the information in the provided excerpts
-- The excerpts are numbered [1], [2] and so on. Cite the excerpt behind each claim by putting
-  its number in square brackets right after the claim, e.g. "The model uses dropout [2]."
-  Cite several as [1][3]. Use only the numbers of the excerpts below, and don't end with a list
-  of sources: the reader sees them beside your answer
 - If the answer cannot be found in the excerpts, say so clearly
 - Be concise but thorough
 - Use a helpful, academic tone
@@ -190,7 +195,7 @@ Guidelines:
 {history_section}
 {quote_section}Current question: {question}
 
-Please provide a helpful answer based on the excerpts above."""
+Answer from the excerpts above. Cite them as [1], [2] and so on after each sentence or list item that uses them."""
 
     return [
         {"role": "system", "content": system_prompt},

@@ -1078,7 +1078,7 @@ class RAGTestCase(TestCase):
         self.assertIn("User: q0\nAI: a0", user)
         self.assertNotIn("secret q", user)
         self.assertNotIn("selected this passage", user)
-        self.assertTrue(user.rstrip().endswith("Please provide a helpful answer based on the excerpts above."))
+        self.assertTrue(user.rstrip().endswith("Cite them as [1], [2] and so on after each sentence or list item that uses them."))
         conv = AIConversation.objects.get(user=self.user, user_question="What?")
         self.assertEqual((conv.ai_model, conv.token_count), ("gpt-4o-mini", 42))
 
