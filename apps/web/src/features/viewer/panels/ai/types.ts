@@ -1,3 +1,5 @@
+import type { Source } from "./citations";
+
 /** One AI Q&A pair (`/library/ai-conversations/`). */
 export interface AIConversationData {
   id: number;
@@ -6,7 +8,10 @@ export interface AIConversationData {
   user_question: string;
   ai_response: string;
   page_reference: number | null;
+  /** The passage the question quoted ("Ask" on selected text), or "". */
   cited_text: string;
+  /** The excerpts the answer cites as [n]; empty on answers from before inline citations. */
+  sources?: Source[];
   ai_model: string;
   token_count: number | null;
   created_at: string;

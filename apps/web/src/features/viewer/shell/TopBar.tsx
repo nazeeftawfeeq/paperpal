@@ -1,31 +1,32 @@
 /**
- * The viewer's top bar: back to the library, the title, collaborators, and the document
- * actions (share, cite, export, appearance, commands, AI and chat). Below `md` the secondary
- * actions fold into a "more" menu, with search, pages and contents. It floats over the pages and
+ * The viewer's top bar (specs/viewer.md §3): back and the title on the left; on the right the
+ * collaborators' avatars, a ⋯ menu and Share, the one filled button. The ⋯ menu holds Cite,
+ * Export PDF, the export list (its progress shows as a badge on ⋯), the theme, focus mode, the
+ * shortcuts sheet and the palette, all of which are in the palette too. People the document is
+ * shared with get "Shared with you", which shows who has access. Phones get back, the title, AI,
+ * search and ⋯, with Share, Pages and Contents in the menu. The bar floats over the pages and
  * slides away while you read (AutoHideBar).
  */
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   ArrowLeft,
-  BotMessageSquare,
-  Check,
+  BookOpen,
   Command,
-  FileDown,
-  Focus,
+  Download,
+  Ellipsis,
+  FileOutput,
+  GalleryVerticalEnd,
   Keyboard,
-  LayoutList,
-  ListTree,
-  MessagesSquare,
   Minimize2,
-  Moon,
-  MoreHorizontal,
-  Quote,
+  Palette,
   Search,
-  Share2,
-  Sun,
-  SunMedium,
-  type LucideIcon,
+  Sparkles,
+  SunMoon,
+  TableOfContents,
+  TextQuote,
+  UserPlus,
+  Users,
 } from "lucide-react";
 
 import { Button } from "../../../components/ui/button";
@@ -33,39 +34,43 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
+  DropdownMenuShortcut,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "../../../components/ui/dropdown-menu";
-import { Popover, PopoverContent, PopoverTrigger } from "../../../components/ui/popover";
+import { Popover, PopoverAnchor, PopoverContent } from "../../../components/ui/popover";
 import { Tip } from "../../../components/ui/tooltip";
 import { listDocumentShares } from "../../../lib/api";
 import { cn } from "../../../lib/utils";
 import { ExportList } from "../../export/ExportList";
 import { isActive, type ExportItem } from "../../export/useExports";
 import { shortcutText as keys } from "../commands/keys";
-import { THEMES, useViewer, type PanelTab, type Theme } from "../store";
+import { THEMES, useViewer, type Theme } from "../store";
+import { useIsPhone } from "./RightPanel";
+import { useColorMeanings } from "../annotations/ColorMeanings";
 
-const THEME_META: Record<Theme, { label: string; icon: LucideIcon }> = {
-  light: { label: "Light", icon: Sun },
-  sepia: { label: "Sepia", icon: SunMedium },
-  dark: { label: "Dark", icon: Moon },
+/** Each theme as a swatch of its paper and ink, like a reading app's theme picker. */
+const THEME_META: Record<Theme, { label: string; paper: string; ink: string }> = {
+  light: { label: "Light", paper: "#ffffff", ink: "#27272a" },
+  sepia: { label: "Sepia", paper: "#f4ecd8", ink: "#5b4636" },
+  dark: { label: "Dark", paper: "#232326", ink: "#f4f4f5" },
 };
 
-function ThemeItems() {
-  const { theme, setTheme } = useViewer();
+function ThemeSwatch({ theme }: { theme: Theme }) {
+  const { paper, ink } = THEME_META[theme];
   return (
-    <>
-      {THEMES.map((t) => {
-        const { label, icon: Icon } = THEME_META[t];
-        return (
-          <DropdownMenuItem key={t} onSelect={() => setTheme(t)} aria-checked={theme === t} role="menuitemradio">
-            <Icon /> {label}
-            {theme === t && <Check className="tw:ml-auto" />}
-          </DropdownMenuItem>
-        );
-      })}
-    </>
+    <span
+      aria-hidden
+      className="tw:flex tw:size-4 tw:items-center tw:justify-center tw:rounded-full tw:text-[8px] tw:leading-none tw:font-semibold tw:ring-1 tw:ring-black/15"
+      style={{ background: paper, color: ink }}
+    >
+      A
+    </span>
   );
 }
 
@@ -83,7 +88,7 @@ function Avatars({ people }: { people: Collaborator[] }) {
   if (people.length < 2) return null;
   const shown = people.slice(0, 4);
   return (
-    <div className="tw:hidden tw:items-center tw:-space-x-1.5 tw:lg:flex" aria-label={`${people.length} people have access`}>
+    <div className="tw:mr-1 tw:hidden tw:items-center tw:-space-x-1.5 tw:lg:flex" aria-label={`${people.length} people have access`}>
       {shown.map(({ user, role }) => (
         <Tip key={`${user.id}-${user.username}`} label={`${user.first_name || user.username} · ${role}`}>
           <span
@@ -103,28 +108,9 @@ function Avatars({ people }: { people: Collaborator[] }) {
   );
 }
 
-export function TopBar({
-  onShare,
-  onCite,
-  onExport,
-  exports,
-  exportActions,
-  sharesVersion,
-}: {
-  onShare: () => void;
-  onCite: () => void;
-  onExport: () => void;
-  exports: ExportItem[];
-  exportActions: Omit<React.ComponentProps<typeof ExportList>, "exports">;
-  sharesVersion: number;
-}) {
-  const { doc, me, theme, panelOpen, tab, openPanel, setPanelOpen, barHidden, focusMode, setFocusMode } = useViewer();
-  const { openRail, focusSearch, setPaletteOpen, setShortcutsOpen } = useViewer();
-  const ThemeIcon = THEME_META[theme].icon;
+function useCollaborators(sharesVersion: number) {
+  const { doc, me } = useViewer();
   const [people, setPeople] = useState<Collaborator[]>([]);
-  const title = doc.extracted_title || doc.title;
-  const back = doc.folder && doc.my_role === "owner" ? `/library/f/${doc.folder}` : "/library";
-
   useEffect(() => {
     let alive = true;
     listDocumentShares(doc.id)
@@ -141,9 +127,46 @@ export function TopBar({
       alive = false;
     };
   }, [doc.id, doc.my_role, doc.owner, me, sharesVersion]);
+  return people;
+}
 
-  const togglePanel = (t: PanelTab) => (panelOpen && tab === t ? setPanelOpen(false) : openPanel(t));
+/** The menu item hint for a shortcut, in the menu's right-hand column. */
+function Keys({ k }: { k: string }) {
+  return <DropdownMenuShortcut>{keys(k)}</DropdownMenuShortcut>;
+}
+
+export function TopBar({
+  onShare,
+  onCite,
+  onExport,
+  exports,
+  exportActions,
+  exportsOpen,
+  onExportsOpenChange,
+  sharesVersion,
+}: {
+  onShare: () => void;
+  onCite: () => void;
+  onExport: () => void;
+  exports: ExportItem[];
+  exportActions: Omit<React.ComponentProps<typeof ExportList>, "exports">;
+  /** The export list, a popover under ⋯ (it opens by itself when an export starts). */
+  exportsOpen: boolean;
+  onExportsOpenChange: (open: boolean) => void;
+  sharesVersion: number;
+}) {
+  const { doc, role, theme, setTheme, panelOpen, tab, openPanel, setPanelOpen, barHidden, focusMode, setFocusMode } = useViewer();
+  const { openRail, focusSearch, setPaletteOpen, setShortcutsOpen } = useViewer();
+  const { openEditor: openColorMeanings } = useColorMeanings();
+  const phone = useIsPhone();
+  const people = useCollaborators(sharesVersion);
+  const title = doc.extracted_title || doc.title;
+  const back = doc.folder && doc.my_role === "owner" ? `/library/f/${doc.folder}` : "/library";
+  const owner = role === "owner";
   const running = exports.filter(isActive).length;
+  const aiOpen = panelOpen && tab === "ai";
+  const shareLabel = owner ? "Share" : "Shared with you";
+  const ShareIcon = owner ? UserPlus : Users;
 
   return (
     <header
@@ -167,139 +190,145 @@ export function TopBar({
 
       <Avatars people={people} />
 
-      {/* md+: every action as a button */}
-      <div className="tw:hidden tw:items-center tw:gap-0.5 tw:md:flex">
-        <Tip label="Share">
-          <Button variant="ghost" size="sm" onClick={onShare}>
-            <Share2 /> Share
-          </Button>
-        </Tip>
-        <Tip label="Cite">
-          <Button variant="ghost" size="icon-sm" aria-label="Cite" onClick={onCite}>
-            <Quote />
-          </Button>
-        </Tip>
-        <Tip label="Export PDF">
-          <Button variant="ghost" size="icon-sm" aria-label="Export PDF" onClick={onExport}>
-            <FileDown />
-          </Button>
-        </Tip>
-      </div>
-
-      {exports.length > 0 && (
-        <Popover>
-          <PopoverTrigger asChild>
-            <Button variant="ghost" size="icon-sm" aria-label="Exports" className="tw:relative">
-              <FileDown />
-              {running > 0 && (
-                <span className="tw:absolute tw:top-0.5 tw:right-0.5 tw:flex tw:size-3.5 tw:items-center tw:justify-center tw:rounded-full tw:bg-primary tw:text-[9px] tw:text-primary-foreground">
-                  {running}
-                </span>
-              )}
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent align="end" className="tw:w-80 tw:p-2">
-            <div className="tw:px-2 tw:pb-1 tw:text-xs tw:font-medium tw:text-muted-foreground">Exports</div>
-            <ExportList exports={exports} {...exportActions} />
-          </PopoverContent>
-        </Popover>
-      )}
-
       {focusMode && (
         <Button variant="secondary" size="sm" onClick={() => setFocusMode(false)}>
           <Minimize2 /> <span className="tw:hidden tw:sm:inline">Leave focus mode</span>
         </Button>
       )}
 
-      <DropdownMenu>
-        <Tip label="Appearance">
-          <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon-sm" aria-label="Appearance" className="tw:hidden tw:md:inline-flex">
-              <ThemeIcon />
-            </Button>
-          </DropdownMenuTrigger>
-        </Tip>
-        <DropdownMenuContent align="end" className="tw:w-56">
-          <DropdownMenuLabel>Theme</DropdownMenuLabel>
-          <ThemeItems />
-          <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={() => setFocusMode(!focusMode)}>
-            <Focus /> {focusMode ? "Leave focus mode" : "Focus mode"}
-            <span className="tw:ml-auto tw:text-xs tw:text-muted-foreground">F</span>
-          </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => setShortcutsOpen(true)}>
-            <Keyboard /> Keyboard shortcuts
-            <span className="tw:ml-auto tw:text-xs tw:text-muted-foreground">?</span>
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-
-      <Tip label={`Commands (${keys("Mod+K")})`}>
-        <Button variant="ghost" size="icon-sm" aria-label="Commands" className="tw:hidden tw:md:inline-flex" onClick={() => setPaletteOpen(true)}>
-          <Command />
-        </Button>
-      </Tip>
-
-      <div className="tw:mx-1 tw:hidden tw:h-5 tw:w-px tw:bg-border tw:md:block" />
-
-      <Tip label="Ask PaperPal">
-        <Button
-          variant="ghost"
-          size="sm"
-          aria-pressed={panelOpen && tab === "ai"}
-          className={cn(panelOpen && tab === "ai" && "tw:bg-accent")}
-          onClick={() => togglePanel("ai")}
-        >
-          <BotMessageSquare /> <span className="tw:hidden tw:sm:inline">AI</span>
-        </Button>
-      </Tip>
-      <Tip label="Chat with collaborators">
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Chat"
-          aria-pressed={panelOpen && tab === "chat"}
-          className={cn(panelOpen && tab === "chat" && "tw:bg-accent")}
-          onClick={() => togglePanel("chat")}
-        >
-          <MessagesSquare />
-        </Button>
-      </Tip>
-
-      {/* phones: search, and the rest in a menu */}
-      <Button variant="ghost" size="icon-sm" aria-label="Search in document" className="tw:md:hidden" onClick={() => focusSearch()}>
-        <Search />
-      </Button>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="icon-sm" aria-label="More" className="tw:md:hidden">
-            <MoreHorizontal />
+      {phone && (
+        <>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Ask PaperPal"
+            aria-pressed={aiOpen}
+            className={cn("tw:rounded-full", aiOpen && "tw:bg-accent tw:text-primary")}
+            onClick={() => (aiOpen ? setPanelOpen(false) : openPanel("ai"))}
+          >
+            <Sparkles />
           </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          <DropdownMenuItem onSelect={onShare}>
-            <Share2 /> Share
-          </DropdownMenuItem>
-          <DropdownMenuItem onSelect={onCite}>
-            <Quote /> Cite
-          </DropdownMenuItem>
-          <DropdownMenuItem onSelect={onExport}>
-            <FileDown /> Export PDF
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={() => openRail("thumbnails")}>
-            <LayoutList /> Pages
-          </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => openRail("outline")}>
-            <ListTree /> Contents
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <ThemeItems />
-          <DropdownMenuItem onSelect={() => setFocusMode(!focusMode)}>
-            <Focus /> {focusMode ? "Leave focus mode" : "Focus mode"}
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+          <Button variant="ghost" size="icon-sm" className="tw:rounded-full" aria-label="Search in document" onClick={() => focusSearch()}>
+            <Search />
+          </Button>
+        </>
+      )}
+
+      <Popover open={exportsOpen && exports.length > 0} onOpenChange={onExportsOpenChange}>
+        <DropdownMenu>
+          <PopoverAnchor asChild>
+            {/* data-pinned keeps the bar out while the export list is open (AutoHideBar). */}
+            <span className="tw:relative tw:inline-flex" data-pinned={(exportsOpen && exports.length > 0) || undefined}>
+              <Tip label="More">
+                <DropdownMenuTrigger asChild>
+                  <Button variant="ghost" size="icon-sm" className="tw:rounded-full tw:data-[state=open]:bg-accent" aria-label="More">
+                    <Ellipsis />
+                  </Button>
+                </DropdownMenuTrigger>
+              </Tip>
+              {running > 0 && (
+                <span
+                  aria-label={`${running} export${running > 1 ? "s" : ""} in progress`}
+                  className="tw:pointer-events-none tw:absolute tw:top-0.5 tw:right-0.5 tw:flex tw:size-3.5 tw:items-center tw:justify-center tw:rounded-full tw:bg-primary tw:text-[9px] tw:font-semibold tw:text-primary-foreground tw:ring-2 tw:ring-background"
+                >
+                  {running}
+                </span>
+              )}
+            </span>
+          </PopoverAnchor>
+          <DropdownMenuContent align="end" className="tw:w-64">
+            {phone && (
+              <>
+                <DropdownMenuItem onSelect={onShare}>
+                  <ShareIcon /> {shareLabel}
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+              </>
+            )}
+            <DropdownMenuItem onSelect={onCite}>
+              <TextQuote /> Cite
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={onExport}>
+              <FileOutput /> Export PDF
+            </DropdownMenuItem>
+            {exports.length > 0 && (
+              <DropdownMenuItem onSelect={() => onExportsOpenChange(true)}>
+                <Download /> Exports
+                <DropdownMenuShortcut>{running > 0 ? `${running} running` : exports.length}</DropdownMenuShortcut>
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuSeparator />
+            {phone && (
+              <>
+                <DropdownMenuItem onSelect={() => openRail("thumbnails")}>
+                  <GalleryVerticalEnd /> Pages
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => openRail("outline")}>
+                  <TableOfContents /> Contents
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+              </>
+            )}
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger>
+                <SunMoon /> Theme
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent className="tw:w-40">
+                <DropdownMenuRadioGroup value={theme} onValueChange={(t) => setTheme(t as Theme)}>
+                  {THEMES.map((t) => (
+                    <DropdownMenuRadioItem key={t} value={t}>
+                      <ThemeSwatch theme={t} /> {THEME_META[t].label}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+            <DropdownMenuItem onSelect={openColorMeanings}>
+              <Palette /> Colour meanings
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setFocusMode(!focusMode)}>
+              <BookOpen /> {focusMode ? "Leave focus mode" : "Focus mode"}
+              {!phone && <Keys k="F" />}
+            </DropdownMenuItem>
+            {!phone && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={() => setShortcutsOpen(true)}>
+                  <Keyboard /> Keyboard shortcuts
+                  <Keys k="?" />
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => setPaletteOpen(true)}>
+                  <Command /> Commands
+                  <Keys k="Mod+K" />
+                </DropdownMenuItem>
+              </>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <PopoverContent
+          align="end"
+          className="tw:w-80 tw:p-2"
+          aria-label="Exports"
+          // It opens as the export dialog closes, which hands the focus back elsewhere: only a
+          // click outside or Escape closes it.
+          onFocusOutside={(e) => e.preventDefault()}
+        >
+          <div className="tw:px-2 tw:pb-1 tw:text-xs tw:font-medium tw:text-muted-foreground">Exports</div>
+          <ExportList exports={exports} {...exportActions} />
+        </PopoverContent>
+      </Popover>
+
+      {!phone && (
+        <Button
+          variant={owner ? "default" : "outline"}
+          size="sm"
+          className="tw:ml-1.5 tw:h-8 tw:rounded-full tw:px-4 tw:shadow-none"
+          onClick={onShare}
+        >
+          {!owner && <ShareIcon />}
+          {shareLabel}
+        </Button>
+      )}
     </header>
   );
 }

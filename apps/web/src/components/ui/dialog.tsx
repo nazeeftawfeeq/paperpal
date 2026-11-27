@@ -41,7 +41,7 @@ function DialogContent({
       <DialogPrimitive.Content
         data-slot="dialog-content"
         className={cn(
-          "pp-ui tw:fixed tw:top-1/2 tw:left-1/2 tw:z-[1100] tw:grid tw:max-h-[calc(100dvh-2rem)] tw:w-full tw:max-w-[calc(100%-2rem)] tw:-translate-x-1/2 tw:-translate-y-1/2 tw:gap-4 tw:overflow-y-auto tw:rounded-xl tw:border tw:border-border tw:bg-background tw:p-6 tw:shadow-xl tw:outline-none tw:sm:max-w-lg tw:data-[state=open]:animate-in tw:data-[state=open]:fade-in-0 tw:data-[state=open]:zoom-in-95 tw:data-[state=closed]:animate-out tw:data-[state=closed]:fade-out-0 tw:data-[state=closed]:zoom-out-95",
+          "pp-ui tw:fixed tw:top-1/2 tw:left-1/2 tw:z-[1100] tw:grid tw:max-h-[calc(100dvh-2rem)] tw:w-full tw:max-w-[calc(100%-2rem)] tw:grid-cols-[minmax(0,1fr)] tw:-translate-x-1/2 tw:-translate-y-1/2 tw:gap-4 tw:overflow-y-auto tw:rounded-xl tw:border tw:border-border tw:bg-background tw:p-6 tw:shadow-xl tw:outline-none tw:sm:max-w-lg tw:data-[state=open]:animate-in tw:data-[state=open]:fade-in-0 tw:data-[state=open]:zoom-in-95 tw:data-[state=closed]:animate-out tw:data-[state=closed]:fade-out-0 tw:data-[state=closed]:zoom-out-95",
           className,
         )}
         {...props}

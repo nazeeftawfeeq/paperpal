@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { eraserHits, hitsInk, hitsQuads, pointToSegment, segmentToSegment, type Quad } from "./eraserGeometry";
+import { eraserHits, cutInk, cutInterval, hitsInk, hitsQuads, pointToSegment, segmentToSegment, type Quad } from "./eraserGeometry";
 
 const p = (x: number, y: number) => ({ x, y });
 const quad = (x0: number, y0: number, x1: number, y1: number): Quad => ({
@@ -73,5 +73,67 @@ describe("eraserHits", () => {
   it("dispatches on the subtype", () => {
     expect(eraserHits({ subtype: "ink", inkList: [[p(0, 0), p(10, 0)]], strokeWidth: 2 }, p(5, -5), p(5, 5), 1)).toBe(true);
     expect(eraserHits({ subtype: "highlight", quadPoints: [quad(0, 0, 10, 10)] }, p(5, 5), p(5, 5), 0)).toBe(true);
+  });
+});
+
+describe("eraserHits on other text markup", () => {
+  it("reaches underlines, strike-throughs and squiggles by their quads", () => {
+    for (const subtype of ["underline", "strikeout", "squiggly"] as const) {
+      expect(eraserHits({ subtype, quadPoints: [quad(0, 0, 10, 10)] }, p(5, 5), p(5, 5), 0)).toBe(true);
+    }
+  });
+});
+
+describe("cutInterval", () => {
+  it("is the part of a segment within reach of the path", () => {
+    // A horizontal stroke from x=0 to x=100, crossed by a vertical path at x=50, reach 5.
+    const cut = cutInterval(p(0, 0), p(100, 0), p(50, -20), p(50, 20), 5);
+    expect(cut?.[0]).toBeCloseTo(0.45, 3);
+    expect(cut?.[1]).toBeCloseTo(0.55, 3);
+  });
+  it("is null when the path stays out of reach, and whole when it covers the segment", () => {
+    expect(cutInterval(p(0, 0), p(100, 0), p(50, 10), p(60, 10), 5)).toBeNull();
+    expect(cutInterval(p(0, 0), p(10, 0), p(-5, 0), p(15, 0), 2)).toEqual([0, 1]);
+  });
+});
+
+describe("cutInk", () => {
+  const line = [[p(0, 0), p(100, 0)]];
+
+  it("splits a stroke the path crosses into the pieces either side", () => {
+    const out = cutInk(line, 2, p(50, -20), p(50, 20), 4)!;
+    expect(out).toHaveLength(2);
+    expect(out[0][0]).toEqual(p(0, 0));
+    expect(out[0][1].x).toBeCloseTo(45, 2);
+    expect(out[1][0].x).toBeCloseTo(55, 2);
+    expect(out[1][1]).toEqual(p(100, 0));
+  });
+
+  it("cuts between two far-apart points (a long straight segment)", () => {
+    const out = cutInk([[p(0, 0), p(10, 0), p(200, 0)]], 1, p(100, -10), p(100, 10), 2)!;
+    expect(out.map((s) => s.length)).toEqual([3, 2]);
+    expect(out[0][2].x).toBeCloseTo(97.5, 2);
+  });
+
+  it("trims an end and drops specks", () => {
+    const out = cutInk(line, 2, p(-10, 0), p(99.5, 0), 3)!;
+    expect(out).toEqual([]);
+    const end = cutInk(line, 0, p(90, -5), p(90, 5), 2)!;
+    expect(end).toHaveLength(2);
+    expect(end[1][0].x).toBeCloseTo(92, 2);
+  });
+
+  it("leaves strokes it doesn't touch alone and is null when it touches none", () => {
+    const strokes = [[p(0, 0), p(100, 0)], [p(0, 50), p(0.2, 50)]];
+    expect(cutInk(strokes, 2, p(50, 20), p(60, 20), 3)).toBeNull();
+    const out = cutInk(strokes, 2, p(50, -5), p(50, 5), 3)!;
+    // The short second stroke isn't touched, so it stays even though it is a speck.
+    expect(out).toHaveLength(3);
+    expect(out[2]).toEqual([p(0, 50), p(0.2, 50)]);
+  });
+
+  it("removes a dot it covers", () => {
+    expect(cutInk([[p(10, 10)]], 4, p(10, 12), p(10, 12), 1)).toEqual([]);
+    expect(cutInk([[p(10, 10)]], 4, p(30, 30), p(30, 30), 1)).toBeNull();
   });
 });

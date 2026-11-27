@@ -40,6 +40,7 @@ import {
   changedFields,
   createFromEngine,
   diffRows,
+  isTextMarkup,
   kindOf,
   kindOfSubtype,
   newClientId,
@@ -64,6 +65,8 @@ interface AnnotationSyncApi {
   canDelete: (a: EngineAnnotation | null | undefined) => boolean;
   /** Delete an annotation, unlocking it first when the document owner removes someone else's. */
   remove: (a: EngineAnnotation) => Promise<void>;
+  /** Replace the tags on one of the user's annotations (tags live only in our API, not the engine). */
+  setTags: (a: EngineAnnotation, tags: string[]) => Promise<void>;
   /** Bumps whenever rows change, for components that show row data. */
   version: number;
 }
@@ -267,7 +270,7 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
         clientId = newClientId();
         await quietly(clientId, () => annotation.update(a.ref, { nm: clientId }));
       }
-      const pendingQuote = a.subtype === "highlight" ? quote.current : null;
+      const pendingQuote = isTextMarkup(kindOf(a)) ? quote.current : null;
       quote.current = null;
       createRemote(a, clientId, pendingQuote);
     },
@@ -388,6 +391,24 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
     () => toast.error("That change couldn't be made to the PDF."),
   );
 
+  // A text box left empty when typing ends is removed, as in Acrobat: it would only be an
+  // invisible box. (Undo brings it back, empty.)
+  const editingRef = useRef<AnnotationRef | null>(null);
+  useAnnotationEvent(
+    (a) => a.onEditingChanged,
+    ({ ref }) => {
+      const before = editingRef.current;
+      editingRef.current = ref;
+      if (ref || !before) return;
+      window.setTimeout(() => {
+        const a = annotation.get(before);
+        if (a && a.subtype === "free-text" && !(a.contents ?? "").trim() && !a.locked) {
+          annotation.delete(a.ref).catch(() => undefined);
+        }
+      }, 0);
+    },
+  );
+
   const rowFor = useCallback(
     (a: EngineAnnotation | null | undefined) => {
       if (!a) return undefined;
@@ -409,6 +430,27 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
       if (othersByOwner) history?.clear();
     },
     [rowFor, me.id, role, quietly, annotation, history],
+  );
+
+  // Tag saves go one after another, so quick edits arrive in the order they were made.
+  const tagQueue = useRef<Promise<void>>(Promise.resolve());
+  const setTags = useCallback(
+    (a: EngineAnnotation, tags: string[]) => {
+      const save = async () => {
+        const clientId = a.nm ?? nmByRef.current.get(refKey(a.ref));
+        const row = clientId ? await serverRow(clientId) : null;
+        if (!row || !canEditRow(row, me.id, role)) return;
+        try {
+          rows.current.set(row.client_id, await updateAnnotation(row.id, { tags }));
+          bump();
+        } catch (e) {
+          toast.error("Couldn't save the tags", { description: apiError(e) });
+        }
+      };
+      tagQueue.current = tagQueue.current.then(save, save);
+      return tagQueue.current;
+    },
+    [serverRow, me.id, role, bump],
   );
 
   // Development only: the end-to-end tests (apps/web/e2e) drive the engine through this.
@@ -444,9 +486,10 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
         return !!row && canDeleteRow(row, me.id, role);
       },
       remove,
+      setTags,
       version,
     }),
-    [rowFor, remove, version, me.id, role],
+    [rowFor, remove, setTags, version, me.id, role],
   );
 
   return <SyncContext.Provider value={value}>{children}</SyncContext.Provider>;

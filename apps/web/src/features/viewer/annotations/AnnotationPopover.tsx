@@ -1,26 +1,52 @@
 /**
- * The card next to a selected annotation: who made it and when, its colour, its comment
- * and delete. Others' annotations are read-only (delete stays for the document owner).
- * Mounted in the Stage overlay through EmbedPDF's <AnnotationMenu>.
+ * The card next to a selected annotation: who made it and when, its style (a text markup's
+ * kind, its colour and what that colour means, a text box's size), its comment, its tags,
+ * Ask PaperPal about a quote, and delete. Others' annotations are read-only (delete stays for
+ * the document owner). Moving and resizing are the engine's: drag the annotation or its handles
+ * with the Select tool. Mounted in the Stage overlay through EmbedPDF's <AnnotationMenu>.
  */
 import { useEffect, useState } from "react";
 import { formatDistanceToNow } from "date-fns";
-import { Trash2 } from "lucide-react";
-import { useAnnotation, useAnnotationState } from "@embedpdf/react/annotation";
+import { Pencil, Sparkles, Trash2 } from "lucide-react";
+import { useAnnotation, useAnnotationState, type Annotation as EngineAnnotation } from "@embedpdf/react/annotation";
 
 import { Button } from "../../../components/ui/button";
 import { Textarea } from "../../../components/ui/textarea";
+import { Tip } from "../../../components/ui/tooltip";
 import { cn } from "../../../lib/utils";
+import { useViewer } from "../store";
+import { MAX_QUOTE_CHARS } from "../panels/ai/citations";
 import { useAnnotationRows } from "./useAnnotationSync";
-import { authorName, kindOf } from "./sync";
-import { ANNOTATION_COLORS, INK_COLORS } from "./palette";
+import { authorName, FREETEXT_DEFAULT_COLOR, isTextMarkup, kindOf, type AnnotationKind } from "./sync";
+import { ANNOTATION_COLORS, FONT_SIZES, INK_COLORS } from "./palette";
+import { MARKUP_STYLES, markupPatch, Swatches } from "./controls";
+import { useColorMeanings } from "./ColorMeanings";
+import { TagEditor, TagList } from "./TagEditor";
 
-const KIND_LABEL: Record<string, string> = { highlight: "Highlight", ink: "Drawing", ink_highlight: "Highlighter pen", note: "Note" };
+const KIND_LABEL: Record<AnnotationKind, string> = {
+  highlight: "Highlight",
+  underline: "Underline",
+  strikeout: "Strike-through",
+  squiggly: "Squiggly underline",
+  area: "Area",
+  ink: "Drawing",
+  ink_highlight: "Highlighter pen",
+  note: "Note",
+  freetext: "Text box",
+};
+
+/** The colour an annotation shows: a text box's is its text's. */
+function colorOf(a: EngineAnnotation): string {
+  const fields = a as { color?: string | null; fontColor?: string | null };
+  return ((a.subtype === "free-text" ? fields.fontColor ?? FREETEXT_DEFAULT_COLOR : fields.color) ?? "").toUpperCase();
+}
 
 export function AnnotationPopover() {
   const annotation = useAnnotation();
   const selected = useAnnotationState((s) => s.selected);
   const sync = useAnnotationRows();
+  const { askAI } = useViewer();
+  const { meaningOf, openEditor } = useColorMeanings();
   const a = selected.length === 1 ? selected[0] : null;
   const row = sync.rowFor(a);
   const editable = sync.canEdit(a);
@@ -35,10 +61,14 @@ export function AnnotationPopover() {
   }, [key]);
 
   const kind = a ? kindOf(a) : null;
-  if (!a || !kind || !KIND_LABEL[kind]) return null;
-  const colors = kind === "ink" ? INK_COLORS : ANNOTATION_COLORS;
-  const current = ((a as { color?: string | null }).color ?? "").toUpperCase();
+  if (!a || !kind) return null;
+  const freetext = kind === "freetext";
+  const colors = kind === "ink" || freetext ? INK_COLORS : ANNOTATION_COLORS;
+  const current = colorOf(a);
+  const meaning = colors === ANNOTATION_COLORS ? meaningOf(current) : null;
   const dirty = draft !== (a.contents ?? "");
+  const quote = row && isTextMarkup(row.kind) ? row.text.trim() : "";
+  const fontSize = (a as { fontSize?: number }).fontSize;
 
   const saveComment = async () => {
     if (dirty) await annotation.update(a.ref, { contents: draft });
@@ -46,56 +76,115 @@ export function AnnotationPopover() {
 
   return (
     <div
-      className="pp-ui tw:w-72 tw:rounded-xl tw:border tw:border-border tw:bg-popover tw:p-3 tw:text-popover-foreground tw:shadow-xl"
+      role="dialog"
+      aria-label={KIND_LABEL[kind]}
+      className="pp-ui tw:w-80 tw:max-w-[calc(100vw-1rem)] tw:space-y-2.5 tw:rounded-xl tw:border tw:border-border tw:bg-popover tw:p-3 tw:text-popover-foreground tw:shadow-xl"
       onPointerDown={(e) => e.stopPropagation()}
       onKeyDown={(e) => e.stopPropagation()}
     >
-      <div className="tw:mb-2 tw:flex tw:items-center tw:justify-between tw:gap-2 tw:text-xs tw:text-muted-foreground">
-        <span className="tw:truncate">
+      <div className="tw:flex tw:items-center tw:justify-between tw:gap-2 tw:text-xs tw:text-muted-foreground">
+        <span className="tw:min-w-0 tw:truncate">
           <span className="tw:font-medium tw:text-foreground">{KIND_LABEL[kind]}</span>
           {row && <> · {authorName(row.user)} · {formatDistanceToNow(new Date(row.updated_at), { addSuffix: true })}</>}
           {!row && a.author && <> · {a.author}</>}
         </span>
-        {deletable && (
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Delete annotation"
-            className="tw:-my-1 tw:text-muted-foreground tw:hover:text-destructive"
-            onClick={() => void sync.remove(a)}
-          >
-            <Trash2 />
-          </Button>
-        )}
+        <div className="tw:-my-1 tw:flex tw:shrink-0 tw:items-center">
+          {quote && (
+            <Tip label="Ask PaperPal about this passage">
+              <Button variant="ghost" size="icon-sm" aria-label="Ask PaperPal about this passage" className="tw:text-muted-foreground" onClick={() => askAI(quote.slice(0, MAX_QUOTE_CHARS))}>
+                <Sparkles />
+              </Button>
+            </Tip>
+          )}
+          {deletable && (
+            <Tip label="Delete (Del)">
+              <Button variant="ghost" size="icon-sm" aria-label="Delete annotation" className="tw:text-muted-foreground tw:hover:text-destructive" onClick={() => void sync.remove(a)}>
+                <Trash2 />
+              </Button>
+            </Tip>
+          )}
+        </div>
       </div>
 
-      {editable && (
-        <div className="tw:mb-2 tw:flex tw:gap-1.5" role="radiogroup" aria-label="Colour">
-          {colors.map((c) => (
-            <button
-              key={c.value}
-              type="button"
-              role="radio"
-              aria-checked={current === c.value}
-              aria-label={c.name}
-              title={c.name}
-              className={cn(
-                "tw:size-6 tw:rounded-full tw:ring-1 tw:ring-black/10 tw:transition-transform tw:hover:scale-110",
-                current === c.value && "tw:ring-2 tw:ring-ring tw:ring-offset-2 tw:ring-offset-popover",
-              )}
-              style={{ background: c.value }}
-              onClick={() => void annotation.update(a.ref, { color: c.value })}
-            />
+      {editable && isTextMarkup(kind) && (
+        <div className="tw:flex tw:gap-0.5 tw:rounded-lg tw:bg-muted tw:p-0.5" role="radiogroup" aria-label="Style">
+          {MARKUP_STYLES.map(({ kind: k, label, Icon }) => (
+            <Tip key={k} label={label}>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={kind === k}
+                aria-label={label}
+                className={cn(
+                  "tw:flex tw:h-7 tw:flex-1 tw:items-center tw:justify-center tw:rounded-md tw:text-muted-foreground tw:hover:text-foreground tw:[&_svg]:size-4",
+                  kind === k && "tw:bg-background tw:text-foreground tw:shadow-sm",
+                )}
+                onClick={() => kind !== k && void annotation.update(a.ref, markupPatch(k))}
+              >
+                <Icon />
+              </button>
+            </Tip>
           ))}
         </div>
       )}
 
       {editable ? (
+        <div className="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-x-2 tw:gap-y-1">
+          <Swatches
+            label={freetext ? "Text colour" : "Colour"}
+            size="sm"
+            colors={colors}
+            value={current}
+            onPick={(color) => void annotation.update(a.ref, freetext ? { fontColor: color } : { color })}
+          />
+          {meaning && (
+            <button
+              type="button"
+              className="tw:flex tw:items-center tw:gap-1 tw:rounded-md tw:px-1.5 tw:py-0.5 tw:text-xs tw:text-muted-foreground tw:hover:bg-accent tw:hover:text-foreground"
+              title="Rename the colour meanings"
+              onClick={openEditor}
+            >
+              {meaning} <Pencil className="tw:size-3" />
+            </button>
+          )}
+        </div>
+      ) : (
+        meaning && (
+          <p className="tw:flex tw:items-center tw:gap-1.5 tw:text-xs tw:text-muted-foreground">
+            <span aria-hidden className="tw:size-2.5 tw:rounded-full" style={{ background: current }} /> {meaning}
+          </p>
+        )
+      )}
+
+      {editable && freetext && (
+        <div className="tw:flex tw:items-center tw:gap-1" role="radiogroup" aria-label="Text size">
+          {FONT_SIZES.map((size) => (
+            <button
+              key={size}
+              type="button"
+              role="radio"
+              aria-checked={fontSize === size}
+              aria-label={`${size} pt`}
+              className={cn(
+                "tw:flex tw:h-7 tw:min-w-9 tw:items-center tw:justify-center tw:rounded-md tw:px-1.5 tw:text-xs tw:tabular-nums tw:hover:bg-accent",
+                fontSize === size && "tw:bg-accent tw:font-semibold tw:ring-1 tw:ring-ring",
+              )}
+              onClick={() => void annotation.update(a.ref, { fontSize: size })}
+            >
+              {size}
+            </button>
+          ))}
+          <span className="tw:ml-auto tw:text-xs tw:text-muted-foreground">Double-click to edit</span>
+        </div>
+      )}
+
+      {freetext ? null : editable ? (
         <div className="tw:space-y-2">
           <Textarea
-            autoFocus={a.subtype === "text" && !a.contents}
+            autoFocus={(a.subtype === "text" || a.subtype === "square") && !a.contents}
             value={draft}
             maxLength={10000}
+            aria-label={a.subtype === "text" ? "Note" : "Comment"}
             placeholder={a.subtype === "text" ? "Write a note…" : "Add a comment…"}
             className="tw:max-h-48 tw:min-h-20 tw:resize-y"
             onChange={(e) => setDraft(e.target.value)}
@@ -120,6 +209,8 @@ export function AnnotationPopover() {
       ) : (
         <p className="tw:text-sm tw:text-muted-foreground">No comment.</p>
       )}
+
+      {row && (editable ? <TagEditor tags={row.tags} onChange={(tags) => sync.setTags(a, tags)} /> : <TagList tags={row.tags} />)}
     </div>
   );
 }
