@@ -22,7 +22,9 @@ export function SelectionToolbar() {
   const editable = canAnnotate(role);
 
   const highlight = async (color: string, select = false) => {
-    annotation.tools.updateDefaults("highlight", { color }); // also the highlight tool's next colour
+    // Also the highlighter's next colour, in both its modes.
+    annotation.tools.updateDefaults("highlight", { color });
+    annotation.tools.updateDefaults("ink-highlight", { color });
     const { annotations } = await annotation.createFromSelection("highlight");
     if (select && annotations[0]) annotation.selection.select([annotations[0].ref]);
   };

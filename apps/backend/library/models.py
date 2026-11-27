@@ -284,6 +284,7 @@ class AnnotationKind(models.TextChoices):
     SQUIGGLY = "squiggly", "Squiggly"
     AREA = "area", "Area"
     INK = "ink", "Ink"
+    INK_HIGHLIGHT = "ink_highlight", "Highlighter pen"
     NOTE = "note", "Note"
     FREETEXT = "freetext", "Free text"
 
@@ -300,7 +301,9 @@ class Annotation(models.Model):
 
     - `rects`: `[[x0, y0, x1, y1], ...]`. One per text line for text markup,
       one box for area, note and free text, and the bounding box for ink.
-    - `ink`: `[{"points": [[x, y], ...], "width": w}, ...]`, for `ink` only.
+    - `ink`: `[{"points": [[x, y], ...], "width": w}, ...]`, for `ink` and
+      `ink_highlight` only. `ink_highlight` is a freehand highlighter: ink drawn
+      multiplied with the page, so text under it stays readable (`/IT /InkHighlight`).
     - `client_id`: the engine's annotation name (`/NM`), made by the client.
       Engine refs change between sessions, this doesn't.
     - `sort_key`: reading order (page, then top, then left), set on save.

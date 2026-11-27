@@ -198,6 +198,13 @@ class AnnotationValidationTestCase(TestCase):
         self.assert_rejected("ink", kind="ink", ink=[{"points": [[0, 0]] * 4000, "width": 1}] * 6)
         self.assert_rejected("ink", kind="highlight", ink=[{"points": [[0, 0]], "width": 1}])
 
+    def test_highlighter_pen_has_strokes_and_no_quote(self):
+        self.assert_rejected("ink", kind="ink_highlight", ink=[])
+        self.assert_rejected("text", kind="ink_highlight", text="no quotes", ink=[{"points": [[0, 0]], "width": 12}])
+        made = self.post(kind="ink_highlight", ink=[{"points": [[0, 0], [10, 0]], "width": 12}])
+        self.assertEqual(made.status_code, status.HTTP_201_CREATED, made.data)
+        self.assertEqual(made.data["kind"], "ink_highlight")
+
     def test_text_fields_and_color(self):
         self.assert_rejected("color", color="yellow")
         self.assert_rejected("kind", kind="append")
@@ -382,6 +389,27 @@ class PdfExportTestCase(TestCase):
         self.assertEqual([float(v) for v in note.Rect], [500, 732, 520, 752])
         self.assertEqual(popup.Subtype, "/Popup")
         self.assertEqual(note.Popup.objgen, popup.objgen)
+
+    def test_highlighter_pen_is_multiplied_ink(self):
+        pdf = self.export([
+            self.annotation(kind="ink_highlight", text="", rects=[[100, 100, 200, 150]],
+                            ink=[{"points": [[100, 120], [200, 120]], "width": 12}]),
+        ])
+        (pen,) = self.annots(pdf)
+        self.assertEqual(pen.Subtype, "/Ink")
+        self.assertEqual(pen.IT, "/InkHighlight")
+        self.assertEqual(float(pen.BS.W), 12)
+        appearance = pen.AP.N
+        self.assertEqual(appearance.Resources.ExtGState.GS0.BM, "/Multiply")
+        self.assertTrue(appearance.read_bytes().startswith(b"/GS0 gs"))
+
+    def test_plain_ink_has_no_intent(self):
+        pdf = self.export([
+            self.annotation(kind="ink", text="", rects=[[100, 100, 200, 150]],
+                            ink=[{"points": [[100, 120], [200, 120]], "width": 2}]),
+        ])
+        (ink,) = self.annots(pdf)
+        self.assertNotIn("/IT", ink)
 
     def test_rotated_page_with_cropbox(self):
         pdf = self.export(
@@ -669,6 +697,21 @@ class ExportStatusOwnershipTestCase(TestCase):
         r = self.get_status(self.other)
         self.assertEqual(r.status_code, 404)
         self.assertNotIn("download_url", r.data)
+
+    def test_local_storage_path_becomes_absolute(self):
+        # FileSystemStorage gives "/media/...": the web app runs on another origin in development.
+        result = mock.MagicMock(state="SUCCESS", result={
+            "success": True,
+            "file_path": f"exports/{self.owner.id}/doc_annotated.pdf",
+            "download_url": "/media/exports/doc_annotated.pdf",
+        })
+        with mock.patch("celery.result.AsyncResult", return_value=result):
+            r = self.get_status(self.owner)
+        self.assertEqual(r.data["download_url"], "http://testserver/media/exports/doc_annotated.pdf")
+
+    def test_absolute_storage_url_is_kept(self):
+        r = self.get_status(self.owner)
+        self.assertEqual(r.data["download_url"], "https://files.example/exports/doc_annotated.pdf")
 
 
 @override_settings(ENABLE_EMBEDDINGS=True, OPENAI_API_KEY="test-key")

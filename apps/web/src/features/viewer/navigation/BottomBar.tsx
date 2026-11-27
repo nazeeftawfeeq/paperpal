@@ -1,12 +1,14 @@
 /**
- * The floating pill at the bottom of the page area: page number, zoom and the tools.
- * Below `md` it becomes a full-width bar.
+ * The floating pill at the bottom of the page area: page number, zoom, the tools, and undo and
+ * redo. Below `md` it becomes a full-width bar. The active tool's colours and widths float above
+ * it (ToolOptions).
  */
 import { useEffect, useState } from "react";
-import { ChevronDown, Eraser, Highlighter, Minus, MousePointer2, MoveHorizontal, PenLine, Plus, StickyNote } from "lucide-react";
+import { ChevronDown, Eraser, Highlighter, Minus, MousePointer2, MoveHorizontal, PenLine, Plus, Redo2, StickyNote, Undo2 } from "lucide-react";
 import { useStage, useStageState } from "@embedpdf/react/stage";
 import { useInteraction, useInteractionState } from "@embedpdf/react/interaction";
-import { useAnnotation, useAnnotationDefaults } from "@embedpdf/react/annotation";
+import { useAnnotationDefaults } from "@embedpdf/react/annotation";
+import { useHistory, useHistoryState } from "@embedpdf/react/history";
 
 import { Button } from "../../../components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "../../../components/ui/popover";
@@ -15,7 +17,9 @@ import { Tip } from "../../../components/ui/tooltip";
 import { cn } from "../../../lib/utils";
 import { useViewer } from "../store";
 import { canAnnotate } from "../annotations/sync";
-import { ANNOTATION_COLORS, INK_COLORS, INK_WIDTHS } from "../annotations/palette";
+import { TOOLS_WITH_OPTIONS } from "../annotations/palette";
+import { ERASER_TOOL } from "../annotations/eraserGeometry";
+import { ToolOptions } from "./ToolOptions";
 
 function PageInput() {
   const stage = useStage();
@@ -115,11 +119,14 @@ function ToolButton({
   active,
   label,
   onClick,
+  swatch,
   children,
 }: {
   active: boolean;
   label: string;
   onClick: () => void;
+  /** The tool's current colour, shown as a bar under the icon. */
+  swatch?: string;
   children: React.ReactNode;
 }) {
   return (
@@ -129,163 +136,132 @@ function ToolButton({
         size="icon-sm"
         aria-label={label}
         aria-pressed={active}
-        className={cn(active && "tw:bg-primary tw:text-primary-foreground tw:hover:bg-primary/90 tw:hover:text-primary-foreground")}
+        className={cn("tw:relative", active && "tw:bg-primary tw:text-primary-foreground tw:hover:bg-primary/90 tw:hover:text-primary-foreground")}
         onClick={onClick}
       >
         {children}
+        {swatch && (
+          <span
+            aria-hidden
+            className="tw:pointer-events-none tw:absolute tw:bottom-[3px] tw:left-1/2 tw:h-[3px] tw:w-3.5 tw:-translate-x-1/2 tw:rounded-full tw:ring-1 tw:ring-black/20"
+            style={{ background: swatch }}
+          />
+        )}
       </Button>
     </Tip>
   );
 }
 
-function Swatches({
-  colors,
-  value,
-  onPick,
-}: {
-  colors: readonly { name: string; value: string }[];
-  value: string;
-  onPick: (c: string) => void;
-}) {
-  return (
-    <div className="tw:flex tw:gap-1.5">
-      {colors.map((c) => (
-        <button
-          key={c.value}
-          type="button"
-          aria-label={c.name}
-          aria-pressed={value.toUpperCase() === c.value}
-          className={cn(
-            "tw:size-6 tw:rounded-full tw:ring-1 tw:ring-black/10",
-            value.toUpperCase() === c.value && "tw:ring-2 tw:ring-ring tw:ring-offset-2 tw:ring-offset-popover",
-          )}
-          style={{ background: c.value }}
-          onClick={() => onPick(c.value)}
-        />
-      ))}
-    </div>
-  );
-}
-
 function ToolPalette() {
-  const { role, eraser, setEraser } = useViewer();
+  const { role, highlightTool, toolOptionsOpen, setToolOptionsOpen } = useViewer();
   const interaction = useInteraction();
-  const annotation = useAnnotation();
   const active = useInteractionState((s) => s.activeToolId);
   const highlightDefaults = useAnnotationDefaults("highlight") as { color?: string };
-  const inkDefaults = useAnnotationDefaults("ink") as { color?: string; strokeWidth?: number };
+  const inkDefaults = useAnnotationDefaults("ink") as { color?: string };
   if (!canAnnotate(role)) return null;
 
-  const use = (tool: string) => {
-    setEraser(false);
-    interaction.activateTool(active === tool ? "pointer" : tool);
+  const highlighting = active === "highlight" || active === "ink-highlight";
+  /** Pick a tool. On the active tool: show or hide its options, or go back to Select. */
+  const use = (tool: string, isActive = active === tool) => {
+    if (isActive && active && TOOLS_WITH_OPTIONS.has(active)) setToolOptionsOpen(!toolOptionsOpen);
+    else if (isActive) interaction.activateTool("pointer");
+    else if (interaction.hasTool(tool)) interaction.activateTool(tool);
   };
-  const isOn = (tool: string) => !eraser && active === tool;
 
   return (
     <div className="tw:flex tw:shrink-0 tw:items-center tw:gap-0.5">
-      <ToolButton label="Select (V)" active={isOn("pointer")} onClick={() => use("pointer")}>
+      <ToolButton label="Select (V)" active={active === "pointer"} onClick={() => use("pointer")}>
         <MousePointer2 />
       </ToolButton>
-      <div className="tw:flex tw:items-center">
-        <ToolButton label="Highlight (H)" active={isOn("highlight")} onClick={() => use("highlight")}>
-          <Highlighter style={{ color: isOn("highlight") ? undefined : highlightDefaults.color }} />
-        </ToolButton>
-        <Popover>
-          <PopoverTrigger asChild>
-            <button type="button" aria-label="Highlight colour" className="tw:-ml-1 tw:hidden tw:rounded tw:p-0.5 tw:text-muted-foreground tw:hover:bg-accent tw:md:inline-flex">
-              <ChevronDown className="tw:size-3" />
-            </button>
-          </PopoverTrigger>
-          <PopoverContent side="top" className="tw:w-auto">
-            <Swatches
-              colors={ANNOTATION_COLORS}
-              value={highlightDefaults.color ?? ""}
-              onPick={(color) => {
-                annotation.tools.updateDefaults("highlight", { color });
-                use("highlight");
-              }}
-            />
-          </PopoverContent>
-        </Popover>
-      </div>
-      <ToolButton label="Note (N)" active={isOn("note")} onClick={() => use("note")}>
+      <ToolButton
+        label="Highlight (H)"
+        active={highlighting}
+        swatch={highlightDefaults.color}
+        onClick={() => use(highlightTool, highlighting)}
+      >
+        <Highlighter />
+      </ToolButton>
+      <ToolButton label="Note (N)" active={active === "note"} onClick={() => use("note")}>
         <StickyNote />
       </ToolButton>
-      <div className="tw:flex tw:items-center">
-        <ToolButton label="Draw (D)" active={isOn("ink")} onClick={() => use("ink")}>
-          <PenLine style={{ color: isOn("ink") ? undefined : inkDefaults.color }} />
-        </ToolButton>
-        <Popover>
-          <PopoverTrigger asChild>
-            <button type="button" aria-label="Pen colour and width" className="tw:-ml-1 tw:hidden tw:rounded tw:p-0.5 tw:text-muted-foreground tw:hover:bg-accent tw:md:inline-flex">
-              <ChevronDown className="tw:size-3" />
-            </button>
-          </PopoverTrigger>
-          <PopoverContent side="top" className="tw:w-auto tw:space-y-3">
-            <Swatches
-              colors={INK_COLORS}
-              value={inkDefaults.color ?? ""}
-              onPick={(color) => {
-                annotation.tools.updateDefaults("ink", { color });
-                use("ink");
-              }}
-            />
-            <div className="tw:flex tw:items-center tw:gap-1" role="radiogroup" aria-label="Pen width">
-              {INK_WIDTHS.map((w) => (
-                <button
-                  key={w}
-                  type="button"
-                  role="radio"
-                  aria-checked={inkDefaults.strokeWidth === w}
-                  aria-label={`${w} pt`}
-                  className={cn(
-                    "tw:flex tw:size-8 tw:items-center tw:justify-center tw:rounded-md tw:hover:bg-accent",
-                    inkDefaults.strokeWidth === w && "tw:bg-accent tw:ring-1 tw:ring-ring",
-                  )}
-                  onClick={() => {
-                    annotation.tools.updateDefaults("ink", { strokeWidth: w });
-                    use("ink");
-                  }}
-                >
-                  <span className="tw:rounded-full tw:bg-foreground" style={{ width: w + 2, height: w + 2 }} />
-                </button>
-              ))}
-            </div>
-          </PopoverContent>
-        </Popover>
-      </div>
-      <ToolButton
-        label="Eraser (E): click a drawing to remove it"
-        active={eraser}
-        onClick={() => {
-          const on = !eraser;
-          setEraser(on);
-          interaction.activateTool("pointer");
-        }}
-      >
+      <ToolButton label="Draw (D)" active={active === "ink"} swatch={inkDefaults.color} onClick={() => use("ink")}>
+        <PenLine />
+      </ToolButton>
+      <ToolButton label="Eraser (E): drag over your drawings and highlights" active={active === ERASER_TOOL} onClick={() => use(ERASER_TOOL)}>
         <Eraser />
       </ToolButton>
     </div>
   );
 }
 
-export function BottomBar() {
-  const { role } = useViewer();
+/**
+ * Undo and redo. In the desktop pill they always show; on phones the bar has no room, so they
+ * float above its right end, and only while there is something to undo or redo.
+ */
+function UndoRedo({ floating = false }: { floating?: boolean }) {
+  const history = useHistory();
+  const canUndo = useHistoryState((s) => s.canUndo);
+  const canRedo = useHistoryState((s) => s.canRedo);
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+  if (floating && !canUndo && !canRedo) return null;
   return (
     <div
       className={cn(
-        "pp-ui tw:pointer-events-auto tw:flex tw:items-center tw:gap-1 tw:border-border tw:bg-popover/95 tw:text-popover-foreground tw:backdrop-blur",
-        // phone: a full-width bar; md+: a floating pill
-        "tw:w-full tw:justify-between tw:overflow-x-auto tw:border-t tw:px-0.5 tw:py-1 tw:pb-[max(0.25rem,env(safe-area-inset-bottom))]",
-        "tw:md:w-auto tw:md:justify-start tw:md:rounded-full tw:md:border tw:md:px-2 tw:md:py-1 tw:md:shadow-lg",
+        "tw:flex tw:shrink-0 tw:items-center tw:gap-0.5",
+        floating &&
+          "pp-ui tw:pointer-events-auto tw:rounded-full tw:border tw:border-border tw:bg-popover/95 tw:p-0.5 tw:text-popover-foreground tw:shadow-lg tw:backdrop-blur",
       )}
     >
-      <PageInput />
-      <Separator orientation="vertical" className="tw:h-5" />
-      <ZoomControls />
-      {canAnnotate(role) && <Separator orientation="vertical" className="tw:h-5" />}
-      <ToolPalette />
+      <Tip label={mac ? "Undo (⌘Z)" : "Undo (Ctrl+Z)"}>
+        <Button variant="ghost" size="icon-sm" aria-label="Undo" disabled={!canUndo} onClick={() => history.undo()}>
+          <Undo2 />
+        </Button>
+      </Tip>
+      <Tip label={mac ? "Redo (⇧⌘Z)" : "Redo (Ctrl+Y)"}>
+        <Button variant="ghost" size="icon-sm" aria-label="Redo" disabled={!canRedo} onClick={() => history.redo()}>
+          <Redo2 />
+        </Button>
+      </Tip>
+    </div>
+  );
+}
+
+export function BottomBar() {
+  const { role } = useViewer();
+  const editable = canAnnotate(role);
+  return (
+    <div className="tw:relative">
+      {editable && (
+        // Above the pill (the bar on phones): undo and redo on phones, and the tool's options.
+        <div className="tw:pointer-events-none tw:absolute tw:inset-x-0 tw:bottom-full tw:mb-2 tw:flex tw:flex-col tw:items-center tw:gap-2">
+          <div className="tw:mr-2 tw:self-end tw:md:hidden">
+            <UndoRedo floating />
+          </div>
+          <ToolOptions />
+        </div>
+      )}
+      <div
+        className={cn(
+          "pp-ui tw:pointer-events-auto tw:flex tw:items-center tw:gap-1 tw:border-border tw:bg-popover/95 tw:text-popover-foreground tw:backdrop-blur",
+          // phone: a full-width bar; md+: a floating pill
+          "tw:w-full tw:justify-between tw:overflow-x-auto tw:border-t tw:px-0.5 tw:py-1 tw:pb-[max(0.25rem,env(safe-area-inset-bottom))]",
+          "tw:md:w-auto tw:md:justify-start tw:md:rounded-full tw:md:border tw:md:px-2 tw:md:py-1 tw:md:shadow-lg",
+        )}
+      >
+        <PageInput />
+        <Separator orientation="vertical" className="tw:h-5" />
+        <ZoomControls />
+        {editable && (
+          <>
+            <Separator orientation="vertical" className="tw:h-5" />
+            <ToolPalette />
+            <Separator orientation="vertical" className="tw:hidden tw:h-5 tw:md:block" />
+            <div className="tw:hidden tw:md:flex">
+              <UndoRedo />
+            </div>
+          </>
+        )}
+      </div>
     </div>
   );
 }

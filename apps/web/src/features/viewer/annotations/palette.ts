@@ -15,4 +15,11 @@ export const INK_COLORS = [
   { name: "Orange", value: "#F08C00" },
 ] as const;
 
+/** Pen widths, in points. */
 export const INK_WIDTHS = [1, 2, 4, 8] as const;
+
+/** Highlighter pen widths, in points (a line of body text is about 12). */
+export const HIGHLIGHTER_WIDTHS = [8, 12, 18, 24] as const;
+
+/** The tools whose colours and widths show in the options row (navigation/ToolOptions). */
+export const TOOLS_WITH_OPTIONS: ReadonlySet<string> = new Set(["highlight", "ink-highlight", "ink"]);

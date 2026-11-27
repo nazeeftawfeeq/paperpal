@@ -183,6 +183,35 @@ describe("kindOf", () => {
     expect(kindOf({ subtype: "text", reply: { to: ref, type: "reply" } })).toBeNull();
     expect(patchFromEngine(engine({ subtype: "text", rect: { x: 0, y: 0, width: 20, height: 20 }, reply: { to: ref, type: "reply" } }))).toBeNull();
   });
+  it("tells the highlighter pen from a drawing by its intent", () => {
+    expect(kindOf({ subtype: "ink" })).toBe("ink");
+    expect(kindOf({ subtype: "ink", intent: "ink-highlight" })).toBe("ink_highlight");
+  });
+});
+
+describe("the highlighter pen", () => {
+  const pen = engine({
+    subtype: "ink",
+    intent: "ink-highlight",
+    rect: { x: 94, y: 114, width: 112, height: 12 },
+    inkList: [[{ x: 100, y: 120 }, { x: 200, y: 120 }]],
+    strokeWidth: 12,
+    color: "#FFD54F",
+  });
+  it("is stored as ink_highlight with its strokes and no quote", () => {
+    const body = createFromEngine(pen, { documentId: 7, pageIndex: 0, clientId: "nm-4", quote: "ignored" });
+    expect(body).toMatchObject({ kind: "ink_highlight", ink: [{ points: [[100, 120], [200, 120]], width: 12 }], text: "" });
+  });
+  it("comes back as multiplied ink with its intent", () => {
+    const stored = row({ kind: "ink_highlight", rects: [[94, 114, 206, 126]], text: "", ink: [{ points: [[100, 120], [200, 120]], width: 12 }] });
+    expect(draftFromRow(stored, { editable: true })).toMatchObject({ subtype: "ink", intent: "ink-highlight", strokeWidth: 12 });
+    const pages = [{ ref: page, size: { width: 612, height: 792 } }];
+    expect(bundleFromRows([stored], pages).items[0].data).toMatchObject({ subtype: "ink", intent: "ink-highlight", blendMode: "multiply" });
+    // A plain drawing stays unblended.
+    const drawing = row({ kind: "ink", text: "", ink: [{ points: [[1, 1], [2, 2]], width: 2 }] });
+    expect(bundleFromRows([drawing], pages).items[0].data).toMatchObject({ blendMode: "normal" });
+    expect(draftFromRow(drawing, { editable: true })).not.toHaveProperty("intent");
+  });
 });
 
 describe("bundleFromRows", () => {

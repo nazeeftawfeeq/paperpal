@@ -25,6 +25,7 @@ import {
   type AnnotationRef,
 } from "@embedpdf/react/annotation";
 import { useSelectionEvent, useSelection } from "@embedpdf/react/selection";
+import { useInteraction } from "@embedpdf/react/interaction";
 import { HistoryToken } from "@embedpdf/react/history";
 
 import { createAnnotation, deleteAnnotation, listAnnotations, updateAnnotation } from "../../../lib/api";
@@ -77,6 +78,7 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
   const { doc, me, role } = useViewer();
   const annotation = useAnnotation();
   const selection = useSelection();
+  const interaction = useInteraction();
   const status = useAnnotationState((s) => s.status);
   const pages = usePageList();
   const history = useOptionalCapability(HistoryToken);
@@ -168,12 +170,14 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
           await annotation.update(a.ref, { locked: true }).catch(() => undefined);
         }
       }
+      // Locking them was a change of ours: it must not be an undo step.
+      history?.clear();
       const fresh = await listAnnotations(doc.id);
       for (const row of fresh) rows.current.set(row.client_id, row);
       await addToEngine(fresh);
       bump();
     })().catch((e) => toast.error("Couldn't load annotations", { description: apiError(e) }));
-  }, [status, pages, annotation, doc.id, addToEngine, quietly, bump]);
+  }, [status, pages, annotation, doc.id, addToEngine, history, bump]);
 
   // 2. Poll for others' changes while the tab is visible.
   useEffect(() => {
@@ -305,11 +309,13 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
       } catch (e) {
         toast.error("Couldn't delete the annotation", { description: apiError(e) });
         await addToEngine([row]).catch(() => undefined);
+        // An undo of the delete would now add it a second time.
+        history?.clear();
       } finally {
         deleting.current.delete(clientId);
       }
     },
-    [serverRow, bump, addToEngine],
+    [serverRow, bump, addToEngine, history],
   );
 
   useAnnotationEvent(
@@ -356,9 +362,18 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
   // `onUndone` can come before a redone annotation is back in the list: look again a little later.
   useEffect(() => {
     if (!history) return;
-    return history.onUndone(() => {
+    const offUndone = history.onUndone(() => {
       for (const ms of [150, 1000]) window.setTimeout(() => void reconcile().catch(() => undefined), ms);
     });
+    const offFailed = history.onUndoFailed(({ redo, reason }) =>
+      toast.error(redo ? "Couldn't redo that." : "Couldn't undo that.", {
+        description: reason === "unavailable" ? "It can't be undone any more." : undefined,
+      }),
+    );
+    return () => {
+      offUndone();
+      offFailed();
+    };
   }, [history, reconcile]);
 
   useAnnotationEvent(
@@ -396,6 +411,8 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
     w.__ppTest = {
       annotation,
       history,
+      interaction,
+      selection,
       pages,
       loaded: () => loaded.current && version > 0,
       rows: () => [...rows.current.values()],
@@ -403,7 +420,7 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
     return () => {
       delete w.__ppTest;
     };
-  }, [annotation, history, pages, version]);
+  }, [annotation, history, interaction, selection, pages, version]);
 
   const value = useMemo<AnnotationSyncApi>(
     () => ({
