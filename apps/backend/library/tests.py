@@ -1520,3 +1520,58 @@ class SettingsFailFastTestCase(TestCase):
         r = self.load_settings(DEBUG="True", DATABASE_URL="")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("DATABASE_URL must be set", r.stderr)
+
+
+class SeedE2ECommandTestCase(TestCase):
+    """`manage.py seed_e2e`: the data the web end-to-end tests expect, local only."""
+
+    def setUp(self):
+        import tempfile
+        self.media = tempfile.TemporaryDirectory()
+        self.addCleanup(self.media.cleanup)
+        media = override_settings(MEDIA_ROOT=self.media.name)
+        media.enable()
+        self.addCleanup(media.disable)
+
+    def run_seed(self, debug=True):
+        import io
+        import json
+        from django.core.management import call_command
+        out = io.StringIO()
+        with override_settings(DEBUG=debug):
+            call_command("seed_e2e", "--password", "pw-for-tests", stdout=out)
+        return json.loads(out.getvalue())
+
+    @staticmethod
+    def read(doc):
+        # Closed again at once: Windows can't delete the temp folder while a file is open.
+        with doc.file.open("rb") as f:
+            return f.read()
+
+    def test_refuses_without_debug(self):
+        from django.core.management.base import CommandError
+        with self.assertRaises(CommandError):
+            self.run_seed(debug=False)
+        self.assertFalse(get_user_model().objects.filter(username="e2e_owner").exists())
+
+    def test_seeds_users_documents_shares_and_an_annotation(self):
+        seeded = self.run_seed()
+        owner = get_user_model().objects.get(username="e2e_owner")
+        self.assertTrue(owner.check_password("pw-for-tests"))
+        text = Document.objects.get(id=seeded["documents"]["text"])
+        self.assertEqual((text.owner, text.page_count, text.processing_status), (owner, 2, "completed"))
+        self.assertTrue(self.read(text).startswith(b"%PDF"))
+        roles = dict(DocumentShare.objects.filter(document=text).values_list("user__username", "role"))
+        self.assertEqual(roles, {"e2e_commenter": "commenter", "e2e_viewer": "viewer"})
+        row = Annotation.objects.get(document=text)
+        self.assertEqual((row.user.username, row.kind, str(row.client_id)),
+                         ("e2e_commenter", "highlight", seeded["annotations"]["commenter_highlight"]))
+        js = Document.objects.get(id=seeded["documents"]["js_payload"])
+        self.assertIn(b"/JavaScript", self.read(js))
+
+    def test_a_second_run_starts_over(self):
+        first = self.run_seed()
+        second = self.run_seed()
+        self.assertFalse(Document.objects.filter(id=first["documents"]["text"]).exists())
+        self.assertEqual(Document.objects.filter(owner__username="e2e_owner").count(), 2)
+        self.assertEqual(Annotation.objects.filter(document_id=second["documents"]["text"]).count(), 1)

@@ -60,5 +60,11 @@ Thumbs.db
 # ============================================
 .local/
 
-# Playwright MCP output (snapshots, screenshots, test files)
+# Browser-check output: old Playwright MCP files, Playwright CLI snapshots and screenshots,
+# and the e2e tests' logins and results
 .playwright-mcp/
+.playwright-cli/
+.playwright/
+apps/web/e2e/.auth/
+apps/web/e2e/.results/
+apps/web/playwright-report/
