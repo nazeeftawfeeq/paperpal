@@ -7,17 +7,24 @@
  * (zoom, page, active tool, annotations, search) stays in EmbedPDF and is read through its hooks.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
+import type { JSONContent } from "@tiptap/core";
 import type { Document } from "../../lib/api";
 import type { User } from "../../contexts/UserContext";
 import type { AnnotationRow, Role } from "./annotations/sync";
 import { DEFAULT_FILTERS, type AnnotationFilters } from "./panels/annotations/model";
-import { annotationToQuoteAttrs, type AnnotationQuoteAttrs } from "./panels/notes/quote";
+import { annotationQuoteNodeJSON, annotationToQuoteAttrs, type AnnotationQuoteAttrs } from "./panels/notes/quote";
 
 /** The right panel's panels, switched from the right icon rail (shell/panels.tsx lists them). */
 const PANEL_TABS = ["ai", "notes", "annotations", "chat"] as const;
 export type PanelTab = (typeof PANEL_TABS)[number];
-/** A passage handed to the AI tab; each hand-over is a new object, so the composer takes focus. */
-export type AskRequest = { quote: string };
+/** A request handed to the AI tab: either pre-filling a quote chip ("Ask") or submitting right away (Explain/Define/Summarise). */
+export type AskRequest = {
+  quote?: string;
+  quotePage?: number;
+  query?: string;
+  pageNumber?: number;
+  submit?: boolean;
+};
 /** The left rail's tabs: page thumbnails, the PDF's outline, and search hits. */
 export type RailTab = "thumbnails" | "outline" | "search";
 export const THEMES = ["light", "sepia", "dark"] as const;
@@ -61,8 +68,10 @@ interface ViewerState {
   shortcutsOpen: boolean;
   setShortcutsOpen: (open: boolean) => void;
   askRequest: AskRequest | null;
-  /** Open the AI tab with `quote` as the passage the next question is about. */
-  askAI: (quote: string) => void;
+  /** Open the AI tab with `quote` (and optional 1-based `quotePage`) as the passage the next question is about. */
+  askAI: (quote: string, quotePage?: number) => void;
+  /** Open the AI tab and immediately run an AI action (Explain, Define, Summarise this page). */
+  runAIAction: (action: { query: string; quote?: string; quotePage?: number; pageNumber?: number }) => void;
   clearAsk: () => void;
   flash: Flash;
   setFlash: (flash: Flash) => void;
@@ -79,12 +88,14 @@ interface ViewerState {
   annotationFilters: AnnotationFilters;
   setAnnotationFilters: Dispatch<SetStateAction<AnnotationFilters>>;
   resetAnnotationFilters: () => void;
-  /** Annotation quotes queued to be inserted into the Notes panel once it mounts and loads. */
-  pendingNoteInserts: readonly AnnotationQuoteAttrs[];
+  /** Tiptap block nodes queued to be appended into the Notes panel once it mounts and loads. */
+  pendingNoteNodes: readonly JSONContent[];
   /** Open Notes and append one or more annotations as quote blocks that link back to their pages. */
   addToNotebook: (rows: AnnotationRow | readonly AnnotationRow[]) => void;
   /** Open Notes and append already-serialised quote attributes (e.g. from drag-and-drop). */
   addQuoteToNotebook: (quotes: AnnotationQuoteAttrs | readonly AnnotationQuoteAttrs[]) => void;
+  /** Open Notes and append arbitrary Tiptap blocks (e.g. a saved AI answer with citations). */
+  addNoteNodes: (nodes: readonly JSONContent[]) => void;
   clearNoteInserts: () => void;
   /** Annotation `nm` whose comment box should take focus as soon as its popover opens (e.g. "Highlight and comment"). */
   focusCommentNm: string | null;
@@ -130,7 +141,7 @@ export function ViewerProvider({ doc, me, children }: { doc: Document; me: User;
   const [activeAnnotationId, setActiveAnnotationId] = useState<string | null>(null);
   const [annotationFilters, setAnnotationFilters] = useState<AnnotationFilters>(DEFAULT_FILTERS);
   const resetAnnotationFilters = useCallback(() => setAnnotationFilters(DEFAULT_FILTERS), []);
-  const [pendingNoteInserts, setPendingNoteInserts] = useState<readonly AnnotationQuoteAttrs[]>([]);
+  const [pendingNoteNodes, setPendingNoteNodes] = useState<readonly JSONContent[]>([]);
   const [focusCommentNm, setFocusCommentNm] = useState<string | null>(null);
 
   // Theme tokens live on :root so dialogs and menus (portals) follow them too. The Bootstrap
@@ -195,21 +206,35 @@ export function ViewerProvider({ doc, me, children }: { doc: Document; me: User;
     setPanelWidthState(clamped);
   }, []);
   const askAI = useCallback(
-    (quote: string) => {
-      setAskRequest({ quote });
+    (quote: string, quotePage?: number) => {
+      setAskRequest({ quote, quotePage });
+      openPanel("ai");
+    },
+    [openPanel],
+  );
+  const runAIAction = useCallback(
+    (action: { query: string; quote?: string; quotePage?: number; pageNumber?: number }) => {
+      setAskRequest({ ...action, submit: true });
       openPanel("ai");
     },
     [openPanel],
   );
   const clearAsk = useCallback(() => setAskRequest(null), []);
+  const addNoteNodes = useCallback(
+    (nodes: readonly JSONContent[]) => {
+      if (!nodes.length) return;
+      setPendingNoteNodes((prev) => [...prev, ...nodes]);
+      openPanel("notes");
+    },
+    [openPanel],
+  );
   const addQuoteToNotebook = useCallback(
     (quotes: AnnotationQuoteAttrs | readonly AnnotationQuoteAttrs[]) => {
       const list = Array.isArray(quotes) ? quotes : [quotes];
       if (!list.length) return;
-      setPendingNoteInserts((prev) => [...prev, ...list]);
-      openPanel("notes");
+      addNoteNodes(list.map(annotationQuoteNodeJSON));
     },
-    [openPanel],
+    [addNoteNodes],
   );
   const addToNotebook = useCallback(
     (rows: AnnotationRow | readonly AnnotationRow[]) => {
@@ -219,7 +244,7 @@ export function ViewerProvider({ doc, me, children }: { doc: Document; me: User;
     },
     [addQuoteToNotebook],
   );
-  const clearNoteInserts = useCallback(() => setPendingNoteInserts([]), []);
+  const clearNoteInserts = useCallback(() => setPendingNoteNodes([]), []);
   const requestFocusComment = useCallback((nm: string) => setFocusCommentNm(nm), []);
   const clearFocusComment = useCallback(() => setFocusCommentNm(null), []);
   const setHighlightTool = useCallback((t: HighlightTool) => {
@@ -237,16 +262,16 @@ export function ViewerProvider({ doc, me, children }: { doc: Document; me: User;
     () => ({
       doc, me, role, theme, setTheme, focusMode, setFocusMode, barHidden, setBarHidden, railOpen, setRailOpen, railTab, openRail, searchRequest, focusSearch,
       panelOpen, setPanelOpen, tab, openPanel, panelWidth, setPanelWidth, paletteOpen, setPaletteOpen, shortcutsOpen,
-      setShortcutsOpen, askRequest, askAI, clearAsk, flash, setFlash, highlightTool, setHighlightTool, eraserMode, setEraserMode,
+      setShortcutsOpen, askRequest, askAI, runAIAction, clearAsk, flash, setFlash, highlightTool, setHighlightTool, eraserMode, setEraserMode,
       toolOptionsOpen, setToolOptionsOpen, activeAnnotationId, setActiveAnnotationId, annotationFilters, setAnnotationFilters,
-      resetAnnotationFilters, pendingNoteInserts, addToNotebook, addQuoteToNotebook, clearNoteInserts,
+      resetAnnotationFilters, pendingNoteNodes, addToNotebook, addQuoteToNotebook, addNoteNodes, clearNoteInserts,
       focusCommentNm, requestFocusComment, clearFocusComment,
     }),
     [
       doc, me, role, theme, setTheme, focusMode, barHidden, railOpen, setRailOpen, railTab, openRail, searchRequest, focusSearch, panelOpen,
-      setPanelOpen, tab, openPanel, panelWidth, setPanelWidth, paletteOpen, shortcutsOpen, askRequest, askAI, clearAsk, flash,
+      setPanelOpen, tab, openPanel, panelWidth, setPanelWidth, paletteOpen, shortcutsOpen, askRequest, askAI, runAIAction, clearAsk, flash,
       highlightTool, setHighlightTool, eraserMode, setEraserMode, toolOptionsOpen, activeAnnotationId, annotationFilters,
-      resetAnnotationFilters, pendingNoteInserts, addToNotebook, addQuoteToNotebook, clearNoteInserts,
+      resetAnnotationFilters, pendingNoteNodes, addToNotebook, addQuoteToNotebook, addNoteNodes, clearNoteInserts,
       focusCommentNm, requestFocusComment, clearFocusComment,
     ],
   );

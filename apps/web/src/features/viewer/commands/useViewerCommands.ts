@@ -64,6 +64,7 @@ import { useColorMeanings } from "../annotations/ColorMeanings";
 import { useAnnotationRows } from "../annotations/useAnnotationSync";
 import { filterAnnotations, stepAnnotation } from "../panels/annotations/model";
 import { useJumpToAnnotation } from "../panels/annotations/useJumpToAnnotation";
+import { buildSummarisePageAction } from "../panels/ai/actions";
 
 export type CommandGroup = "Navigate" | "Zoom & view" | "Search" | "Tools" | "Panels" | "Appearance" | "Document";
 export const COMMAND_GROUPS: CommandGroup[] = ["Navigate", "Zoom & view", "Search", "Tools", "Panels", "Appearance", "Document"];
@@ -106,7 +107,7 @@ export function useViewerCommands({ onShare, onCite, onExport }: DocumentActions
   const navigate = useNavigate();
   const viewer = useViewer();
   const { doc, role, theme, setTheme, focusMode, setFocusMode, railOpen, railTab, openRail, setRailOpen, focusSearch } = viewer;
-  const { panelOpen, tab, openPanel, setPanelOpen, setPaletteOpen, setShortcutsOpen, highlightTool, activeAnnotationId, annotationFilters } = viewer;
+  const { panelOpen, tab, openPanel, setPanelOpen, setPaletteOpen, setShortcutsOpen, highlightTool, activeAnnotationId, annotationFilters, runAIAction } = viewer;
   const canUndo = useHistoryState((s) => s.canUndo);
   const canRedo = useHistoryState((s) => s.canRedo);
   const hitCount = useSearchState((s) => s.hitCount);
@@ -181,6 +182,15 @@ export function useViewerCommands({ onShare, onCite, onExport }: DocumentActions
       { id: "rail:outline", label: "Contents (outline)", group: "Panels", icon: TableOfContents, keys: ["Alt+2"], run: toggleRail("outline"), whileTyping: true, keywords: ["bookmarks", "toc", "table of contents"] },
       { id: "rail:toggle", label: railOpen ? "Hide the left sidebar" : "Show the left sidebar", group: "Panels", icon: PanelLeft, run: () => setRailOpen(!railOpen) },
       { id: "panel:ai", label: "Ask PaperPal (AI)", group: "Panels", icon: Sparkles, keys: ["Alt+A"], run: togglePanel("ai"), keywords: ["assistant", "question", "chat"] },
+      {
+        id: "ai:summarise-page",
+        label: "Summarise this page",
+        group: "Panels",
+        icon: Sparkles,
+        run: () => runAIAction(buildSummarisePageAction(stage.getCurrentPageIndex() + 1)),
+        enabled: pageCount > 0 && (!doc.processing_status || doc.processing_status === "completed"),
+        keywords: ["ai", "summary", "summarize", "page", "explain"],
+      },
       { id: "panel:notes", label: "Notes (notebook)", group: "Panels", icon: NotebookPen, keys: ["Alt+N"], run: togglePanel("notes"), keywords: ["notebook", "write", "notes", "markdown"] },
       { id: "panel:annotations", label: "Annotations", group: "Panels", icon: LayoutList, keys: ["Alt+L"], run: togglePanel("annotations"), keywords: ["highlights", "notes", "log", "list"] },
       { id: "panel:chat", label: "Chat with collaborators", group: "Panels", icon: MessageCircle, run: togglePanel("chat") },
@@ -252,9 +262,9 @@ export function useViewerCommands({ onShare, onCite, onExport }: DocumentActions
     if (pageCount === 0) return list.map((c) => (c.group === "Navigate" ? { ...c, enabled: false } : c));
     return list;
   }, [
-    stage, search, interaction, annotation, history, navigate, doc.folder, doc.my_role, theme, setTheme, focusMode, setFocusMode,
+    stage, search, interaction, annotation, history, navigate, doc.folder, doc.my_role, doc.processing_status, theme, setTheme, focusMode, setFocusMode,
     railOpen, railTab, openRail, setRailOpen, focusSearch, panelOpen, tab, openPanel, setPanelOpen, setPaletteOpen, setShortcutsOpen,
     highlightTool, canUndo, canRedo, hitCount, pageCount, editable, role, onShare, onCite, onExport, openColorMeanings, sync, deletable,
-    selected, activeAnnotationId, stepList, jumpToAnnotation,
+    selected, activeAnnotationId, stepList, jumpToAnnotation, runAIAction,
   ]);
 }

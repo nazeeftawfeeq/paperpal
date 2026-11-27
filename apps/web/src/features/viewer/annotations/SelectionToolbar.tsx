@@ -1,11 +1,12 @@
 /**
  * The floating bar over selected text: highlight in a colour (each colour shows its meaning),
- * underline, strike through or squiggle in the colour used last, highlight with a comment, ask
- * the AI about the passage (it arrives as a quote above the AI tab's input) and copy. Mounted in
- * the Stage overlay through EmbedPDF's <SelectionMenu>, which places it and hides it mid-drag.
- * Viewers only get Ask and Copy.
+ * underline, strike through or squiggle in the colour used last, highlight with a comment, add
+ * as a quote to the notebook, AI actions (Ask, Explain, Define using `technical_terms`,
+ * Summarise this page) and copy. Mounted in the Stage overlay through EmbedPDF's <SelectionMenu>,
+ * which places it and hides it mid-drag. Viewers get Add to notebook, AI actions, and Copy.
  */
-import { Copy, MessageSquarePlus, NotebookPen, Sparkles } from "lucide-react";
+import { useRef, useState } from "react";
+import { BookOpen, ChevronDown, Copy, FileText, HelpCircle, MessageSquarePlus, NotebookPen, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import { useAnnotation, useAnnotationDefaults } from "@embedpdf/react/annotation";
 import { usePageList } from "@embedpdf/react/runtime";
@@ -13,6 +14,7 @@ import { useSelection } from "@embedpdf/react/selection";
 import { useStage } from "@embedpdf/react/stage";
 
 import { Button } from "../../../components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "../../../components/ui/popover";
 import { Separator } from "../../../components/ui/separator";
 import { Tip } from "../../../components/ui/tooltip";
 import { useViewer } from "../store";
@@ -20,12 +22,26 @@ import { canAnnotate, type TextMarkupKind } from "./sync";
 import { ANNOTATION_COLORS } from "./palette";
 import { MARKUP_STYLES } from "./controls";
 import { useColorMeanings } from "./ColorMeanings";
-import { MAX_QUOTE_CHARS } from "../panels/ai/citations";
+import {
+  buildDefineAction,
+  buildExplainAction,
+  buildSummarisePageAction,
+  clipQuote,
+  matchTechnicalTerms,
+} from "../panels/ai/actions";
 
 const MARKUP_TOOLS: TextMarkupKind[] = ["highlight", "underline", "strikeout", "squiggly"];
 
+interface CapturedSelection {
+  text: string;
+  pageNumber: number;
+}
+
+const MENU_ITEM_CLS =
+  "tw:flex tw:w-full tw:items-center tw:gap-2.5 tw:rounded-md tw:px-2 tw:py-1.5 tw:text-left tw:text-sm tw:outline-none tw:transition-colors tw:hover:bg-accent tw:hover:text-accent-foreground tw:focus-visible:bg-accent tw:focus-visible:text-accent-foreground tw:[&_svg]:size-4 tw:[&_svg]:shrink-0 tw:[&_svg]:text-muted-foreground";
+
 export function SelectionToolbar() {
-  const { role, askAI, addQuoteToNotebook, requestFocusComment } = useViewer();
+  const { doc, role, askAI, runAIAction, addQuoteToNotebook, requestFocusComment } = useViewer();
   const annotation = useAnnotation();
   const selection = useSelection();
   const pages = usePageList();
@@ -33,6 +49,28 @@ export function SelectionToolbar() {
   const { describe } = useColorMeanings();
   const current = ((useAnnotationDefaults("highlight") as { color?: string }).color ?? ANNOTATION_COLORS[0].value).toUpperCase();
   const editable = canAnnotate(role);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [captured, setCaptured] = useState<CapturedSelection | null>(null);
+  const capturedRef = useRef<CapturedSelection | null>(null);
+
+  const selectionPageIndex = () => {
+    const snapshot = selection.getSnapshot();
+    const anchor = selection.getAnchor();
+    const targetPageRef = snapshot.pages[0]?.page ?? anchor?.page;
+    const foundIndex = targetPageRef ? pages.findIndex((p) => p.ref.objectNumber === targetPageRef.objectNumber) : -1;
+    return foundIndex >= 0 ? foundIndex : stage.getCurrentPageIndex();
+  };
+
+  const captureSelection = async (): Promise<CapturedSelection | null> => {
+    const pageIndex = selectionPageIndex();
+    const text = (await selection.readText()).trim();
+    const result = text ? { text, pageNumber: pageIndex + 1 } : null;
+    if (result) {
+      capturedRef.current = result;
+      setCaptured(result);
+    }
+    return result;
+  };
 
   /** Mark the selected text in `color` (the colour every markup and the highlighter use next). */
   const mark = async (kind: TextMarkupKind, color = current, select = false) => {
@@ -52,9 +90,7 @@ export function SelectionToolbar() {
     if (!text) return;
 
     const firstPageEntry = snapshot.pages[0];
-    const targetPageRef = firstPageEntry?.page ?? anchor?.page;
-    const foundIndex = targetPageRef ? pages.findIndex((p) => p.ref.objectNumber === targetPageRef.objectNumber) : -1;
-    const pageIndex = foundIndex >= 0 ? foundIndex : stage.getCurrentPageIndex();
+    const pageIndex = selectionPageIndex();
 
     let rect = anchor?.bounds
       ? { x: anchor.bounds.x, y: anchor.bounds.y, width: anchor.bounds.width, height: anchor.bounds.height }
@@ -88,6 +124,47 @@ export function SelectionToolbar() {
     });
     selection.clear();
   };
+
+  const resolveSelection = async (): Promise<CapturedSelection | null> => {
+    const fresh = await captureSelection();
+    return fresh ?? capturedRef.current;
+  };
+
+  const handleAsk = async () => {
+    setMenuOpen(false);
+    const sel = await resolveSelection();
+    if (sel?.text) askAI(clipQuote(sel.text), sel.pageNumber);
+    selection.clear();
+  };
+
+  const handleExplain = async () => {
+    setMenuOpen(false);
+    const sel = await resolveSelection();
+    if (sel?.text) runAIAction({ ...buildExplainAction(sel.text), quotePage: sel.pageNumber });
+    selection.clear();
+  };
+
+  const handleDefine = async () => {
+    setMenuOpen(false);
+    const sel = await resolveSelection();
+    if (sel?.text) {
+      const { query, quote } = buildDefineAction(sel.text, doc.key_terms);
+      runAIAction({ query, quote, quotePage: sel.pageNumber });
+    }
+    selection.clear();
+  };
+
+  const handleSummarisePage = async () => {
+    setMenuOpen(false);
+    const sel = await resolveSelection();
+    const pageNumber = sel?.pageNumber ?? stage.getCurrentPageIndex() + 1;
+    runAIAction(buildSummarisePageAction(pageNumber, sel?.text));
+    selection.clear();
+  };
+
+  const matchedTerms = captured ? matchTechnicalTerms(captured.text, doc.key_terms) : [];
+  const defineLabel = matchedTerms.length === 1 ? `Define “${matchedTerms[0]}”` : "Define";
+  const pageLabel = captured ? `Summarise page ${captured.pageNumber}` : "Summarise this page";
 
   return (
     <div
@@ -147,20 +224,62 @@ export function SelectionToolbar() {
           <NotebookPen />
         </Button>
       </Tip>
-      <Tip label="Ask PaperPal about this">
-        <Button
-          variant="ghost"
-          size="sm"
-          className="tw:rounded-full"
-          onClick={async () => {
-            const text = (await selection.readText()).trim();
-            if (text) askAI(text.slice(0, MAX_QUOTE_CHARS));
-            selection.clear();
+      <div className="tw:flex tw:items-center" role="group" aria-label="AI actions">
+        <Tip label="Ask PaperPal about this">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="tw:rounded-l-full tw:rounded-r-none tw:pr-1.5"
+            onClick={() => void handleAsk()}
+          >
+            <Sparkles /> Ask
+          </Button>
+        </Tip>
+        <Popover
+          open={menuOpen}
+          onOpenChange={(open) => {
+            setMenuOpen(open);
+            if (open) void captureSelection();
           }}
         >
-          <Sparkles /> Ask
-        </Button>
-      </Tip>
+          <PopoverTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              className="pp-compact-icon tw:w-6 tw:rounded-l-none tw:rounded-r-full tw:px-0"
+              aria-label="More AI actions"
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              title="Explain, Define, Summarise page"
+            >
+              <ChevronDown className="tw:size-3.5" />
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent
+            role="menu"
+            aria-label="More AI actions"
+            align="center"
+            sideOffset={6}
+            className="tw:w-56 tw:rounded-xl tw:p-1.5 tw:shadow-xl"
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <button type="button" role="menuitem" className={MENU_ITEM_CLS} onClick={() => void handleExplain()}>
+              <HelpCircle /> Explain
+            </button>
+            <button type="button" role="menuitem" className={MENU_ITEM_CLS} onClick={() => void handleDefine()}>
+              <BookOpen /> <span className="tw:truncate">{defineLabel}</span>
+            </button>
+            <button type="button" role="menuitem" className={MENU_ITEM_CLS} onClick={() => void handleSummarisePage()}>
+              <FileText /> {pageLabel}
+            </button>
+            <Separator className="tw:my-1" />
+            <button type="button" role="menuitem" className={MENU_ITEM_CLS} onClick={() => void handleAsk()}>
+              <Sparkles /> Ask a question…
+            </button>
+          </PopoverContent>
+        </Popover>
+      </div>
       <Tip label="Copy">
         <Button
           variant="ghost"

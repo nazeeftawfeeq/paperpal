@@ -28,6 +28,7 @@ import { cn } from "../../../../lib/utils";
 import { useAnnotationRows } from "../../annotations/useAnnotationSync";
 import { PHONE_QUERY, useViewer } from "../../store";
 import { useJumpToAnnotation } from "../annotations/useJumpToAnnotation";
+import { useShowSource } from "../ai/useShowSource";
 import { PanelActions } from "../shared";
 import { AnnotationQuote } from "./AnnotationQuoteNode";
 import { countWords, isNoteEmpty, noteFilename, tiptapToMarkdown } from "./markdown";
@@ -73,10 +74,11 @@ function copyText(text: string): Promise<boolean> {
 }
 
 export function NotesPanel() {
-  const { doc, setFlash, setPanelOpen, pendingNoteInserts, clearNoteInserts } = useViewer();
+  const { doc, setFlash, setPanelOpen, pendingNoteNodes, clearNoteInserts } = useViewer();
   const sync = useAnnotationRows();
   const stage = useStage();
   const jumpToAnnotation = useJumpToAnnotation();
+  const showSource = useShowSource();
   const title = doc.extracted_title || doc.title;
 
   const [loaded, setLoaded] = useState(false);
@@ -93,13 +95,13 @@ export function NotesPanel() {
   const savingRef = useRef(false);
   const needsResaveRef = useRef(false);
   const mountedRef = useRef(true);
-  const consumedBatchRef = useRef<readonly AnnotationQuoteAttrs[] | null>(null);
+  const consumedBatchRef = useRef<readonly JSONContent[] | null>(null);
   const autoFocusedRef = useRef(false);
   const rowsRef = useRef(sync.rows);
   rowsRef.current = sync.rows;
   const scrollAreaRef = useRef<HTMLDivElement>(null);
 
-  // Jump from a quote card in the notebook back to the PDF page and position.
+  // Jump from a quote card (annotation or saved AI citation) back to the PDF page and passage.
   const handleJump = useCallback(
     (attrs: AnnotationQuoteAttrs) => {
       const existing = attrs.annotationId
@@ -124,13 +126,17 @@ export function NotesPanel() {
           behavior: "smooth",
         });
         setFlash({ pageIndex: attrs.pageIndex, rect });
+      } else if (attrs.quote?.trim()) {
+        // Saved AI citation (no stored rect): search the page for the excerpt and flash the passage.
+        void showSource({ index: 1, page: attrs.pageIndex + 1, text: attrs.quote });
+        return;
       } else {
         stage.goToPage(attrs.pageIndex, { arrivalAlign: { y: "start" } });
         setFlash({ pageIndex: attrs.pageIndex });
       }
       if (window.matchMedia(PHONE_QUERY).matches) setPanelOpen(false);
     },
-    [jumpToAnnotation, stage, setFlash, setPanelOpen],
+    [jumpToAnnotation, stage, setFlash, setPanelOpen, showSource],
   );
 
   const jumpRef = useRef(handleJump);
@@ -348,24 +354,23 @@ export function NotesPanel() {
   // Place the cursor in the notebook as soon as it opens and finishes loading.
   useEffect(() => {
     if (!loaded || loadError || !editor || editor.isDestroyed || autoFocusedRef.current) return;
-    if (pendingNoteInserts.length > 0) return;
+    if (pendingNoteNodes.length > 0) return;
     autoFocusedRef.current = true;
     const frame = window.requestAnimationFrame(() => {
       if (!editor.isDestroyed) editor.commands.focus("end");
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [loaded, loadError, editor, pendingNoteInserts.length]);
+  }, [loaded, loadError, editor, pendingNoteNodes.length]);
 
-  // Consume queued "Add to notebook" annotations once the saved note has finished loading.
+  // Consume queued notebook inserts (annotation quotes or saved AI answers) once loaded.
   useEffect(() => {
-    if (!loaded || loadError || !editor || editor.isDestroyed || pendingNoteInserts.length === 0) return;
-    if (consumedBatchRef.current === pendingNoteInserts) return;
-    consumedBatchRef.current = pendingNoteInserts;
+    if (!loaded || loadError || !editor || editor.isDestroyed || pendingNoteNodes.length === 0) return;
+    if (consumedBatchRef.current === pendingNoteNodes) return;
+    consumedBatchRef.current = pendingNoteNodes;
 
-    const batch = pendingNoteInserts;
+    const nodes = [...pendingNoteNodes];
     clearNoteInserts();
 
-    const nodes = batch.map(annotationQuoteNodeJSON);
     const empty = isNoteEmpty(editor.getJSON());
     if (empty) {
       editor.chain().focus("end").setContent({ type: "doc", content: [...nodes, { type: "paragraph" }] }).run();
@@ -382,7 +387,7 @@ export function NotesPanel() {
         scrollAreaRef.current.scrollTop = scrollAreaRef.current.scrollHeight;
       }
     });
-  }, [loaded, loadError, editor, pendingNoteInserts, clearNoteInserts]);
+  }, [loaded, loadError, editor, pendingNoteNodes, clearNoteInserts]);
 
   const editorMetrics = useEditorState({
     editor,

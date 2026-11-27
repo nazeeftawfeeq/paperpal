@@ -848,7 +848,7 @@ MAX_HISTORY_LIMIT = 10
 
 
 class AskAISerializer(serializers.Serializer):
-    """Body of POST ai-conversations/ask_ai/ (JSON)."""
+    """Body of POST ai-conversations/ask_ai/ (JSON or SSE when stream=True)."""
     document_id = serializers.IntegerField(min_value=1)
     query = serializers.CharField(
         validators=[max_chars_validator("MAX_QUERY_CHARS", "Question")],
@@ -858,8 +858,13 @@ class AskAISerializer(serializers.Serializer):
         required=False, allow_blank=True, default="", trim_whitespace=True,
         validators=[max_chars_validator("MAX_QUOTE_CHARS", "Quote")],
     )
+    # Optional 1-based page where `quote` was selected (boosts quote-anchored retrieval).
+    quote_page = serializers.IntegerField(required=False, allow_null=True, default=None, min_value=1)
+    # Optional 1-based page number (e.g. "Summarise this page") to pull chunks directly from that page.
+    page_number = serializers.IntegerField(required=False, allow_null=True, default=None, min_value=1)
     include_history = serializers.BooleanField(required=False, default=True)
     history_limit = serializers.IntegerField(required=False, default=5, min_value=0)
+    stream = serializers.BooleanField(required=False, default=False)
 
     def validate_history_limit(self, value: int) -> int:
         # Larger values are capped rather than rejected, as before.
