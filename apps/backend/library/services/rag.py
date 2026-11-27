@@ -13,11 +13,14 @@ Flow: ``retrieve_chunks()`` -> ``build_document_messages()`` / ``build_page_mess
 
 from __future__ import annotations
 
+import functools
+import operator
 import re
 from dataclasses import dataclass
 from typing import Any, Iterable, Optional, Sequence
 
-from django.db.models import Q, QuerySet
+from django.contrib.postgres.search import SearchQuery, SearchRank, SearchVector
+from django.db.models import Case, IntegerField, Q, QuerySet, Value, When
 from pgvector.django import CosineDistance
 
 from ..models import DocumentChunk, DocumentShare
@@ -53,20 +56,18 @@ def document_chunks(document) -> QuerySet:
     return DocumentChunk.objects.filter(document_id=document.id)
 
 
-def library_chunks(user) -> QuerySet:
-    """Embedded chunks of every document the user owns or that is shared with them directly."""
-    shared_ids = list(DocumentShare.objects.filter(user=user).values_list("document_id", flat=True))
-    visible = Q(document__owner=user)
-    if shared_ids:
-        visible |= Q(document_id__in=shared_ids)
-    return DocumentChunk.objects.filter(visible, document__has_embeddings=True)
+def page_chunks(document, page_number: int, *, limit: int = 8) -> list[RetrievedChunk]:
+    """
+    Chunks from one 1-based ``page_number`` of ``document``, in reading order.
 
-
-def retrieve_chunks(query_embedding: Sequence[float], chunks: QuerySet, *, limit: int = 5) -> list[RetrievedChunk]:
-    """The ``limit`` chunks from ``chunks`` closest to ``query_embedding``, best first."""
+    Used by "Summarise this page" so the prompt gets the actual text of that page rather than
+    relying on vector similarity for a generic prompt like "Summarise page 4."
+    """
+    if page_number < 1:
+        return []
     rows = (
-        chunks.annotate(distance=CosineDistance("embedding", query_embedding))
-        .order_by("distance")
+        DocumentChunk.objects.filter(document_id=document.id, page_number=page_number - 1)
+        .order_by("chunk_index")
         .select_related("document")[:limit]
     )
     return [
@@ -76,10 +77,240 @@ def retrieve_chunks(query_embedding: Sequence[float], chunks: QuerySet, *, limit
             document_extracted_title=row.document.extracted_title,
             page_number=row.page_number + 1,
             text=row.text,
-            similarity=float(1 - row.distance),
+            similarity=1.0,
         )
         for row in rows
     ]
+
+
+def prioritize_terms(terms: Sequence[str], *texts: str, limit: int = 30) -> list[str]:
+    """
+    Return up to ``limit`` terms, putting any term that appears in ``texts`` first.
+
+    Ensures a technical term the reader selected (e.g. for "Define") is always kept in the
+    prompt's terminology list even when a paper has more than ``limit`` extracted terms.
+    """
+    if not terms or limit <= 0:
+        return []
+    haystack = " ".join(t for t in texts if t).lower()
+    if not haystack:
+        return list(terms[:limit])
+    matched: list[str] = []
+    rest: list[str] = []
+    for term in terms:
+        if term.lower() in haystack:
+            matched.append(term)
+        else:
+            rest.append(term)
+    return (matched + rest)[:limit]
+
+
+def library_chunks(user) -> QuerySet:
+    """Embedded chunks of every document the user owns or that is shared with them directly."""
+    shared_ids = list(DocumentShare.objects.filter(user=user).values_list("document_id", flat=True))
+    visible = Q(document__owner=user)
+    if shared_ids:
+        visible |= Q(document_id__in=shared_ids)
+    return DocumentChunk.objects.filter(visible, document__has_embeddings=True)
+
+
+# Standard Reciprocal Rank Fusion constant (Cormack et al.).
+RRF_K = 60
+# At most this many exact/regex quote-matching chunks are pinned ahead of RRF results.
+MAX_QUOTE_ANCHORS = 2
+# Boilerplate prompt/question words skipped when building the lexical FTS query.
+_LEXICAL_STOPWORDS = frozenset({
+    "define", "explain", "summarise", "summarize", "describe", "meaning", "mean", "means",
+    "paper", "document", "passage", "section", "page", "article", "study", "work", "used",
+    "what", "where", "when", "which", "who", "why", "how", "does", "did", "can", "could",
+    "would", "should", "this", "that", "these", "those", "their", "there", "they", "them",
+    "from", "with", "about", "into", "onto", "over", "under", "between", "within", "have",
+    "has", "had", "been", "being", "were", "are", "was", "not", "but", "and", "for", "the",
+    "also", "only", "such", "than", "then", "more", "most", "some", "any", "all",
+})
+
+
+def _row_to_chunk(row, *, similarity: Optional[float] = None) -> RetrievedChunk:
+    dist = getattr(row, "distance", None)
+    sim = similarity if similarity is not None else (float(1 - dist) if dist is not None else 0.0)
+    return RetrievedChunk(
+        document_id=row.document_id,
+        document_title=row.document.title,
+        document_extracted_title=row.document.extracted_title,
+        page_number=row.page_number + 1,
+        text=row.text,
+        similarity=sim,
+    )
+
+
+def _quote_regex(quote: str) -> Optional[str]:
+    """
+    Build a PostgreSQL POSIX case-insensitive regex matching ``quote`` across whitespace,
+    line breaks and hyphens (e.g. ``ad hoc`` matches ``ad hoc``, ``ad-hoc``, ``ad\\nhoc``).
+    Uses up to the first 12 alphanumeric words; returns None if too short to anchor safely.
+    """
+    words = re.findall(r"[A-Za-z0-9]+", quote)[:12]
+    if not words:
+        return None
+    if len(words) == 1 and len(words[0]) < 2:
+        return None
+    body = r"[\s\-–—]+".join(re.escape(w) for w in words)
+    # Use Postgres word boundaries (\y) on short selections so "ad hoc" won't match inside other words.
+    return rf"\y{body}\y" if len(words) <= 4 else body
+
+
+def _lexical_search_query(query: str, quote: str) -> Optional[SearchQuery]:
+    """
+    Build an OR-combined PostgreSQL SearchQuery from meaningful terms in ``quote`` and ``query``,
+    plus a phrase match for short quotes so exact phrases rank highest.
+    """
+    parts: list[SearchQuery] = []
+    quote_words = re.findall(r"[A-Za-z0-9]+", quote)
+    if 1 <= len(quote_words) <= 12:
+        phrase = " ".join(quote_words)
+        if len(phrase) >= 2:
+            parts.append(SearchQuery(phrase, search_type="phrase", config="english"))
+
+    seen: set[str] = set()
+    for text in (quote, query):
+        for token in re.findall(r"[A-Za-z0-9][A-Za-z0-9\-']*", text):
+            low = token.lower().strip("-'")
+            if len(low) < 2 or low in _LEXICAL_STOPWORDS or low in seen:
+                continue
+            seen.add(low)
+            parts.append(SearchQuery(token, config="english"))
+            if len(seen) >= 12:
+                break
+        if len(seen) >= 12:
+            break
+
+    if not parts:
+        return None
+    return functools.reduce(operator.or_, parts)
+
+
+def retrieve_chunks(query_embedding: Sequence[float], chunks: QuerySet, *, limit: int = 5) -> list[RetrievedChunk]:
+    """The ``limit`` chunks from ``chunks`` closest to ``query_embedding``, best first."""
+    rows = (
+        chunks.annotate(distance=CosineDistance("embedding", query_embedding))
+        .order_by("distance")
+        .select_related("document")[:limit]
+    )
+    return [_row_to_chunk(row) for row in rows]
+
+
+def hybrid_retrieve_chunks(
+    query_embedding: Sequence[float],
+    chunks: QuerySet,
+    *,
+    query: str = "",
+    quote: str = "",
+    quote_page: Optional[int] = None,
+    limit: int = 5,
+) -> list[RetrievedChunk]:
+    """
+    Hybrid single-document retrieval combining:
+    1. Exact/hyphen-flexible regex anchors for ``quote`` (preferring ``quote_page`` when known,
+       falling back to the closest chunk on ``quote_page`` if OCR/extraction differs);
+    2. Dense semantic search (pgvector cosine distance);
+    3. Lexical PostgreSQL full-text search (``SearchVector`` / ``SearchRank``);
+    fused with Reciprocal Rank Fusion (RRF).
+
+    Fixes the pure-vector blind spot where short quoted terms (e.g. "ad hoc", acronyms) get
+    washed out inside 500-token chunk embeddings.
+    """
+    candidate_limit = max(limit * 3, 15)
+    by_id: dict[int, RetrievedChunk] = {}
+
+    # 1. Dense semantic candidates
+    dense_rows = list(
+        chunks.annotate(distance=CosineDistance("embedding", query_embedding))
+        .order_by("distance")
+        .select_related("document")[:candidate_limit]
+    )
+    if not dense_rows:
+        return []
+    dense_rank: dict[int, int] = {}
+    for rank, row in enumerate(dense_rows, start=1):
+        dense_rank[row.id] = rank
+        by_id[row.id] = _row_to_chunk(row)
+
+    # 2. Lexical FTS candidates (PostgreSQL english tsvector, fast on single-doc chunk sets)
+    lex_rank: dict[int, int] = {}
+    sq = _lexical_search_query(query, quote)
+    if sq is not None:
+        lex_rows = list(
+            chunks.annotate(
+                rank=SearchRank(SearchVector("text", config="english"), sq),
+                distance=CosineDistance("embedding", query_embedding),
+            )
+            .filter(rank__gt=0)
+            .order_by("-rank", "distance")
+            .select_related("document")[:candidate_limit]
+        )
+        for rank, row in enumerate(lex_rows, start=1):
+            lex_rank[row.id] = rank
+            if row.id not in by_id:
+                by_id[row.id] = _row_to_chunk(row)
+
+    # 3. Quote anchor candidates (direct substring/hyphen match, preferring the selected page)
+    anchor_ids: list[int] = []
+    if quote.strip():
+        pattern = _quote_regex(quote)
+        if pattern:
+            anchor_qs = chunks.filter(text__iregex=pattern).annotate(
+                distance=CosineDistance("embedding", query_embedding),
+            )
+            if quote_page is not None and quote_page >= 1:
+                anchor_qs = anchor_qs.annotate(
+                    on_quote_page=Case(
+                        When(page_number=quote_page - 1, then=Value(0)),
+                        default=Value(1),
+                        output_field=IntegerField(),
+                    )
+                ).order_by("on_quote_page", "distance")
+            else:
+                anchor_qs = anchor_qs.order_by("distance")
+            for row in anchor_qs.select_related("document")[:MAX_QUOTE_ANCHORS]:
+                anchor_ids.append(row.id)
+                if row.id not in by_id:
+                    by_id[row.id] = _row_to_chunk(row)
+
+        # Fallback if the quote text wasn't matched verbatim (e.g. OCR noise): include the best
+        # chunk from the page where the reader selected the passage.
+        if not anchor_ids and quote_page is not None and quote_page >= 1:
+            page_row = (
+                chunks.filter(page_number=quote_page - 1)
+                .annotate(distance=CosineDistance("embedding", query_embedding))
+                .order_by("distance")
+                .select_related("document")
+                .first()
+            )
+            if page_row is not None:
+                anchor_ids.append(page_row.id)
+                if page_row.id not in by_id:
+                    by_id[page_row.id] = _row_to_chunk(page_row)
+
+    # 4. Fuse remaining candidates with Reciprocal Rank Fusion
+    def rrf_score(cid: int) -> tuple[float, int, int]:
+        score = 0.0
+        if cid in dense_rank:
+            score += 1.0 / (RRF_K + dense_rank[cid])
+        if cid in lex_rank:
+            score += 1.0 / (RRF_K + lex_rank[cid])
+        # Higher score first; tie-break by better dense rank, then lexical rank.
+        return (score, -(dense_rank.get(cid, 10**6)), -(lex_rank.get(cid, 10**6)))
+
+    selected_ids: list[int] = list(anchor_ids[:limit])
+    seen = set(selected_ids)
+    remaining = [cid for cid in by_id if cid not in seen]
+    remaining.sort(key=rrf_score, reverse=True)
+    for cid in remaining:
+        if len(selected_ids) >= limit:
+            break
+        selected_ids.append(cid)
+
+    return [by_id[cid] for cid in selected_ids]
 
 
 def best_chunk_per_document(chunks: Iterable[RetrievedChunk]) -> list[RetrievedChunk]:
@@ -233,3 +464,7 @@ def build_page_messages(
 
 def answer(messages: list[dict], *, purpose: str, user: Optional[Any], max_tokens: int) -> llm.ChatResult:
     return llm.chat(messages, purpose=purpose, user=user, temperature=0.7, max_tokens=max_tokens)
+
+
+def answer_stream(messages: list[dict], *, purpose: str, user: Optional[Any], max_tokens: int) -> llm.ChatStream:
+    return llm.chat_stream(messages, purpose=purpose, user=user, temperature=0.7, max_tokens=max_tokens)

@@ -1,18 +1,21 @@
 /**
  * One question and answer in the AI tab. The question is a quiet bubble; the answer has no
- * bubble: full width, Markdown, with each `[n]` a numbered chip (hover or focus shows the
- * excerpt, a click shows the passage on its page). Under the answer: Copy (as Markdown) and
- * Retry, shown on hover and focus, and always on the latest answer and on touch screens.
+ * bubble: full width, Markdown (rendered live while streaming), with each `[n]` a numbered chip
+ * (hover or focus shows the excerpt, a click shows the passage on its page). Under the answer:
+ * Copy (as Markdown), Save to notebook (with linked citation cards), and Retry — shown on hover
+ * and focus, and always on the latest answer and on touch screens.
  */
 import { useState } from "react";
 import { formatDistanceToNow } from "date-fns";
-import { Check, Copy, RotateCcw, Sparkles } from "lucide-react";
+import { Check, Copy, NotebookPen, RotateCcw, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "../../../../components/ui/button";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "../../../../components/ui/hover-card";
 import { Tip } from "../../../../components/ui/tooltip";
 import { cn } from "../../../../lib/utils";
+import { useViewer } from "../../store";
+import { aiAnswerToNoteNodes } from "../notes/aiToNote";
 import { PageChips, UserBubble, pageReferences } from "../shared";
 import { answerAsMarkdown, citesSources, type Source } from "./citations";
 import { MarkdownView } from "./Markdown";
@@ -72,17 +75,25 @@ export function Thinking() {
 export function AIMessage({
   conversation: c,
   pending,
+  streaming,
+  stopped,
   latest,
   onRetry,
   retryDisabled,
 }: {
   conversation: AIConversationData;
+  /** Waiting for the very first token. */
   pending?: boolean;
+  /** Tokens are actively arriving. */
+  streaming?: boolean;
+  /** User stopped generation before completion. */
+  stopped?: boolean;
   /** The newest answer keeps its actions in view. */
   latest?: boolean;
   onRetry: () => void;
   retryDisabled?: boolean;
 }) {
+  const { addNoteNodes } = useViewer();
   const [copied, setCopied] = useState(false);
   const sources = c.sources ?? [];
   const inline = citesSources(c.ai_response, sources.length);
@@ -98,6 +109,13 @@ export function AIMessage({
     }
   };
 
+  const saveToNotebook = () => {
+    const nodes = aiAnswerToNoteNodes(c);
+    if (!nodes.length) return;
+    addNoteNodes(nodes);
+    toast.success("Saved answer to notebook");
+  };
+
   return (
     <article className="tw:space-y-3" aria-label="Question and answer">
       <UserBubble quote={c.cited_text || undefined}>{c.user_question}</UserBubble>
@@ -105,13 +123,23 @@ export function AIMessage({
         <div className="tw:mb-1.5 tw:flex tw:items-center tw:gap-1.5 tw:text-xs tw:text-muted-foreground">
           <PaperPalMark />
           <span className="tw:font-medium tw:text-foreground/80">PaperPal</span>
-          {!pending && <span>· {formatDistanceToNow(new Date(c.created_at), { addSuffix: true })}</span>}
+          {streaming ? (
+            <span data-testid="ai-streaming-status">· Writing…</span>
+          ) : stopped ? (
+            <span data-testid="ai-stopped-status">· Stopped</span>
+          ) : (
+            !pending && <span>· {formatDistanceToNow(new Date(c.created_at), { addSuffix: true })}</span>
+          )}
         </div>
         {pending ? (
           <Thinking />
         ) : (
           <>
-            <div data-testid="ai-answer" className="tw:text-sm tw:leading-relaxed tw:text-foreground">
+            <div
+              data-testid="ai-answer"
+              data-streaming={streaming ? "true" : undefined}
+              className="tw:text-sm tw:leading-relaxed tw:text-foreground"
+            >
               <MarkdownView
                 text={c.ai_response}
                 sourceCount={sources.length}
@@ -122,9 +150,11 @@ export function AIMessage({
                   })
                 }
               />
+              {streaming && <span className="pp-stream-cursor" aria-hidden />}
             </div>
-            {/* The model didn't cite inline: offer its sources under the answer instead. */}
-            {!inline &&
+            {/* The model didn't cite inline: offer its sources under the answer instead (once done). */}
+            {!streaming &&
+              !inline &&
               (sources.length ? (
                 <div className="tw:mt-2 tw:flex tw:flex-wrap tw:items-center tw:gap-1 tw:text-xs tw:text-muted-foreground" data-testid="answer-sources">
                   <span className="tw:mr-0.5">Sources</span>
@@ -135,31 +165,44 @@ export function AIMessage({
               ) : (
                 <PageChips pages={pageReferences(c.ai_response, c.page_reference)} />
               ))}
-            <div
-              className={cn(
-                "tw:mt-1 tw:-ml-1.5 tw:flex tw:gap-0.5 tw:transition-opacity tw:duration-150",
-                !latest &&
-                  "tw:opacity-0 tw:group-hover/answer:opacity-100 tw:group-focus-within/answer:opacity-100 tw:[@media(hover:none)]:opacity-100",
-              )}
-            >
-              <Tip label={copied ? "Copied" : "Copy as Markdown"}>
-                <Button variant="ghost" size="icon-sm" className="tw:size-7 tw:text-muted-foreground" aria-label="Copy answer" onClick={() => void copy()}>
-                  {copied ? <Check /> : <Copy />}
-                </Button>
-              </Tip>
-              <Tip label="Ask again">
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  className="tw:size-7 tw:text-muted-foreground"
-                  aria-label="Retry"
-                  disabled={retryDisabled}
-                  onClick={onRetry}
-                >
-                  <RotateCcw />
-                </Button>
-              </Tip>
-            </div>
+            {!streaming && (
+              <div
+                className={cn(
+                  "tw:mt-1 tw:-ml-1.5 tw:flex tw:gap-0.5 tw:transition-opacity tw:duration-150",
+                  !latest &&
+                    "tw:opacity-0 tw:group-hover/answer:opacity-100 tw:group-focus-within/answer:opacity-100 tw:[@media(hover:none)]:opacity-100",
+                )}
+              >
+                <Tip label={copied ? "Copied" : "Copy as Markdown"}>
+                  <Button variant="ghost" size="icon-sm" className="tw:size-7 tw:text-muted-foreground" aria-label="Copy answer" onClick={() => void copy()}>
+                    {copied ? <Check /> : <Copy />}
+                  </Button>
+                </Tip>
+                <Tip label="Save to notebook">
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    className="tw:size-7 tw:text-muted-foreground"
+                    aria-label="Save to notebook"
+                    onClick={saveToNotebook}
+                  >
+                    <NotebookPen />
+                  </Button>
+                </Tip>
+                <Tip label="Ask again">
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    className="tw:size-7 tw:text-muted-foreground"
+                    aria-label="Retry"
+                    disabled={retryDisabled}
+                    onClick={onRetry}
+                  >
+                    <RotateCcw />
+                  </Button>
+                </Tip>
+              </div>
+            )}
           </>
         )}
       </div>

@@ -892,6 +892,55 @@ def _fake_openai_client():
     return client
 
 
+def _fake_stream_chunks(parts, *, model="gpt-4o-mini", prompt_tokens=30, completion_tokens=12, fail_after=None):
+    """A stand-in for OpenAI's streaming chat completion response (with a final usage-only chunk)."""
+    class _Stream:
+        def __init__(self):
+            self.closed = False
+
+        def close(self):
+            self.closed = True
+
+        def __iter__(self):
+            for idx, text in enumerate(parts):
+                if fail_after is not None and idx >= fail_after:
+                    raise RuntimeError("upstream secret stack detail")
+                chunk = mock.MagicMock()
+                chunk.model = model
+                chunk.usage = None
+                chunk.choices = [mock.MagicMock(delta=mock.MagicMock(content=text))]
+                yield chunk
+            final = mock.MagicMock()
+            final.model = model
+            final.choices = []
+            final.usage = mock.MagicMock(prompt_tokens=prompt_tokens, completion_tokens=completion_tokens)
+            yield final
+
+    return _Stream()
+
+
+def _parse_sse(streaming_response) -> list[tuple[str, dict]]:
+    """Consume a StreamingHttpResponse of SSE frames into [(event_name, json_payload), ...]."""
+    import json
+    raw = b"".join(
+        chunk.encode("utf-8") if isinstance(chunk, str) else chunk
+        for chunk in streaming_response.streaming_content
+    ).decode("utf-8")
+    events = []
+    for block in raw.strip().split("\n\n"):
+        if not block.strip():
+            continue
+        event_name = "message"
+        data_lines = []
+        for line in block.splitlines():
+            if line.startswith("event:"):
+                event_name = line.split(":", 1)[1].strip()
+            elif line.startswith("data:"):
+                data_lines.append(line.split(":", 1)[1].strip())
+        events.append((event_name, json.loads("\n".join(data_lines))))
+    return events
+
+
 @override_settings(
     MAX_QUERY_CHARS=20, MAX_CHAT_CONTENT_CHARS=100, MAX_CLIP_CHARS=200,
     ENABLE_EMBEDDINGS=False, OPENAI_API_KEY="test-key",
@@ -1256,6 +1305,39 @@ class LLMServiceTestCase(TestCase):
         self.assertEqual((kwargs["model"], kwargs["prompt"]), ("stt-model", "BERT"))
         self.assertEqual(self.usages[0].audio_seconds, 3.5)
 
+    def test_chat_stream_yields_deltas_and_reports_final_usage(self):
+        fake = _fake_stream_chunks(["Hello", " ", "world"], model="chat-model-v2", prompt_tokens=25, completion_tokens=9)
+        self.client.chat.completions.create.return_value = fake
+
+        stream = self.llm.chat_stream([{"role": "user", "content": "hi"}], purpose="rag", user=self.user(), max_tokens=50)
+        self.assertEqual(self.usages, [])  # usage not reported until stream finishes
+        deltas = list(stream)
+
+        self.assertEqual(deltas, ["Hello", " ", "world"])
+        self.assertTrue(fake.closed)
+        self.assertEqual(stream.result.text, "Hello world")
+        self.assertEqual(stream.result.model, "chat-model-v2")
+        self.assertEqual((stream.result.input_tokens, stream.result.output_tokens, stream.result.total_tokens), (25, 9, 34))
+        kwargs = self.client.chat.completions.create.call_args.kwargs
+        self.assertTrue(kwargs["stream"])
+        self.assertEqual(kwargs["stream_options"], {"include_usage": True})
+        [usage] = self.usages
+        self.assertEqual(
+            (usage.kind, usage.purpose, usage.model, usage.input_tokens, usage.output_tokens, usage.user_id),
+            ("chat", "rag", "chat-model-v2", 25, 9, self.user().id),
+        )
+
+    def test_chat_stream_closes_on_error_without_reporting_usage(self):
+        fake = _fake_stream_chunks(["Hi", "boom"], fail_after=1)
+        self.client.chat.completions.create.return_value = fake
+
+        stream = self.llm.chat_stream([{"role": "user", "content": "hi"}], purpose="rag", user=self.user())
+        with self.assertRaises(RuntimeError):
+            list(stream)
+        self.assertTrue(fake.closed)
+        self.assertIsNone(stream.result)
+        self.assertEqual(self.usages, [])
+
     def test_broken_hook_does_not_break_the_call(self):
         def broken(_usage):
             raise RuntimeError("hook bug")
@@ -1411,6 +1493,192 @@ class RAGTestCase(TestCase):
         self.doc.save()
         r = self.client.get(f"/api/v1/library/documents/{self.doc.id}/")
         self.assertEqual(r.data["key_terms"], [f"T{i}" for i in range(10)])
+
+    def test_ask_ai_stream_emits_sources_deltas_done_and_saves_once_finished(self):
+        from .services import llm
+        usages = []
+        llm.register_usage_hook(usages.append)
+        self.addCleanup(llm.unregister_usage_hook, usages.append)
+        self.llm_client.chat.completions.create.return_value = _fake_stream_chunks(
+            ["The paper ", "uses **attention** [1]."], prompt_tokens=40, completion_tokens=11
+        )
+
+        r = self.client.post(
+            "/api/v1/library/ai-conversations/ask_ai/",
+            {"document_id": self.doc.id, "query": "Explain?", "quote": "attention", "stream": True},
+            format="json",
+            HTTP_ACCEPT="application/json, text/event-stream",
+        )
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r["Content-Type"].startswith("text/event-stream"))
+        self.assertEqual(r["X-Accel-Buffering"], "no")
+        # Not saved until the streaming generator is consumed.
+        self.assertEqual(AIConversation.objects.filter(document=self.doc).count(), 0)
+
+        events = _parse_sse(r)
+        self.assertEqual([name for name, _ in events], ["sources", "delta", "delta", "done"])
+        self.assertEqual(events[0][1]["sources"], [
+            {"index": 1, "page": 1, "text": "close chunk"},
+            {"index": 2, "page": 4, "text": "far chunk"},
+        ])
+        self.assertEqual(events[1][1]["text"], "The paper ")
+        self.assertEqual(events[2][1]["text"], "uses **attention** [1].")
+        saved = events[3][1]["conversation"]
+        self.assertEqual(saved["ai_response"], "The paper uses **attention** [1].")
+        self.assertEqual(saved["cited_text"], "attention")
+        self.assertEqual(saved["token_count"], 51)
+        conv = AIConversation.objects.get(id=saved["id"])
+        self.assertEqual(conv.ai_response, "The paper uses **attention** [1].")
+        self.assertEqual(conv.token_count, 51)
+        self.assertEqual(len(usages), 1)
+        self.assertEqual((usages[0].input_tokens, usages[0].output_tokens), (40, 11))
+
+    def test_ask_ai_stream_accept_header_only_and_midstream_error_does_not_save_or_leak(self):
+        self.llm_client.chat.completions.create.return_value = _fake_stream_chunks(["partial ", "boom"], fail_after=1)
+
+        with self.assertLogs("library.views", level="ERROR"):
+            r = self.client.post(
+                "/api/v1/library/ai-conversations/ask_ai/",
+                {"document_id": self.doc.id, "query": "Will this fail?"},
+                format="json",
+                HTTP_ACCEPT="text/event-stream",
+            )
+            self.assertEqual(r.status_code, 200)
+            events = _parse_sse(r)
+
+        self.assertEqual([name for name, _ in events], ["sources", "delta", "error"])
+        self.assertNotIn("secret", events[2][1]["error"])
+        self.assertEqual(AIConversation.objects.filter(document=self.doc).count(), 0)
+
+    def test_ask_ai_page_number_uses_chunks_from_that_page_and_validates_bounds(self):
+        self.doc.page_count = 4
+        self.doc.save()
+
+        r = self.client.post(
+            "/api/v1/library/ai-conversations/ask_ai/",
+            {"document_id": self.doc.id, "query": "Summarise page 4.", "page_number": 4},
+            format="json",
+        )
+        self.assertEqual(r.status_code, 201)
+        self.assertEqual(r.data["page_reference"], 4)
+        self.assertEqual(r.data["sources"], [{"index": 1, "page": 4, "text": "far chunk"}])
+        user_msg = self.sent_messages()[1]["content"]
+        self.assertIn("[1] (page 4): far chunk", user_msg)
+        self.assertNotIn("close chunk", user_msg)
+
+        bad = self.client.post(
+            "/api/v1/library/ai-conversations/ask_ai/",
+            {"document_id": self.doc.id, "query": "Summarise page 9.", "page_number": 9},
+            format="json",
+        )
+        self.assertEqual(bad.status_code, 400)
+        self.assertIn("page_number", bad.data["error"])
+
+    def test_ask_ai_prioritizes_matched_technical_terms_beyond_first_30(self):
+        self.doc.technical_terms = {"all": [f"Term{i}" for i in range(40)] + ["ZebrafishNet"]}
+        self.doc.save()
+
+        r = self.client.post(
+            "/api/v1/library/ai-conversations/ask_ai/",
+            {"document_id": self.doc.id, "query": "Define ZebrafishNet.", "quote": "ZebrafishNet architecture"},
+            format="json",
+        )
+        self.assertEqual(r.status_code, 201)
+        system_msg = self.sent_messages()[0]["content"]
+        self.assertIn("ZebrafishNet", system_msg)
+
+    def test_hybrid_retrieval_anchors_short_quoted_term_and_prefers_quote_page(self):
+        from .models import DocumentChunk
+        # Add 5 semantically close distractors + 2 distant chunks containing "ad hoc" / "ad-hoc".
+        for idx in range(5):
+            DocumentChunk.objects.create(
+                document=self.doc,
+                chunk_index=10 + idx,
+                page_number=0,
+                text=f"generic introduction distractor {idx}",
+                embedding=_vec(1.0, 0.0),
+                token_count=5,
+            )
+        DocumentChunk.objects.create(
+            document=self.doc,
+            chunk_index=20,
+            page_number=1,  # page 2
+            text="Earlier work relied on ad-hoc rules.",
+            embedding=_vec(0.0, 1.0),
+            token_count=6,
+        )
+        DocumentChunk.objects.create(
+            document=self.doc,
+            chunk_index=21,
+            page_number=4,  # page 5
+            text="Our method avoids ad hoc heuristics completely.",
+            embedding=_vec(0.0, 1.0),
+            token_count=7,
+        )
+
+        r = self.client.post(
+            "/api/v1/library/ai-conversations/ask_ai/",
+            {
+                "document_id": self.doc.id,
+                "query": "Define “ad hoc” as used in this paper.",
+                "quote": "ad hoc",
+                "quote_page": 5,
+            },
+            format="json",
+        )
+        self.assertEqual(r.status_code, 201)
+        # Source [1] must be the page 5 chunk where the reader selected "ad hoc",
+        # and Source [2] the other hyphenated "ad-hoc" occurrence on page 2!
+        self.assertEqual(r.data["sources"][0]["page"], 5)
+        self.assertIn("ad hoc heuristics", r.data["sources"][0]["text"])
+        self.assertEqual(r.data["sources"][1]["page"], 2)
+        self.assertIn("ad-hoc rules", r.data["sources"][1]["text"])
+
+    def test_hybrid_retrieval_falls_back_to_quote_page_and_boosts_lexical_terms_with_rrf(self):
+        from .models import DocumentChunk
+        for idx in range(6):
+            DocumentChunk.objects.create(
+                document=self.doc,
+                chunk_index=30 + idx,
+                page_number=0,
+                text=f"generic background chunk {idx}",
+                embedding=_vec(1.0, 0.0),
+                token_count=4,
+            )
+        DocumentChunk.objects.create(
+            document=self.doc,
+            chunk_index=40,
+            page_number=6,  # page 7
+            text="Page seven explains the SLIDESPEECH benchmark metric in detail.",
+            embedding=_vec(0.0, 1.0),
+            token_count=9,
+        )
+
+        # 1. Even if a quote has OCR noise and doesn't match verbatim, quote_page anchors page 7.
+        r_ocr = self.client.post(
+            "/api/v1/library/ai-conversations/ask_ai/",
+            {
+                "document_id": self.doc.id,
+                "query": "Explain this passage.",
+                "quote": "garbled ocr text",
+                "quote_page": 7,
+            },
+            format="json",
+        )
+        self.assertEqual(r_ocr.status_code, 201)
+        self.assertEqual(r_ocr.data["sources"][0]["page"], 7)
+
+        # 2. Without a quote, lexical FTS + RRF lifts the exact SLIDESPEECH match into top 5.
+        r_lex = self.client.post(
+            "/api/v1/library/ai-conversations/ask_ai/",
+            {
+                "document_id": self.doc.id,
+                "query": "What is the SLIDESPEECH benchmark?",
+            },
+            format="json",
+        )
+        self.assertEqual(r_lex.status_code, 201)
+        self.assertIn("SLIDESPEECH", " ".join(s["text"] for s in r_lex.data["sources"]))
 
     def test_chat_with_content_adds_related_library_documents(self):
         r = self.client.post(CHAT_URL, {
@@ -1875,7 +2143,16 @@ class AIRequestValidationTestCase(TestCase):
         self.assertTrue(s.is_valid(), s.errors)
         self.assertEqual(
             dict(s.validated_data),
-            {"document_id": 1, "query": "q", "quote": "", "include_history": True, "history_limit": 5},
+            {
+                "document_id": 1,
+                "query": "q",
+                "quote": "",
+                "quote_page": None,
+                "page_number": None,
+                "include_history": True,
+                "history_limit": 5,
+                "stream": False,
+            },
         )
 
     def test_ask_valid_request_reaches_the_document_check(self):
