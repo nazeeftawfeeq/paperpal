@@ -144,11 +144,15 @@ MEDIA_ROOT = BASE_DIR / "media"
 
 
 # PostgreSQL with pgvector is required; there is no SQLite fallback (it can't run the vector migrations).
+TESTING = sys.argv[1:2] == ["test"]
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 if not DATABASE_URL:
     raise ImproperlyConfigured("DATABASE_URL must be set (PostgreSQL with the pgvector extension).")
+# Optional local Postgres+pgvector URL used only during `manage.py test` (avoids remote DB latency).
+TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL", "").strip()
+ACTIVE_DATABASE_URL = TEST_DATABASE_URL if (TESTING and TEST_DATABASE_URL) else DATABASE_URL
 DATABASES = {
-    "default": dj_database_url.parse(DATABASE_URL, conn_max_age=600)
+    "default": dj_database_url.parse(ACTIVE_DATABASE_URL, conn_max_age=600)
 }
 
 
@@ -169,6 +173,10 @@ AUTH_PASSWORD_VALIDATORS = [
         'NAME': 'django.contrib.auth.password_validation.NumericPasswordValidator',
     },
 ]
+
+# Speed up `manage.py test` (official Django pattern: avoids ~400 slow PBKDF2 hashes in setUp).
+if TESTING:
+    PASSWORD_HASHERS = ['django.contrib.auth.hashers.MD5PasswordHasher']
 
 
 # Internationalization
@@ -198,7 +206,6 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 # library loggers; DJANGO_LOG_LEVEL the level for Django's own (request errors etc.).
 # The Celery worker installs its own root handler, so this mostly shapes the web process.
 # `manage.py test` defaults to quieter levels so expected 4xx responses don't flood the output.
-TESTING = sys.argv[1:2] == ["test"]
 LOG_LEVEL = os.getenv("LOG_LEVEL", "WARNING" if TESTING else "INFO").upper()
 DJANGO_LOG_LEVEL = os.getenv("DJANGO_LOG_LEVEL", "ERROR" if TESTING else "INFO").upper()
 LOGGING = {

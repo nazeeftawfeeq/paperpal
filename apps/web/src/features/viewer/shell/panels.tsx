@@ -10,7 +10,7 @@ import { LayoutList, MessageCircle, NotebookPen, Sparkles, type LucideIcon } fro
 import type { PanelTab } from "../store";
 import { AIPanel } from "../panels/ai/AIPanel";
 import { AnnotationsPanel } from "../panels/annotations/AnnotationsPanel";
-import { ChatPanel } from "../panels/chat/ChatPanel";
+import { CommentsPanel } from "../panels/comments/CommentsPanel";
 
 // Lazy-loaded so Tiptap / ProseMirror stay out of the viewer's initial chunk until Notes opens.
 const NotesPanel = lazy(() => import("../panels/notes/NotesPanel").then((m) => ({ default: m.NotesPanel })));
@@ -50,7 +50,7 @@ export const PANELS: PanelDef[] = [
     ),
   },
   { id: "annotations", label: "Annotations", short: "Annotations", icon: LayoutList, keys: "Alt+L", render: () => <AnnotationsPanel /> },
-  { id: "chat", label: "Chat with collaborators", short: "Chat", icon: MessageCircle, render: () => <ChatPanel /> },
+  { id: "comments", label: "Comments", short: "Comments", icon: MessageCircle, keys: "Alt+C", render: () => <CommentsPanel /> },
 ];
 
 export const panelDef = (id: PanelTab): PanelDef => PANELS.find((p) => p.id === id) ?? PANELS[0];

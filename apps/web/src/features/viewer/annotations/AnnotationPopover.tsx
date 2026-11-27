@@ -7,7 +7,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { formatDistanceToNow } from "date-fns";
-import { NotebookPen, Pencil, Sparkles, Trash2 } from "lucide-react";
+import { MessageCircle, NotebookPen, Pencil, Sparkles, Trash2 } from "lucide-react";
 import { useAnnotation, useAnnotationState, type Annotation as EngineAnnotation } from "@embedpdf/react/annotation";
 
 import { Button } from "../../../components/ui/button";
@@ -46,7 +46,7 @@ export function AnnotationPopover() {
   const annotation = useAnnotation();
   const selected = useAnnotationState((s) => s.selected);
   const sync = useAnnotationRows();
-  const { askAI, addToNotebook, focusCommentNm, clearFocusComment } = useViewer();
+  const { askAI, addToNotebook, focusCommentNm, clearFocusComment, openCommentThread } = useViewer();
   const { meaningOf, openEditor } = useColorMeanings();
   const a = selected.length === 1 ? selected[0] : null;
   const row = sync.rowFor(a);
@@ -110,6 +110,22 @@ export function AnnotationPopover() {
           {!row && a.author && <> · {a.author}</>}
         </span>
         <div className="tw:-my-1 tw:flex tw:shrink-0 tw:items-center">
+          {row && (
+            <Tip label={row.comments.length > 0 ? `View ${row.comments.length} ${row.comments.length === 1 ? "reply" : "replies"}` : "Discuss in Comments"}>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="Open comment thread"
+                className="tw:relative tw:text-muted-foreground"
+                onClick={() => openCommentThread(row.client_id)}
+              >
+                <MessageCircle />
+                {sync.unreadThreadIds.has(row.id) && (
+                  <span aria-hidden className="tw:absolute tw:top-1 tw:right-1 tw:size-1.5 tw:rounded-full tw:bg-primary" />
+                )}
+              </Button>
+            </Tip>
+          )}
           {row && (
             <Tip label="Add to notebook (or drag into Notes)">
               <Button

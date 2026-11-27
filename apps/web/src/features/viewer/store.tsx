@@ -15,7 +15,7 @@ import { DEFAULT_FILTERS, type AnnotationFilters } from "./panels/annotations/mo
 import { annotationQuoteNodeJSON, annotationToQuoteAttrs, type AnnotationQuoteAttrs } from "./panels/notes/quote";
 
 /** The right panel's panels, switched from the right icon rail (shell/panels.tsx lists them). */
-const PANEL_TABS = ["ai", "notes", "annotations", "chat"] as const;
+const PANEL_TABS = ["ai", "notes", "annotations", "comments"] as const;
 export type PanelTab = (typeof PANEL_TABS)[number];
 /** A request handed to the AI tab: either pre-filling a quote chip ("Ask") or submitting right away (Explain/Define/Summarise). */
 export type AskRequest = {
@@ -101,6 +101,10 @@ interface ViewerState {
   focusCommentNm: string | null;
   requestFocusComment: (nm: string) => void;
   clearFocusComment: () => void;
+  /** Annotation `client_id` targeted for discussion in the Comments panel (auto-focuses its reply input). */
+  focusedThreadId: string | null;
+  openCommentThread: (clientId: string) => void;
+  clearFocusedThread: () => void;
 }
 
 const ViewerContext = createContext<ViewerState | null>(null);
@@ -143,6 +147,7 @@ export function ViewerProvider({ doc, me, children }: { doc: Document; me: User;
   const resetAnnotationFilters = useCallback(() => setAnnotationFilters(DEFAULT_FILTERS), []);
   const [pendingNoteNodes, setPendingNoteNodes] = useState<readonly JSONContent[]>([]);
   const [focusCommentNm, setFocusCommentNm] = useState<string | null>(null);
+  const [focusedThreadId, setFocusedThreadId] = useState<string | null>(null);
 
   // Theme tokens live on :root so dialogs and menus (portals) follow them too. The Bootstrap
   // dialogs the viewer still opens (Share, Cite) follow through data-bs-theme and the --bs-*
@@ -247,6 +252,15 @@ export function ViewerProvider({ doc, me, children }: { doc: Document; me: User;
   const clearNoteInserts = useCallback(() => setPendingNoteNodes([]), []);
   const requestFocusComment = useCallback((nm: string) => setFocusCommentNm(nm), []);
   const clearFocusComment = useCallback(() => setFocusCommentNm(null), []);
+  const openCommentThread = useCallback(
+    (clientId: string) => {
+      setActiveAnnotationId(clientId);
+      setFocusedThreadId(clientId);
+      openPanel("comments");
+    },
+    [openPanel],
+  );
+  const clearFocusedThread = useCallback(() => setFocusedThreadId(null), []);
   const setHighlightTool = useCallback((t: HighlightTool) => {
     localStorage.setItem("pp-viewer-highlighter", t);
     setHighlightToolState(t);
@@ -265,14 +279,14 @@ export function ViewerProvider({ doc, me, children }: { doc: Document; me: User;
       setShortcutsOpen, askRequest, askAI, runAIAction, clearAsk, flash, setFlash, highlightTool, setHighlightTool, eraserMode, setEraserMode,
       toolOptionsOpen, setToolOptionsOpen, activeAnnotationId, setActiveAnnotationId, annotationFilters, setAnnotationFilters,
       resetAnnotationFilters, pendingNoteNodes, addToNotebook, addQuoteToNotebook, addNoteNodes, clearNoteInserts,
-      focusCommentNm, requestFocusComment, clearFocusComment,
+      focusCommentNm, requestFocusComment, clearFocusComment, focusedThreadId, openCommentThread, clearFocusedThread,
     }),
     [
       doc, me, role, theme, setTheme, focusMode, barHidden, railOpen, setRailOpen, railTab, openRail, searchRequest, focusSearch, panelOpen,
       setPanelOpen, tab, openPanel, panelWidth, setPanelWidth, paletteOpen, shortcutsOpen, askRequest, askAI, runAIAction, clearAsk, flash,
       highlightTool, setHighlightTool, eraserMode, setEraserMode, toolOptionsOpen, activeAnnotationId, annotationFilters,
       resetAnnotationFilters, pendingNoteNodes, addToNotebook, addQuoteToNotebook, addNoteNodes, clearNoteInserts,
-      focusCommentNm, requestFocusComment, clearFocusComment,
+      focusCommentNm, requestFocusComment, clearFocusComment, focusedThreadId, openCommentThread, clearFocusedThread,
     ],
   );
   return <ViewerContext.Provider value={value}>{children}</ViewerContext.Provider>;

@@ -9,6 +9,7 @@ import { X } from "lucide-react";
 
 import { Button } from "../../../components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "../../../components/ui/tabs";
+import { useAnnotationRows } from "../annotations/useAnnotationSync";
 import { PHONE_QUERY, useViewer, type PanelTab } from "../store";
 import { PanelActionsSlot } from "../panels/shared";
 import { PANELS, panelDef } from "./panels";
@@ -28,6 +29,7 @@ export function useIsPhone() {
 /** The open panel under a header; `phone` swaps the heading for tabs. */
 function PanelBody({ phone }: { phone: boolean }) {
   const { tab, openPanel, setPanelOpen } = useViewer();
+  const { unreadCount } = useAnnotationRows();
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const current = panelDef(tab);
   return (
@@ -40,14 +42,24 @@ function PanelBody({ phone }: { phone: boolean }) {
         </Button>
       </div>
       {phone && (
-        <div className="tw:shrink-0 tw:border-b tw:border-border tw:px-2.5 tw:py-1.5">
+        <div className="tw:shrink-0 tw:border-b tw:border-border tw:px-2 tw:py-1.5">
           <Tabs value={tab} onValueChange={(t) => openPanel(t as PanelTab)} className="tw:w-full">
             <TabsList className="tw:flex tw:h-9 tw:w-full">
-              {PANELS.map(({ id, short, icon: Icon }) => (
-                <TabsTrigger key={id} value={id} className="tw:flex-auto tw:gap-1 tw:px-2 tw:text-xs tw:[&_svg]:size-3.5">
-                  <Icon className="tw:shrink-0" /> <span>{short}</span>
-                </TabsTrigger>
-              ))}
+              {PANELS.map(({ id, short, icon: Icon }) => {
+                const hasUnread = id === "comments" && unreadCount > 0;
+                return (
+                  <TabsTrigger key={id} value={id} className="tw:relative tw:flex-auto tw:gap-1 tw:px-1.5 tw:text-xs tw:[&_svg]:size-3.5">
+                    <Icon className="tw:shrink-0" /> <span>{short}</span>
+                    {hasUnread && (
+                      <span
+                        data-testid="comments-tab-unread"
+                        aria-hidden
+                        className="tw:size-1.5 tw:shrink-0 tw:rounded-full tw:bg-primary"
+                      />
+                    )}
+                  </TabsTrigger>
+                );
+              })}
             </TabsList>
           </Tabs>
         </div>

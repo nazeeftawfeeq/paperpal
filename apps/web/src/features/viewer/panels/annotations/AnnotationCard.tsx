@@ -7,8 +7,10 @@ import { useEffect, useState } from "react";
 import { format, formatDistanceToNow } from "date-fns";
 import {
   Check,
+  CheckCircle2,
   Highlighter,
   LineSquiggle,
+  MessageCircle,
   NotebookPen,
   Pencil,
   PenLine,
@@ -65,6 +67,8 @@ export interface AnnotationCardProps {
   onTagClick: (tag: string) => void;
   onAskAI: (quote: string, quotePage?: number) => void;
   onAddToNotebook: (row: AnnotationRow) => void;
+  onOpenComments: (row: AnnotationRow) => void;
+  hasUnreadComments?: boolean;
 }
 
 export function AnnotationCard({
@@ -82,6 +86,8 @@ export function AnnotationCard({
   onTagClick,
   onAskAI,
   onAddToNotebook,
+  onOpenComments,
+  hasUnreadComments = false,
 }: AnnotationCardProps) {
   const { meaningOf } = useColorMeanings();
   const [editingComment, setEditingComment] = useState(false);
@@ -423,13 +429,38 @@ export function AnnotationCard({
           </div>
         ) : null}
 
-        {/* Footer: author and time */}
+        {/* Footer: author, time, reply count / discuss trigger */}
         <div className="tw:flex tw:items-center tw:gap-1.5 tw:text-[11px] tw:text-muted-foreground">
           <span className="tw:truncate">{authorName(row.user)}</span>
           <span aria-hidden>·</span>
           <time dateTime={row.updated_at} title={exactTime} className="tw:shrink-0">
             {timeLabel}
           </time>
+          {row.resolved_at && (
+            <span className="tw:inline-flex tw:shrink-0 tw:items-center tw:gap-0.5 tw:text-emerald-600 dark:tw:text-emerald-400" title="Thread resolved">
+              <CheckCircle2 className="tw:size-3" aria-hidden />
+            </span>
+          )}
+          <button
+            type="button"
+            className={cn(
+              "pp-compact tw:ml-auto tw:inline-flex tw:h-5 tw:shrink-0 tw:items-center tw:gap-1 tw:rounded tw:px-1.5 tw:text-[11px] tw:text-muted-foreground tw:hover:bg-accent tw:hover:text-foreground",
+              (row.comments?.length ?? 0) === 0 && !hasUnreadComments && "tw:opacity-100 tw:md:opacity-0 tw:md:group-hover:opacity-100 tw:md:group-focus-within:opacity-100",
+            )}
+            aria-label={
+              (row.comments?.length ?? 0) > 0
+                ? `Open comments (${row.comments.length})`
+                : "Discuss in Comments"
+            }
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenComments(row);
+            }}
+          >
+            {hasUnreadComments && <span aria-hidden className="tw:size-1.5 tw:rounded-full tw:bg-primary" />}
+            <MessageCircle className="tw:size-3" aria-hidden />
+            {(row.comments?.length ?? 0) > 0 ? <span className="tw:tabular-nums">{row.comments.length}</span> : <span>Reply</span>}
+          </button>
         </div>
       </div>
     </article>
