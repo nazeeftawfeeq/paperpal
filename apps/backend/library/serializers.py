@@ -1,3 +1,4 @@
+import json
 import math
 from rest_framework import serializers
 from django.conf import settings
@@ -6,7 +7,7 @@ from .models import (
     AnnotationKind,
     Document, Annotation, Folder, FolderShare, DocumentShare, ShareRole,
     ChatMessage, AIConversation, WebClip, WebClipChunk, ReadingState, ZoomMode,
-    Tag, ANNOTATION_COLOR_MEANINGS,
+    DocumentNote, Tag, ANNOTATION_COLOR_MEANINGS,
 )
 from .permissions import effective_role_for_folder, effective_role_for_document, ShareRole as SR, ROLE_ORDER
 
@@ -418,6 +419,109 @@ class ReadingStateSerializer(serializers.ModelSerializer):
         if document is not None and document.page_count and value >= document.page_count:
             raise serializers.ValidationError(f"The document has {document.page_count} pages.")
         return value
+
+
+NOTE_MAX_DEPTH = 32
+NOTE_SAFE_LINK_PREFIXES = ("http://", "https://", "mailto:")
+NOTE_BLOCK_TYPES = frozenset({
+    "doc", "paragraph", "heading", "blockquote", "codeBlock",
+    "bulletList", "orderedList", "listItem", "horizontalRule", "annotationQuote",
+})
+
+
+def _validate_note_node(node, depth: int = 0) -> None:
+    if depth > NOTE_MAX_DEPTH:
+        raise serializers.ValidationError("Note content is nested too deeply.")
+    if not isinstance(node, dict):
+        raise serializers.ValidationError("Each note node must be a JSON object.")
+    node_type = node.get("type")
+    if not isinstance(node_type, str) or not node_type or len(node_type) > 64:
+        raise serializers.ValidationError("Each note node must have a valid type.")
+    attrs = node.get("attrs")
+    if attrs is not None and not isinstance(attrs, dict):
+        raise serializers.ValidationError("Node attrs must be a JSON object.")
+    marks = node.get("marks")
+    if marks is not None:
+        if not isinstance(marks, list):
+            raise serializers.ValidationError("Node marks must be a list.")
+        for mark in marks:
+            if not isinstance(mark, dict) or not isinstance(mark.get("type"), str):
+                raise serializers.ValidationError("Each mark must be an object with a type.")
+            if mark["type"] == "link":
+                mark_attrs = mark.get("attrs") or {}
+                href = mark_attrs.get("href")
+                if href is not None:
+                    if not isinstance(href, str) or not href.strip().lower().startswith(NOTE_SAFE_LINK_PREFIXES):
+                        raise serializers.ValidationError("Links must use http, https or mailto.")
+    children = node.get("content")
+    if children is not None:
+        if not isinstance(children, list):
+            raise serializers.ValidationError("Node content must be a list.")
+        for child in children:
+            _validate_note_node(child, depth + 1)
+
+
+def extract_tiptap_text(node: dict) -> str:
+    """Extract plain searchable text from a ProseMirror/Tiptap document JSON tree."""
+    if not isinstance(node, dict):
+        return ""
+    node_type = node.get("type")
+    if node_type == "text":
+        text = node.get("text")
+        return text if isinstance(text, str) else ""
+    if node_type == "hardBreak":
+        return "\n"
+    if node_type == "annotationQuote":
+        attrs = node.get("attrs") or {}
+        parts = [p.strip() for p in (attrs.get("quote"), attrs.get("comment")) if isinstance(p, str) and p.strip()]
+        return "\n".join(parts)
+    children = node.get("content")
+    if not isinstance(children, list) or not children:
+        return ""
+    has_blocks = any(isinstance(c, dict) and c.get("type") in NOTE_BLOCK_TYPES for c in children)
+    if has_blocks:
+        parts = [extract_tiptap_text(c) for c in children]
+        return "\n".join(p for p in parts if p)
+    return "".join(extract_tiptap_text(c) for c in children)
+
+
+class DocumentNoteSerializer(serializers.ModelSerializer):
+    """
+    Body and answer of GET/PUT documents/<id>/note/ (see `DocumentNote`).
+    `content` is validated Tiptap JSON; `content_text` is extracted server-side.
+    """
+
+    content = serializers.JSONField()
+
+    class Meta:
+        model = DocumentNote
+        fields = ["id", "document", "content", "content_text", "created_at", "updated_at"]
+        read_only_fields = ["id", "document", "content_text", "created_at", "updated_at"]
+
+    def validate_content(self, value):
+        if not isinstance(value, dict) or value.get("type") != "doc":
+            raise serializers.ValidationError('Note content must be a Tiptap document object with type "doc".')
+        try:
+            encoded = json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        except (TypeError, ValueError):
+            raise serializers.ValidationError("Note content must be valid JSON.")
+        max_bytes = settings.MAX_NOTE_JSON_BYTES
+        if len(encoded) > max_bytes:
+            raise serializers.ValidationError(
+                f"Note is too large ({len(encoded):,} bytes). The limit is {max_bytes:,} bytes."
+            )
+        _validate_note_node(value)
+        text = extract_tiptap_text(value).strip()
+        max_chars = settings.MAX_NOTE_TEXT_CHARS
+        if len(text) > max_chars:
+            raise serializers.ValidationError(
+                f"Note text is too long ({len(text):,} characters). The limit is {max_chars:,}."
+            )
+        self._extracted_text = text
+        return value
+
+    def get_extracted_text(self) -> str:
+        return getattr(self, "_extracted_text", "")
 
 
 class FolderSerializer(serializers.ModelSerializer):
