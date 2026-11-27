@@ -20,7 +20,7 @@ from __future__ import annotations
 import functools
 import logging
 from dataclasses import dataclass
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Iterator, Optional
 
 from django.conf import settings
 from openai import OpenAI
@@ -154,6 +154,121 @@ def chat(
         user_id=_user_id(user),
     ))
     return result
+
+
+class ChatStream:
+    """
+    Iterable of text deltas from a streaming chat completion.
+
+    Iterate ``for delta in llm.chat_stream(...):`` to read text chunks as they arrive.
+    Once iteration finishes normally, ``result`` holds the complete ``ChatResult`` and
+    usage hooks have been called with the provider's final usage chunk. Use ``close()``
+    (or a ``with`` block) so an early disconnect closes the underlying HTTP stream.
+    """
+
+    def __init__(
+        self,
+        raw_stream: Any,
+        *,
+        model: str,
+        purpose: str,
+        user: Any,
+    ) -> None:
+        self._raw_stream = raw_stream
+        self._model = model
+        self._purpose = purpose
+        self._user = user
+        self._closed = False
+        self._consumed = False
+        self.result: Optional[ChatResult] = None
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        closer = getattr(self._raw_stream, "close", None)
+        if callable(closer):
+            try:
+                closer()
+            except Exception:
+                logger.debug("Ignoring error while closing LLM stream", exc_info=True)
+
+    def __enter__(self) -> "ChatStream":
+        return self
+
+    def __exit__(self, *_exc: Any) -> None:
+        self.close()
+
+    def __iter__(self) -> Iterator[str]:
+        if self._consumed:
+            return
+        self._consumed = True
+        parts: list[str] = []
+        resolved_model = self._model
+        input_tokens = 0
+        output_tokens = 0
+        try:
+            for chunk in self._raw_stream:
+                chunk_model = getattr(chunk, "model", None)
+                if chunk_model:
+                    resolved_model = chunk_model
+                usage = getattr(chunk, "usage", None)
+                if usage is not None:
+                    input_tokens = getattr(usage, "prompt_tokens", 0) or 0
+                    output_tokens = getattr(usage, "completion_tokens", 0) or 0
+                choices = getattr(chunk, "choices", None) or ()
+                if choices:
+                    delta = getattr(choices[0], "delta", None)
+                    text = getattr(delta, "content", None)
+                    if text:
+                        parts.append(text)
+                        yield text
+            self.result = ChatResult(
+                text="".join(parts),
+                model=resolved_model,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+            )
+            _report(Usage(
+                kind="chat",
+                purpose=self._purpose,
+                provider=PROVIDER,
+                model=self.result.model,
+                input_tokens=self.result.input_tokens,
+                output_tokens=self.result.output_tokens,
+                user_id=_user_id(self._user),
+            ))
+        finally:
+            self.close()
+
+
+def chat_stream(
+    messages: list[dict],
+    *,
+    purpose: str,
+    user: Any = None,
+    model: Optional[str] = None,
+    **params: Any,
+) -> ChatStream:
+    """
+    Run a streaming chat completion (OpenAI/OpenRouter compatible).
+
+    Requests the final usage chunk via ``stream_options={"include_usage": True}`` so every
+    streaming call still reports token usage to registered hooks once it completes.
+    """
+    model = model or settings.LLM_CHAT_MODEL
+    params = dict(params)
+    params.pop("stream", None)
+    stream_options = dict(params.pop("stream_options", None) or {})
+    stream_options.setdefault("include_usage", True)
+    raw = get_client().chat.completions.create(
+        model=model,
+        messages=messages,
+        stream=True,
+        stream_options=stream_options,
+        **params,
+    )
+    return ChatStream(raw, model=model, purpose=purpose, user=user)
 
 
 def embed(texts: list[str], *, purpose: str, user: Any = None) -> list[list[float]]:

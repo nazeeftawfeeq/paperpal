@@ -63,7 +63,7 @@ export interface AnnotationCardProps {
   onSaveTags: (row: AnnotationRow, tags: string[]) => Promise<void>;
   onDelete: (row: AnnotationRow) => void;
   onTagClick: (tag: string) => void;
-  onAskAI: (quote: string) => void;
+  onAskAI: (quote: string, quotePage?: number) => void;
   onAddToNotebook: (row: AnnotationRow) => void;
 }
 
@@ -224,7 +224,7 @@ export function AnnotationCard({
                   aria-label="Ask PaperPal about this passage"
                   onClick={(e) => {
                     e.stopPropagation();
-                    onAskAI(quote.slice(0, MAX_QUOTE_CHARS));
+                    onAskAI(quote.slice(0, MAX_QUOTE_CHARS), row.page_index + 1);
                   }}
                 >
                   <Sparkles className="tw:size-3.5" />

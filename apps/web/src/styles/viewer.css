@@ -203,6 +203,28 @@ html:is([data-theme="sepia"], [data-theme="dark"]) .bg-body-tertiary {
   }
 }
 
+/* Live streaming cursor shown at the end of an in-progress AI answer (panels/ai/AIMessage.tsx). */
+.pp-stream-cursor {
+  display: inline-block;
+  width: 0.45em;
+  height: 1em;
+  margin-left: 0.15em;
+  vertical-align: text-bottom;
+  border-radius: 1px;
+  background: var(--primary);
+  animation: pp-cursor-blink 900ms steps(1) infinite;
+}
+@keyframes pp-cursor-blink {
+  0%,
+  55% {
+    opacity: 0.85;
+  }
+  56%,
+  100% {
+    opacity: 0;
+  }
+}
+
 /* AI answers rendered from Markdown (panels/ai/Markdown.tsx). Plain selectors: the reset below
    uses :where(), so these win over it. */
 .pp-markdown > * + * {
@@ -493,7 +515,7 @@ button.pp-citation::after {
 :where(.pp-ui) :is(svg, img) {
   vertical-align: middle;
 }
-:where(.pp-ui) :focus-visible {
+:where(.pp-ui :focus-visible) {
   outline: 2px solid var(--ring);
   outline-offset: 1px;
 }

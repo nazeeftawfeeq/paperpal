@@ -1,4 +1,7 @@
 import axios, { AxiosError, type InternalAxiosRequestConfig } from "axios";
+import { decodeAskAIEvent, parseSseBuffer } from "../features/viewer/panels/ai/stream";
+import type { Source } from "../features/viewer/panels/ai/citations";
+import type { AIConversationData } from "../features/viewer/panels/ai/types";
 
 const API_BASE =
   import.meta.env.VITE_API_BASE ?? "http://127.0.0.1:8000/api/v1";
@@ -840,13 +843,131 @@ export type VoiceQueryResponse = {
 export async function voiceQuery(
   audio: Blob,
   documentId: number,
-  currentPage: number
+  currentPage: number,
+  filename = 'recording.webm',
 ): Promise<VoiceQueryResponse> {
   const form = new FormData();
-  form.append('audio', audio, 'recording.webm');
+  form.append('audio', audio, filename);
   form.append('document_id', String(documentId));
   form.append('current_page', String(currentPage));
 
   const r = await api.post<VoiceQueryResponse>('/library/voice-query/', form);
   return r.data;
+}
+
+/* ---------------- Streaming AI Q&A (SSE) ---------------- */
+
+export interface AskAIStreamParams {
+  document_id: number;
+  query: string;
+  quote?: string;
+  quote_page?: number;
+  page_number?: number;
+  include_history?: boolean;
+}
+
+export interface AskAIStreamCallbacks {
+  onSources?: (sources: Source[]) => void;
+  onDelta?: (text: string) => void;
+  onDone?: (conversation: AIConversationData) => void;
+  onError?: (message: string) => void;
+}
+
+/**
+ * Ask PaperPal a question over SSE (`POST /library/ai-conversations/ask_ai/` with `stream: true`).
+ * Uses the same single-flight JWT refresh and 401 retry as `api`, and degrades cleanly if the
+ * server (or a test stub) replies with a single JSON `AIConversationData` body instead of SSE.
+ */
+export async function askAIStream(
+  params: AskAIStreamParams,
+  callbacks: AskAIStreamCallbacks,
+  signal?: AbortSignal,
+): Promise<void> {
+  const send = async (token: string | null) =>
+    fetch(`${API_BASE}/library/ai-conversations/ask_ai/`, {
+      method: "POST",
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({ ...params, stream: true }),
+      signal,
+    });
+
+  let token = await ensureFreshAccess();
+  let res = await send(token);
+
+  if (res.status === 401) {
+    token = await refreshAccessToken();
+    res = await send(token);
+  }
+
+  if (!res.ok) {
+    let message = "PaperPal couldn't answer just now.";
+    try {
+      const data = (await res.json()) as { error?: string; detail?: string };
+      message = data.error || data.detail || message;
+    } catch {
+      /* non-JSON error body */
+    }
+    throw new Error(message);
+  }
+
+  const contentType = res.headers.get("content-type") ?? "";
+  if (!contentType.includes("text/event-stream") || !res.body) {
+    const data = (await res.json()) as AIConversationData;
+    if (data.sources?.length) callbacks.onSources?.(data.sources);
+    callbacks.onDone?.(data);
+    return;
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let finished = false;
+  let streamError: string | null = null;
+
+  const handleEvents = (rawEvents: ReturnType<typeof parseSseBuffer>["events"]) => {
+    for (const raw of rawEvents) {
+      const ev = decodeAskAIEvent(raw);
+      if (!ev) continue;
+      if (ev.type === "sources") {
+        callbacks.onSources?.(ev.sources);
+      } else if (ev.type === "delta") {
+        callbacks.onDelta?.(ev.text);
+      } else if (ev.type === "done") {
+        finished = true;
+        callbacks.onDone?.(ev.conversation);
+      } else if (ev.type === "error") {
+        streamError = ev.error;
+        callbacks.onError?.(ev.error);
+      }
+    }
+  };
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const parsed = parseSseBuffer(buffer);
+      buffer = parsed.remainder;
+      handleEvents(parsed.events);
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      const parsed = parseSseBuffer(`${buffer}\n\n`);
+      handleEvents(parsed.events);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  if (streamError) {
+    throw new Error(streamError);
+  }
+  if (!finished && !signal?.aborted) {
+    throw new Error("The answer was cut off before finishing. Please try again.");
+  }
 }
