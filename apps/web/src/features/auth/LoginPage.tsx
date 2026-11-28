@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import axios from "axios";
 import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
-import { BookOpen, ExternalLink, Loader2 } from "lucide-react";
+import { ExternalLink, Loader2 } from "lucide-react";
 import viewerPreviewDark from "../../assets/viewer-preview-dark.webp";
 import viewerPreviewLight from "../../assets/viewer-preview-light.webp";
+import { PaperPalLogo } from "../../components/PaperPalLogo";
 import { Button } from "../../components/ui/button";
 import { useTheme } from "../../contexts/ThemeContext";
 import { useUser } from "../../contexts/useUser";
@@ -234,9 +235,7 @@ export default function LoginPage() {
           <div className="mx-auto flex w-full max-w-[400px] flex-col rounded-xl border border-border bg-card p-6 shadow-xs sm:p-8 min-[900px]:max-w-[380px] min-[900px]:rounded-none min-[900px]:border-0 min-[900px]:bg-transparent min-[900px]:p-0 min-[900px]:shadow-none">
             {/* Minimal PaperPal mark */}
             <div className="flex items-center gap-2">
-              <span className="inline-flex size-7 items-center justify-center rounded-md bg-primary/10 text-primary">
-                <BookOpen className="size-4" aria-hidden="true" />
-              </span>
+              <PaperPalLogo className="size-7" />
               <span className="text-sm font-semibold tracking-tight text-foreground">
                 PaperPal
               </span>

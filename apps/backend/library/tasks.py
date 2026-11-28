@@ -290,15 +290,72 @@ METADATA_SYSTEM_PROMPT = (
     "Return ONLY a valid JSON object with these keys. If a field cannot be determined, omit it or use null."
 )
 
-SUMMARY_SYSTEM_PROMPT = (
-    "You are a research assistant. Summarize this document in 1-2 concise paragraphs. "
-    "Focus on the main findings, methodology, and conclusions. "
-    "Be clear and informative."
-)
+SUMMARY_SYSTEM_PROMPT = """You are a research assistant. Summarize this academic paper and suggest starter questions a reader might ask about it.
+
+Return ONLY a JSON object with this exact shape:
+{
+  "summary": "A clear, concise 1-2 paragraph summary focusing on the main findings, methodology, and conclusions.",
+  "suggested_questions": [
+    "First specific question about the paper's core contribution or mechanism?",
+    "Second specific question about the methodology, experiments, or evidence?",
+    "Third specific question about a key result, comparison, or limitation?"
+  ]
+}
+
+Rules for suggested_questions:
+- Write 3 or 4 concise, self-contained questions (under 90 characters each) grounded in this paper's actual content.
+- Never ask what an author's name, institution, or journal means.
+- Focus on concepts, methods, findings, comparisons, or limitations discussed in the paper.
+- Return ONLY the JSON object, no markdown fences or extra text."""
 
 # Parameters for the pipeline's chat calls, shared with the model eval (eval_models).
 METADATA_PARAMS = {"temperature": 0.1, "max_tokens": 500}
-SUMMARY_PARAMS = {"temperature": 0.3, "max_tokens": 600}
+SUMMARY_PARAMS = {"temperature": 0.3, "max_tokens": 750}
+MAX_SUGGESTED_QUESTIONS = 4
+MAX_SUGGESTED_QUESTION_CHARS = 140
+
+
+def clean_suggested_questions(raw) -> list[str]:
+    """Normalise an LLM's ``suggested_questions`` list (deduped, non-empty, bounded)."""
+    if not isinstance(raw, list):
+        return []
+    seen: set[str] = set()
+    cleaned: list[str] = []
+    for item in raw:
+        if not isinstance(item, str):
+            continue
+        q = " ".join(item.split()).strip()
+        if len(q) < 6 or len(q) > MAX_SUGGESTED_QUESTION_CHARS:
+            continue
+        key = q.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        cleaned.append(q)
+        if len(cleaned) >= MAX_SUGGESTED_QUESTIONS:
+            break
+    return cleaned
+
+
+def parse_summary_reply(raw_text: str) -> tuple[str, list[str]]:
+    """
+    Parse the summary LLM reply into ``(summary, suggested_questions)``.
+
+    Prefers the structured JSON object ``{"summary": ..., "suggested_questions": [...]}``,
+    and falls back gracefully to plain-text prose if a model replies without JSON.
+    """
+    text = (raw_text or "").strip()
+    if not text:
+        return "", []
+    try:
+        parsed = llm.parse_json(text)
+    except ValueError:
+        return text, []
+    if isinstance(parsed, dict):
+        raw_summary = parsed.get("summary")
+        if isinstance(raw_summary, str) and raw_summary.strip():
+            return raw_summary.strip(), clean_suggested_questions(parsed.get("suggested_questions"))
+    return text, []
 
 
 def metadata_messages(text: str) -> list[dict]:
@@ -349,30 +406,38 @@ def extract_metadata_with_llm(text: str, user=None) -> Dict[str, Any]:
     return {}
 
 
-def generate_summary_with_llm(text: str, user=None) -> str:
-    """Generate a short summary with the chat model (3 attempts, then ``""``)."""
+def generate_summary_and_questions_with_llm(text: str, user=None) -> tuple[str, list[str]]:
+    """Generate a short summary and 3-4 starter AI questions in one chat call (3 attempts)."""
     if not llm.is_configured():
         logger.warning("LLM_API_KEY not set, skipping summarization")
-        return ""
+        return "", []
 
     for attempt in range(3):
         try:
             response = llm.chat(
                 summary_messages(text), purpose="summary", user=user, **SUMMARY_PARAMS
             )
-            summary = response.text.strip()
-            logger.info(f"Summary generated: {len(summary)} characters")
-            return summary
+            summary, questions = parse_summary_reply(response.text)
+            logger.info(
+                f"Summary generated: {len(summary)} characters, {len(questions)} suggested questions"
+            )
+            return summary, questions
         except llm.AIUnavailable:
             raise
         except Exception as e:
             logger.error(f"Summary generation attempt {attempt + 1} failed: {e}")
             if attempt == 2:  # Last attempt
-                return ""
+                return "", []
             import time
             time.sleep(2 ** attempt)  # Exponential backoff
 
-    return ""
+    return "", []
+
+
+def generate_summary_with_llm(text: str, user=None) -> str:
+    """Generate a short summary with the chat model (3 attempts, then ``""``)."""
+    summary, _ = generate_summary_and_questions_with_llm(text, user=user)
+    return summary
 
 
 def generate_embeddings_for_document(document: Document, full_text: str, page_texts: list[str] = None) -> int:
@@ -562,12 +627,18 @@ def run_ai_steps(document: Document, text: str, page_texts: list[str]) -> None:
     update_status(document, ProcessingStatus.EXTRACTING_METADATA, 60)
     apply_metadata(document, extract_metadata_with_llm(text, user=document.owner_id))
 
-    # Summarization (75%)
+    # Summarization + starter AI questions (75%)
     update_status(document, ProcessingStatus.SUMMARIZING, 75)
-    summary = generate_summary_with_llm(text, user=document.owner_id)
+    summary, suggested_questions = generate_summary_and_questions_with_llm(text, user=document.owner_id)
+    summary_updates: list[str] = []
     if summary:
         document.summary = summary
-        document.save(update_fields=['summary'])
+        summary_updates.append('summary')
+    if suggested_questions:
+        document.suggested_questions = suggested_questions
+        summary_updates.append('suggested_questions')
+    if summary_updates:
+        document.save(update_fields=summary_updates)
 
     # Embeddings (90%)
     update_status(document, ProcessingStatus.GENERATING_EMBEDDINGS, 90)
@@ -586,8 +657,12 @@ def run_ai_steps(document: Document, text: str, page_texts: list[str]) -> None:
 
         terms = extract_terms_with_llm(text, max_terms=75, user=document.owner_id)
         if terms:
-            # Stored as a single list under key "all" (no longer per-page)
-            document.technical_terms = {"all": terms}
+            # Stored under "all" for ASR, plus "concepts" (excluding author/org names) when separated
+            payload: Dict[str, Any] = {"all": list(terms)}
+            concepts = getattr(terms, "concepts", None)
+            if concepts is not None:
+                payload["concepts"] = list(concepts)
+            document.technical_terms = payload
             document.save(update_fields=['technical_terms'])
             logger.info(f"Document {document.id}: Extracted {len(terms)} technical terms with LLM")
     except Exception as e:

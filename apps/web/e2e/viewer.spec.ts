@@ -153,9 +153,8 @@ test.describe('as the owner', () => {
 test.describe('the tools, as the owner', () => {
   test.use({ storageState: storageState('owner') })
 
-  // EmbedPDF draws the stroke under the pen through its points; when the pen lifts it draws the
-  // curves Acrobat and PDFium fit to them (tolerance √2 pt), which can round a sharp corner by a
-  // pixel or two. A smooth stroke must not visibly move.
+  // Both the live stroke and the committed ink annotation render through the same `<InkLayer />`
+  // midpoint SVG path, so neither smooth curves nor sharp zigzag corners shift when the pen lifts.
   test('a drawing stays where it was drawn, is saved at once and leaves the pen on', async ({ page }) => {
     const errors = collectErrors(page)
     const s = seed()
@@ -178,13 +177,27 @@ test.describe('the tools, as the owner', () => {
     await page.waitForTimeout(400)
     const shift = await markerShift(page, live, await page.screenshot({ clip: area }))
     expect(shift.pixels).toBeGreaterThan(500)
-    expect(shift.p95).toBeLessThanOrEqual(1)
-    expect(shift.max).toBeLessThanOrEqual(2)
+    expect(shift.p95).toBe(0)
+    expect(shift.max).toBe(0)
     expect(await engineState(page)).toMatchObject({ selectedAnnotations: 0, tool: 'ink' })
+
+    // A sharp zigzag corner also stays pixel-identical on pen-up (no Schneider corner rounding).
+    const cornerArea = clip(100, 330, 330, 415)
+    const zigzag: [number, number][] = [[120, 395], [150, 345], [180, 395], [210, 345], [240, 395]]
+    let liveCorner = Buffer.alloc(0)
+    await drag(page, zigzag, async () => {
+      liveCorner = await page.screenshot({ clip: cornerArea })
+    }, 2)
+    await expect.poll(drawings).toBe(before + 2)
+    await page.waitForTimeout(400)
+    const cornerShift = await markerShift(page, liveCorner, await page.screenshot({ clip: cornerArea }))
+    expect(cornerShift.pixels).toBeGreaterThan(150)
+    expect(cornerShift.p95).toBe(0)
+    expect(cornerShift.max).toBe(0)
 
     // A stroke that starts on the drawing draws too, rather than grabbing the drawing.
     await drag(page, [wave[10], [wave[10][0] + 40, wave[10][1] + 20]])
-    await expect.poll(drawings).toBe(before + 2)
+    await expect.poll(drawings).toBe(before + 3)
     expect(await engineState(page)).toMatchObject({ selectedAnnotations: 0, tool: 'ink' })
     expect(errors).toEqual([])
   })

@@ -1,6 +1,7 @@
 import type { RefObject } from "react";
-import { BookOpen, ChevronRight, Command, Menu, PanelLeft, PanelRight } from "lucide-react";
+import { ChevronRight, Command, Menu, PanelLeft, PanelRight } from "lucide-react";
 
+import { PaperPalLogo } from "../../components/PaperPalLogo";
 import { Button } from "../../components/ui/button";
 import { Tip } from "../../components/ui/tooltip";
 import { cn } from "../../lib/utils";
@@ -77,9 +78,7 @@ export function LibraryTopBar({
             onClick={() => data.switchView("all")}
             className="flex shrink-0 items-center gap-1.5 rounded-md px-1.5 py-1 transition-colors hover:bg-accent"
           >
-            <span className="inline-flex size-6 items-center justify-center rounded-md bg-primary/10 text-primary">
-              <BookOpen className="size-3.5" aria-hidden />
-            </span>
+            <PaperPalLogo className="size-6" />
             <span className="text-sm font-semibold tracking-tight text-foreground">
               PaperPal
             </span>

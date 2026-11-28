@@ -1,6 +1,7 @@
 import json
 import math
 import os
+import re
 from rest_framework import serializers
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -60,8 +61,10 @@ class DocumentSerializer(serializers.ModelSerializer):
     share_count = serializers.SerializerMethodField()
     my_role = serializers.SerializerMethodField()
     is_in_shared_folder = serializers.SerializerMethodField()
-    # A few of the document's technical terms (the viewer suggests asking about one).
+    # A few of the document's technical concepts (used by the viewer's Define action).
     key_terms = serializers.SerializerMethodField()
+    # Starter questions for the AI tab, generated during summarization.
+    suggested_questions = serializers.SerializerMethodField()
 
     class Meta:
         model = Document
@@ -73,7 +76,7 @@ class DocumentSerializer(serializers.ModelSerializer):
             # Processing fields
             "processing_status", "processing_progress", "processing_error", "processed_at",
             "processing_note", "ai_skipped",
-            "summary", "extracted_title", "author", "publication_year", "was_ocr_processed",
+            "summary", "suggested_questions", "extracted_title", "author", "publication_year", "was_ocr_processed",
             # Citation fields
             "doi", "journal", "volume", "issue", "pages", "url", "publisher",
             "key_terms",
@@ -84,7 +87,7 @@ class DocumentSerializer(serializers.ModelSerializer):
             # Processing fields are read-only
             "processing_status", "processing_progress", "processing_error", "processed_at",
             "processing_note", "ai_skipped",
-            "full_text", "summary", "was_ocr_processed",
+            "full_text", "summary", "suggested_questions", "was_ocr_processed",
         ]
         validators = []
 
@@ -126,8 +129,23 @@ class DocumentSerializer(serializers.ModelSerializer):
         return value
 
     def get_key_terms(self, obj) -> list[str]:
-        terms = (obj.technical_terms or {}).get("all") or []
+        raw = obj.technical_terms or {}
+        if isinstance(raw.get("concepts"), list):
+            terms = raw["concepts"]
+        else:
+            terms = raw.get("all") or []
+            author_names = {
+                part.strip().lower()
+                for part in re.split(r"[,;&]|\band\b", obj.author or "")
+                if part.strip()
+            }
+            if author_names:
+                terms = [t for t in terms if isinstance(t, str) and t.strip().lower() not in author_names]
         return [t for t in terms if isinstance(t, str)][:KEY_TERMS_SHOWN]
+
+    def get_suggested_questions(self, obj) -> list[str]:
+        raw = obj.suggested_questions if isinstance(obj.suggested_questions, list) else []
+        return [q.strip() for q in raw if isinstance(q, str) and q.strip()][:4]
 
     def get_file_url(self, obj):
         request = self.context.get("request")

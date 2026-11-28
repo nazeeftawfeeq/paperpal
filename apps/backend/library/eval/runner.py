@@ -265,7 +265,9 @@ def _check(record: Record, parsed: Any) -> None:
         except ValueError:
             checks["json_valid"] = False
     elif record.task == "summary":
-        checks["empty"] = not record.text.strip()
+        summary_text, questions = tasks.parse_summary_reply(record.text)
+        checks["empty"] = not summary_text
+        checks["question_count"] = len(questions)
     elif record.task == "answer":
         numbers = cited_numbers(record.text)
         checks.update(

@@ -146,6 +146,8 @@ export type Document = {
   ai_skipped?: boolean;
   processed_at?: string;
   summary?: string;
+  /** Starter questions generated for this paper (shown when AI chat is empty). */
+  suggested_questions?: string[];
   extracted_title?: string;
   author?: string;
   publication_year?: number;

@@ -1552,6 +1552,31 @@ class RAGTestCase(TestCase):
         r = self.client.get(f"/api/v1/library/documents/{self.doc.id}/")
         self.assertEqual(r.data["key_terms"], [f"T{i}" for i in range(10)])
 
+    def test_document_key_terms_prefers_concepts_and_filters_legacy_authors(self):
+        # Structured concepts omit author/org names while Whisper keeps them under "all"
+        self.doc.author = "Jason Wei, Denny Zhou"
+        self.doc.technical_terms = {
+            "all": ["chain-of-thought", "GSM8K", "Jason Wei", "Google Research"],
+            "concepts": ["chain-of-thought", "GSM8K"],
+        }
+        self.doc.suggested_questions = [
+            "How does chain-of-thought prompting work?",
+            "At what model scale do gains emerge?",
+            "Which benchmarks improved most?",
+            "What are the main limitations?",
+            "Ignored fifth question?",
+        ]
+        self.doc.save()
+        r = self.client.get(f"/api/v1/library/documents/{self.doc.id}/")
+        self.assertEqual(r.data["key_terms"], ["chain-of-thought", "GSM8K"])
+        self.assertEqual(r.data["suggested_questions"], self.doc.suggested_questions[:4])
+
+        # Legacy documents without "concepts" still filter out exact author names
+        self.doc.technical_terms = {"all": ["Jason Wei", "Denny Zhou", "PaLM", "GSM8K"]}
+        self.doc.save()
+        r = self.client.get(f"/api/v1/library/documents/{self.doc.id}/")
+        self.assertEqual(r.data["key_terms"], ["PaLM", "GSM8K"])
+
     def test_ask_ai_stream_emits_sources_deltas_done_and_saves_once_finished(self):
         from .services import llm
         usages = []
@@ -3957,6 +3982,55 @@ class ProcessDocumentTaskFixturePDFTestCase(MockLLMMixin, TestCase):
             ],
         )
 
+    def test_pipeline_parses_structured_summary_questions_and_concepts(self):
+        import json
+        from .models import ProcessingStatus
+        from .services.voice_service import get_document_terms
+        from .tasks import process_document_task
+
+        self.llm.set_chat_sequence([
+            json.dumps({"title": "Structured Paper", "author": ["Ada Lovelace"]}),
+            json.dumps({
+                "summary": "A concise structured summary.",
+                "suggested_questions": [
+                    "How does ZebrafishNet improve accuracy?",
+                    "how does zebrafishnet improve accuracy?",
+                    "What dataset is used for evaluation?",
+                    "What are the main limitations?",
+                ],
+            }),
+            json.dumps({
+                "terms": ["ZebrafishNet", "SLIDESPEECH", "self-attention"],
+                "names": ["Ada Lovelace", "Open Science Press"],
+            }),
+        ])
+        self.llm.set_embeddings([_vec(1.0, 0.0), _vec(0.0, 1.0)])
+
+        with mock.patch("library.tasks.ocrmypdf.ocr"):
+            process_document_task(self.doc.id)
+
+        self.doc.refresh_from_db()
+        self.assertEqual(self.doc.processing_status, ProcessingStatus.COMPLETED)
+        self.assertEqual(self.doc.summary, "A concise structured summary.")
+        self.assertEqual(
+            self.doc.suggested_questions,
+            [
+                "How does ZebrafishNet improve accuracy?",
+                "What dataset is used for evaluation?",
+                "What are the main limitations?",
+            ],
+        )
+        self.assertEqual(
+            self.doc.technical_terms,
+            {
+                "all": ["ZebrafishNet", "SLIDESPEECH", "self-attention", "Ada Lovelace", "Open Science Press"],
+                "concepts": ["ZebrafishNet", "SLIDESPEECH", "self-attention"],
+            },
+        )
+        # Whisper still gets both technical concepts and author/org names
+        self.assertIn("Ada Lovelace", get_document_terms(self.doc))
+        self.assertEqual(get_document_terms(self.doc)[:3], ["ZebrafishNet", "SLIDESPEECH", "self-attention"])
+
     def test_pipeline_degrades_gracefully_on_embedding_error_and_bad_terms_json(self):
         from .models import ProcessingStatus
         from .tasks import process_document_task
@@ -4190,7 +4264,12 @@ class PipelineJSONTestCase(MockLLMMixin, TestCase):
         self.llm.set_chat('{"terms": ["BERT", "bert", "SALMONN", "x", 7]}')
         self.assertEqual(extract_terms_with_llm(text), ["BERT", "SALMONN"])
         self.assertEqual(self.llm.chat_calls[-1].kwargs["response_format"], {"type": "json_object"})
-        self.assertIn('{"terms": [...]}', self.llm.last_chat_messages[0]["content"])
+        self.assertIn('{"terms": [...], "names": [...]}', self.llm.last_chat_messages[0]["content"])
+
+        self.llm.set_chat('{"terms": ["BERT", "SALMONN"], "names": ["Jan Niehues", "BERT"]}')
+        structured = extract_terms_with_llm(text)
+        self.assertEqual(structured, ["BERT", "SALMONN", "Jan Niehues"])
+        self.assertEqual(structured.concepts, ["BERT", "SALMONN"])
 
         self.llm.set_chat(f'{fence}json\n["ASR", "WER"]\n{fence}')
         self.assertEqual(extract_terms_with_llm(text), ["ASR", "WER"])
@@ -4207,6 +4286,19 @@ class PipelineJSONTestCase(MockLLMMixin, TestCase):
         for bad in ({"a": ["x"], "b": ["y"]}, {"terms": "BERT"}, "BERT", None):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 clean_terms(bad)
+
+    def test_parse_summary_reply_shapes(self):
+        from .tasks import parse_summary_reply
+        fence = "`" * 3
+        summary, questions = parse_summary_reply(
+            f'{fence}json\n{{"summary": "Main result.", "suggested_questions": ["How does X work?", "how does x work?", "Bad", "What limits X?"]}}\n{fence}'
+        )
+        self.assertEqual(summary, "Main result.")
+        self.assertEqual(questions, ["How does X work?", "What limits X?"])
+
+        # Plain-text prose still degrades cleanly without failing summarization
+        self.assertEqual(parse_summary_reply("Plain summary paragraph."), ("Plain summary paragraph.", []))
+        self.assertEqual(parse_summary_reply("   "), ("", []))
 
     def test_metadata_parses_fenced_json(self):
         from .tasks import extract_metadata_with_llm

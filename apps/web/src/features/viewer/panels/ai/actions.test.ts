@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { buildDefineAction, buildExplainAction, buildSummarisePageAction, matchTechnicalTerms } from "./actions";
+import {
+  buildDefineAction,
+  buildExplainAction,
+  buildSuggestedQuestions,
+  buildSummarisePageAction,
+  DEFAULT_SUGGESTED_QUESTIONS,
+  matchTechnicalTerms,
+} from "./actions";
 
 describe("matchTechnicalTerms", () => {
   const terms = ["attention", "self-attention", "SLIDESPEECH", "WER", "BERT"];
@@ -59,5 +66,31 @@ describe("selection AI action builders", () => {
       quote: "selected line",
       pageNumber: 4,
     });
+  });
+});
+
+describe("buildSuggestedQuestions", () => {
+  it("falls back to universal research questions when none are generated", () => {
+    expect(buildSuggestedQuestions(undefined)).toEqual([...DEFAULT_SUGGESTED_QUESTIONS]);
+    expect(buildSuggestedQuestions([])).toEqual([...DEFAULT_SUGGESTED_QUESTIONS]);
+    expect(buildSuggestedQuestions(["   ", ""])).toEqual([...DEFAULT_SUGGESTED_QUESTIONS]);
+  });
+
+  it("normalises, deduplicates, and caps paper-specific questions at 4", () => {
+    expect(
+      buildSuggestedQuestions([
+        "  How does Evoformer   work? ",
+        "how does evoformer work?",
+        "How accurate was AlphaFold on CASP14?",
+        "What role do MSAs play?",
+        "What are the main limitations?",
+        "Fifth extra question?",
+      ]),
+    ).toEqual([
+      "How does Evoformer work?",
+      "How accurate was AlphaFold on CASP14?",
+      "What role do MSAs play?",
+      "What are the main limitations?",
+    ]);
   });
 });

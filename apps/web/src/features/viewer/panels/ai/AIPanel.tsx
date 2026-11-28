@@ -23,6 +23,7 @@ import { domScrollBehavior } from "../../shell/a11y";
 import { useViewer } from "../../store";
 import { Composer, ConfirmDialog, PanelActions, PanelErrorState } from "../shared";
 import { AIMessage, PaperPalMark } from "./AIMessage";
+import { buildSuggestedQuestions } from "./actions";
 import { MAX_QUOTE_CHARS } from "./citations";
 import { VoiceButton } from "./VoiceButton";
 import type { AIConversationData } from "./types";
@@ -85,12 +86,7 @@ function errorText(e: unknown, fallback: string) {
 /** Questions to start with: each is asked only when clicked. */
 function useSuggestions(): string[] {
   const { doc } = useViewer();
-  return useMemo(() => {
-    const list = ["Summarise this paper", "What method does it use?", "What are the key findings?"];
-    const term = doc.key_terms?.find((t) => t.length <= 60);
-    if (term) list.push(`What does “${term}” mean in this paper?`);
-    return list.slice(0, 4);
-  }, [doc.key_terms]);
+  return useMemo(() => buildSuggestedQuestions(doc.suggested_questions), [doc.suggested_questions]);
 }
 
 function EmptyConversation({ onAsk, disabled }: { onAsk: (question: string) => void; disabled: boolean }) {

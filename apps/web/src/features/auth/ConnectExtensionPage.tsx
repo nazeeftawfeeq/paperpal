@@ -5,7 +5,6 @@ import { formatDistanceToNow } from "date-fns";
 import {
   AlertCircle,
   ArrowLeft,
-  BookOpen,
   Check,
   CheckCircle2,
   Copy,
@@ -16,6 +15,7 @@ import {
   RefreshCw,
   Trash2,
 } from "lucide-react";
+import { PaperPalLogo } from "../../components/PaperPalLogo";
 import { Button } from "../../components/ui/button";
 import { useUser } from "../../contexts/useUser";
 import {
@@ -282,9 +282,7 @@ export default function ConnectExtensionPage() {
             <span>Back to library</span>
           </Link>
           <div className="flex items-center gap-1.5">
-            <span className="inline-flex size-6 items-center justify-center rounded-md bg-primary/10 text-primary">
-              <BookOpen className="size-3.5" aria-hidden="true" />
-            </span>
+            <PaperPalLogo className="size-6" />
             <span className="text-xs font-semibold tracking-tight">PaperPal</span>
           </div>
         </div>

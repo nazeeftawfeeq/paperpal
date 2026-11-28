@@ -170,10 +170,14 @@ def apply_paper_metadata(document: Document, paper: DemoPaper) -> None:
     document.url = paper.url
     document.publisher = paper.publisher
     document.folder = None
-    document.save(update_fields=[
+    update_fields = [
         "title", "extracted_title", "author", "publication_year", "journal", "volume", "issue",
         "pages", "doi", "url", "publisher", "folder", "updated_at",
-    ])
+    ]
+    if paper.suggested_questions:
+        document.suggested_questions = list(paper.suggested_questions)
+        update_fields.append("suggested_questions")
+    document.save(update_fields=update_fields)
 
 
 def create_paper_document(user, paper: DemoPaper, data: bytes) -> Document:

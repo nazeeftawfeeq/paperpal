@@ -152,7 +152,7 @@ test.describe('the shell, as the owner', () => {
     await rail(page).getByRole('button', { name: 'Ask PaperPal' }).click()
 
     const suggestions = aiPanel(page).getByRole('list', { name: 'Suggested questions' })
-    await expect(suggestions.getByRole('button')).toHaveCount(3)
+    await expect(suggestions.getByRole('button')).toHaveCount(4)
     await suggestions.getByRole('button', { name: 'What are the key findings?' }).click()
     await expect.poll(() => asked.length).toBe(1)
     expect(asked[0]).toMatchObject({ document_id: seed().documents.reading, query: 'What are the key findings?' })

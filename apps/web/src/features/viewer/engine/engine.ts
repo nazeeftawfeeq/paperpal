@@ -89,26 +89,20 @@ export const plugins = [
         defaults: { color: "#FFD54F", blendMode: "multiply" },
         afterCreate: { select: false, tool: "stay" },
       },
-      // Native stroke grouping (800 ms, EmbedPDF's default) keeps handwritten words/sketches as
-      // one annotation across the PDF, Annotations log and export with zero flicker or sync races
-      // (specs/viewer.md Phase 8). When the pen lifts, EmbedPDF fits Acrobat/PDFium cubic curves
-      // (within √2 pt), which can round sharp corners by a pixel or two at 100%.
+      // Pen and freehand highlighter defaults live here so ToolOptions and ToolSettings dot cursors
+      // stay driven by `useAnnotationDefaults`, while `InkTool.tsx` handles pointer/touch drawing
+      // (800 ms grouping for pen, immediate commit for marker) and `<InkLayer />` renders both live
+      // and committed strokes with identical local quadratic midpoint curves (0 px shift on pen-up).
       {
         id: "ink",
-        enables: ["annotation-draw"],
+        enables: [],
         defaults: { color: "#E03131", strokeWidth: 2 },
-        ink: { groupStrokesMs: 800 },
         afterCreate: { select: false, tool: "stay" },
       },
-      // The freehand highlighter (the Highlight button's second mode): wide ink multiplied with
-      // the page, stored as `ink_highlight`. Like the pen it saves each stroke as it ends. The
-      // built-in one also straightens nearly straight strokes when the pen lifts; that's off, so
-      // a stroke never changes shape after it's drawn.
       {
         id: "ink-highlight",
-        enables: ["annotation-draw"],
+        enables: [],
         defaults: { color: "#FFD54F", strokeWidth: 12, blendMode: "multiply" },
-        ink: { groupStrokesMs: 0 },
         afterCreate: { select: false, tool: "stay" },
       },
       // A new comment pin is selected at once so its comment box opens; the tool goes back to Select.

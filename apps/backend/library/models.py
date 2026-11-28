@@ -145,6 +145,11 @@ class Document(models.Model):
     # Extracted content
     full_text = models.TextField(blank=True)
     summary = models.TextField(blank=True)
+    suggested_questions = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Starter questions for the AI panel, generated during summarization.",
+    )
 
     # Metadata
     extracted_title = models.CharField(max_length=500, blank=True)

@@ -29,6 +29,7 @@ import { ViewerProvider, useViewer } from "./store";
 import { AnnotationSync } from "./annotations/useAnnotationSync";
 import { AnnotationPopover } from "./annotations/AnnotationPopover";
 import { CommentPinRenderer } from "./annotations/CommentPin";
+import { InkLayer, InkRenderer, InkTool } from "./annotations/InkTool";
 import { SelectionToolbar } from "./annotations/SelectionToolbar";
 import { Eraser, EraserTrail } from "./annotations/Eraser";
 import { ColorMeanings } from "./annotations/ColorMeanings";
@@ -107,6 +108,12 @@ const annotationRenderers: AnnotationRenderer[] = [
     for: (a) => a.subtype === "text" && !a.reply,
     component: CommentPinRenderer,
   },
+  {
+    id: "pp-ink",
+    for: (a) => a.subtype === "ink",
+    scale: false,
+    component: InkRenderer,
+  },
 ];
 
 /**
@@ -171,6 +178,7 @@ function Pages() {
               <PageSkeleton />
               <SearchLayer onHitClick={(hit) => search.goToHit(hit)} />
               <BlendedSelectionLayer />
+              <InkLayer />
               <AnnotationLayer renderers={annotationRenderers} />
               <LinkLayer />
               <FlashLayer />
@@ -255,6 +263,7 @@ function Layout({
             )}
           >
             <AnnotationSync>
+              <InkTool />
               <Eraser />
               <ToolSettings />
               <ReadingPosition saved={readingState} />
