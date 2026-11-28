@@ -44,6 +44,6 @@ tiktoken==0.8.0
 numpy==2.2.1
 
 # Voice Processing (ASR)
-torch>=2.0.0
-torchaudio>=2.0.0
-soundfile>=0.12.1
+torch==2.10.0
+torchaudio==2.10.0
+soundfile==0.13.1
