@@ -462,9 +462,17 @@ def build_page_messages(
 # Answer
 # ---------------------------------------------------------------------------
 
-def answer(messages: list[dict], *, purpose: str, user: Optional[Any], max_tokens: int) -> llm.ChatResult:
-    return llm.chat(messages, purpose=purpose, user=user, temperature=0.7, max_tokens=max_tokens)
+ANSWER_TEMPERATURE = 0.7
+
+
+def answer(
+    messages: list[dict], *, purpose: str, user: Optional[Any], max_tokens: int, model: Optional[str] = None,
+) -> llm.ChatResult:
+    """``model`` is for the eval (eval_models); the app always uses the configured default."""
+    return llm.chat(
+        messages, purpose=purpose, user=user, model=model, temperature=ANSWER_TEMPERATURE, max_tokens=max_tokens,
+    )
 
 
 def answer_stream(messages: list[dict], *, purpose: str, user: Optional[Any], max_tokens: int) -> llm.ChatStream:
-    return llm.chat_stream(messages, purpose=purpose, user=user, temperature=0.7, max_tokens=max_tokens)
+    return llm.chat_stream(messages, purpose=purpose, user=user, temperature=ANSWER_TEMPERATURE, max_tokens=max_tokens)

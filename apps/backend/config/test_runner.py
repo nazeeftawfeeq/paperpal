@@ -33,7 +33,7 @@ _OFFLINE_ENCODING = _OfflineEncoding()
 
 
 class PaperPalTestRunner(DiscoverRunner):
-    """Fail fast if any test tries to open a real OpenAI client or fetch Silero VAD."""
+    """Fail fast if any test tries to open a real AI client (OpenRouter or OpenAI) or fetch Silero VAD."""
 
     def setup_test_environment(self, **kwargs):
         super().setup_test_environment(**kwargs)
