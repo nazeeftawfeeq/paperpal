@@ -1385,16 +1385,21 @@ class LLMServiceTestCase(TestCase):
             ("chat", "rag", "chat-model-v2", 25, 9, self.user().id),
         )
 
-    def test_chat_stream_closes_on_error_without_reporting_usage(self):
+    def test_chat_stream_closes_on_error_and_reports_estimated_partial_usage(self):
         fake = _fake_stream_chunks(["Hi", "boom"], fail_after=1)
         self.client.chat.completions.create.return_value = fake
 
-        stream = self.llm.chat_stream([{"role": "user", "content": "hi"}], purpose="rag", user=self.user())
+        stream = self.llm.chat_stream([{"role": "user", "content": "hi there"}], purpose="rag", user=self.user())
         with self.assertRaises(RuntimeError):
             list(stream)
         self.assertTrue(fake.closed)
         self.assertIsNone(stream.result)
-        self.assertEqual(self.usages, [])
+        # The provider sent no usage chunk, but the call was paid for and counts against quotas.
+        [usage] = self.usages
+        self.assertTrue(usage.partial)
+        self.assertEqual((usage.kind, usage.purpose, usage.user_id), ("chat", "rag", self.user().id))
+        self.assertEqual((usage.input_tokens, usage.output_tokens), (2, 1))  # ~4 chars a token
+        self.assertIsNone(usage.cost_usd)
 
     def test_broken_hook_does_not_break_the_call(self):
         def broken(_usage):
@@ -3260,15 +3265,14 @@ class UploadValidationTestCase(TestCase):
             self.assertEqual(r_nonpdf.status_code, 400)
             self.assertEqual(r_nonpdf.data["skipped"], [{"name": "readme.txt", "reason": "Not a PDF"}])
 
-            # Over 500 files -> 400 (exercise bulk_upload's own MAX_FILES cap)
+            # Over MAX_BULK_FILES (20) files -> 400
             too_many = [
                 SimpleUploadedFile(f"f{i}.pdf", b"%PDF", content_type="application/pdf")
-                for i in range(501)
+                for i in range(21)
             ]
-            with override_settings(DATA_UPLOAD_MAX_NUMBER_FILES=600):
-                r_many = self.client.post(url, {"files": too_many, "root_folder_id": "null"}, format="multipart")
+            r_many = self.client.post(url, {"files": too_many, "root_folder_id": "null"}, format="multipart")
             self.assertEqual(r_many.status_code, 400)
-            self.assertIn("500", r_many.data["detail"])
+            self.assertIn("20", r_many.data["detail"])
             delay.assert_not_called()
 
             # Path traversal segments ("..", ".") are ignored cleanly
@@ -4211,6 +4215,16 @@ class EvalModelsCommandTestCase(TestCase):
 
     def setUp(self):
         import json
+        from . import quotas
+        from .services import llm
+        # The eval calls models from worker threads, whose DB connections are outside this test's
+        # transaction, so the budget check and UsageEvent ledger would commit rows for real.
+        for unregister, register, fn in (
+            (llm.unregister_call_guard, llm.register_call_guard, quotas.ai_call_guard),
+            (llm.unregister_usage_hook, llm.register_usage_hook, quotas.record_usage),
+        ):
+            unregister(fn)
+            self.addCleanup(register, fn)
         import tempfile
         from pathlib import Path
         tmp = tempfile.TemporaryDirectory()

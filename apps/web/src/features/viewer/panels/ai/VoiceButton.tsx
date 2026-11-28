@@ -10,6 +10,7 @@ import { toast } from "sonner";
 import { Button } from "../../../../components/ui/button";
 import { Tip } from "../../../../components/ui/tooltip";
 import { voiceQuery } from "../../../../lib/api";
+import { cn } from "../../../../lib/utils";
 import {
   MAX_VOICE_BYTES,
   MAX_VOICE_DURATION_SECONDS,
@@ -23,6 +24,10 @@ interface VoiceButtonProps {
   currentPage: number;
   onTranscript: (text: string) => void;
   disabled?: boolean;
+  /** Why voice is off right now (AI paused, today's voice questions used up): shown on click. */
+  disabledReason?: string | null;
+  /** Called after every transcription request (it counts against today's voice quota). */
+  onUsed?: () => void;
 }
 
 type RecordingState = "idle" | "recording" | "processing";
@@ -50,6 +55,8 @@ export function VoiceButton({
   currentPage,
   onTranscript,
   disabled = false,
+  disabledReason = null,
+  onUsed,
 }: VoiceButtonProps) {
   const [state, setState] = useState<RecordingState>("idle");
   const [duration, setDuration] = useState(0);
@@ -232,6 +239,7 @@ export function VoiceButton({
           toast.error(apiErr.response?.data?.error || apiErr.response?.data?.detail || "Transcription failed. Please try again.");
         } finally {
           if (mountedRef.current) setState("idle");
+          onUsed?.();
         }
       };
 
@@ -269,7 +277,7 @@ export function VoiceButton({
       }
       if (mountedRef.current) setState("idle");
     }
-  }, [documentId, currentPage, onTranscript, sampleLevel, stopMeter, stopRecording, stopTimer, stopTracks]);
+  }, [documentId, currentPage, onTranscript, onUsed, sampleLevel, stopMeter, stopRecording, stopTimer, stopTracks]);
 
   if (state === "recording") {
     return (
@@ -313,16 +321,22 @@ export function VoiceButton({
 
   const isProcessing = state === "processing";
   const label = isProcessing ? "Transcribing…" : "Ask by voice";
+  // Not `disabled`, so a click (and the tooltip) can still say why voice is off.
+  const unavailable = Boolean(disabledReason);
 
   return (
-    <Tip label={label}>
+    <Tip label={disabledReason || label}>
       <Button
         type="button"
         variant="ghost"
         size="icon-sm"
         aria-label={label}
-        className="tw:rounded-full tw:text-muted-foreground"
-        onClick={() => void startRecording()}
+        aria-disabled={unavailable || undefined}
+        className={cn("tw:rounded-full tw:text-muted-foreground", unavailable && "tw:opacity-50")}
+        onClick={() => {
+          if (disabledReason) toast.info(disabledReason);
+          else void startRecording();
+        }}
         disabled={disabled || isProcessing}
       >
         {isProcessing ? <Loader2 className="tw:animate-spin" /> : <Mic />}

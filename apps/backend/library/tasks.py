@@ -18,6 +18,7 @@ from tenacity import retry, stop_after_attempt, wait_exponential
 
 import pypdf
 import ocrmypdf
+from . import quotas
 from .services import llm
 
 from .models import Document, DocumentChunk, ProcessingStatus, Annotation, AnnotationKind, WebClip, WebClipChunk
@@ -146,6 +147,7 @@ def run_ocr_and_overwrite(
     document: Document,
     force: bool = False,
     page_count: Optional[int] = None,
+    max_pages: Optional[int] = None,
 ) -> int:
     """
     Run OCRmyPDF v17 (without Ghostscript) on the document and replace its stored file
@@ -163,6 +165,7 @@ def run_ocr_and_overwrite(
         document: Document to process
         force: If True, use force_ocr (rasterize). If False, try redo_ocr first and fall back to force_ocr.
         page_count: Known page count from pypdf (inspected from the PDF if omitted or 0).
+        max_pages: OCR at most this many pages (the owner's OCR quota left); OCR_MAX_PAGES caps it too.
 
     Returns:
         int: Number of pages OCR'd.
@@ -181,13 +184,15 @@ def run_ocr_and_overwrite(
         tmp_out_path = tmp_in_path.replace('.pdf', '_ocr.pdf')
 
         total_pages = page_count if (page_count is not None and page_count > 0) else _pdf_page_count(tmp_in_path)
-        max_pages = settings.OCR_MAX_PAGES
+        quota_capped = max_pages is not None and max_pages < settings.OCR_MAX_PAGES
+        max_pages = max(1, min(settings.OCR_MAX_PAGES, max_pages)) if max_pages is not None else settings.OCR_MAX_PAGES
         ocr_pages_arg: Optional[str] = None
         if total_pages > max_pages:
             ocr_pages_arg = f"1-{max_pages}"
             logger.warning(
-                "Document %s has %s pages, exceeding OCR_MAX_PAGES (%s); OCRing only pages %s",
-                document.id, total_pages, max_pages, ocr_pages_arg,
+                "Document %s has %s pages, exceeding %s (%s); OCRing only pages %s",
+                document.id, total_pages, "the owner's OCR quota" if quota_capped else "OCR_MAX_PAGES",
+                max_pages, ocr_pages_arg,
             )
 
         base_kwargs: Dict[str, Any] = {
@@ -237,7 +242,10 @@ def run_ocr_and_overwrite(
         # Store the OCR'd PDF, then remove the original object
         old_name = document.file.name
         with open(tmp_out_path, 'rb') as f:
-            document.file.save(_original_filename(old_name), File(f), save=True)
+            document.file.save(_original_filename(old_name), File(f), save=False)
+        # The OCR'd PDF has a different size, which the storage quotas count.
+        document.size_bytes = document.file.size
+        document.save(update_fields=['file', 'size_bytes'])
         if old_name and old_name != document.file.name:
             try:
                 document.file.storage.delete(old_name)
@@ -328,6 +336,8 @@ def extract_metadata_with_llm(text: str, user=None) -> Dict[str, Any]:
                 raise ValueError(f"metadata reply is a {type(data).__name__}, not an object")
             logger.info(f"Metadata extracted: {data}")
             return data
+        except llm.AIUnavailable:
+            raise  # AI is off or over budget: the pipeline skips its AI steps
         except Exception as e:
             logger.error(f"Metadata extraction attempt {attempt + 1} failed: {e}")
             if attempt == 2:  # Last attempt
@@ -352,6 +362,8 @@ def generate_summary_with_llm(text: str, user=None) -> str:
             summary = response.text.strip()
             logger.info(f"Summary generated: {len(summary)} characters")
             return summary
+        except llm.AIUnavailable:
+            raise
         except Exception as e:
             logger.error(f"Summary generation attempt {attempt + 1} failed: {e}")
             if attempt == 2:  # Last attempt
@@ -388,6 +400,11 @@ def generate_embeddings_for_document(document: Document, full_text: str, page_te
     if not full_text or not full_text.strip():
         logger.warning(f"Document {document.id}: No text available for embedding generation")
         return 0
+
+    # Only the first MAX_PAGES_PER_DOC pages are embedded (cost cap); later pages stay readable.
+    if page_texts and len(page_texts) > settings.MAX_PAGES_PER_DOC:
+        page_texts = ai_pages(page_texts)
+        full_text = "\n\n".join(page_texts)
 
     try:
         # Import here to avoid circular imports
@@ -468,6 +485,103 @@ def generate_embeddings_for_document(document: Document, full_text: str, page_te
 # MAIN PROCESSING TASK
 # ============================================================================
 
+class ProcessingError(Exception):
+    """A failure whose message is safe to show the owner and sharees (``processing_error``)."""
+
+
+def ai_pages(page_texts: list[str]) -> list[str]:
+    """The pages the AI steps read: the first ``MAX_PAGES_PER_DOC`` (later pages stay readable)."""
+    return list(page_texts[:settings.MAX_PAGES_PER_DOC])
+
+
+def apply_metadata(document: Document, metadata: Dict[str, Any]) -> None:
+    """Store the LLM's metadata reply on the document (best-effort, truncated to the columns)."""
+    if not metadata:
+        return
+
+    title = metadata.get('title')
+    if title:
+        document.extracted_title = str(title)[:500]
+
+    # Author could be a string or a list
+    author = metadata.get('author')
+    if author:
+        if isinstance(author, list):
+            document.author = ', '.join(str(a) for a in author)[:500]
+        else:
+            document.author = str(author)[:500]
+
+    year = metadata.get('year')
+    if year and isinstance(year, (int, str)):
+        try:
+            document.publication_year = int(year)
+        except (ValueError, TypeError):
+            pass
+
+    # Citation fields
+    for field, limit in (('doi', 100), ('journal', 300), ('volume', 50), ('issue', 50), ('pages', 50), ('publisher', 300)):
+        value = metadata.get(field)
+        if value:
+            setattr(document, field, str(value)[:limit])
+
+    url = metadata.get('url')
+    if url:
+        url_str = str(url).strip()
+        # Add https:// if URL doesn't have a scheme
+        if url_str and not url_str.startswith(('http://', 'https://')):
+            url_str = 'https://' + url_str
+        # Basic validation - only save if it looks like a URL
+        if url_str.startswith('https://') and '.' in url_str:
+            document.url = url_str[:200]
+
+    document.save(update_fields=[
+        'extracted_title', 'author', 'publication_year',
+        'doi', 'journal', 'volume', 'issue', 'pages', 'url', 'publisher'
+    ])
+
+
+def run_ai_steps(document: Document, text: str, page_texts: list[str]) -> None:
+    """
+    Metadata, summary, embeddings and technical terms, from the pages the AI may read.
+    Raises ``llm.AIUnavailable`` if AI goes off (kill switch, daily budget) on the way.
+    """
+    # Metadata Extraction (60%)
+    update_status(document, ProcessingStatus.EXTRACTING_METADATA, 60)
+    apply_metadata(document, extract_metadata_with_llm(text, user=document.owner_id))
+
+    # Summarization (75%)
+    update_status(document, ProcessingStatus.SUMMARIZING, 75)
+    summary = generate_summary_with_llm(text, user=document.owner_id)
+    if summary:
+        document.summary = summary
+        document.save(update_fields=['summary'])
+
+    # Embeddings (90%)
+    update_status(document, ProcessingStatus.GENERATING_EMBEDDINGS, 90)
+    try:
+        chunk_count = generate_embeddings_for_document(document, text, page_texts)
+        logger.info(f"Document {document.id}: Created {chunk_count} embedding chunks")
+    except llm.AIUnavailable:
+        raise
+    except Exception as e:
+        # Log but don't fail the entire task if embeddings fail
+        logger.error(f"Document {document.id}: Embedding generation failed but continuing: {e}")
+
+    # Technical terms for voice transcription and RAG prompts (falls back to a regex)
+    try:
+        from .services.voice_service import extract_terms_with_llm
+
+        terms = extract_terms_with_llm(text, max_terms=75, user=document.owner_id)
+        if terms:
+            # Stored as a single list under key "all" (no longer per-page)
+            document.technical_terms = {"all": terms}
+            document.save(update_fields=['technical_terms'])
+            logger.info(f"Document {document.id}: Extracted {len(terms)} technical terms with LLM")
+    except Exception as e:
+        # Don't fail processing if term extraction fails
+        logger.warning(f"Document {document.id}: Technical term extraction failed: {e}")
+
+
 @shared_task(bind=True, max_retries=3)
 def process_document_task(self, document_id: int):
     """
@@ -476,15 +590,24 @@ def process_document_task(self, document_id: int):
     Steps:
     1. Extract text + page count with pypdf (20% progress)
     2. Assess if OCR is needed based on text quality
-    3. If needed, run OCRmyPDF (40% progress)
+    3. If needed, run OCRmyPDF (40% progress), within the owner's ``QUOTA_OCR_PAGES``
     4. Extract metadata with LLM (60% progress - shows "Extracting Metadata")
     5. Generate summary with LLM (75% progress - shows "Generating Summary")
     6. Generate embeddings (90% progress - shows "Generating Embeddings")
     7. Mark as completed (100% progress)
+
+    Steps 4-6 (and the terms) read only the first ``MAX_PAGES_PER_DOC`` pages, and are skipped
+    when AI is off or over today's budget (``ai_skipped``; the document is still completed, so
+    it can be read and annotated, and ``retry_processing`` runs them later). What was left out
+    is described in ``processing_note``.
     """
     try:
-        document = Document.objects.get(id=document_id)
+        document = Document.objects.select_related('owner').get(id=document_id)
         logger.info(f"Starting processing for document {document.id}: {document.title}")
+        notes: list[str] = []
+        document.processing_note = ""
+        document.ai_skipped = False
+        document.save(update_fields=['processing_note', 'ai_skipped'])
 
         # Step 1: Text Extraction + Page Count
         update_status(document, ProcessingStatus.EXTRACTING_TEXT, 20)
@@ -501,126 +624,71 @@ def process_document_task(self, document_id: int):
             f"needs_ocr={needs_ocr}, reason={ocr_reason}"
         )
 
+        ocr_quota_used_up = False
         if needs_ocr:
-            logger.info(f"Document {document.id}: Running OCR ({ocr_reason})")
-            update_status(document, ProcessingStatus.RUNNING_OCR, 40)
-
-            if settings.ENABLE_OCR:
-                run_ocr_and_overwrite(document, force=False, page_count=page_count)  # Try redo_ocr first
-                extracted_text, page_count, page_texts = extract_text_with_page_count(document)
-                document.was_ocr_processed = True
-                document.page_count = page_count  # Update after OCR
-                document.save(update_fields=['was_ocr_processed', 'page_count'])
-            else:
+            if not settings.ENABLE_OCR:
                 logger.warning(f"Document {document.id}: OCR disabled in settings")
+            else:
+                ocr_left = quotas.ocr_pages_left(document.owner)
+                if ocr_left == 0:
+                    ocr_quota_used_up = True
+                    logger.warning(f"Document {document.id}: OCR skipped, owner's OCR page quota is used up")
+                    notes.append(
+                        f"OCR was skipped: your {settings.QUOTA_OCR_PAGES} pages of OCR for scanned PDFs are used up."
+                    )
+                else:
+                    logger.info(f"Document {document.id}: Running OCR ({ocr_reason})")
+                    update_status(document, ProcessingStatus.RUNNING_OCR, 40)
+                    pages_ocrd = run_ocr_and_overwrite(
+                        document, force=False, page_count=page_count, max_pages=ocr_left,
+                    )  # Try redo_ocr first
+                    extracted_text, page_count, page_texts = extract_text_with_page_count(document)
+                    document.was_ocr_processed = True
+                    document.page_count = page_count  # Update after OCR
+                    document.save(update_fields=['was_ocr_processed', 'page_count'])
+                    if ocr_left is not None and ocr_left < settings.OCR_MAX_PAGES and pages_ocrd < page_count:
+                        notes.append(f"Only the first {pages_ocrd} pages were OCR'd (your OCR page quota).")
 
         # Save extracted text
         document.full_text = extracted_text
         document.save(update_fields=['full_text'])
 
         if not extracted_text.strip():
+            if ocr_quota_used_up:
+                raise ProcessingError(
+                    "No text could be extracted: this looks like a scanned PDF, and your "
+                    f"{settings.QUOTA_OCR_PAGES} pages of OCR are used up."
+                )
             raise Exception("No text could be extracted from PDF")
 
-        # Step 3: Metadata Extraction (60%)
-        update_status(document, ProcessingStatus.EXTRACTING_METADATA, 60)
-        metadata = extract_metadata_with_llm(extracted_text, user=document.owner_id)
+        # The AI steps read the first MAX_PAGES_PER_DOC pages only (cost cap).
+        ai_page_texts = ai_pages(page_texts)
+        ai_text = "\n\n".join(ai_page_texts) if len(page_texts) > len(ai_page_texts) else extracted_text
+        if len(page_texts) > len(ai_page_texts):
+            logger.info(
+                f"Document {document.id}: {page_count} pages, AI steps read the first {len(ai_page_texts)} (MAX_PAGES_PER_DOC)"
+            )
+            notes.append(
+                f"Only the first {len(ai_page_texts)} of {page_count} pages were summarised and indexed for AI answers."
+            )
 
-        if metadata:
-            # Handle title
-            title = metadata.get('title')
-            if title:
-                document.extracted_title = str(title)[:500]
-
-            # Handle author (could be string or list)
-            author = metadata.get('author')
-            if author:
-                if isinstance(author, list):
-                    document.author = ', '.join(str(a) for a in author)[:500]
-                else:
-                    document.author = str(author)[:500]
-
-            # Handle year
-            year = metadata.get('year')
-            if year and isinstance(year, (int, str)):
-                try:
-                    document.publication_year = int(year)
-                except (ValueError, TypeError):
-                    pass
-
-            # Handle citation fields
-            doi = metadata.get('doi')
-            if doi:
-                document.doi = str(doi)[:100]
-
-            journal = metadata.get('journal')
-            if journal:
-                document.journal = str(journal)[:300]
-
-            volume = metadata.get('volume')
-            if volume:
-                document.volume = str(volume)[:50]
-
-            issue = metadata.get('issue')
-            if issue:
-                document.issue = str(issue)[:50]
-
-            pages = metadata.get('pages')
-            if pages:
-                document.pages = str(pages)[:50]
-
-            url = metadata.get('url')
-            if url:
-                url_str = str(url).strip()
-                # Add https:// if URL doesn't have a scheme
-                if url_str and not url_str.startswith(('http://', 'https://')):
-                    url_str = 'https://' + url_str
-                # Basic validation - only save if it looks like a URL
-                if url_str.startswith('https://') and '.' in url_str:
-                    document.url = url_str[:200]
-
-            publisher = metadata.get('publisher')
-            if publisher:
-                document.publisher = str(publisher)[:300]
-
-            document.save(update_fields=[
-                'extracted_title', 'author', 'publication_year',
-                'doi', 'journal', 'volume', 'issue', 'pages', 'url', 'publisher'
-            ])
-
-        # Step 4: Summarization (75%)
-        update_status(document, ProcessingStatus.SUMMARIZING, 75)
-        summary = generate_summary_with_llm(extracted_text, user=document.owner_id)
-
-        if summary:
-            document.summary = summary
-            document.save(update_fields=['summary'])
-
-        # Step 5: Generate embeddings (90%)
-        update_status(document, ProcessingStatus.GENERATING_EMBEDDINGS, 90)
-        try:
-            chunk_count = generate_embeddings_for_document(document, extracted_text, page_texts)
-            logger.info(f"Document {document.id}: Created {chunk_count} embedding chunks")
-        except Exception as e:
-            # Log but don't fail the entire task if embeddings fail
-            logger.error(f"Document {document.id}: Embedding generation failed but continuing: {e}")
-
-        # Step 5.5: Extract technical terms for voice transcription using LLM (95%)
-        try:
-            from .services.voice_service import extract_terms_with_llm
-            
-            # Use full text for better context (LLM understands author names vs headers)
-            terms = extract_terms_with_llm(extracted_text, max_terms=75, user=document.owner_id)
-            
-            if terms:
-                # Store as single list under key "all" (no longer per-page)
-                document.technical_terms = {"all": terms}
-                document.save(update_fields=['technical_terms'])
-                logger.info(f"Document {document.id}: Extracted {len(terms)} technical terms with LLM")
-        except Exception as e:
-            # Don't fail processing if term extraction fails
-            logger.warning(f"Document {document.id}: Technical term extraction failed: {e}")
+        # Steps 3-5: the AI steps, unless AI is off or over today's budget.
+        ai_reason = quotas.ai_unavailable_reason()
+        if ai_reason is None:
+            try:
+                run_ai_steps(document, ai_text, ai_page_texts)
+            except llm.AIUnavailable as e:
+                ai_reason = e.reason
+        if ai_reason is not None:
+            logger.warning(f"Document {document.id}: AI steps skipped (AI unavailable: {ai_reason})")
+            document.ai_skipped = True
+            notes.append(
+                "The summary and AI search were skipped because PaperPal's AI is paused. Retry processing later."
+            )
 
         # Step 6: Mark as completed
+        document.processing_note = " ".join(notes)[:500]
+        document.save(update_fields=['processing_note', 'ai_skipped'])
         update_status(document, ProcessingStatus.COMPLETED, 100)
         document.processed_at = timezone.now()
         document.save(update_fields=['processed_at'])
@@ -648,8 +716,9 @@ def process_document_task(self, document_id: int):
             else:
                 document.processing_status = ProcessingStatus.FAILED
                 # Shown to the owner and to anyone the document is shared with, so no raw
-                # exception text here. The full traceback is in the worker log.
-                document.processing_error = "Processing failed."
+                # exception text here (only a ProcessingError's own message). The full
+                # traceback is in the worker log.
+                document.processing_error = str(e) if isinstance(e, ProcessingError) else "Processing failed."
                 document.save(update_fields=['processing_status', 'processing_error'])
         except Exception:
             logger.exception(f"Document {document_id}: could not record the failure")
@@ -951,6 +1020,9 @@ def process_web_clip_task(self, web_clip_id: int):
     Queued by clip_from_web / chat_with_content after the clip is saved, so the
     request returns without waiting on the LLM. Safe to retry: a summary that
     already exists is kept and chunks are rebuilt from scratch.
+
+    With AI off or over today's budget the clip is completed without a summary or
+    chunks (``manage.py reembed`` embeds clips that have none).
     """
     try:
         clip = WebClip.objects.get(id=web_clip_id)
@@ -963,6 +1035,10 @@ def process_web_clip_task(self, web_clip_id: int):
     clip.save(update_fields=['processing_status'])
 
     try:
+        ai_reason = quotas.ai_unavailable_reason()
+        if ai_reason is not None:
+            raise llm.AIUnavailable(ai_reason, quotas.AI_MESSAGES[ai_reason])
+
         if content and llm.is_configured() and not clip.summary:
             response = llm.chat(
                 purpose="web_clip_summary",
@@ -984,6 +1060,12 @@ def process_web_clip_task(self, web_clip_id: int):
         clip.processing_status = ProcessingStatus.COMPLETED
         clip.save(update_fields=['processing_status'])
         return {'status': 'completed', 'web_clip_id': web_clip_id}
+
+    except llm.AIUnavailable as e:
+        logger.warning(f"Web clip {web_clip_id}: AI steps skipped (AI unavailable: {e.reason})")
+        clip.processing_status = ProcessingStatus.COMPLETED
+        clip.save(update_fields=['processing_status'])
+        return {'status': 'ai_skipped', 'web_clip_id': web_clip_id}
 
     except TRANSIENT_ERRORS as e:
         if self.request.retries < self.max_retries:

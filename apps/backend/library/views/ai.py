@@ -9,6 +9,7 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.renderers import BaseRenderer, JSONRenderer
 from rest_framework.response import Response
 
+from .. import quotas
 from ..models import AIConversation, Document, WebClip
 from ..permissions import effective_role_for_document
 from ..serializers import (
@@ -17,8 +18,9 @@ from ..serializers import (
     ChatWithContentSerializer,
     first_error_message,
 )
-from ..services import rag
+from ..services import llm, rag
 from ..services.voice_service import get_document_terms
+from ..throttling import ThrottledActionsMixin
 from ._helpers import _queue_web_clip_processing
 
 logger = logging.getLogger(__name__)
@@ -43,11 +45,15 @@ def _sse_event(event: str, payload: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
 
-class AIConversationViewSet(viewsets.ModelViewSet):
+class AIConversationViewSet(ThrottledActionsMixin, viewsets.ModelViewSet):
     """
     ViewSet for managing user-private AI Q&A conversations.
     Each user can only see and manage their own AI conversations.
+
+    Questions (``ask_ai``, ``chat_with_content``) are rate-limited (``ai`` scope), count against
+    ``QUOTA_AI_QUESTIONS_PER_DAY`` and need AI to be on (kill switch and daily budget).
     """
+    throttle_scopes = {"ask_ai": "ai", "chat_with_content": "ai"}
     serializer_class = AIConversationSerializer
     permission_classes = [permissions.IsAuthenticated]
     http_method_names = ['get', 'post', 'delete', 'head', 'options']  # No PUT/PATCH
@@ -120,6 +126,8 @@ class AIConversationViewSet(viewsets.ModelViewSet):
 
         Returns:
             JSON AIConversation (201) when non-streaming, or text/event-stream SSE when streaming.
+            429 ``quota_exceeded`` when the user is out of today's questions, 503
+            ``ai_unavailable`` when AI is off or over today's budget.
         """
         from ..embedding_utils import generate_embedding
 
@@ -154,6 +162,10 @@ class AIConversationViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
+        # Before any AI call: AI must be on, and the user must have a question left today.
+        quotas.ensure_ai_available()
+        quotas.check_quota(request.user, quotas.AI_QUESTIONS)
+
         # Step 1 & 2: Retrieve relevant chunks (page-scoped when page_number is specified, else semantic search)
         relevant_chunks = []
         if page_number is not None:
@@ -169,6 +181,8 @@ class AIConversationViewSet(viewsets.ModelViewSet):
         if not relevant_chunks:
             try:
                 query_embedding = generate_embedding(f"{query}\n\n{quote}" if quote else query, user=request.user)
+            except llm.AIUnavailable:
+                raise
             except Exception:
                 logger.exception("ask_ai: failed to embed query for document %s", document_id)
                 return Response(
@@ -238,6 +252,8 @@ class AIConversationViewSet(viewsets.ModelViewSet):
                         token_count=result.total_tokens if result else 0,
                     )
                     yield _sse_event("done", {"conversation": self.get_serializer(ai_conversation).data})
+                except llm.AIUnavailable as exc:
+                    yield _sse_event("error", {"error": exc.message, "code": quotas.AIPaused.default_code})
                 except Exception:
                     logger.exception("ask_ai: LLM stream failed for document %s", document_id)
                     yield _sse_event("error", {"error": "Failed to get an AI response. Please try again."})
@@ -254,6 +270,8 @@ class AIConversationViewSet(viewsets.ModelViewSet):
             response = rag.answer(messages, purpose="rag", user=request.user, max_tokens=500)
             ai_message = response.text
             token_usage = response.total_tokens
+        except llm.AIUnavailable:
+            raise
         except Exception:
             logger.exception("ask_ai: LLM call failed for document %s", document_id)
             return Response(
@@ -303,6 +321,9 @@ class AIConversationViewSet(viewsets.ModelViewSet):
             "related_documents": [...],
             "is_new_clip": true/false
         }
+
+        Counts against ``QUOTA_AI_QUESTIONS_PER_DAY``, and a page not clipped before also against
+        ``QUOTA_CLIPS_PER_DAY`` (429); needs AI to be on (503).
         """
         from ..embedding_utils import generate_embedding
 
@@ -316,6 +337,11 @@ class AIConversationViewSet(viewsets.ModelViewSet):
         data = input_serializer.validated_data
         url, title, content, query = data['url'], data['title'], data['content'], data['query']
         include_library = data['include_library']
+
+        quotas.ensure_ai_available()
+        quotas.check_quota(request.user, quotas.AI_QUESTIONS)
+        if not WebClip.objects.filter(owner=request.user, url=url).exists():
+            quotas.check_quota(request.user, quotas.CLIPS)
 
         try:
             # Step 1: Create or retrieve WebClip (duplicate detection)
@@ -331,6 +357,7 @@ class AIConversationViewSet(viewsets.ModelViewSet):
             )
 
             if is_new:
+                quotas.record_clip(request.user)
                 # Summary + embeddings run in the worker; this answer uses `content` directly.
                 _queue_web_clip_processing(web_clip)
             else:
@@ -346,6 +373,8 @@ class AIConversationViewSet(viewsets.ModelViewSet):
                     related_chunks = rag.best_chunk_per_document(
                         rag.retrieve_chunks(query_embedding, rag.library_chunks(request.user), limit=5)
                     )
+                except llm.AIUnavailable:
+                    raise
                 except Exception:
                     logger.warning("chat_with_content: library search failed", exc_info=True)
             related_documents = [
@@ -387,6 +416,8 @@ class AIConversationViewSet(viewsets.ModelViewSet):
                 'is_new_clip': is_new
             })
 
+        except llm.AIUnavailable:
+            raise
         except Exception:
             logger.exception("chat_with_content failed")
             return Response(

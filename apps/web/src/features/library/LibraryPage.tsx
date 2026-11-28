@@ -34,6 +34,8 @@ import { ExportDialog } from "../export/ExportDialog";
 import { ExportList } from "../export/ExportList";
 import { useExports, type ExportOptions } from "../export/useExports";
 import { MobileDetailSheet } from "./components/MobileDetailSheet";
+import { ProcessingNote } from "./components/ProcessingNote";
+import { describeSkippedUploads, uploadErrorMessage } from "./uploadMessages";
 
 import {
   FolderPlus,
@@ -798,23 +800,20 @@ export default function LibraryPage() {
       setViewMode("home");
       navigate("/library");
     }
+    const pdfs = fileList.filter(
+      (file) => file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf")
+    );
+    if (!pdfs.length) {
+      if (e.target) e.target.value = "";
+      return;
+    }
+    const folderId = viewMode === "shared-with-me" ? null : currentFolderId;
     setUploading(true);
     setUploadComplete(false);
     try {
-      for (const file of fileList) {
-        if (
-          file.type !== "application/pdf" &&
-          !file.name.toLowerCase().endsWith(".pdf")
-        )
-          continue;
-
-        // Upload the document
-        const uploadedDoc = await uploadDocumentToFolder(
-          file.name.replace(/\.[^.]+$/, ""),
-          file,
-          viewMode === "shared-with-me" ? null : currentFolderId
-        );
-
+      if (pdfs.length === 1) {
+        const [file] = pdfs;
+        const uploadedDoc = await uploadDocumentToFolder(file.name.replace(/\.[^.]+$/, ""), file, folderId);
         // Add to upload progress tracking
         addUpload({
           id: uploadedDoc.id,
@@ -825,13 +824,54 @@ export default function LibraryPage() {
           fileSize: file.size,
           folderId: currentFolderId,
         });
+      } else {
+        // Several files go in one request (uploads are rate-limited per request).
+        const { created, skipped } = await bulkUpload(pdfs, pdfs.map((file) => file.name), folderId);
+        trackCreatedUploads(created, pdfs);
+        if (skipped.length) alert(describeSkippedUploads(skipped));
+        if (!created.length) return;
       }
       setUploadComplete(true);
       setTimeout(() => setUploadComplete(false), 1500);
+    } catch (error) {
+      alert(uploadErrorMessage(error));
     } finally {
       setUploading(false);
       if (e.target) e.target.value = "";
     }
+  };
+
+  /** Track new documents in the upload progress panel (the library lists only completed ones). */
+  const trackCreatedUploads = (
+    created: Array<{ id: number; title: string; folder: number | null; index: number }>,
+    files: File[]
+  ) => {
+    for (const doc of created) {
+      const file = files[doc.index];
+      addUpload({
+        id: doc.id,
+        filename: file?.name ?? doc.title,
+        status: "pending",
+        progress: 0,
+        startedAt: new Date(),
+        fileSize: file?.size ?? 0,
+        folderId: doc.folder,
+      });
+    }
+  };
+
+  /** A document sent back for processing (its AI steps were skipped) leaves the list until done. */
+  const trackRetriedDocument = (doc: Document) => {
+    addUpload({
+      id: doc.id,
+      filename: doc.title,
+      status: "pending",
+      progress: 0,
+      startedAt: new Date(),
+      fileSize: doc.size_bytes ?? 0,
+      folderId: doc.folder ?? null,
+    });
+    void load();
   };
 
   const onUploadFolder = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -850,28 +890,21 @@ export default function LibraryPage() {
     setUploading(true);
     setUploadComplete(false);
     try {
-      const { created } = await bulkUpload(
+      const { created, skipped } = await bulkUpload(
         pdfs as File[],
         paths,
         viewMode === "shared-with-me" ? null : currentFolderId
       );
       // Track each new document in the upload progress panel, like single-file uploads.
       // The library only lists completed documents, so without this the folder looks empty.
-      for (const doc of created) {
-        const file = pdfs[doc.index];
-        addUpload({
-          id: doc.id,
-          filename: file?.name ?? doc.title,
-          status: "pending",
-          progress: 0,
-          startedAt: new Date(),
-          fileSize: file?.size ?? 0,
-          folderId: doc.folder,
-        });
-      }
+      trackCreatedUploads(created, pdfs);
       await load();
+      if (skipped.length) alert(describeSkippedUploads(skipped));
+      if (!created.length) return;
       setUploadComplete(true);
       setTimeout(() => setUploadComplete(false), 1500);
+    } catch (error) {
+      alert(uploadErrorMessage(error));
     } finally {
       setUploading(false);
       if (e.target) e.target.value = "";
@@ -3088,6 +3121,8 @@ export default function LibraryPage() {
                   </div>
                 )}
 
+              <ProcessingNote doc={sel} onRetried={trackRetriedDocument} />
+
               {/* Metadata Badges */}
               {(sel.author || sel.publication_year || sel.page_count) && (
                 <div className="d-flex flex-wrap gap-2 mb-3" style={{ minWidth: 0 }}>
@@ -3826,6 +3861,8 @@ export default function LibraryPage() {
                     )}
                   </div>
                 )}
+
+              <ProcessingNote doc={sel} onRetried={trackRetriedDocument} />
 
               {/* Metadata */}
               {(sel.author || sel.publication_year || sel.page_count) && (
