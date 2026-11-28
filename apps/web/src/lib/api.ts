@@ -501,6 +501,24 @@ export async function renameDocument(id: number, title: string) {
   return r.data;
 }
 
+export type DocumentMetadataPatch = Partial<{
+  extracted_title: string;
+  author: string;
+  publication_year: number | null;
+  doi: string;
+  journal: string;
+  volume: string;
+  issue: string;
+  pages: string;
+  url: string;
+  publisher: string;
+}>;
+
+export async function updateDocumentMetadata(id: number, patch: DocumentMetadataPatch) {
+  const r = await api.patch<Document>(`/library/documents/${id}/`, patch);
+  return r.data;
+}
+
 export async function moveDocument(
   id: number,
   destFolderId: number | null,
@@ -936,6 +954,7 @@ export type CitationStyle = 'apa' | 'mla' | 'chicago' | 'ieee' | 'harvard' | 'bi
 export type CitationResponse = {
   citation: string;
   style: string;
+  citations?: Partial<Record<CitationStyle, string>>;
 };
 
 export async function getCitation(docId: number, style: CitationStyle = 'apa'): Promise<CitationResponse> {

@@ -170,8 +170,8 @@ class DocumentViewSet(ThrottledActionsMixin, viewsets.ModelViewSet):
         """
         instance = self.get_object()  # a separate copy: keeps the old folder_id after saving
 
-        # Only check if user is the owner
-        if instance.owner_id != self.request.user.id:
+        # Only check if user is the owner and folder is actually being updated
+        if instance.owner_id != self.request.user.id or 'folder' not in serializer.validated_data:
             self._save_and_inherit_shares(serializer, instance.folder_id)
             return
 
@@ -467,14 +467,17 @@ class DocumentViewSet(ThrottledActionsMixin, viewsets.ModelViewSet):
         # Get citation style from query params
         style = request.query_params.get('style', 'apa').lower()
 
-        # Generate citation
+        # Generate requested style plus all styles in one response for instant tab switching
         from ..services.citation_generator import CitationGenerator
         generator = CitationGenerator(document)
-        citation_text = generator.generate(style)
+        styles = ('apa', 'mla', 'chicago', 'ieee', 'harvard', 'bibtex')
+        citations = {s: generator.generate(s) for s in styles}
+        citation_text = citations.get(style) or generator.generate(style)
 
         return Response({
             'citation': citation_text,
-            'style': style
+            'style': style,
+            'citations': citations,
         }, status=status.HTTP_200_OK)
 
     @action(detail=False, methods=["post"], parser_classes=[MultiPartParser, FormParser])

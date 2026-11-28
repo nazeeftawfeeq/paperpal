@@ -5,7 +5,7 @@ import CitationsTab from './components/CitationsTab';
 import { STORAGE_KEYS } from '../shared/api/client';
 import { CONNECT_URL } from '../shared/config';
 import { AuthStatusData, MessageResponse } from '../shared/types/messages';
-import { BookOpen, ExternalLink, FileText, Loader2, MessageSquare, Search } from 'lucide-react';
+import { ArrowUpRight, BookOpen, FileText, Loader2, MessageSquare, Search } from 'lucide-react';
 
 type TabType = 'chat' | 'search' | 'citations';
 
@@ -81,8 +81,8 @@ export default function SidePanel() {
 
   if (loading) {
     return (
-      <div className="auth-container">
-        <Loader2 className="animate-spin" size={24} color="#2563eb" />
+      <div className="auth-container" role="status" aria-label="Checking PaperPal connection">
+        <Loader2 className="animate-spin" size={20} style={{ color: 'var(--muted-foreground)' }} aria-hidden="true" />
       </div>
     );
   }
@@ -90,23 +90,31 @@ export default function SidePanel() {
   if (!isAuthenticated) {
     return (
       <div className="auth-container">
-        <div className="auth-icon" aria-hidden="true">
-          <BookOpen size={28} color="#2563eb" />
+        <div className="auth-panel">
+          <div className="brand-row">
+            <span className="brand-mark" aria-hidden="true">
+              <BookOpen size={13} />
+            </span>
+            <span className="brand-name">PaperPal</span>
+          </div>
+
+          <div className="popup-connect-copy">
+            <h2 className="popup-connect-title">Connect your library</h2>
+            <p className="popup-connect-subtitle">
+              Connect your PaperPal account to chat about pages, search your library, and generate
+              citations. This panel unlocks automatically once connected.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleConnect}
+            className="btn btn-primary w-full popup-cta"
+          >
+            <span>Connect PaperPal</span>
+            <ArrowUpRight size={14} aria-hidden="true" />
+          </button>
         </div>
-        <h2 className="auth-title">Connect PaperPal</h2>
-        <p className="auth-subtitle" style={{ maxWidth: '260px' }}>
-          Connect your PaperPal account to chat about pages, search your library, and generate
-          citations. This panel updates automatically once connected.
-        </p>
-        <button
-          type="button"
-          onClick={handleConnect}
-          className="btn btn-primary"
-          style={{ padding: '10px 18px', gap: '8px' }}
-        >
-          <ExternalLink size={16} />
-          Connect to PaperPal
-        </button>
       </div>
     );
   }

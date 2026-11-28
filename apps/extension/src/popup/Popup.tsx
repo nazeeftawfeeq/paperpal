@@ -5,12 +5,13 @@ import { User } from '../shared/types/api';
 import { AuthStatusData, MessageResponse } from '../shared/types/messages';
 import {
   AlertCircle,
+  ArrowUpRight,
   BookOpen,
   Check,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   Clipboard,
-  ExternalLink,
   KeyRound,
   Library,
   Loader2,
@@ -30,6 +31,14 @@ function getInitials(user: User | null): string {
   if (parts.length === 0) return 'P';
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+function getExtensionVersion(): string {
+  try {
+    return chrome.runtime?.getManifest?.().version || '1.0.0';
+  } catch {
+    return '1.0.0';
+  }
 }
 
 export default function Popup() {
@@ -144,8 +153,9 @@ export default function Popup() {
       } else {
         setError(response.error || 'Could not verify that token.');
       }
-    } catch (err: any) {
-      setError(err?.message || 'Failed to connect. Please try again.');
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Failed to connect. Please try again.';
+      setError(message);
     } finally {
       setManualConnecting(false);
     }
@@ -190,9 +200,9 @@ export default function Popup() {
         action: 'clipPage',
         data: response.data,
       });
-    } catch (err: any) {
+    } catch (err: unknown) {
       setClipStatus('error');
-      setClipMessage(err.message || 'Error clipping page');
+      setClipMessage(err instanceof Error ? err.message : 'Error clipping page');
     }
   };
 
@@ -205,7 +215,7 @@ export default function Popup() {
       }
     } catch (err) {
       console.error('Failed to open side panel:', err);
-      setError('Failed to open side panel. Please try right-clicking the extension icon.');
+      setError('Failed to open side panel. Try right-clicking the extension icon.');
     }
   };
 
@@ -215,53 +225,71 @@ export default function Popup() {
 
   if (loading) {
     return (
-      <div className="auth-container" style={{ width: '360px', minHeight: '360px' }}>
-        <Loader2 className="animate-spin" size={24} color="#2563eb" />
+      <div className="popup-loading" role="status" aria-label="Checking PaperPal connection">
+        <Loader2 className="animate-spin" size={16} aria-hidden="true" />
+        <span>Checking connection…</span>
       </div>
     );
   }
 
   if (!isAuthenticated) {
     return (
-      <div className="auth-container" style={{ width: '360px', minHeight: '380px' }}>
-        <div className="auth-icon" aria-hidden="true">
-          <BookOpen size={28} color="#2563eb" />
-        </div>
-        <h2 className="auth-title">Connect PaperPal</h2>
-        <p className="auth-subtitle">
-          Sign in with Google or GitHub in PaperPal to clip pages, search your library, and chat
-          with articles.
-        </p>
-
-        {revokedNotice && (
-          <div className="info-message w-full">
-            <AlertCircle size={16} style={{ flexShrink: 0 }} />
-            <span>Your previous connection was revoked. Connect again to continue.</span>
+      <div className="popup-shell">
+        <header className="popup-header">
+          <div className="brand-row">
+            <span className="brand-mark" aria-hidden="true">
+              <BookOpen size={13} />
+            </span>
+            <span className="brand-name">PaperPal</span>
           </div>
-        )}
+          <span className="popup-version">v{getExtensionVersion()}</span>
+        </header>
 
-        <button
-          type="button"
-          onClick={handleOpenConnect}
-          className="btn btn-primary w-full"
-          style={{ padding: '10px 16px', gap: '8px' }}
-        >
-          <ExternalLink size={16} />
-          Connect to PaperPal
-        </button>
+        <main className="popup-connect-body">
+          <div className="popup-connect-copy">
+            <h1 className="popup-connect-title">Connect your library</h1>
+            <p className="popup-connect-subtitle">
+              Clip articles, search your papers, and ask questions about web pages right from
+              Chrome.
+            </p>
+          </div>
 
-        <div className="manual-connect-section w-full">
+          {revokedNotice && (
+            <div className="info-message" role="status">
+              <AlertCircle size={14} className="alert-icon" aria-hidden="true" />
+              <span>Your previous connection was revoked. Connect again to continue.</span>
+            </div>
+          )}
+
           <button
             type="button"
+            onClick={handleOpenConnect}
+            className="btn btn-primary w-full popup-cta"
+          >
+            <span>Connect PaperPal</span>
+            <ArrowUpRight size={14} aria-hidden="true" />
+          </button>
+        </main>
+
+        <footer className="popup-token-footer">
+          <button
+            type="button"
+            aria-expanded={showManualToken}
             onClick={() => {
               setShowManualToken((prev) => !prev);
               setError('');
             }}
             className="manual-toggle-btn"
           >
-            <KeyRound size={13} />
-            <span>Have a one-time token? Paste manually</span>
-            {showManualToken ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+            <span className="manual-toggle-label">
+              <KeyRound size={12} aria-hidden="true" />
+              <span>Paste a one-time token</span>
+            </span>
+            {showManualToken ? (
+              <ChevronUp size={13} aria-hidden="true" />
+            ) : (
+              <ChevronDown size={13} aria-hidden="true" />
+            )}
           </button>
 
           {showManualToken && (
@@ -269,17 +297,18 @@ export default function Popup() {
               <input
                 type="password"
                 placeholder="pp_ext_..."
+                aria-label="One-time extension token"
                 value={manualToken}
                 onChange={(e) => setManualToken(e.target.value)}
-                className="input"
+                className="input input-mono"
                 autoComplete="off"
                 spellCheck={false}
                 required
               />
 
               {error && (
-                <div className="error-message" style={{ marginTop: '8px', marginBottom: 0 }}>
-                  <AlertCircle size={15} style={{ flexShrink: 0 }} />
+                <div className="error-message" role="alert">
+                  <AlertCircle size={14} className="alert-icon" aria-hidden="true" />
                   <span>{error}</span>
                 </div>
               )}
@@ -288,24 +317,19 @@ export default function Popup() {
                 type="submit"
                 disabled={manualConnecting || !manualToken.trim()}
                 className="btn btn-secondary w-full"
-                style={{ marginTop: '8px', padding: '8px 12px', gap: '6px' }}
               >
                 {manualConnecting ? (
                   <>
-                    <Loader2 className="animate-spin" size={14} />
-                    Verifying...
+                    <Loader2 className="animate-spin" size={13} aria-hidden="true" />
+                    <span>Verifying…</span>
                   </>
                 ) : (
-                  'Connect with token'
+                  <span>Connect with token</span>
                 )}
               </button>
             </form>
           )}
-        </div>
-
-        <div style={{ marginTop: 'auto', paddingTop: '20px', fontSize: '12px', color: '#9ca3af' }}>
-          PaperPal Extension v1.0.0
-        </div>
+        </footer>
       </div>
     );
   }
@@ -313,161 +337,124 @@ export default function Popup() {
   const displayName = getDisplayName(user);
 
   return (
-    <div className="flex flex-col h-full bg-gray-50" style={{ width: '360px', minHeight: '400px' }}>
-      {/* Header */}
-      <div className="popup-header">
-        <div className="brand">
-          <BookOpen size={18} color="#2563eb" />
-          <span>PaperPal</span>
+    <div className="popup-shell">
+      <header className="popup-header">
+        <div className="brand-row">
+          <span className="brand-mark" aria-hidden="true">
+            <BookOpen size={13} />
+          </span>
+          <span className="brand-name">PaperPal</span>
         </div>
         <div
           className="user-avatar"
           title={user?.email ? `${displayName} (${user.email})` : displayName}
+          aria-label={displayName}
         >
           {getInitials(user)}
         </div>
-      </div>
+      </header>
 
-      {/* Main Content */}
-      <div className="dashboard-content">
-        {/* Clip Card */}
-        <div className="card clip-card">
-          <div className="clip-header">
-            <div>
-              <h3 style={{ margin: 0, fontSize: '15px', fontWeight: '600', color: '#111827' }}>
-                Current Page
-              </h3>
-              <p style={{ margin: '4px 0 0 0', fontSize: '12px', color: '#4b5563' }}>
-                Save this page to your library
-              </p>
-            </div>
-            <div className="clip-icon">
-              <Clipboard size={20} />
-            </div>
+      <main>
+        <section className="popup-clip-section">
+          <div className="popup-section-head">
+            <h2 className="popup-section-title">Current page</h2>
+            <span className="popup-section-hint">Save to library</span>
           </div>
 
           <button
+            type="button"
             onClick={handleClipPage}
             disabled={clipStatus === 'loading' || clipStatus === 'success'}
-            className={`btn w-full justify-center ${
+            className={`btn w-full popup-cta ${
               clipStatus === 'success' ? 'btn-success' : 'btn-primary'
             }`}
-            style={{ padding: '10px' }}
           >
             {clipStatus === 'loading' ? (
-              <Loader2 className="animate-spin" size={16} style={{ marginRight: '8px' }} />
+              <Loader2 className="animate-spin" size={14} aria-hidden="true" />
             ) : clipStatus === 'success' ? (
-              <Check size={16} style={{ marginRight: '8px' }} />
+              <Check size={14} aria-hidden="true" />
             ) : clipStatus === 'error' ? (
-              <AlertCircle size={16} style={{ marginRight: '8px' }} />
+              <AlertCircle size={14} aria-hidden="true" />
             ) : (
-              <Clipboard size={16} style={{ marginRight: '8px' }} />
+              <Clipboard size={14} aria-hidden="true" />
             )}
-            {clipStatus === 'loading'
-              ? 'Clipping...'
-              : clipStatus === 'success'
-                ? 'Saved!'
-                : clipStatus === 'error'
-                  ? 'Retry Clip'
-                  : 'Clip to Library'}
+            <span>
+              {clipStatus === 'loading'
+                ? 'Clipping…'
+                : clipStatus === 'success'
+                  ? 'Saved to library'
+                  : clipStatus === 'error'
+                    ? 'Retry clip'
+                    : 'Clip to library'}
+            </span>
           </button>
 
           {clipMessage && (
             <div
-              style={{
-                marginTop: '8px',
-                fontSize: '12px',
-                textAlign: 'center',
-                color: clipStatus === 'success' ? '#059669' : '#dc2626',
-              }}
+              role={clipStatus === 'error' ? 'alert' : 'status'}
+              className={`clip-status ${
+                clipStatus === 'success' ? 'clip-status-success' : 'clip-status-error'
+              }`}
             >
               {clipMessage}
             </div>
           )}
-        </div>
+        </section>
 
-        {/* Quick Actions */}
-        <div className="action-grid">
-          <div className="card action-card card-hover" onClick={handleOpenChat}>
-            <div
-              className="action-icon-wrapper"
-              style={{ backgroundColor: '#f3e8ff', color: '#9333ea' }}
-            >
-              <MessageSquare size={20} />
-            </div>
-            <span style={{ fontSize: '13px', fontWeight: '500', color: '#111827' }}>AI Chat</span>
-          </div>
+        <nav className="popup-menu" aria-label="Quick actions">
+          <button type="button" className="popup-menu-item" onClick={handleOpenChat}>
+            <span className="popup-menu-icon" aria-hidden="true">
+              <MessageSquare size={14} />
+            </span>
+            <span className="popup-menu-text">
+              <span className="popup-menu-title">Open side panel</span>
+              <span className="popup-menu-desc">Ask, search &amp; cite this page</span>
+            </span>
+            <ChevronRight size={14} className="popup-menu-trailing" aria-hidden="true" />
+          </button>
 
-          <div className="card action-card card-hover" onClick={handleOpenLibrary}>
-            <div
-              className="action-icon-wrapper"
-              style={{ backgroundColor: '#ffedd5', color: '#ea580c' }}
-            >
-              <Library size={20} />
-            </div>
-            <span style={{ fontSize: '13px', fontWeight: '500', color: '#111827' }}>Library</span>
-          </div>
-        </div>
+          <button type="button" className="popup-menu-item" onClick={handleOpenLibrary}>
+            <span className="popup-menu-icon" aria-hidden="true">
+              <Library size={14} />
+            </span>
+            <span className="popup-menu-text">
+              <span className="popup-menu-title">Open library</span>
+              <span className="popup-menu-desc">Browse your saved papers</span>
+            </span>
+            <ArrowUpRight size={14} className="popup-menu-trailing" aria-hidden="true" />
+          </button>
+        </nav>
 
         {error && (
-          <div className="error-message" style={{ marginBottom: 0 }}>
-            <AlertCircle size={15} style={{ flexShrink: 0 }} />
-            <span>{error}</span>
+          <div className="popup-inline-error">
+            <div className="error-message" role="alert">
+              <AlertCircle size={14} className="alert-icon" aria-hidden="true" />
+              <span>{error}</span>
+            </div>
           </div>
         )}
-      </div>
+      </main>
 
-      {/* Footer */}
-      <div className="popup-footer">
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-            color: '#059669',
-            fontWeight: '500',
-            minWidth: 0,
-          }}
-          title={user?.email || displayName}
-        >
-          <div
-            style={{
-              width: '8px',
-              height: '8px',
-              borderRadius: '50%',
-              backgroundColor: '#059669',
-              flexShrink: 0,
-            }}
-          />
-          <span
-            style={{
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            {displayName}
-          </span>
+      <footer className="popup-footer">
+        <div className="popup-connection" title={user?.email || displayName}>
+          <span className="popup-status-dot" aria-hidden="true" />
+          <span className="popup-user-name">{displayName}</span>
         </div>
         <button
           type="button"
           onClick={handleDisconnect}
           disabled={disconnecting}
-          className="btn-ghost"
-          style={{
-            padding: '4px 8px',
-            fontSize: '12px',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '4px',
-            flexShrink: 0,
-          }}
+          className="btn btn-danger-ghost popup-disconnect-btn"
           title="Revoke this extension's access token and disconnect"
         >
-          {disconnecting ? <Loader2 className="animate-spin" size={14} /> : <Unlink size={14} />}
-          {disconnecting ? 'Disconnecting...' : 'Disconnect'}
+          {disconnecting ? (
+            <Loader2 className="animate-spin" size={12} aria-hidden="true" />
+          ) : (
+            <Unlink size={12} aria-hidden="true" />
+          )}
+          <span>{disconnecting ? 'Disconnecting…' : 'Disconnect'}</span>
         </button>
-      </div>
+      </footer>
     </div>
   );
 }

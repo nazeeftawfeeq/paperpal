@@ -8,9 +8,10 @@ import { createPortal } from "react-dom";
 import { AlertCircle, ArrowUp, Loader2, Quote, Square, X } from "lucide-react";
 
 import { Button } from "../../../components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../../../components/ui/dialog";
 import { cn } from "../../../lib/utils";
 import { useGoToPage } from "../navigation/useGoToPage";
+
+export { ConfirmDialog } from "../../../components/ui/confirm-dialog";
 
 /** Pages a message cites: "page 5" / "Page 7" in its text, plus an explicit reference. */
 // eslint-disable-next-line react-refresh/only-export-components
@@ -204,48 +205,6 @@ export function Composer({
       </div>
       {hint && <p className="tw:mt-1.5 tw:px-2 tw:text-center tw:text-[11px] tw:leading-tight tw:text-muted-foreground">{hint}</p>}
     </div>
-  );
-}
-
-/** A yes/no dialog for something that can't be undone (instead of `window.confirm`). */
-export function ConfirmDialog({
-  open,
-  onOpenChange,
-  title,
-  description,
-  confirmLabel,
-  onConfirm,
-}: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-  title: string;
-  description: string;
-  confirmLabel: string;
-  onConfirm: () => void;
-}) {
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="tw:sm:max-w-sm" showCloseButton={false}>
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>{description}</DialogDescription>
-        </DialogHeader>
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
-            Cancel
-          </Button>
-          <Button
-            variant="destructive"
-            onClick={() => {
-              onOpenChange(false);
-              onConfirm();
-            }}
-          >
-            {confirmLabel}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   );
 }
 

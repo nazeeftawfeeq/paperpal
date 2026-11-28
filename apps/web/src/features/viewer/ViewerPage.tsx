@@ -17,7 +17,6 @@ import { LinkLayer } from "@embedpdf/react/link";
 import { SearchLayer, useSearch } from "@embedpdf/react/search";
 
 import { Button } from "../../components/ui/button";
-import { Toaster } from "../../components/ui/sonner";
 import { TooltipProvider } from "../../components/ui/tooltip";
 import { getDocument, getReadingState, type Document, type ReadingState } from "../../lib/api";
 import { cn } from "../../lib/utils";
@@ -200,8 +199,14 @@ function Pages() {
   );
 }
 
-function Layout({ readingState }: { readingState: Promise<ReadingState | null> }) {
-  const { doc, role, theme, focusMode, barHidden } = useViewer();
+function Layout({
+  readingState,
+  onDocumentUpdated,
+}: {
+  readingState: Promise<ReadingState | null>;
+  onDocumentUpdated: (updated: Document) => void;
+}) {
+  const { doc, role, focusMode, barHidden } = useViewer();
   const { exports, start, remove, cancel, download } = useExports();
   const [shareOpen, setShareOpen] = useState(false);
   const [citeOpen, setCiteOpen] = useState(false);
@@ -296,8 +301,14 @@ function Layout({ readingState }: { readingState: Promise<ReadingState | null> }
             onSharesChange={() => setSharesVersion((v) => v + 1)}
           />
         )}
-        {citeOpen && <CitationsModal isOpen={citeOpen} onClose={() => setCiteOpen(false)} document={doc} />}
-        <Toaster theme={theme === "dark" ? "dark" : "light"} />
+        {citeOpen && (
+          <CitationsModal
+            isOpen={citeOpen}
+            onClose={() => setCiteOpen(false)}
+            document={doc}
+            onDocumentUpdated={onDocumentUpdated}
+          />
+        )}
       </ColorMeanings>
     </TooltipProvider>
   );
@@ -333,16 +344,19 @@ export default function ViewerPage() {
     };
   }, [documentId, retryTick]);
 
+  const docId = doc?.id;
+  const docFile = doc?.file;
+  const docTitle = doc?.title;
   const initialDocuments = useMemo(() => {
-    if (!doc) return null;
+    if (!docId || !docFile || !docTitle) return null;
     const source = async (): Promise<OpenInput> => {
       // `file` is absolute; `file_url` is relative on localhost, which the Vite dev server can't serve.
-      const r = await fetch(doc.file);
+      const r = await fetch(docFile);
       if (!r.ok) throw new Error(`PDF download failed (${r.status})`);
-      return { kind: "bytes", id: `doc-${doc.id}`, bytes: new Uint8Array(await r.arrayBuffer()) };
+      return { kind: "bytes", id: `doc-${docId}`, bytes: new Uint8Array(await r.arrayBuffer()) };
     };
-    return [{ name: doc.title, source }];
-  }, [doc]);
+    return [{ name: docTitle, source }];
+  }, [docId, docFile, docTitle]);
 
   if (error) {
     return (
@@ -378,7 +392,7 @@ export default function ViewerPage() {
         identity={{ userId: String(currentUser.id), displayName: currentUser.first_name || currentUser.username }}
         renderError={() => <Centered>The PDF engine couldn't start. Reload the page to try again.</Centered>}
       >
-        <Layout readingState={readingState} />
+        <Layout readingState={readingState} onDocumentUpdated={setDoc} />
       </Viewer>
     </ViewerProvider>
   );

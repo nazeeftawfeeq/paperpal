@@ -1,6 +1,9 @@
-import { X, FileText, RotateCw } from "lucide-react";
-import type { UploadItem } from "../types/upload";
 import { formatDistanceToNow } from "date-fns";
+import { FileText, RotateCw, X } from "lucide-react";
+
+import { Button } from "../../../components/ui/button";
+import { cn } from "../../../lib/utils";
+import type { UploadItem } from "../types/upload";
 
 interface UploadProgressItemProps {
   upload: UploadItem;
@@ -15,7 +18,7 @@ function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function getStatusText(status: UploadItem["status"]) {
+function getStatusText(status: UploadItem["status"]): string {
   switch (status) {
     case "pending":
     case "extracting":
@@ -29,20 +32,9 @@ function getStatusText(status: UploadItem["status"]) {
     case "embeddings":
       return "Generating embeddings";
     case "completed":
-      return "Done";
+      return "Ready";
     case "failed":
       return "Failed";
-  }
-}
-
-function getProgressColor(status: UploadItem["status"]) {
-  switch (status) {
-    case "completed":
-      return "#0d6efd"; // Bootstrap primary blue
-    case "failed":
-      return "#dc3545"; // Bootstrap danger red
-    default:
-      return "#0d6efd"; // Bootstrap primary blue
   }
 }
 
@@ -53,96 +45,74 @@ export function UploadProgressItem({
   onCancel,
 }: UploadProgressItemProps) {
   const isActive = upload.status !== "completed" && upload.status !== "failed";
+  const isFailed = upload.status === "failed";
   const statusText = getStatusText(upload.status);
-  const progressColor = getProgressColor(upload.status);
 
   return (
-    <div
-      className="d-flex align-items-start gap-3 py-2 px-2"
-      style={{ borderBottom: "1px solid #e9ecef" }}
-    >
-      {/* File Icon */}
+    <div className="tw:flex tw:items-start tw:gap-2.5 tw:border-b tw:border-border tw:px-3.5 tw:py-2.5 last:tw:border-b-0">
       <div
-        className="d-flex align-items-center justify-content-center flex-shrink-0"
-        style={{
-          width: 32,
-          height: 32,
-          backgroundColor: "#f8f9fa",
-          borderRadius: 4,
-        }}
+        aria-hidden
+        className="tw:mt-0.5 tw:flex tw:size-8 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-md tw:bg-muted tw:text-muted-foreground"
       >
-        <FileText size={18} color="#6c757d" />
+        <FileText className="tw:size-4" />
       </div>
 
-      {/* Content */}
-      <div className="flex-grow-1" style={{ minWidth: 0 }}>
-        {/* Filename and Cancel */}
-        <div className="d-flex align-items-center justify-content-between gap-2 mb-1">
-          <span
-            className="text-truncate"
-            style={{ fontSize: "0.875rem", fontWeight: 500, color: "#212529" }}
-          >
+      <div className="tw:min-w-0 tw:flex-1">
+        <div className="tw:flex tw:items-center tw:justify-between tw:gap-2">
+          <span className="tw:truncate tw:text-sm tw:font-medium tw:text-foreground">
             {upload.filename}
           </span>
-          <button
-            onClick={() =>
-              isActive ? onCancel(upload.id) : onRemove(upload.id)
-            }
-            className="btn btn-sm p-0 border-0 bg-transparent flex-shrink-0"
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            onClick={() => (isActive ? onCancel(upload.id) : onRemove(upload.id))}
+            aria-label={isActive ? `Cancel ${upload.filename}` : `Dismiss ${upload.filename}`}
             title={isActive ? "Cancel" : "Remove"}
-            style={{ width: 20, height: 20 }}
+            className="pp-compact-icon tw:size-6 tw:shrink-0 tw:text-muted-foreground tw:hover:text-foreground"
           >
-            <X size={16} color="#6c757d" />
-          </button>
+            <X className="tw:size-3.5" aria-hidden />
+          </Button>
         </div>
 
-        {/* Status and Progress */}
-        <div className="d-flex align-items-center gap-2 mb-1">
-          <span style={{ fontSize: "0.75rem", color: "#6c757d" }}>
-            {statusText}...{upload.progress}%
+        <div className="tw:mt-0.5 tw:flex tw:items-center tw:justify-between tw:gap-2 tw:text-xs">
+          <span className={cn(isFailed ? "tw:text-destructive" : "tw:text-muted-foreground")}>
+            {isActive ? `${statusText}…` : statusText}
           </span>
+          <span className="tw:tabular-nums tw:text-muted-foreground">{upload.progress}%</span>
         </div>
 
-        {/* Progress Bar */}
         <div
-          className="position-relative mb-1"
-          style={{
-            width: "100%",
-            height: 3,
-            backgroundColor: "#e9ecef",
-            borderRadius: 2,
-            overflow: "hidden",
-          }}
+          role="progressbar"
+          aria-valuenow={upload.progress}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          className="tw:mt-1.5 tw:h-1 tw:w-full tw:overflow-hidden tw:rounded-full tw:bg-muted"
         >
           <div
-            style={{
-              position: "absolute",
-              left: 0,
-              top: 0,
-              height: "100%",
-              width: `${upload.progress}%`,
-              backgroundColor: progressColor,
-              transition: "width 0.3s ease-out",
-            }}
+            style={{ width: `${upload.progress}%` }}
+            className={cn(
+              "tw:h-full tw:rounded-full tw:transition-[width] tw:duration-300 tw:ease-out",
+              isFailed ? "tw:bg-destructive" : "tw:bg-primary",
+            )}
           />
         </div>
 
-        {/* File Size and Time */}
-        <div className="d-flex align-items-center justify-content-between">
-          <span style={{ fontSize: "0.75rem", color: "#6c757d" }}>
-            {formatFileSize(upload.fileSize)} • Started{" "}
-            {formatDistanceToNow(upload.startedAt, { addSuffix: true })}
+        <div className="tw:mt-1.5 tw:flex tw:items-center tw:justify-between tw:gap-2 tw:text-[11px] tw:text-muted-foreground">
+          <span className="tw:truncate tw:tabular-nums">
+            {formatFileSize(upload.fileSize)} · {formatDistanceToNow(upload.startedAt, { addSuffix: true })}
           </span>
-
-          {upload.status === "failed" && (
-            <button
+          {isFailed && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
               onClick={() => onRetry(upload.id)}
-              className="btn btn-link p-0 text-decoration-none d-flex align-items-center gap-1"
-              style={{ fontSize: "0.75rem" }}
+              className="pp-compact tw:h-6 tw:px-2 tw:text-xs tw:text-primary"
             >
-              <RotateCw size={12} />
+              <RotateCw className="tw:size-3" aria-hidden />
               Retry
-            </button>
+            </Button>
           )}
         </div>
       </div>

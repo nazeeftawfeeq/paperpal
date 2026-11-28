@@ -1,487 +1,512 @@
-import { useState, useEffect, useCallback } from 'react';
-import { X, Copy, Download, CheckCircle } from 'lucide-react';
-import { getCitation } from '../../lib/api';
-import type { CitationStyle, Document } from '../../lib/api';
-import { useMobile } from '../../hooks/useMobile';
+import { useCallback, useEffect, useId, useState } from "react";
+import { Check, ChevronDown, ChevronUp, Copy, Download, Loader2, Pencil } from "lucide-react";
+import { toast } from "sonner";
 
-interface CitationsModalProps {
+import { Button } from "../../components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "../../components/ui/dialog";
+import { Input } from "../../components/ui/input";
+import { Skeleton } from "../../components/ui/skeleton";
+import { Tabs, TabsList, TabsTrigger } from "../../components/ui/tabs";
+import {
+  getCitation,
+  updateDocumentMetadata,
+  type CitationStyle,
+  type Document,
+  type DocumentMetadataPatch,
+} from "../../lib/api";
+import { apiErrorMessage } from "../../lib/errors";
+import { cn } from "../../lib/utils";
+
+export interface CitationsModalProps {
   isOpen: boolean;
   onClose: () => void;
   document: Document;
+  onDocumentUpdated?: (updated: Document) => void;
 }
 
-interface CitationStyleOption {
-  value: CitationStyle;
-  label: string;
-}
-
-const CITATION_STYLES: CitationStyleOption[] = [
-  { value: 'apa', label: 'APA (7th edition)' },
-  { value: 'mla', label: 'MLA (9th edition)' },
-  { value: 'chicago', label: 'Chicago (17th edition)' },
-  { value: 'ieee', label: 'IEEE' },
-  { value: 'harvard', label: 'Harvard' },
-  { value: 'bibtex', label: 'BibTeX' },
+const CITATION_STYLES: ReadonlyArray<{ value: CitationStyle; label: string }> = [
+  { value: "apa", label: "APA" },
+  { value: "mla", label: "MLA" },
+  { value: "chicago", label: "Chicago" },
+  { value: "ieee", label: "IEEE" },
+  { value: "harvard", label: "Harvard" },
+  { value: "bibtex", label: "BibTeX" },
 ];
 
-export function CitationsModal({ isOpen, onClose, document: doc }: CitationsModalProps) {
-  const { isMobile } = useMobile();
-  const [selectedStyle, setSelectedStyle] = useState<CitationStyle>('apa');
-  const [citation, setCitation] = useState<string>('');
+type MetadataFormState = {
+  extracted_title: string;
+  author: string;
+  publication_year: string;
+  doi: string;
+  journal: string;
+  publisher: string;
+  volume: string;
+  issue: string;
+  pages: string;
+  url: string;
+};
+
+function formFromDocument(doc: Document): MetadataFormState {
+  return {
+    extracted_title: doc.extracted_title ?? "",
+    author: doc.author ?? "",
+    publication_year: doc.publication_year != null ? String(doc.publication_year) : "",
+    doi: doc.doi ?? "",
+    journal: doc.journal ?? "",
+    publisher: doc.publisher ?? "",
+    volume: doc.volume ?? "",
+    issue: doc.issue ?? "",
+    pages: doc.pages ?? "",
+    url: doc.url ?? "",
+  };
+}
+
+export function CitationsModal({
+  isOpen,
+  onClose,
+  document: docProp,
+  onDocumentUpdated,
+}: CitationsModalProps) {
+  const formId = useId();
+  const [currentDoc, setCurrentDoc] = useState<Document>(docProp);
+  const [selectedStyle, setSelectedStyle] = useState<CitationStyle>("apa");
+  const [citationsByStyle, setCitationsByStyle] = useState<Partial<Record<CitationStyle, string>>>({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
-  // Handle ESC key
+  const [editOpen, setEditOpen] = useState(false);
+  const [form, setForm] = useState<MetadataFormState>(() => formFromDocument(docProp));
+  const [savingMeta, setSavingMeta] = useState(false);
+  const [metaError, setMetaError] = useState<string | null>(null);
+
+  const canEdit = currentDoc.my_role === "owner";
+
+  // Sync with prop when opening or switching documents.
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        onClose();
-      }
-    };
+    setCurrentDoc(docProp);
+    setForm(formFromDocument(docProp));
+    setMetaError(null);
+    setEditOpen(false);
+    setCitationsByStyle({});
+  }, [docProp]);
 
-    if (isOpen) {
-      document.addEventListener('keydown', handleKeyDown);
-    }
-
-    return () => {
-      document.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [isOpen, onClose]);
-
-  const fetchCitation = useCallback(async (style: CitationStyle) => {
+  const loadCitations = useCallback(async (docId: number, style: CitationStyle) => {
     setLoading(true);
     setError(null);
     try {
-      const response = await getCitation(doc.id, style);
-      setCitation(response.citation);
+      const response = await getCitation(docId, style);
+      setCitationsByStyle((prev) => ({
+        ...prev,
+        ...(response.citations ?? {}),
+        [style]: response.citation,
+      }));
     } catch (err) {
-      console.error('Failed to fetch citation:', err);
-      setError('Unable to generate citation. Some metadata may be missing.');
+      setError(apiErrorMessage(err, "Unable to generate citation right now."));
     } finally {
       setLoading(false);
     }
-  }, [doc.id]);
+  }, []);
 
-  // Fetch citation when modal opens or style changes
+  // Fetch once on open (or when switching to a style that wasn't returned in bulk).
   useEffect(() => {
-    if (isOpen) {
-      fetchCitation(selectedStyle);
-    }
-  }, [isOpen, selectedStyle, fetchCitation]);
+    if (!isOpen) return;
+    if (citationsByStyle[selectedStyle]) return;
+    void loadCitations(currentDoc.id, selectedStyle);
+  }, [isOpen, currentDoc.id, selectedStyle, citationsByStyle, loadCitations]);
 
-  // Reset copied state after 2 seconds
   useEffect(() => {
-    if (copied) {
-      const timer = setTimeout(() => setCopied(false), 2000);
-      return () => clearTimeout(timer);
-    }
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 1800);
+    return () => window.clearTimeout(timer);
   }, [copied]);
 
-  const handleCopyToClipboard = async () => {
+  const activeCitation = citationsByStyle[selectedStyle] ?? "";
+  const title = currentDoc.extracted_title || currentDoc.title;
+
+  const handleCopy = async () => {
+    if (!activeCitation) return;
     try {
-      await navigator.clipboard.writeText(citation);
+      await navigator.clipboard.writeText(activeCitation);
       setCopied(true);
-    } catch (err) {
-      console.error('Failed to copy to clipboard:', err);
+      toast.success("Citation copied");
+    } catch {
+      toast.error("Couldn't copy citation to clipboard.");
     }
   };
 
   const handleDownloadBib = () => {
-    if (selectedStyle !== 'bibtex') return;
-
-    const blob = new Blob([citation], { type: 'text/plain' });
+    if (selectedStyle !== "bibtex" || !activeCitation) return;
+    const blob = new Blob([activeCitation], { type: "application/x-bibtex;charset=utf-8" });
     const url = URL.createObjectURL(blob);
-    const a = window.document.createElement('a');
+    const a = window.document.createElement("a");
     a.href = url;
-    a.download = `${doc.title.replace(/[^a-z0-9]/gi, '_').toLowerCase()}.bib`;
+    const safeName = (title || "citation").replace(/[^a-z0-9]+/gi, "_").replace(/^_|_$/g, "").toLowerCase();
+    a.download = `${safeName || "citation"}.bib`;
     window.document.body.appendChild(a);
     a.click();
     window.document.body.removeChild(a);
     URL.revokeObjectURL(url);
+    toast.success("Downloaded .bib file");
   };
 
-  const handleBackdropClick = (e: React.MouseEvent) => {
-    if (e.target === e.currentTarget) {
-      onClose();
+  const handleSaveMetadata = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setMetaError(null);
+
+    const yearRaw = form.publication_year.trim();
+    let parsedYear: number | null = null;
+    if (yearRaw) {
+      if (!/^\d{4}$/.test(yearRaw)) {
+        setMetaError("Publication year must be a 4-digit year (1000–2100).");
+        return;
+      }
+      parsedYear = Number(yearRaw);
+      if (parsedYear < 1000 || parsedYear > 2100) {
+        setMetaError("Publication year must be between 1000 and 2100.");
+        return;
+      }
+    }
+
+    const patch: DocumentMetadataPatch = {
+      extracted_title: form.extracted_title.trim(),
+      author: form.author.trim(),
+      publication_year: parsedYear,
+      doi: form.doi.trim(),
+      journal: form.journal.trim(),
+      publisher: form.publisher.trim(),
+      volume: form.volume.trim(),
+      issue: form.issue.trim(),
+      pages: form.pages.trim(),
+      url: form.url.trim(),
+    };
+
+    setSavingMeta(true);
+    try {
+      const updated = await updateDocumentMetadata(currentDoc.id, patch);
+      setCurrentDoc(updated);
+      setForm(formFromDocument(updated));
+      onDocumentUpdated?.(updated);
+      setCitationsByStyle({});
+      setEditOpen(false);
+      toast.success("Metadata updated");
+      await loadCitations(updated.id, selectedStyle);
+    } catch (err) {
+      setMetaError(apiErrorMessage(err, "Couldn't save metadata. Check your fields and try again."));
+    } finally {
+      setSavingMeta(false);
     }
   };
 
-  if (!isOpen) return null;
+  const updateField = (key: keyof MetadataFormState, value: string) => {
+    setForm((prev) => ({ ...prev, [key]: value }));
+    if (metaError) setMetaError(null);
+  };
 
-  const title = doc.extracted_title || doc.title;
-  const author = doc.author;
-  const year = doc.publication_year;
-  const doi = doc.doi;
-  const journal = doc.journal;
-  const publisher = doc.publisher;
+  return (
+    <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="tw:sm:max-w-xl">
+        <DialogHeader>
+          <DialogTitle>Cite</DialogTitle>
+          <DialogDescription className="tw:flex tw:items-baseline tw:gap-1.5 tw:truncate">
+            <span className="tw:truncate tw:text-foreground/80">{title}</span>
+            {currentDoc.publication_year && (
+              <span className="tw:shrink-0 tw:tabular-nums">· {currentDoc.publication_year}</span>
+            )}
+          </DialogDescription>
+        </DialogHeader>
 
-  // Mobile: Full-screen modal
-  if (isMobile) {
-    return (
-      <>
-        {/* Backdrop */}
-        <div
-          className="position-fixed top-0 start-0 w-100 h-100"
-          style={{
-            backgroundColor: "rgba(0,0,0,0.5)",
-            zIndex: 1060,
-          }}
-          onClick={onClose}
-        />
-
-        {/* Full-screen modal */}
-        <div
-          className="position-fixed top-0 start-0 w-100 h-100 bg-body d-flex flex-column"
-          style={{
-            zIndex: 1061,
-            paddingTop: "env(safe-area-inset-top)",
-            paddingBottom: "env(safe-area-inset-bottom)",
-          }}
-          onClick={(e) => e.stopPropagation()}
+        {/* Segmented style tabs */}
+        <Tabs
+          value={selectedStyle}
+          onValueChange={(val) => setSelectedStyle(val as CitationStyle)}
+          className="tw:gap-3"
         >
-          {/* Header */}
-          <div
-            className="d-flex align-items-center justify-content-between px-3 py-3"
-            style={{ borderBottom: "1px solid #e9ecef" }}
-          >
-            <button
-              className="btn btn-sm p-0"
-              onClick={onClose}
-              style={{
-                background: "none",
-                border: "none",
-                color: "var(--bs-secondary-color)",
-                width: "32px",
-                height: "32px",
-                borderRadius: "50%",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-            >
-              <X size={20} />
-            </button>
-            <h6 className="mb-0" style={{ fontSize: "1rem", fontWeight: 600 }}>
-              Citations
-            </h6>
-            <div style={{ width: "32px" }} />
+          <div className="tw:overflow-x-auto tw:-mx-1 tw:px-1">
+            <TabsList className="tw:h-auto tw:min-h-9 tw:w-full tw:min-w-max">
+              {CITATION_STYLES.map((style) => (
+                <TabsTrigger
+                  key={style.value}
+                  value={style.value}
+                  className="pp-compact tw:px-2.5 tw:text-xs"
+                >
+                  {style.label}
+                </TabsTrigger>
+              ))}
+            </TabsList>
           </div>
 
-          {/* Scrollable Content */}
-          <div className="flex-fill overflow-auto px-3 py-3">
-            {/* Document Information Card */}
-            <div className="mb-4">
-              <h6 className="fw-semibold mb-2" style={{ fontSize: "0.95rem" }}>
-                Document Information
-              </h6>
-              <div className="bg-body-tertiary rounded-3 p-3">
-                <div className="mb-2">
-                  <strong style={{ fontSize: "0.875rem" }}>Title:</strong>{' '}
-                  <span className="text-muted" style={{ fontSize: "0.875rem" }}>{title}</span>
-                </div>
-                {author && (
-                  <div className="mb-2">
-                    <strong style={{ fontSize: "0.875rem" }}>Author(s):</strong>{' '}
-                    <span className="text-muted" style={{ fontSize: "0.875rem" }}>{author}</span>
-                  </div>
-                )}
-                {year && (
-                  <div className="mb-2">
-                    <strong style={{ fontSize: "0.875rem" }}>Year:</strong>{' '}
-                    <span className="text-muted" style={{ fontSize: "0.875rem" }}>{year}</span>
-                  </div>
-                )}
-                {doi && (
-                  <div className="mb-2">
-                    <strong style={{ fontSize: "0.875rem" }}>DOI:</strong>{' '}
-                    <span className="text-muted" style={{ fontSize: "0.875rem", wordBreak: "break-all" }}>{doi}</span>
-                  </div>
-                )}
-                {journal && (
-                  <div className="mb-2">
-                    <strong style={{ fontSize: "0.875rem" }}>Journal:</strong>{' '}
-                    <span className="text-muted" style={{ fontSize: "0.875rem" }}>{journal}</span>
-                  </div>
-                )}
-                {publisher && (
-                  <div className="mb-2">
-                    <strong style={{ fontSize: "0.875rem" }}>Publisher:</strong>{' '}
-                    <span className="text-muted" style={{ fontSize: "0.875rem" }}>{publisher}</span>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Citation Style Selector */}
-            <div className="mb-3">
-              <label htmlFor="citation-style" className="form-label fw-semibold" style={{ fontSize: "0.875rem" }}>
-                Citation Style
-              </label>
-              <select
-                id="citation-style"
-                className="form-select"
-                value={selectedStyle}
-                onChange={(e) => setSelectedStyle(e.target.value as CitationStyle)}
-                style={{ fontSize: "0.9375rem", padding: "10px" }}
-              >
-                {CITATION_STYLES.map((style) => (
-                  <option key={style.value} value={style.value}>
-                    {style.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* Citation Preview */}
-            <div className="mb-3">
-              <label className="form-label fw-semibold" style={{ fontSize: "0.875rem" }}>Preview</label>
-              <div
-                className={`border rounded-3 p-3 ${error ? 'border-danger' : ''}`}
-                style={{
-                  minHeight: '120px',
-                  fontFamily: 'monospace',
-                  fontSize: '0.875rem',
-                  backgroundColor: error ? "var(--bs-danger-bg-subtle)" : "var(--bs-tertiary-bg)",
-                }}
-              >
-                {loading && (
-                  <div className="text-center text-muted">
-                    <div className="spinner-border spinner-border-sm me-2" role="status">
-                      <span className="visually-hidden">Loading...</span>
-                    </div>
-                    Generating citation...
-                  </div>
-                )}
-                {error && (
-                  <div className="text-danger">
-                    <p className="mb-0" style={{ fontSize: "0.875rem" }}>{error}</p>
-                  </div>
-                )}
-                {!loading && !error && citation && (
-                  <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
-                    {citation}
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* Footer */}
+          {/* Citation preview box */}
           <div
-            className="d-flex flex-column gap-2 px-3 py-3"
-            style={{ borderTop: "1px solid #e9ecef" }}
+            className={cn(
+              "tw:min-h-28 tw:rounded-lg tw:border tw:p-3.5",
+              error
+                ? "tw:border-destructive/40 tw:bg-destructive/5 tw:text-destructive"
+                : "tw:border-border tw:bg-muted/40 tw:text-foreground",
+            )}
           >
-            <button
-              onClick={handleCopyToClipboard}
-              className="btn btn-primary w-100 d-flex align-items-center justify-content-center gap-2"
-              disabled={loading || !!error || !citation}
-              style={{
-                fontSize: "0.9375rem",
-                padding: "12px",
-                borderRadius: "12px",
-                fontWeight: 600,
-              }}
-            >
-              {copied ? (
-                <>
-                  <CheckCircle size={18} />
-                  Copied!
-                </>
-              ) : (
-                <>
-                  <Copy size={18} />
-                  Copy to Clipboard
-                </>
-              )}
-            </button>
-            {selectedStyle === 'bibtex' && (
-              <button
-                onClick={handleDownloadBib}
-                className="btn btn-outline-secondary w-100 d-flex align-items-center justify-content-center gap-2"
-                disabled={loading || !!error || !citation}
-                style={{
-                  fontSize: "0.9375rem",
-                  padding: "12px",
-                  borderRadius: "12px",
-                }}
-              >
-                <Download size={18} />
-                Download .bib
-              </button>
+            {loading && !activeCitation ? (
+              <div className="tw:space-y-2" aria-busy aria-label="Generating citation">
+                <Skeleton className="tw:h-3.5 tw:w-11/12" />
+                <Skeleton className="tw:h-3.5 tw:w-4/5" />
+                <Skeleton className="tw:h-3.5 tw:w-3/5" />
+              </div>
+            ) : error ? (
+              <p role="alert" className="tw:text-sm">
+                {error}
+              </p>
+            ) : selectedStyle === "bibtex" ? (
+              <pre className="tw:m-0 tw:overflow-x-auto tw:font-mono tw:text-xs tw:leading-relaxed tw:whitespace-pre-wrap tw:break-words tw:select-all">
+                {activeCitation}
+              </pre>
+            ) : (
+              <p className="tw:text-sm tw:leading-relaxed tw:whitespace-pre-wrap tw:break-words tw:select-all">
+                {activeCitation}
+              </p>
             )}
           </div>
-        </div>
-      </>
-    );
-  }
+        </Tabs>
 
-  // Desktop: Centered modal
-  return (
-    <div
-      className="position-fixed top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center"
-      style={{
-        backgroundColor: 'rgba(0, 0, 0, 0.4)',
-        backdropFilter: 'blur(2px)',
-        zIndex: 1060,
-      }}
-      onClick={handleBackdropClick}
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="citations-modal-title"
-    >
-      <div
-        className="bg-body rounded-4 shadow-lg border overflow-hidden"
-        style={{
-          width: '90%',
-          maxWidth: '600px',
-          maxHeight: '80vh',
-          display: 'flex',
-          flexDirection: 'column',
-        }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Header */}
-        <div className="d-flex justify-content-between align-items-center p-3 border-bottom">
-          <h5 className="mb-0 fw-bold" id="citations-modal-title">
-            Citations
-          </h5>
-          <button
-            onClick={onClose}
-            className="btn btn-sm btn-light border-0"
-            aria-label="Close"
-          >
-            <X size={20} />
-          </button>
-        </div>
-
-        {/* Body */}
-        <div className="p-3" style={{ overflowY: 'auto', flex: 1 }}>
-          {/* Document Information Card */}
-          <div className="mb-4">
-            <h6 className="fw-semibold mb-2">Document Information</h6>
-            <div className="bg-body-tertiary rounded-3 p-3">
-              <div className="mb-2">
-                <strong>Title:</strong>{' '}
-                <span className="text-muted">{title}</span>
-              </div>
-              {author && (
-                <div className="mb-2">
-                  <strong>Author(s):</strong>{' '}
-                  <span className="text-muted">{author}</span>
-                </div>
-              )}
-              {year && (
-                <div className="mb-2">
-                  <strong>Year:</strong>{' '}
-                  <span className="text-muted">{year}</span>
-                </div>
-              )}
-              {doi && (
-                <div className="mb-2">
-                  <strong>DOI:</strong>{' '}
-                  <span className="text-muted">{doi}</span>
-                </div>
-              )}
-              {journal && (
-                <div className="mb-2">
-                  <strong>Journal:</strong>{' '}
-                  <span className="text-muted">{journal}</span>
-                </div>
-              )}
-              {publisher && (
-                <div className="mb-2">
-                  <strong>Publisher:</strong>{' '}
-                  <span className="text-muted">{publisher}</span>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Citation Style Selector */}
-          <div className="mb-3">
-            <label htmlFor="citation-style" className="form-label fw-semibold">
-              Citation Style
-            </label>
-            <select
-              id="citation-style"
-              className="form-select"
-              value={selectedStyle}
-              onChange={(e) => setSelectedStyle(e.target.value as CitationStyle)}
-            >
-              {CITATION_STYLES.map((style) => (
-                <option key={style.value} value={style.value}>
-                  {style.label}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Citation Preview */}
-          <div className="mb-3">
-            <label className="form-label fw-semibold">Preview</label>
-            <div
-              className={`border rounded-3 p-3 ${error ? 'border-danger' : ''}`}
-              style={{
-                minHeight: '100px',
-                fontFamily: 'monospace',
-                fontSize: '0.9rem',
-                backgroundColor: error ? "var(--bs-danger-bg-subtle)" : '#fff',
-              }}
-            >
-              {loading && (
-                <div className="text-center text-muted">
-                  <div className="spinner-border spinner-border-sm me-2" role="status">
-                    <span className="visually-hidden">Loading...</span>
-                  </div>
-                  Generating citation...
-                </div>
-              )}
-              {error && (
-                <div className="text-danger">
-                  <p className="mb-0">{error}</p>
-                </div>
-              )}
-              {!loading && !error && citation && (
-                <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
-                  {citation}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Footer */}
-        <div className="d-flex justify-content-end gap-2 p-3 border-top">
-          {selectedStyle === 'bibtex' && (
+        {/* Owner-only collapsible metadata editor */}
+        {canEdit && (
+          <div className="tw:border-t tw:border-border tw:pt-3">
             <button
-              onClick={handleDownloadBib}
-              className="btn btn-outline-secondary"
-              disabled={loading || !!error || !citation}
+              type="button"
+              onClick={() => setEditOpen((v) => !v)}
+              aria-expanded={editOpen}
+              className="pp-compact tw:flex tw:w-full tw:items-center tw:justify-between tw:rounded-md tw:px-1 tw:py-1 tw:text-xs tw:font-medium tw:text-muted-foreground tw:transition-colors tw:hover:text-foreground"
             >
-              <Download size={18} className="me-2" />
-              Download .bib
+              <span className="tw:inline-flex tw:items-center tw:gap-1.5">
+                <Pencil className="tw:size-3.5" aria-hidden />
+                Edit metadata
+              </span>
+              {editOpen ? (
+                <ChevronUp className="tw:size-4" aria-hidden />
+              ) : (
+                <ChevronDown className="tw:size-4" aria-hidden />
+              )}
             </button>
+
+            {editOpen && (
+              <form
+                id={formId}
+                onSubmit={(e) => void handleSaveMetadata(e)}
+                className="tw:mt-3 tw:grid tw:gap-3"
+              >
+                {metaError && (
+                  <p
+                    role="alert"
+                    className="tw:rounded-md tw:border tw:border-destructive/30 tw:bg-destructive/5 tw:px-3 tw:py-2 tw:text-xs tw:text-destructive"
+                  >
+                    {metaError}
+                  </p>
+                )}
+
+                <div className="tw:grid tw:gap-1">
+                  <label htmlFor={`${formId}-title`} className="tw:text-xs tw:font-medium tw:text-muted-foreground">
+                    Title
+                  </label>
+                  <Input
+                    id={`${formId}-title`}
+                    value={form.extracted_title}
+                    onChange={(e) => updateField("extracted_title", e.target.value)}
+                    placeholder={currentDoc.title}
+                    maxLength={500}
+                    disabled={savingMeta}
+                  />
+                </div>
+
+                <div className="tw:grid tw:gap-1">
+                  <label htmlFor={`${formId}-author`} className="tw:text-xs tw:font-medium tw:text-muted-foreground">
+                    Authors
+                  </label>
+                  <Input
+                    id={`${formId}-author`}
+                    value={form.author}
+                    onChange={(e) => updateField("author", e.target.value)}
+                    placeholder="First Last, First Last"
+                    maxLength={500}
+                    disabled={savingMeta}
+                  />
+                </div>
+
+                <div className="tw:grid tw:grid-cols-1 tw:gap-3 tw:sm:grid-cols-2">
+                  <div className="tw:grid tw:gap-1">
+                    <label htmlFor={`${formId}-year`} className="tw:text-xs tw:font-medium tw:text-muted-foreground">
+                      Year
+                    </label>
+                    <Input
+                      id={`${formId}-year`}
+                      inputMode="numeric"
+                      value={form.publication_year}
+                      onChange={(e) => updateField("publication_year", e.target.value)}
+                      placeholder="2024"
+                      maxLength={4}
+                      className="tw:tabular-nums"
+                      disabled={savingMeta}
+                    />
+                  </div>
+                  <div className="tw:grid tw:gap-1">
+                    <label htmlFor={`${formId}-doi`} className="tw:text-xs tw:font-medium tw:text-muted-foreground">
+                      DOI
+                    </label>
+                    <Input
+                      id={`${formId}-doi`}
+                      value={form.doi}
+                      onChange={(e) => updateField("doi", e.target.value)}
+                      placeholder="10.1000/xyz123"
+                      maxLength={100}
+                      disabled={savingMeta}
+                    />
+                  </div>
+                </div>
+
+                <div className="tw:grid tw:grid-cols-1 tw:gap-3 tw:sm:grid-cols-2">
+                  <div className="tw:grid tw:gap-1">
+                    <label htmlFor={`${formId}-journal`} className="tw:text-xs tw:font-medium tw:text-muted-foreground">
+                      Journal / Venue
+                    </label>
+                    <Input
+                      id={`${formId}-journal`}
+                      value={form.journal}
+                      onChange={(e) => updateField("journal", e.target.value)}
+                      placeholder="Nature, NeurIPS…"
+                      maxLength={300}
+                      disabled={savingMeta}
+                    />
+                  </div>
+                  <div className="tw:grid tw:gap-1">
+                    <label htmlFor={`${formId}-publisher`} className="tw:text-xs tw:font-medium tw:text-muted-foreground">
+                      Publisher
+                    </label>
+                    <Input
+                      id={`${formId}-publisher`}
+                      value={form.publisher}
+                      onChange={(e) => updateField("publisher", e.target.value)}
+                      placeholder="Springer, IEEE…"
+                      maxLength={300}
+                      disabled={savingMeta}
+                    />
+                  </div>
+                </div>
+
+                <div className="tw:grid tw:grid-cols-3 tw:gap-2.5">
+                  <div className="tw:grid tw:gap-1">
+                    <label htmlFor={`${formId}-volume`} className="tw:text-xs tw:font-medium tw:text-muted-foreground">
+                      Volume
+                    </label>
+                    <Input
+                      id={`${formId}-volume`}
+                      value={form.volume}
+                      onChange={(e) => updateField("volume", e.target.value)}
+                      maxLength={50}
+                      disabled={savingMeta}
+                    />
+                  </div>
+                  <div className="tw:grid tw:gap-1">
+                    <label htmlFor={`${formId}-issue`} className="tw:text-xs tw:font-medium tw:text-muted-foreground">
+                      Issue
+                    </label>
+                    <Input
+                      id={`${formId}-issue`}
+                      value={form.issue}
+                      onChange={(e) => updateField("issue", e.target.value)}
+                      maxLength={50}
+                      disabled={savingMeta}
+                    />
+                  </div>
+                  <div className="tw:grid tw:gap-1">
+                    <label htmlFor={`${formId}-pages`} className="tw:text-xs tw:font-medium tw:text-muted-foreground">
+                      Pages
+                    </label>
+                    <Input
+                      id={`${formId}-pages`}
+                      value={form.pages}
+                      onChange={(e) => updateField("pages", e.target.value)}
+                      placeholder="1–12"
+                      maxLength={50}
+                      disabled={savingMeta}
+                    />
+                  </div>
+                </div>
+
+                <div className="tw:grid tw:gap-1">
+                  <label htmlFor={`${formId}-url`} className="tw:text-xs tw:font-medium tw:text-muted-foreground">
+                    URL
+                  </label>
+                  <Input
+                    id={`${formId}-url`}
+                    type="url"
+                    value={form.url}
+                    onChange={(e) => updateField("url", e.target.value)}
+                    placeholder="https://…"
+                    maxLength={200}
+                    disabled={savingMeta}
+                  />
+                </div>
+
+                <div className="tw:flex tw:items-center tw:justify-end tw:gap-2 tw:pt-1">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={savingMeta}
+                    onClick={() => {
+                      setForm(formFromDocument(currentDoc));
+                      setMetaError(null);
+                      setEditOpen(false);
+                    }}
+                  >
+                    Cancel
+                  </Button>
+                  <Button type="submit" size="sm" disabled={savingMeta}>
+                    {savingMeta && <Loader2 className="tw:size-3.5 tw:animate-spin" aria-hidden />}
+                    {savingMeta ? "Saving…" : "Save metadata"}
+                  </Button>
+                </div>
+              </form>
+            )}
+          </div>
+        )}
+
+        <DialogFooter>
+          {selectedStyle === "bibtex" && (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={handleDownloadBib}
+              disabled={loading || !!error || !activeCitation}
+            >
+              <Download className="tw:size-4" aria-hidden />
+              Download .bib
+            </Button>
           )}
-          <button
-            onClick={handleCopyToClipboard}
-            className="btn btn-primary"
-            disabled={loading || !!error || !citation}
+          <Button
+            type="button"
+            onClick={() => void handleCopy()}
+            disabled={loading || !!error || !activeCitation}
           >
             {copied ? (
               <>
-                <CheckCircle size={18} className="me-2" />
-                Copied!
+                <Check className="tw:size-4" aria-hidden />
+                Copied
               </>
             ) : (
               <>
-                <Copy size={18} className="me-2" />
-                Copy to Clipboard
+                <Copy className="tw:size-4" aria-hidden />
+                Copy citation
               </>
             )}
-          </button>
-        </div>
-      </div>
-    </div>
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
