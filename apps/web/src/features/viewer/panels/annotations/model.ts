@@ -42,7 +42,7 @@ export const KIND_LABEL: Record<AnnotationKind, string> = {
   squiggly: "Squiggly",
   ink_highlight: "Highlighter pen",
   area: "Area",
-  note: "Note",
+  note: "Comment pin",
   freetext: "Text box",
   ink: "Drawing",
 };

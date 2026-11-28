@@ -11,6 +11,7 @@ import {
   Eraser,
   Highlighter,
   Maximize,
+  MessageSquarePlus,
   Minus,
   MousePointer2,
   MoveHorizontal,
@@ -20,7 +21,6 @@ import {
   RotateCcw,
   RotateCw,
   SquareDashed,
-  StickyNote,
   Type,
   Undo2,
   type LucideIcon,
@@ -270,6 +270,7 @@ function ToolPalette() {
   const active = useInteractionState((s) => s.activeToolId);
   const highlightDefaults = useAnnotationDefaults("highlight") as { color?: string };
   const inkDefaults = useAnnotationDefaults("ink") as { color?: string };
+  const noteDefaults = useAnnotationDefaults("note") as { color?: string };
   const areaDefaults = useAnnotationDefaults("square") as { color?: string };
   const textDefaults = useAnnotationDefaults("free-text") as { fontColor?: string };
   if (!canAnnotate(role)) return null;
@@ -282,7 +283,7 @@ function ToolPalette() {
     else if (interaction.hasTool(tool)) interaction.activateTool(tool);
   };
   const adding: ToolSpec[] = [
-    { tool: "note", label: "Note (N)", name: "Note", Icon: StickyNote },
+    { tool: "note", label: "Comment pin (N)", name: "Comment pin", Icon: MessageSquarePlus, swatch: noteDefaults.color },
     { tool: "free-text", label: "Text box (T)", name: "Text box", Icon: Type, swatch: textDefaults.fontColor },
     { tool: "square", label: "Area (A): box a figure or a passage, also on scans", name: "Area", Icon: SquareDashed, swatch: areaDefaults.color },
   ];

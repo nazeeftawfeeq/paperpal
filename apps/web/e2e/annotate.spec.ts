@@ -311,7 +311,7 @@ test.describe('on a phone', () => {
     const box = await bar.boundingBox()
     expect(box!.height).toBeLessThanOrEqual(50)
     expect(await bar.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
-    for (const [name, tool] of [['Note', 'note'], ['Text box', 'free-text'], ['Area', 'square']] as const) {
+    for (const [name, tool] of [['Comment pin', 'note'], ['Text box', 'free-text'], ['Area', 'square']] as const) {
       await page.getByRole('button', { name: /^Add a note|\(add tools\)/ }).tap()
       await page.getByRole('button', { name, exact: true }).tap()
       expect((await engineState(page)).tool).toBe(tool)

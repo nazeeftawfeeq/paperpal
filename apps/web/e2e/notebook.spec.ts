@@ -207,7 +207,7 @@ test.describe('the private notebook', () => {
     expect(md).toContain('— p. 3')
     expect(md).toContain('Important finding on page 3')
     expect(md).toContain('Check ablation table on page 5')
-    expect(md).toContain('— Note, p. 5')
+    expect(md).toContain('— Comment pin, p. 5')
 
     // Copy as Markdown via ⋯ menu.
     await page.evaluate(() => {

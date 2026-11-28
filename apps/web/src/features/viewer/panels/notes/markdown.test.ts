@@ -172,7 +172,7 @@ describe("notebook markdown export", () => {
         "",
         "> Check appendix derivation",
         ">",
-        "> — Note, p. 5 (Ada)",
+        "> — Comment pin, p. 5 (Ada)",
         "",
         "> *(Area · p. 1)*",
         "",

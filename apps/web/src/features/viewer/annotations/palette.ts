@@ -29,4 +29,4 @@ export const HIGHLIGHTER_WIDTHS = [8, 12, 18, 24] as const;
 export const FONT_SIZES = [10, 12, 16, 24] as const;
 
 /** The tools whose options show in the row above the pill (navigation/ToolOptions). */
-export const TOOLS_WITH_OPTIONS: ReadonlySet<string> = new Set(["highlight", "ink-highlight", "ink", "square", "free-text", "eraser"]);
+export const TOOLS_WITH_OPTIONS: ReadonlySet<string> = new Set(["highlight", "ink-highlight", "ink", "note", "square", "free-text", "eraser"]);

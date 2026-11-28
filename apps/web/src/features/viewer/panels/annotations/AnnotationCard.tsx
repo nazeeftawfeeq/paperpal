@@ -11,12 +11,12 @@ import {
   Highlighter,
   LineSquiggle,
   MessageCircle,
+  MessageSquarePlus,
   NotebookPen,
   Pencil,
   PenLine,
   Sparkles,
   SquareDashed,
-  StickyNote,
   Strikethrough,
   Tag,
   Trash2,
@@ -45,7 +45,7 @@ export const KIND_ICON: Record<AnnotationKind, LucideIcon> = {
   squiggly: LineSquiggle,
   ink_highlight: Highlighter,
   area: SquareDashed,
-  note: StickyNote,
+  note: MessageSquarePlus,
   freetext: Type,
   ink: PenLine,
 };
@@ -339,7 +339,7 @@ export function AnnotationCard({
                 value={draft}
                 maxLength={10000}
                 aria-label={isFreetext ? "Text box content" : "Comment"}
-                placeholder={isFreetext ? "Enter text…" : row.kind === "note" ? "Write a note…" : "Add a comment…"}
+                placeholder={isFreetext ? "Enter text…" : "Add a comment…"}
                 className="tw:max-h-40 tw:min-h-16 tw:resize-y tw:text-xs"
                 onChange={(e) => setDraft(e.target.value)}
                 onKeyDown={(e) => {
@@ -390,10 +390,10 @@ export function AnnotationCard({
                 setEditingComment(true);
               }}
             >
-              {row.kind === "note" ? "Add a note…" : "Add a comment…"}
+              Add a comment…
             </button>
           ) : row.kind === "note" ? (
-            <p className="tw:text-xs tw:italic tw:text-muted-foreground">Empty note</p>
+            <p className="tw:text-xs tw:italic tw:text-muted-foreground">Empty comment pin</p>
           ) : null}
         </div>
 

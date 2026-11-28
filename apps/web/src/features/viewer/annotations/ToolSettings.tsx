@@ -10,6 +10,7 @@ import { useInteractionEvent, useToolCursor } from "@embedpdf/react/interaction"
 import { useStageState } from "@embedpdf/react/stage";
 
 import { useViewer } from "../store";
+import { COMMENT_PIN_DEFAULT_COLOR, commentPinCursor } from "./commentPinStyle";
 
 /** CSS pixels per page point at 100%. */
 const PX_PER_PT = 4 / 3;
@@ -52,6 +53,7 @@ export function ToolSettings() {
   const ink = useAnnotationDefaults("ink") as { color?: string; strokeWidth?: number };
   const marker = useAnnotationDefaults("ink-highlight") as { color?: string; strokeWidth?: number };
   const highlight = useAnnotationDefaults("highlight") as { color?: string };
+  const note = useAnnotationDefaults("note") as { color?: string };
 
   useToolCursor({ toolId: "ink", cursors: { crosshair: dotCursor(ink.color ?? "#E03131", ink.strokeWidth ?? 2, zoom) } });
   useToolCursor({
@@ -59,6 +61,7 @@ export function ToolSettings() {
     cursors: { crosshair: dotCursor(marker.color ?? "#FFD54F", marker.strokeWidth ?? 12, zoom, true) },
   });
   useToolCursor({ toolId: "highlight", cursors: { text: textHighlightCursor(highlight.color ?? "#FFD54F") } });
+  useToolCursor({ toolId: "note", cursors: { crosshair: commentPinCursor(note.color ?? COMMENT_PIN_DEFAULT_COLOR) } });
 
   useInteractionEvent(
     (i) => i.onToolChanged,

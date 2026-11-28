@@ -32,7 +32,7 @@ const KIND_LABEL: Record<AnnotationKind, string> = {
   area: "Area",
   ink: "Drawing",
   ink_highlight: "Highlighter pen",
-  note: "Note",
+  note: "Comment pin",
   freetext: "Text box",
 };
 
@@ -237,8 +237,8 @@ export function AnnotationPopover() {
             autoFocus={shouldAutoFocusComment}
             value={draft}
             maxLength={10000}
-            aria-label={a.subtype === "text" ? "Note" : "Comment"}
-            placeholder={a.subtype === "text" ? "Write a note…" : "Add a comment…"}
+            aria-label="Comment"
+            placeholder="Add a comment…"
             className="tw:max-h-48 tw:min-h-20 tw:resize-y"
             onChange={(e) => setDraft(e.target.value)}
             onBlur={() => void saveComment()}

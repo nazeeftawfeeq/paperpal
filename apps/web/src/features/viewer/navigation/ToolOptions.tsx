@@ -143,6 +143,7 @@ export function ToolOptions() {
   const highlight = useAnnotationDefaults("highlight") as Defaults;
   const marker = useAnnotationDefaults("ink-highlight") as Defaults;
   const ink = useAnnotationDefaults("ink") as Defaults;
+  const note = useAnnotationDefaults("note") as Defaults;
   const area = useAnnotationDefaults("square") as Defaults;
   const text = useAnnotationDefaults("free-text") as Defaults;
   if (!toolOptionsOpen || !active || !TOOLS_WITH_OPTIONS.has(active)) return null;
@@ -165,6 +166,13 @@ export function ToolOptions() {
 
   if (active === ERASER_TOOL) {
     return row("Eraser options", <Modes<EraserMode> label="Eraser" value={eraserMode} modes={ERASER_MODES} onPick={setEraserMode} />);
+  }
+
+  if (active === "note") {
+    return row(
+      "Comment pin options",
+      <Swatches label="Pin colour" colors={ANNOTATION_COLORS} value={note.color ?? ""} onPick={(color) => annotation.tools.updateDefaults("note", { color })} />,
+    );
   }
 
   if (active === "square") {
