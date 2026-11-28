@@ -91,10 +91,20 @@ REST_FRAMEWORK = {
         "rest_framework.authentication.SessionAuthentication",
     ),
     "DEFAULT_PERMISSION_CLASSES": ("rest_framework.permissions.IsAuthenticated",),
+    # Rate limits (DRF ScopedRateThrottle, counted in CACHES: Redis outside tests). demo_login is
+    # per IP; the rest are per user (per user and IP for the shared demo account). The Django
+    # admin login has its own per-IP limit (ADMIN_LOGIN_RATE_LIMIT). See library/throttling.py.
     "DEFAULT_THROTTLE_RATES": {
         "demo_login": os.getenv("THROTTLE_DEMO_LOGIN", "10/hour"),
         "extension_token": os.getenv("THROTTLE_EXTENSION_TOKEN", "5/hour"),
+        "ai": os.getenv("THROTTLE_AI", "10/min"),  # ask_ai, chat_with_content
+        "voice": os.getenv("THROTTLE_VOICE", "5/min"),  # voice-query
+        "upload": os.getenv("THROTTLE_UPLOAD", "10/hour"),  # documents create, bulk_upload
+        "search": os.getenv("THROTTLE_SEARCH", "30/min"),  # semantic_search (embeds the query)
+        "clip": os.getenv("THROTTLE_CLIP", "10/min"),  # clip_from_web
     },
+    # Quota, AI-paused and throttle errors carry a `code` (and limits) the clients can show.
+    "EXCEPTION_HANDLER": "library.quotas.api_exception_handler",
 }
 
 
@@ -488,6 +498,9 @@ STT_API_KEY = os.getenv('STT_API_KEY', '')
 STT_MODEL = os.getenv('STT_MODEL', 'whisper-large-v3-turbo')
 # Maximum uploaded voice clip size in megabytes (30 s of Opus is ~120–250 KB).
 MAX_VOICE_MB = float(os.getenv('MAX_VOICE_MB', '1'))
+# Longest voice question in seconds. The web app stops recording here; the server rejects a
+# transcript much longer than it (so the endpoint can't be used as a free transcription service).
+MAX_VOICE_SECONDS = int(os.getenv('MAX_VOICE_SECONDS', '30'))
 
 # Size limits for user-supplied text sent to AI models (characters).
 # Requests over a limit are rejected with HTTP 400. See specs/ai-cost-limits.md.
@@ -503,6 +516,41 @@ MAX_ANNOTATION_TEXT_CHARS = int(os.getenv('MAX_ANNOTATION_TEXT_CHARS', '10000'))
 # Private document notebook limits (DocumentNote, documents/<id>/note/).
 MAX_NOTE_JSON_BYTES = int(os.getenv('MAX_NOTE_JSON_BYTES', '500000'))
 MAX_NOTE_TEXT_CHARS = int(os.getenv('MAX_NOTE_TEXT_CHARS', '200000'))
+
+
+# ============================================================================
+# COST LIMITS & ABUSE PROTECTION (library/quotas.py, specs/ai-cost-limits.md)
+# ============================================================================
+
+# Per-user quotas. Staff are exempt. Daily quotas reset at 00:00 UTC; "total" ones are lifetime.
+QUOTA_MAX_DOCUMENTS = int(os.getenv('QUOTA_MAX_DOCUMENTS', '15'))  # documents owned
+QUOTA_MAX_STORAGE_MB = float(os.getenv('QUOTA_MAX_STORAGE_MB', '100'))  # sum of owned PDFs
+QUOTA_OCR_PAGES = int(os.getenv('QUOTA_OCR_PAGES', '100'))  # pages OCR'd, ever (worker CPU)
+QUOTA_AI_QUESTIONS_PER_DAY = int(os.getenv('QUOTA_AI_QUESTIONS_PER_DAY', '30'))  # ask_ai + page chat
+QUOTA_CLIPS_PER_DAY = int(os.getenv('QUOTA_CLIPS_PER_DAY', '10'))  # new web clips
+QUOTA_VOICE_PER_DAY = int(os.getenv('QUOTA_VOICE_PER_DAY', '15'))  # voice questions
+# The demo account is one user shared by every visitor, so these are one pool for all of them.
+QUOTA_DEMO_AI_QUESTIONS_PER_DAY = int(os.getenv('QUOTA_DEMO_AI_QUESTIONS_PER_DAY', '100'))
+QUOTA_DEMO_VOICE_PER_DAY = int(os.getenv('QUOTA_DEMO_VOICE_PER_DAY', '30'))
+
+# Upload and processing caps (everyone, staff included).
+MAX_UPLOAD_MB = float(os.getenv('MAX_UPLOAD_MB', '20'))  # one PDF
+MAX_BULK_FILES = int(os.getenv('MAX_BULK_FILES', '20'))  # files in one bulk_upload request
+MAX_PAGES_PER_DOC = max(1, int(os.getenv('MAX_PAGES_PER_DOC', '60')))  # later pages: not summarised/embedded
+
+# Site-wide switches. With AI off (or over today's budget) reading, annotating and uploading keep
+# working; processing skips the AI steps. Over MAX_TOTAL_STORAGE_MB (or with uploads off) new
+# uploads get HTTP 503 and everything else keeps working.
+AI_ENABLED = env_bool('AI_ENABLED', True)
+AI_DAILY_BUDGET_USD = float(os.getenv('AI_DAILY_BUDGET_USD', '0.10'))  # all users, 00:00–24:00 UTC
+UPLOADS_ENABLED = env_bool('UPLOADS_ENABLED', True)
+MAX_TOTAL_STORAGE_MB = float(os.getenv('MAX_TOTAL_STORAGE_MB', '8000'))  # all PDFs (R2 free tier is 10 GB)
+
+# Prices (USD per million tokens) used to estimate a call's cost when the provider doesn't
+# report one (OpenRouter does). Deliberately on the high side so the budget errs towards safety.
+AI_ESTIMATE_CHAT_INPUT_USD_PER_MTOK = float(os.getenv('AI_ESTIMATE_CHAT_INPUT_USD_PER_MTOK', '0.50'))
+AI_ESTIMATE_CHAT_OUTPUT_USD_PER_MTOK = float(os.getenv('AI_ESTIMATE_CHAT_OUTPUT_USD_PER_MTOK', '2.00'))
+AI_ESTIMATE_EMBED_USD_PER_MTOK = float(os.getenv('AI_ESTIMATE_EMBED_USD_PER_MTOK', '0.05'))
 
 
 # ============================================================================

@@ -86,6 +86,23 @@ class MeView(APIView):
         return Response(UserSerializer(request.user).data)
 
 
+class UsageView(APIView):
+    """
+    GET /api/v1/accounts/usage/
+
+    Today's usage and limits for the caller (AI questions, voice, clips, documents, storage, OCR
+    pages), whether AI and uploads are on site-wide, and the upload/question size limits. The
+    viewer's AI tab shows "N of M questions left today" from it. See library/quotas.py.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        from library.quotas import usage_summary  # accounts is loaded before library
+
+        return Response(usage_summary(request.user))
+
+
 class LogoutView(APIView):
     """POST /api/v1/accounts/logout/"""
 

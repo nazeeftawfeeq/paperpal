@@ -8,12 +8,14 @@ from .views import (
     LogoutView,
     MeView,
     SearchUsersView,
+    UsageView,
 )
 
 urlpatterns = [
     path("csrf/", CsrfView.as_view(), name="csrf"),
     path("me/", MeView.as_view(), name="me"),
     path("logout/", LogoutView.as_view(), name="logout"),
+    path("usage/", UsageView.as_view(), name="usage"),
     path("demo-login/", DemoLoginView.as_view(), name="demo_login"),
     path("extension-token/", ExtensionTokenView.as_view(), name="extension_token"),
     path(

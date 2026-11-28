@@ -57,6 +57,7 @@ class DocumentSerializer(serializers.ModelSerializer):
             "is_shared", "share_count", "my_role", "is_in_shared_folder",
             # Processing fields
             "processing_status", "processing_progress", "processing_error", "processed_at",
+            "processing_note", "ai_skipped",
             "summary", "extracted_title", "author", "publication_year", "was_ocr_processed",
             # Citation fields
             "doi", "journal", "volume", "issue", "pages", "url", "publisher",
@@ -67,6 +68,7 @@ class DocumentSerializer(serializers.ModelSerializer):
             "created_at", "updated_at", "folder_path",
             # Processing fields are read-only
             "processing_status", "processing_progress", "processing_error", "processed_at",
+            "processing_note", "ai_skipped",
             "full_text", "summary", "extracted_title", "author", "publication_year", "was_ocr_processed",
             # Citation fields are read-only (extracted via LLM)
             "doi", "journal", "volume", "issue", "pages", "url", "publisher"

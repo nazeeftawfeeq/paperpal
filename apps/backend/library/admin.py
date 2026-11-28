@@ -7,6 +7,7 @@ from .models import (
     DocumentShare,
     Folder,
     FolderShare,
+    UsageEvent,
 )
 
 
@@ -56,3 +57,21 @@ class DocumentShareAdmin(admin.ModelAdmin):
     list_display = ("id", "document", "user", "role", "can_reshare", "created_by", "created_at")
     list_filter = ("role", "can_reshare")
     search_fields = ("document__title", "user__username", "created_by__username")
+
+
+@admin.register(UsageEvent)
+class UsageEventAdmin(admin.ModelAdmin):
+    """Read-only ledger of AI calls, OCR jobs and new clips (library/quotas.py)."""
+    list_display = (
+        "created_at", "user", "kind", "purpose", "model", "host",
+        "input_tokens", "output_tokens", "pages", "audio_seconds", "cost_usd", "cost_estimated",
+    )
+    list_filter = ("kind", "provider", "cost_estimated", "created_at")
+    search_fields = ("user__username", "user__email", "purpose", "model")
+    date_hierarchy = "created_at"
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False

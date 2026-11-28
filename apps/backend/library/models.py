@@ -134,6 +134,11 @@ class Document(models.Model):
     )
     processing_progress = models.IntegerField(default=0)  # 0-100
     processing_error = models.TextField(blank=True)
+    # What processing left out on purpose (page cap, OCR quota, AI paused), shown to readers.
+    processing_note = models.CharField(max_length=500, blank=True)
+    # True when the AI steps (metadata, summary, embeddings, terms) were skipped because AI was
+    # off or over today's budget. retry_processing accepts such a document once AI is back.
+    ai_skipped = models.BooleanField(default=False)
     processed_at = models.DateTimeField(null=True, blank=True)
     celery_task_id = models.CharField(max_length=255, blank=True, null=True)  # Track Celery task for cancellation
 
@@ -770,3 +775,57 @@ class WebClipChunk(models.Model):
 
     def __str__(self) -> str:
         return f"Chunk {self.chunk_index} of {self.web_clip.title}"
+
+
+# ============================================================================
+# USAGE - what AI providers and the OCR worker were used for (library/quotas.py)
+# ============================================================================
+
+class UsageKind(models.TextChoices):
+    CHAT = "chat", "Chat completion"
+    EMBED = "embed", "Embeddings"
+    TRANSCRIBE = "transcribe", "Transcription"
+    OCR = "ocr", "Local OCR"
+    # Not an AI call: a new web clip, counted for QUOTA_CLIPS_PER_DAY (it queues a summary and
+    # embeddings). Recorded when the clip is saved, so deleting clips can't reset the quota.
+    CLIP = "clip", "Web clip"
+
+
+class UsageEvent(models.Model):
+    """
+    One AI provider call (or local OCR job, or new web clip), written by the ``llm.py`` usage hook
+    (``quotas.record_usage``). Per-user daily quotas count these rows, so deleting a conversation
+    or a clip doesn't give a question back; the site-wide daily budget sums their ``cost_usd``.
+    ``purpose`` says what the call was for (``rag``, ``web_chat``, ``summary``, ``terms``, ...).
+    """
+    # No database constraint: the ledger is written from a usage hook that must never break the
+    # caller's transaction (a deferred FK check would fail it at commit for a deleted user).
+    user = models.ForeignKey(
+        User, null=True, blank=True, on_delete=models.SET_NULL, related_name="usage_events",
+        db_constraint=False,
+        help_text="Who the call was for (empty for system work such as the model eval)",
+    )
+    kind = models.CharField(max_length=16, choices=UsageKind.choices)
+    purpose = models.CharField(max_length=64, blank=True)
+    provider = models.CharField(max_length=32, blank=True)
+    model = models.CharField(max_length=128, blank=True)
+    host = models.CharField(max_length=64, blank=True, help_text="Upstream host that served an OpenRouter request")
+    input_tokens = models.PositiveIntegerField(default=0)
+    output_tokens = models.PositiveIntegerField(default=0)
+    items = models.PositiveIntegerField(default=0, help_text="Texts embedded")
+    pages = models.PositiveIntegerField(default=0, help_text="Pages OCR'd")
+    audio_seconds = models.FloatField(default=0)
+    cost_usd = models.DecimalField(max_digits=12, decimal_places=8, default=0)
+    cost_estimated = models.BooleanField(
+        default=False, help_text="The provider didn't report a cost, so it was estimated from tokens",
+    )
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["user", "kind", "created_at"], name="usage_user_kind_created_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.kind}/{self.purpose} for user {self.user_id}: ${self.cost_usd}"

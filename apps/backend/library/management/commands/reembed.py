@@ -12,7 +12,7 @@ from django.core.management.base import BaseCommand, CommandError
 from library.embedding_utils import chunk_text, chunk_text_with_pages
 from library.models import Document, ProcessingStatus, WebClip
 from library.services import llm
-from library.tasks import embed_web_clip, extract_text_with_page_count, generate_embeddings_for_document
+from library.tasks import ai_pages, embed_web_clip, extract_text_with_page_count, generate_embeddings_for_document
 
 
 class Command(BaseCommand):
@@ -53,8 +53,9 @@ class Command(BaseCommand):
                 self.stdout.write(f"  document {document.id}: no text, skipped")
                 continue
             if dry_run:
+                # Only the first MAX_PAGES_PER_DOC pages are embedded (generate_embeddings_for_document).
                 chunks = (
-                    chunk_text_with_pages(page_texts, settings.CHUNK_SIZE, settings.CHUNK_OVERLAP) if page_texts
+                    chunk_text_with_pages(ai_pages(page_texts), settings.CHUNK_SIZE, settings.CHUNK_OVERLAP) if page_texts
                     else chunk_text(full_text, settings.CHUNK_SIZE, settings.CHUNK_OVERLAP)
                 )
                 self._count(totals, f"document {document.id}", len(chunks), sum(c[1] for c in chunks))

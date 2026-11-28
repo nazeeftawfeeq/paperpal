@@ -26,6 +26,7 @@ from types import SimpleNamespace
 from typing import Any, Callable, Optional, Sequence
 
 from django.conf import settings
+from django.db import connections
 
 from .. import tasks
 from ..embedding_utils import chunk_text_with_pages
@@ -318,7 +319,12 @@ def run(
     jobs = plan_jobs(prepared, models)
 
     def work(job: tuple[Record, Callable]) -> Record:
-        record = _call(*job)
+        try:
+            record = _call(*job)
+        finally:
+            # Each model call checks the AI budget and writes a UsageEvent (library/quotas.py),
+            # which opens a DB connection in this worker thread; close it so none are left open.
+            connections.close_all()
         if progress:
             progress(record)
         return record

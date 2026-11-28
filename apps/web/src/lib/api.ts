@@ -140,6 +140,10 @@ export type Document = {
   processing_status?: 'pending' | 'extracting' | 'ocr' | 'metadata' | 'summarizing' | 'embeddings' | 'completed' | 'failed';
   processing_progress?: number;
   processing_error?: string;
+  /** What processing left out on purpose (page cap, OCR quota, AI paused). */
+  processing_note?: string;
+  /** The AI steps were skipped (AI was off or over budget); retry_processing runs them later. */
+  ai_skipped?: boolean;
   processed_at?: string;
   summary?: string;
   extracted_title?: string;
@@ -317,6 +321,49 @@ export async function me(): Promise<User> {
   const r = await api.get<User>("/accounts/me/", { _skipAuthRedirect: true });
   return r.data;
 }
+
+/* ---------------- Usage & limits (GET /accounts/usage/) ---------------- */
+
+export interface QuotaUsage {
+  used: number;
+  /** null: unlimited (staff). */
+  limit: number | null;
+  remaining: number | null;
+  /** "day" quotas reset at `UsageSummary.resets_at` (00:00 UTC); "total" ones don't. */
+  period: "day" | "total";
+  unit?: "bytes";
+}
+
+export type QuotaName = "ai_questions" | "voice" | "clips" | "documents" | "storage" | "ocr_pages";
+
+export interface UsageSummary {
+  date: string;
+  resets_at: string;
+  exempt: boolean;
+  /** The demo account: one pool shared by every visitor. */
+  shared_pool: boolean;
+  ai: { enabled: boolean; reason: "disabled" | "budget" | null; message: string | null };
+  uploads: { enabled: boolean; reason: "disabled" | "storage_full" | null; message: string | null };
+  quotas: Record<QuotaName, QuotaUsage>;
+  limits: {
+    max_upload_mb: number;
+    max_bulk_files: number;
+    max_pages_per_doc: number;
+    max_query_chars: number;
+    max_voice_seconds: number;
+    max_voice_mb: number;
+  };
+  /** Staff only: what the whole site spent today. */
+  budget?: { spent_usd: number; limit_usd: number };
+}
+
+/** Today's usage and limits for the signed-in user, and whether AI and uploads are on. */
+export async function getUsage(): Promise<UsageSummary> {
+  const r = await api.get<UsageSummary>("/accounts/usage/");
+  return r.data;
+}
+
+export { apiErrorMessage } from "./errors";
 
 export async function logout(): Promise<void> {
   await api.post("/accounts/logout/", undefined, { _skipAuthRedirect: true });
@@ -615,7 +662,8 @@ export async function bulkUpload(
   const r = await api.post<{
     /** `index` is the position of the file in `files`. */
     created: Array<{ id: number; title: string; folder: number | null; index: number }>;
-    skipped: Array<{ name: string; reason: string }>;
+    /** Files not uploaded and why (`code`: file_too_large, quota_exceeded, uploads_unavailable). */
+    skipped: Array<{ name: string; reason: string; code?: string }>;
     count: number;
   }>(
     "/library/documents/bulk_upload/",
