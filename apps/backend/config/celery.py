@@ -26,6 +26,20 @@ app.conf.beat_schedule = {
 }
 
 
+@app.on_after_finalize.connect
+def schedule_demo_reset(sender, **_kwargs):
+    """Reset the demo account's library nightly at DEMO_RESET_HOUR_UTC (-1 turns it off)."""
+    from django.conf import settings
+
+    hour = settings.DEMO_RESET_HOUR_UTC
+    if 0 <= hour <= 23:
+        sender.add_periodic_task(
+            crontab(minute=0, hour=hour),
+            sender.signature('library.tasks.reset_demo_account'),
+            name='reset-demo-account',
+        )
+
+
 @worker_init.connect
 def check_embedding_dimensions(**_kwargs):
     """Refuse to start a worker whose EMBED_DIMENSIONS can't be stored (runserver runs the same check)."""
