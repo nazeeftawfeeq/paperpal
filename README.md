@@ -201,12 +201,18 @@ paperpal/
    npm install
    ```
 
-3. **Build the extension:**
+3. **Configure environment variables (optional):**
+   ```bash
+   cp .env.example .env.local
+   # Edit VITE_API_BASE / VITE_WEB_URL if not using local defaults
+   ```
+
+4. **Build the extension:**
    ```bash
    npm run build
    ```
 
-4. **Load in Chrome:**
+5. **Load in Chrome:**
    - Open `chrome://extensions/`
    - Enable "Developer mode"
    - Click "Load unpacked"
@@ -283,6 +289,7 @@ This project uses environment variables for all sensitive configuration:
 
 - **Backend:** `apps/backend/.env` (local only, not committed)
 - **Frontend:** `apps/web/.env.local` (local only, not committed)
+- **Extension:** `apps/extension/.env.local` (local only, not committed)
 - **Templates:** `.env.example` files are committed as documentation
 
 The `.gitignore` is configured to exclude all `.env` files except `.env.example` templates.
@@ -317,7 +324,7 @@ apps/backend/
 ├── config/            # Django settings & configuration
 ├── library/           # Core library functionality
 │   ├── models.py      # Folder, Document, Annotation, Share models
-│   ├── views.py       # REST API endpoints
+│   ├── views/         # REST API endpoints split by domain
 │   ├── serializers.py # DRF serializers
 │   ├── tasks.py       # Celery async tasks
 │   └── services/      # Business logic services
