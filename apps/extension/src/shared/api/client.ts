@@ -1,156 +1,139 @@
-// API client adapted for Chrome extension (uses chrome.storage instead of localStorage)
+// API client for Chrome extension — authenticates with ExtensionToken ("Authorization: Token <raw_token>")
 import axios, { AxiosInstance } from 'axios';
 import { API_BASE } from '../config';
+import { User } from '../types/api';
+
+export const STORAGE_KEYS = {
+  TOKEN: 'extensionToken',
+  USER: 'user',
+} as const;
+
+// Legacy JWT storage keys cleared on connect/disconnect so old tokens never linger.
+const LEGACY_AUTH_KEYS = ['access', 'refresh'] as const;
 
 // Create axios instance
 export const api: AxiosInstance = axios.create({
-  baseURL: API_BASE
+  baseURL: API_BASE,
 });
 
-// Token management using chrome.storage
-const getAccessToken = async (): Promise<string | null> => {
-  const result = await chrome.storage.local.get(['access']);
-  return result.access || null;
+// Token storage helpers using chrome.storage.local
+const getToken = async (): Promise<string | null> => {
+  const result = await chrome.storage.local.get([STORAGE_KEYS.TOKEN]);
+  const raw = result[STORAGE_KEYS.TOKEN];
+  return typeof raw === 'string' && raw.trim() ? raw.trim() : null;
 };
 
-const getRefreshToken = async (): Promise<string | null> => {
-  const result = await chrome.storage.local.get(['refresh']);
-  return result.refresh || null;
+const getStoredUser = async (): Promise<User | null> => {
+  const result = await chrome.storage.local.get([STORAGE_KEYS.USER]);
+  return (result[STORAGE_KEYS.USER] as User | undefined) ?? null;
 };
 
-const setTokens = async (access: string, refresh?: string) => {
-  await chrome.storage.local.set({ access });
-  if (refresh) {
-    await chrome.storage.local.set({ refresh });
-  }
+const setAuth = async (token: string, user: User | null): Promise<void> => {
+  await chrome.storage.local.remove([...LEGACY_AUTH_KEYS]);
+  await chrome.storage.local.set({
+    [STORAGE_KEYS.TOKEN]: token.trim(),
+    [STORAGE_KEYS.USER]: user,
+  });
 };
 
-const clearTokens = async () => {
-  await chrome.storage.local.remove(['access', 'refresh', 'user']);
+const clearAuth = async (): Promise<void> => {
+  await chrome.storage.local.remove([
+    STORAGE_KEYS.TOKEN,
+    STORAGE_KEYS.USER,
+    ...LEGACY_AUTH_KEYS,
+  ]);
 };
 
-// JWT decode helper
-const decode = (token: string): { exp?: number } | null => {
-  try {
-    const [, payload] = token.split('.');
-    const json = atob(payload.replace(/-/g, '+').replace(/_/g, '/'));
-    return JSON.parse(json);
-  } catch {
-    return null;
-  }
-};
-
-// Token refresh logic (single-flight pattern)
-let refreshPromise: Promise<string> | null = null;
-
-const refreshAccessToken = async (): Promise<string> => {
-  if (refreshPromise) return refreshPromise;
-
-  const refresh = await getRefreshToken();
-  if (!refresh) {
-    await clearTokens();
-    throw new Error('No refresh token');
-  }
-
-  refreshPromise = (async () => {
-    try {
-      const response = await axios.post(`${API_BASE}/accounts/token/refresh/`, { refresh });
-      const newAccess = response.data.access;
-      await setTokens(newAccess);
-      return newAccess;
-    } catch (error) {
-      await clearTokens();
-      throw error;
-    } finally {
-      refreshPromise = null;
+export function getApiErrorMessage(error: unknown, fallback: string): string {
+  if (axios.isAxiosError(error)) {
+    const data = error.response?.data as { detail?: unknown; error?: unknown } | undefined;
+    if (typeof data?.detail === 'string' && data.detail.trim()) return data.detail;
+    if (typeof data?.error === 'string' && data.error.trim()) return data.error;
+    if (error.response?.status === 401) {
+      return 'Your extension connection was revoked or expired. Please reconnect.';
     }
-  })();
-
-  return refreshPromise;
-};
-
-// Ensure we have a fresh access token
-const ensureFreshAccess = async (): Promise<string | null> => {
-  const token = await getAccessToken();
-  if (!token) return null;
-
-  const payload = decode(token);
-  if (!payload?.exp) return token;
-
-  const now = Math.floor(Date.now() / 1000);
-  const timeUntilExpiry = payload.exp - now;
-
-  // Refresh if expiring in < 5 minutes
-  if (timeUntilExpiry < 300) {
-    try {
-      return await refreshAccessToken();
-    } catch {
-      return null;
+    if (error.response?.status === 429) {
+      return 'Too many requests. Please wait a moment and try again.';
+    }
+    if (!error.response) {
+      return 'Could not reach the PaperPal server. Check your connection and try again.';
     }
   }
+  if (error instanceof Error && error.message) return error.message;
+  return fallback;
+}
 
-  return token;
-};
-
-// Request interceptor: attach JWT token
+// Request interceptor: attach ExtensionToken bearer header
 api.interceptors.request.use(async (config) => {
-  const url = config.url ?? '';
-  const isAuthEndpoint = url.includes('/accounts/token/') || url.includes('/accounts/register/');
-
-  if (!isAuthEndpoint) {
-    const token = await ensureFreshAccess();
+  // Respect an explicit Authorization header passed by connectWithToken() validation
+  if (!config.headers.Authorization) {
+    const token = await getToken();
     if (token) {
-      config.headers.Authorization = `Bearer ${token}`;
+      config.headers.Authorization = `Token ${token}`;
     }
   }
-
   return config;
 });
 
-// Response interceptor: retry on 401
+// Response interceptor: clear local auth if the server rejects the token (e.g. revoked on web)
 api.interceptors.response.use(
   (response) => response,
   async (error) => {
-    const originalRequest = error.config;
-
-    if (!originalRequest || originalRequest._retry) {
-      return Promise.reject(error);
-    }
-
-    if (error.response?.status === 401) {
-      originalRequest._retry = true;
-      try {
-        const newAccess = await refreshAccessToken();
-        originalRequest.headers.Authorization = `Bearer ${newAccess}`;
-        return api.request(originalRequest);
-      } catch {
-        await clearTokens();
-        return Promise.reject(error);
+    if (axios.isAxiosError(error) && error.response?.status === 401) {
+      const hadStoredToken = await getToken();
+      const sentHeader = String(error.config?.headers?.Authorization ?? '');
+      // Only clear stored auth when the rejected request actually used the stored token
+      if (hadStoredToken && sentHeader === `Token ${hadStoredToken}`) {
+        await clearAuth();
       }
     }
-
     return Promise.reject(error);
   }
 );
 
 // Auth API
 export const authApi = {
-  login: async (username: string, password: string) => {
-    const response = await axios.post(`${API_BASE}/accounts/token/`, { username, password });
-    const { access, refresh } = response.data;
-    await setTokens(access, refresh);
-    return response.data;
+  /**
+   * Verify a freshly minted or pasted one-time extension token against /accounts/me/
+   * before persisting it to chrome.storage.local.
+   */
+  connectWithToken: async (rawToken: string): Promise<User> => {
+    const token = rawToken.trim();
+    if (!token) {
+      throw new Error('Please enter a valid connection token.');
+    }
+    const response = await api.get<User>('/accounts/me/', {
+      headers: { Authorization: `Token ${token}` },
+    });
+    const user = response.data;
+    await setAuth(token, user);
+    return user;
   },
 
-  logout: async () => {
-    await clearTokens();
+  /**
+   * Revoke the current extension token on the server and clear local credentials.
+   * Always clears local storage even if the token was already revoked or the server is unreachable.
+   */
+  disconnect: async (): Promise<void> => {
+    const token = await getToken();
+    try {
+      if (token) {
+        await api.delete('/accounts/extension-token/', {
+          headers: { Authorization: `Token ${token}` },
+        });
+      }
+    } catch {
+      // Token may already be revoked server-side or backend unreachable; still clear locally.
+    } finally {
+      await clearAuth();
+    }
   },
 
-  getCurrentUser: async () => {
-    const response = await api.get('/accounts/me/');
-    await chrome.storage.local.set({ user: response.data });
+  getCurrentUser: async (): Promise<User> => {
+    const response = await api.get<User>('/accounts/me/');
+    await chrome.storage.local.set({ [STORAGE_KEYS.USER]: response.data });
     return response.data;
-  }
+  },
 };
 
 // Library API
@@ -159,7 +142,7 @@ export const libraryApi = {
     const response = await api.post('/library/documents/semantic_search/', {
       query,
       limit: 10,
-      include_web_clips: true
+      include_web_clips: true,
     });
     return response.data;
   },
@@ -199,7 +182,7 @@ export const libraryApi = {
     // Use view=all to get all documents including those in nested folders
     const response = await api.get('/library/documents/?view=all');
     return response.data;
-  }
+  },
 };
 
 // AI API
@@ -215,24 +198,31 @@ export const aiApi = {
       content: pageData.content,
       metadata: pageData.metadata,
       query,
-      include_library: includeLibrary
+      include_library: includeLibrary,
     });
     return response.data;
-  }
+  },
 };
 
 // Citations API
 export const citationsApi = {
-  generateCitation: async (data: { url: string; title: string; author?: string; publication_date?: string; access_date: string; style: string }) => {
+  generateCitation: async (data: {
+    url: string;
+    title: string;
+    author?: string;
+    publication_date?: string;
+    access_date: string;
+    style: string;
+  }) => {
     const response = await api.post('/library/citations/generate-web/', data);
     return response.data;
-  }
+  },
 };
 
-// Export storage helpers for components
+// Export storage helpers for background/UI components
 export const storage = {
-  getAccessToken,
-  getRefreshToken,
-  setTokens,
-  clearTokens
+  getToken,
+  getStoredUser,
+  setAuth,
+  clearAuth,
 };

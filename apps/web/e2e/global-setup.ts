@@ -1,12 +1,11 @@
 /**
- * Seeds the e2e data (`manage.py seed_e2e --workers N`), logs each worker's test users in
- * through the API in parallel, and saves their tokens as Playwright storage states in
- * e2e/.auth/ (gitignored).
+ * Seeds the e2e data (`manage.py seed_e2e --workers N`), verifies each worker's Django session
+ * cookie + fetches a CSRF cookie, and saves them as Playwright storage states in e2e/.auth/.
  */
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { request, type FullConfig } from '@playwright/test'
-import { API_BASE, AUTH_DIR, ROLES, type Seed } from './env'
+import { API_BASE, AUTH_DIR, ROLES, type Role, type Seed } from './env'
 
 function python(): string {
   if (process.env.E2E_PYTHON) return process.env.E2E_PYTHON
@@ -15,11 +14,13 @@ function python(): string {
   return venv
 }
 
-type RawSlot = Omit<Seed, 'userIds'>
+type RawSlot = Seed & { sessions: Record<Role, string> }
 
 export default async function globalSetup(config: FullConfig) {
   const baseURL = config.projects[0].use.baseURL ?? 'http://localhost:5173'
-  const origin = new URL(baseURL).origin
+  const url = new URL(baseURL)
+  const cookieDomain = url.hostname
+  const isSecure = url.protocol === 'https:'
   const password = process.env.E2E_PASSWORD ?? 'paperpal-e2e-local'
   const workers = Math.max(1, Number(config.workers || 1))
   const out = execFileSync(python(), ['manage.py', 'seed_e2e', '--password', password, '--workers', String(workers)], {
@@ -35,29 +36,64 @@ export default async function globalSetup(config: FullConfig) {
   try {
     await Promise.all(
       slots.map(async (slot, idx) => {
-        const userIds: Record<string, number> = {}
         await Promise.all(
           ROLES.map(async (role) => {
-            const login = await api.post(`${API_BASE}/accounts/token/`, {
-              data: { username: slot.users[role], password },
-            })
-            if (!login.ok()) {
-              throw new Error(`Login as ${slot.users[role]} failed: ${login.status()} ${await login.text()}`)
-            }
-            const { access, refresh } = await login.json()
+            const sessionId = slot.sessions[role]
             const me = await api.get(`${API_BASE}/accounts/me/`, {
-              headers: { Authorization: `Bearer ${access}` },
+              headers: { Cookie: `sessionid=${sessionId}` },
             })
-            userIds[role] = (await me.json()).id
+            if (!me.ok()) {
+              throw new Error(`Session check for ${slot.users[role]} failed: ${me.status()} ${await me.text()}`)
+            }
+            const csrfResp = await api.get(`${API_BASE}/accounts/csrf/`, {
+              headers: { Cookie: `sessionid=${sessionId}` },
+            })
+            if (!csrfResp.ok()) {
+              throw new Error(`CSRF fetch for ${slot.users[role]} failed: ${csrfResp.status()}`)
+            }
+            const setCookies = csrfResp.headersArray().filter((h) => h.name.toLowerCase() === 'set-cookie')
+            let csrfToken = (await csrfResp.json() as { csrfToken: string }).csrfToken
+            for (const header of setCookies) {
+              const match = header.value.match(/^csrftoken=([^;]+)/)
+              if (match) csrfToken = decodeURIComponent(match[1])
+            }
+
             const stateJson = JSON.stringify({
-              cookies: [],
-              origins: [{ origin, localStorage: [{ name: 'access', value: access }, { name: 'refresh', value: refresh }] }],
+              cookies: [
+                {
+                  name: 'sessionid',
+                  value: sessionId,
+                  domain: cookieDomain,
+                  path: '/',
+                  expires: -1,
+                  httpOnly: true,
+                  secure: isSecure,
+                  sameSite: 'Lax',
+                },
+                {
+                  name: 'csrftoken',
+                  value: csrfToken,
+                  domain: cookieDomain,
+                  path: '/',
+                  expires: -1,
+                  httpOnly: false,
+                  secure: isSecure,
+                  sameSite: 'Lax',
+                },
+              ],
+              origins: [],
             })
             writeFileSync(`${AUTH_DIR}/w${idx}-${role}.json`, stateJson)
             if (idx === 0) writeFileSync(`${AUTH_DIR}/${role}.json`, stateJson)
           }),
         )
-        const seedJson = JSON.stringify({ ...slot, userIds })
+        const seedData: Seed = {
+          users: slot.users,
+          userIds: slot.userIds,
+          documents: slot.documents,
+          annotations: slot.annotations,
+        }
+        const seedJson = JSON.stringify(seedData)
         writeFileSync(`${AUTH_DIR}/seed-${idx}.json`, seedJson)
         if (idx === 0) writeFileSync(`${AUTH_DIR}/seed.json`, seedJson)
       }),

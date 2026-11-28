@@ -2,7 +2,8 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { expect, type Page } from '@playwright/test'
 
-export const API_BASE = process.env.E2E_API_BASE ?? 'http://localhost:8000/api/v1'
+export const BASE_URL = process.env.E2E_BASE_URL ?? 'http://localhost:5173'
+export const API_BASE = process.env.E2E_API_BASE ?? `${BASE_URL}/api/v1`
 /** The viewer route under test (`/doc`). */
 export const VIEWER_ROUTE = process.env.E2E_VIEWER_ROUTE ?? '/doc'
 export const AUTH_DIR = 'e2e/.auth'
@@ -69,29 +70,51 @@ export function engineAnnotations(page: Page): Promise<EngineAnnotation[]> {
   })
 }
 
-/** Call our API as the page's user (the token is in its localStorage). */
+/** Call our API as the page's user (httpOnly session cookie + X-CSRFToken). */
 export function api<T = unknown>(page: Page, method: string, path: string, body?: unknown): Promise<{ status: number; data: T }> {
   return page.evaluate(
-    async ({ base, method, path, body }) => {
-      const r = await fetch(base + path, {
+    async ({ method, path, body }) => {
+      const getCookie = (name: string) => {
+        for (const part of document.cookie.split(';')) {
+          const eq = part.indexOf('=')
+          if (eq !== -1 && part.slice(0, eq).trim() === name) {
+            return decodeURIComponent(part.slice(eq + 1).trim())
+          }
+        }
+        return ''
+      }
+      const csrf = getCookie('csrftoken')
+      const r = await fetch(`/api/v1${path}`, {
         method,
-        headers: { Authorization: `Bearer ${localStorage.getItem('access')}`, 'Content-Type': 'application/json' },
+        credentials: 'include',
+        headers: {
+          ...(csrf ? { 'X-CSRFToken': csrf } : {}),
+          'Content-Type': 'application/json',
+        },
         body: body === undefined ? undefined : JSON.stringify(body),
       })
       const text = await r.text()
       return { status: r.status, data: text ? JSON.parse(text) : null }
     },
-    { base: API_BASE, method, path, body },
+    { method, path, body },
   ) as Promise<{ status: number; data: T }>
 }
 
-/** Call our API as a test user from the test itself, with no page needed (their saved token). */
+/** Call our API as a test user from Node, with no page needed (their saved session + CSRF cookies). */
 export async function apiAs<T = unknown>(role: Role, method: string, path: string, body?: unknown): Promise<{ status: number; data: T }> {
-  const state = JSON.parse(readFileSync(storageState(role), 'utf8')) as { origins: { localStorage: { name: string; value: string }[] }[] }
-  const access = state.origins[0].localStorage.find((e) => e.name === 'access')?.value
+  const state = JSON.parse(readFileSync(storageState(role), 'utf8')) as {
+    cookies: { name: string; value: string }[]
+  }
+  const sessionId = state.cookies.find((c) => c.name === 'sessionid')?.value ?? ''
+  const csrf = state.cookies.find((c) => c.name === 'csrftoken')?.value ?? ''
   const r = await fetch(API_BASE + path, {
     method,
-    headers: { Authorization: `Bearer ${access}`, 'Content-Type': 'application/json' },
+    headers: {
+      Cookie: `sessionid=${sessionId}; csrftoken=${csrf}`,
+      'X-CSRFToken': csrf,
+      Referer: `${BASE_URL}/`,
+      'Content-Type': 'application/json',
+    },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
   const text = await r.text()

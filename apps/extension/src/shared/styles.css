@@ -304,6 +304,54 @@ body {
     margin-bottom: 16px;
 }
 
+.info-message {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    color: var(--warning-text);
+    background-color: var(--warning-bg);
+    border: 1px solid var(--warning-border);
+    padding: 10px 12px;
+    border-radius: var(--radius-md);
+    font-size: 12px;
+    line-height: 1.4;
+    margin-bottom: 16px;
+    text-align: left;
+}
+
+.manual-connect-section {
+    margin-top: 16px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border-color);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+}
+
+.manual-toggle-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: transparent;
+    border: none;
+    color: var(--text-secondary);
+    font-size: 12px;
+    cursor: pointer;
+    padding: 4px 6px;
+    border-radius: var(--radius-sm);
+    transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.manual-toggle-btn:hover {
+    color: var(--text-primary);
+    background-color: var(--bg-gray-100);
+}
+
+.manual-connect-form {
+    width: 100%;
+    margin-top: 10px;
+}
+
 /* Dashboard (Popup) */
 .popup-header {
     padding: 16px 20px;

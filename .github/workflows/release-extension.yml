@@ -1,0 +1,105 @@
+name: Release Chrome Extension
+
+on:
+  push:
+    tags:
+      - "v*"
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and attach the extension zip to (e.g. v1.0.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-attach:
+    name: Build & attach extension zip
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/extension
+
+    env:
+      # Set EXTENSION_API_BASE and EXTENSION_WEB_URL in GitHub Actions repository variables
+      # once production URLs are live (falls back to local dev defaults otherwise).
+      VITE_API_BASE: ${{ vars.EXTENSION_API_BASE }}
+      VITE_WEB_URL: ${{ vars.EXTENSION_WEB_URL }}
+      VITE_EXTERNALLY_CONNECTABLE_ORIGINS: ${{ vars.EXTENSION_ALLOWED_ORIGINS }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/extension/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type-check and build extension
+        run: npm run build
+
+      - name: Verify pinned manifest key and externally_connectable
+        run: |
+          node -e '
+            const fs = require("fs");
+            const crypto = require("crypto");
+            const m = JSON.parse(fs.readFileSync("dist/manifest.json", "utf8"));
+            if (!m.key) throw new Error("dist/manifest.json is missing key");
+            const digest = crypto.createHash("sha256").update(Buffer.from(m.key, "base64")).digest("hex").slice(0, 32);
+            const id = [...digest].map((c) => String.fromCharCode(97 + parseInt(c, 16))).join("");
+            if (id !== "mmiklkblpnbgbfefbgdlojnmfmnbblip") {
+              throw new Error("Unexpected extension ID: " + id);
+            }
+            if (!m.externally_connectable?.matches?.length) {
+              throw new Error("dist/manifest.json is missing externally_connectable.matches");
+            }
+            console.log("Verified extension ID:", id, "externally_connectable:", m.externally_connectable.matches);
+          '
+
+      - name: Determine release tag
+        id: tag
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag }}"
+          elif [ "${{ github.event_name }}" = "release" ]; then
+            TAG="${{ github.event.release.tag_name }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Package extension zip and checksum
+        shell: bash
+        run: |
+          TAG="${{ steps.tag.outputs.tag }}"
+          mkdir -p release
+          (cd dist && zip -r "../release/paperpal-extension-${TAG}.zip" .)
+          (cd release && sha256sum "paperpal-extension-${TAG}.zip" > "paperpal-extension-${TAG}.zip.sha256")
+          ls -lh release/
+
+      - name: Attach extension zip to GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ steps.tag.outputs.tag }}"
+          ZIP="release/paperpal-extension-${TAG}.zip"
+          SHA="release/paperpal-extension-${TAG}.zip.sha256"
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "${ZIP}" "${SHA}" --clobber
+          else
+            gh release create "${TAG}" "${ZIP}" "${SHA}" \
+              --title "PaperPal ${TAG}" \
+              --generate-notes
+          fi

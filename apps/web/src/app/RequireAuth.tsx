@@ -1,27 +1,31 @@
-import { useEffect, useState } from "react";
-import { Navigate, Outlet } from "react-router-dom";
-import { me } from "../lib/api";
+import { Navigate, Outlet, useLocation } from "react-router-dom";
+import { Loader2 } from "lucide-react";
+import { useUser } from "../contexts/useUser";
+import { loginRedirectUrl } from "../lib/auth";
 
 export function RequireAuth() {
-  const [state, setState] = useState<"checking" | "ok" | "nope">("checking");
+  const { currentUser, isLoading } = useUser();
+  const location = useLocation();
 
-  useEffect(() => {
-    let alive = true;
-    (async () => {
-      try {
-        await me();
-        if (alive) setState("ok");
-      } catch {
-        if (alive) setState("nope");
-      }
-    })();
-    return () => {
-      alive = false;
-    };
-  }, []);
-
-  if (state === "checking") {
-    return <div className="p-3 small text-muted">Checking session…</div>;
+  if (isLoading) {
+    return (
+      <div className="pp-ui tw:flex tw:h-full tw:w-full tw:items-center tw:justify-center tw:bg-background tw:text-muted-foreground">
+        <div className="tw:flex tw:items-center tw:gap-2 tw:text-sm">
+          <Loader2 className="tw:size-4 tw:animate-spin" aria-hidden="true" />
+          <span>Checking session…</span>
+        </div>
+      </div>
+    );
   }
-  return state === "ok" ? <Outlet /> : <Navigate to="/login" replace />;
+
+  if (!currentUser) {
+    return (
+      <Navigate
+        to={loginRedirectUrl(location.pathname, location.search)}
+        replace
+      />
+    );
+  }
+
+  return <Outlet />;
 }

@@ -3,6 +3,7 @@
   "name": "PaperPal Research Assistant",
   "version": "1.0.0",
   "description": "AI-powered research assistant with library integration",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA1QXVfUa7vpSuDSFtcIavprkvrT3vhntj0/SDPbS4OwXDz+bBDO1a/+MNeUsgU1HY5j36tY8TQkPFHLrLTjhambFS6I7GQU8e9RrnmiIlcdJFw7tjrdjlMmWXga6F/Cp/JKmReerrvxsYwKVcPaW50slbSpJPO//GdT7rgQ6UjfAl1XSHIfDda79Xa2u0u8kKqha5lGuGEiqu8ULnKZz7Bf09FULCIJetYzT+0IKeImlJiQn916mdYUlbH4bETfQxCe95DrVMRl6q166fkrj1kn2uJHPfsJFofFW06IowXRBHVxJNaYmc7uYfqeJ7XYblg5Wh93rFwcicmx0PZC2UBwIDAQAB",
   "permissions": [
     "activeTab",
     "storage",
@@ -15,6 +16,12 @@
     "http://127.0.0.1:8000/*",
     "<all_urls>"
   ],
+  "externally_connectable": {
+    "matches": [
+      "http://localhost:5173/*",
+      "http://127.0.0.1:5173/*"
+    ]
+  },
   "background": {
     "service_worker": "src/background/index.ts",
     "type": "module"

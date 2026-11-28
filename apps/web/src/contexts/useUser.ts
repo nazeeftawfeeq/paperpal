@@ -13,7 +13,9 @@ export interface UserContextType {
   currentUser: User | null;
   isLoading: boolean;
   error: Error | null;
-  refetch: () => Promise<void>;
+  isDemo: boolean;
+  refetch: () => Promise<User | null>;
+  setCurrentUser: (user: User | null) => void;
   isCurrentUser: (userId: number) => boolean;
 }
 

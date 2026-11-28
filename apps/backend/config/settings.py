@@ -130,18 +130,14 @@ CORS_ALLOWED_ORIGINS = [
     origin.strip() for origin in CORS_ORIGINS_ENV.split(",") if origin.strip()
 ]
 
-# Chrome extension origin: pin EXTENSION_ID in production (chrome-extension://<id>).
-# A wildcard regex is only allowed as a dev default when DEBUG=True and EXTENSION_ID is unset.
-EXTENSION_ID = os.getenv("EXTENSION_ID", "").strip()
-if EXTENSION_ID:
-    ext_origin = f"chrome-extension://{EXTENSION_ID}"
-    if ext_origin not in CORS_ALLOWED_ORIGINS:
-        CORS_ALLOWED_ORIGINS.append(ext_origin)
-
-_default_ext_regex = r"^chrome-extension://[a-z]+$" if (DEBUG and not EXTENSION_ID) else ""
-CHROME_EXTENSION_REGEX = os.getenv("CHROME_EXTENSION_REGEX", _default_ext_regex).strip()
-if CHROME_EXTENSION_REGEX:
-    CORS_ALLOWED_ORIGIN_REGEXES = [CHROME_EXTENSION_REGEX]
+# Chrome extension origin: pinned to the deterministic ID derived from apps/extension/manifest.json "key".
+# Wildcard chrome-extension:// regexes are intentionally not supported; set EXTENSION_ID to override.
+DEFAULT_EXTENSION_ID = "mmiklkblpnbgbfefbgdlojnmfmnbblip"
+EXTENSION_ID = os.getenv("EXTENSION_ID", DEFAULT_EXTENSION_ID).strip()
+for _ext_id in (item.strip() for item in EXTENSION_ID.split(",") if item.strip()):
+    _ext_origin = f"chrome-extension://{_ext_id}"
+    if _ext_origin not in CORS_ALLOWED_ORIGINS:
+        CORS_ALLOWED_ORIGINS.append(_ext_origin)
 
 CSRF_TRUSTED_ORIGINS_ENV = os.getenv("CSRF_TRUSTED_ORIGINS", "").strip()
 if CSRF_TRUSTED_ORIGINS_ENV:

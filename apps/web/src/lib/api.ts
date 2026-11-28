@@ -2,149 +2,102 @@ import axios, { AxiosError, AxiosHeaders, type InternalAxiosRequestConfig } from
 import { decodeAskAIEvent, parseSseBuffer } from "../features/viewer/panels/ai/stream";
 import type { Source } from "../features/viewer/panels/ai/citations";
 import type { AIConversationData } from "../features/viewer/panels/ai/types";
+import {
+  getCsrfCookie,
+  isUnsafeMethod,
+  loginRedirectUrl,
+  resolveApiOrigin,
+  submitProviderRedirectForm,
+  type SocialProviderId,
+} from "./auth";
 
-const API_BASE =
-  import.meta.env.VITE_API_BASE ?? "http://127.0.0.1:8000/api/v1";
-
-export const api = axios.create({ baseURL: API_BASE });
-
-/* ---------------- Token helpers ---------------- */
-
-type Jwt = { exp?: number };
-
-const decode = (token: string): Jwt | null => {
-  try {
-    const [, payload] = token.split(".");
-    const json = atob(payload.replace(/-/g, "+").replace(/_/g, "/"));
-    return JSON.parse(json);
-  } catch {
-    return null;
+declare module "axios" {
+  export interface AxiosRequestConfig {
+    /** Opt out of automatic 401 -> `/login` hard redirect (used by passive session checks). */
+    _skipAuthRedirect?: boolean;
   }
-};
+}
 
-const now = () => Math.floor(Date.now() / 1000);
+export const API_BASE = (import.meta.env.VITE_API_BASE || "/api/v1")
+  .trim()
+  .replace(/\/+$/, "");
 
-const isExpiringSoon = (token?: string | null, skewSec = 60) => {
-  if (!token) return true;
-  const d = decode(token);
-  if (!d?.exp) return true;
-  return d.exp - now() <= skewSec;
-};
+export const API_ORIGIN = resolveApiOrigin(API_BASE);
+export const ALLAUTH_BASE = `${API_ORIGIN}/_allauth/browser/v1`;
 
-const getAccess = () => localStorage.getItem("access");
-const getRefresh = () => localStorage.getItem("refresh");
+export const api = axios.create({
+  baseURL: API_BASE,
+  withCredentials: true,
+});
 
-const setTokens = (access: string, refresh?: string) => {
-  localStorage.setItem("access", access);
-  if (refresh) localStorage.setItem("refresh", refresh);
-};
+/* ---------------- CSRF & session helpers ---------------- */
 
-const hardLogout = () => {
-  localStorage.removeItem("access");
-  localStorage.removeItem("refresh");
-  // Hard redirect so in-memory state is cleared too
-  // Only redirect if not already on login page to prevent reload loops
-  if (!window.location.pathname.includes("/login") &&
-    !window.location.pathname.includes("/register")) {
-    window.location.replace("/login");
-  }
-};
+let cachedCsrfToken: string | null = null;
+let csrfPromise: Promise<string> | null = null;
 
-/* -------- single-flight refresh to avoid stampedes -------- */
+/** Clear any in-memory CSRF token cache (call after login/logout since Django rotates CSRF). */
+export function clearCsrfCache(): void {
+  cachedCsrfToken = null;
+}
 
-let refreshPromise: Promise<string> | null = null;
-
-const refreshAccessToken = async (): Promise<string> => {
-  if (refreshPromise) return refreshPromise;
-
-  const refresh = getRefresh();
-  if (!refresh) {
-    hardLogout();
-    throw new Error("No refresh token");
-  }
-
-  refreshPromise = (async () => {
+/** Explicitly fetch a fresh CSRF cookie + token from Django (`GET /api/v1/accounts/csrf/`). */
+export async function fetchCsrfToken(): Promise<string> {
+  if (csrfPromise) return csrfPromise;
+  csrfPromise = (async () => {
     try {
-      const r = await axios.post<{ access: string }>(
-        `${API_BASE}/accounts/token/refresh/`,
-        { refresh }
-      );
-      const newAccess = r.data.access;
-      if (!newAccess) throw new Error("No access in refresh response");
-      setTokens(newAccess);
-      return newAccess;
-    } catch (e) {
-      hardLogout(); // invalid refresh → force login
-      throw e;
+      const r = await axios.get<{ csrfToken: string }>(`${API_BASE}/accounts/csrf/`, {
+        withCredentials: true,
+      });
+      const token = getCsrfCookie() || r.data.csrfToken || "";
+      cachedCsrfToken = token || null;
+      return token;
     } finally {
-      refreshPromise = null;
+      csrfPromise = null;
     }
   })();
+  return csrfPromise;
+}
 
-  return refreshPromise;
-};
-
-const ensureFreshAccess = async (): Promise<string | null> => {
-  const access = getAccess();
-  if (!access || isExpiringSoon(access)) {
-    return await refreshAccessToken();
+/** Return the current CSRF token from cookie, or fetch `/accounts/csrf/` once if absent. */
+export async function ensureCsrfToken(): Promise<string> {
+  const fromCookie = getCsrfCookie();
+  if (fromCookie) {
+    cachedCsrfToken = fromCookie;
+    return fromCookie;
   }
-  return access;
-};
+  if (cachedCsrfToken) return cachedCsrfToken;
+  return await fetchCsrfToken();
+}
+
+function redirectToLogin(): void {
+  if (typeof window === "undefined") return;
+  if (window.location.pathname === "/login") return;
+  window.location.replace(loginRedirectUrl(window.location.pathname, window.location.search));
+}
 
 /* ---------------- Axios interceptors ---------------- */
 
-// Attach (fresh) access token to every request except auth endpoints
-api.interceptors.request.use(
-  async (config: InternalAxiosRequestConfig) => {
-    const url = config.url ?? "";
-    const isAuth =
-      url.includes("/accounts/token/") ||
-      url.includes("/accounts/register/");
-
-    if (!isAuth) {
-      try {
-        const token = await ensureFreshAccess();
-        if (token) {
-          config.headers = AxiosHeaders.from(config.headers);
-          config.headers.set("Authorization", `Bearer ${token}`);
-        }
-      } catch {
-        // ensureFreshAccess already redirected on failure
-        throw new axios.Cancel("Auth refresh failed");
-      }
+// Attach X-CSRFToken header on unsafe methods (POST, PUT, PATCH, DELETE)
+api.interceptors.request.use(async (config: InternalAxiosRequestConfig) => {
+  if (isUnsafeMethod(config.method)) {
+    const csrf = await ensureCsrfToken();
+    if (csrf) {
+      config.headers = AxiosHeaders.from(config.headers);
+      config.headers.set("X-CSRFToken", csrf);
     }
-    return config;
   }
-);
+  return config;
+});
 
-// Retry once on 401 after refreshing
+// Redirect to /login on 401 unless the request explicitly opted out
 api.interceptors.response.use(
   (res) => res,
-  async (error: AxiosError) => {
-    const original = error.config as (InternalAxiosRequestConfig & {
-      _retry?: boolean;
-    }) | undefined;
-
-    if (!original || original._retry) {
-      return Promise.reject(error);
+  (error: AxiosError) => {
+    if (error.response?.status === 401 && !error.config?._skipAuthRedirect) {
+      redirectToLogin();
     }
-
-    if (error.response?.status === 401) {
-      original._retry = true;
-      try {
-        const newAccess = await refreshAccessToken();
-        original.headers = AxiosHeaders.from(original.headers);
-        original.headers.set("Authorization", `Bearer ${newAccess}`);
-        return api.request(original);
-      } catch {
-        // refreshAccessToken already forced logout
-        return Promise.reject(error);
-      }
-    }
-
     return Promise.reject(error);
-  }
+  },
 );
 
 /* ---------------- Types ---------------- */
@@ -332,31 +285,97 @@ export type Folder = {
 };
 
 
-/* ---------------- Auth endpoints ---------------- */
+/* ---------------- Auth & Extension Token endpoints ---------------- */
 
-// Use bare axios so interceptors don't try to refresh here
-export async function login(username: string, password: string) {
-  const r = await axios.post<{ access: string; refresh: string }>(
-    `${API_BASE}/accounts/token/`,
-    { username, password }
-  );
-  setTokens(r.data.access, r.data.refresh);
+export interface AllauthSocialProvider {
+  id: string;
+  name: string;
+  flows?: string[];
+}
+
+export interface AllauthConfig {
+  socialaccount?: {
+    providers?: AllauthSocialProvider[];
+  };
+}
+
+export interface ExtensionTokenInfo {
+  id: number;
+  token_prefix: string;
+  created_at: string;
+  last_used_at: string | null;
+}
+
+export interface MintedExtensionToken {
+  id: number;
+  token: string;
+  token_prefix: string;
+  created_at: string;
+}
+
+export async function me(): Promise<User> {
+  const r = await api.get<User>("/accounts/me/", { _skipAuthRedirect: true });
   return r.data;
 }
 
-export async function register(payload: {
-  username: string;
-  email?: string;
-  password: string;
-  first_name?: string;
-  last_name?: string;
-}) {
-  await axios.post(`${API_BASE}/accounts/register/`, payload);
+export async function logout(): Promise<void> {
+  await api.post("/accounts/logout/", undefined, { _skipAuthRedirect: true });
+  clearCsrfCache();
 }
 
-export async function me() {
-  const r = await api.get<User>("/accounts/me/");
+export async function demoLogin(turnstileToken?: string): Promise<User> {
+  const payload = turnstileToken ? { turnstile_token: turnstileToken } : {};
+  const r = await api.post<User>("/accounts/demo-login/", payload, {
+    _skipAuthRedirect: true,
+  });
+  // Django rotates the CSRF cookie on login; refresh our cache for subsequent unsafe calls.
+  clearCsrfCache();
+  void fetchCsrfToken().catch(() => undefined);
   return r.data;
+}
+
+export async function getAllauthConfig(): Promise<AllauthConfig> {
+  const r = await axios.get<{ data?: AllauthConfig }>(`${ALLAUTH_BASE}/config`, {
+    withCredentials: true,
+  });
+  return r.data?.data ?? {};
+}
+
+/**
+ * Begin an OAuth flow via django-allauth's headless browser redirect endpoint.
+ * Uses a real HTML form POST with `csrfmiddlewaretoken` so the browser follows the 302 redirect.
+ */
+export async function startSocialLogin(
+  provider: SocialProviderId,
+  callbackUrl: string,
+): Promise<void> {
+  const csrfToken = await ensureCsrfToken();
+  submitProviderRedirectForm({
+    action: `${ALLAUTH_BASE}/auth/provider/redirect`,
+    provider,
+    callbackUrl,
+    csrfToken,
+    process: "login",
+  });
+}
+
+export async function listExtensionTokens(): Promise<ExtensionTokenInfo[]> {
+  const r = await api.get<ExtensionTokenInfo[]>("/accounts/extension-token/");
+  return r.data;
+}
+
+export async function mintExtensionToken(): Promise<MintedExtensionToken> {
+  const r = await api.post<MintedExtensionToken>("/accounts/extension-token/");
+  return r.data;
+}
+
+export async function revokeAllExtensionTokens(): Promise<{ revoked: number }> {
+  const r = await api.delete<{ revoked: number }>("/accounts/extension-token/");
+  return r.data;
+}
+
+export async function revokeExtensionToken(id: number): Promise<void> {
+  await api.delete(`/accounts/extension-token/${id}/`);
 }
 
 /* ---------------- Documents ---------------- */
@@ -731,15 +750,16 @@ export async function saveReadingState(documentId: number, state: ReadingState) 
 
 /**
  * The same save, for when the page is going away (tab closed, reload): `keepalive` lets the
- * request finish after the page is gone, which axios can't do. Best effort, no token refresh.
+ * request finish after the page is gone, which axios can't do. Best effort using session + CSRF cookie.
  */
 export function saveReadingStateOnExit(documentId: number, state: ReadingState) {
-  const access = getAccess();
-  if (!access) return;
+  const csrf = getCsrfCookie() || cachedCsrfToken;
+  if (!csrf) return;
   void fetch(`${API_BASE}/library/documents/${documentId}/reading-state/`, {
     method: "PUT",
+    credentials: "include",
     keepalive: true,
-    headers: { Authorization: `Bearer ${access}`, "Content-Type": "application/json" },
+    headers: { "X-CSRFToken": csrf, "Content-Type": "application/json" },
     body: JSON.stringify(state),
   }).catch(() => undefined);
 }
@@ -767,14 +787,15 @@ export async function saveDocumentNote(documentId: number, content: Record<strin
   return r.data;
 }
 
-/** Best-effort save on page hide/unload using keepalive fetch. */
+/** Best-effort save on page hide/unload using keepalive fetch with session + CSRF cookie. */
 export function saveDocumentNoteOnExit(documentId: number, content: Record<string, unknown>) {
-  const access = getAccess();
-  if (!access) return;
+  const csrf = getCsrfCookie() || cachedCsrfToken;
+  if (!csrf) return;
   void fetch(`${API_BASE}/library/documents/${documentId}/note/`, {
     method: "PUT",
+    credentials: "include",
     keepalive: true,
-    headers: { Authorization: `Bearer ${access}`, "Content-Type": "application/json" },
+    headers: { "X-CSRFToken": csrf, "Content-Type": "application/json" },
     body: JSON.stringify({ content }),
   }).catch(() => undefined);
 }
@@ -935,32 +956,30 @@ export interface AskAIStreamCallbacks {
 
 /**
  * Ask PaperPal a question over SSE (`POST /library/ai-conversations/ask_ai/` with `stream: true`).
- * Uses the same single-flight JWT refresh and 401 retry as `api`, and degrades cleanly if the
- * server (or a test stub) replies with a single JSON `AIConversationData` body instead of SSE.
+ * Uses httpOnly session cookies + `X-CSRFToken`, redirects to `/login` on 401, and degrades cleanly
+ * if the server (or a test stub) replies with a single JSON `AIConversationData` body instead of SSE.
  */
 export async function askAIStream(
   params: AskAIStreamParams,
   callbacks: AskAIStreamCallbacks,
   signal?: AbortSignal,
 ): Promise<void> {
-  const send = async (token: string | null) =>
-    fetch(`${API_BASE}/library/ai-conversations/ask_ai/`, {
-      method: "POST",
-      headers: {
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        "Content-Type": "application/json",
-        Accept: "application/json, text/event-stream",
-      },
-      body: JSON.stringify({ ...params, stream: true }),
-      signal,
-    });
-
-  let token = await ensureFreshAccess();
-  let res = await send(token);
+  const csrf = await ensureCsrfToken();
+  const res = await fetch(`${API_BASE}/library/ai-conversations/ask_ai/`, {
+    method: "POST",
+    credentials: "include",
+    headers: {
+      ...(csrf ? { "X-CSRFToken": csrf } : {}),
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+    },
+    body: JSON.stringify({ ...params, stream: true }),
+    signal,
+  });
 
   if (res.status === 401) {
-    token = await refreshAccessToken();
-    res = await send(token);
+    redirectToLogin();
+    throw new Error("Your session has expired. Please sign in again.");
   }
 
   if (!res.ok) {
