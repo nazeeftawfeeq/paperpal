@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { authApi } from '../shared/api/client';
+import { WEB_URL } from '../shared/config';
 import { User } from '../shared/types/api';
 import { LogOut, MessageSquare, Library, Clipboard, Check, AlertCircle, Loader2 } from 'lucide-react';
 
@@ -150,7 +151,7 @@ export default function Popup() {
   };
 
   const handleOpenLibrary = () => {
-    chrome.tabs.create({ url: 'http://localhost:5173/library' });
+    chrome.tabs.create({ url: `${WEB_URL}/library` });
   };
 
   if (loading) {

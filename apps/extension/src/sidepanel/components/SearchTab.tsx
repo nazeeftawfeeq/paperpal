@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { WEB_URL } from '../../shared/config';
 import { MessageResponse } from '../../shared/types/messages';
 import { Search, FileText, Globe, Loader2, AlertCircle, ArrowRight } from 'lucide-react';
 
@@ -120,7 +121,7 @@ export default function SearchTab({ totalDocs, totalWebClips, statsLoaded }: Sea
 
   const handleResultClick = (result: CombinedSearchResult) => {
     if (result.type === 'document') {
-      chrome.tabs.create({ url: `http://localhost:5173/doc/${result.id}` });
+      chrome.tabs.create({ url: `${WEB_URL}/doc/${result.id}` });
     } else if (result.type === 'web_clip' && result.url) {
       chrome.tabs.create({ url: result.url });
     }
