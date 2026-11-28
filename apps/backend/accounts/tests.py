@@ -108,9 +108,20 @@ class SessionAndCSRFAuthTestCase(TestCase):
         self.assertEqual(me_resp.status_code, 200)
         self.assertEqual(
             set(me_resp.data.keys()),
-            {"id", "username", "email", "first_name", "last_name", "date_joined"},
+            {
+                "id",
+                "username",
+                "email",
+                "first_name",
+                "last_name",
+                "date_joined",
+                "is_staff",
+                "providers",
+            },
         )
         self.assertEqual(me_resp.data["username"], "alice")
+        self.assertEqual(me_resp.data["is_staff"], False)
+        self.assertEqual(me_resp.data["providers"], [])
 
         # Unsafe POST without CSRF header is rejected (403)
         no_csrf = self.client.post("/api/v1/library/folders/", {"name": "Blocked"}, format="json")
@@ -711,3 +722,245 @@ class SearchUsersPrivacyTestCase(TestCase):
         self.assertEqual(len(r.data), 5)
         for item in r.data:
             self.assertNotIn("email", item)
+
+
+class ProfileSettingsAndDeleteTestCase(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.user = User.objects.create_user(
+            username="nazeef6",
+            email="nazeef@example.com",
+            password="pw-test-only",
+            first_name="Nazeef",
+            last_name="Tawfeeq",
+        )
+        self.client = APIClient(enforce_csrf_checks=True)
+
+    def _login_and_csrf(self, user=None) -> str:
+        self.client.force_login(user or self.user)
+        return self.client.get(CSRF_URL).cookies["csrftoken"].value
+
+    def test_get_me_returns_sorted_providers_and_staff_flag(self):
+        from allauth.socialaccount.models import SocialAccount
+
+        SocialAccount.objects.create(user=self.user, provider="google", uid="g-1")
+        SocialAccount.objects.create(user=self.user, provider="github", uid="gh-1")
+        self._login_and_csrf()
+
+        resp = self.client.get(ME_URL)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.data["providers"], ["github", "google"])
+        self.assertFalse(resp.data["is_staff"])
+
+    def test_patch_me_updates_display_name_and_ignores_immutable_fields(self):
+        csrf = self._login_and_csrf()
+
+        # CSRF enforced
+        no_csrf = self.client.patch(ME_URL, {"first_name": "Ada"}, format="json")
+        self.assertEqual(no_csrf.status_code, 403)
+
+        resp = self.client.patch(
+            ME_URL,
+            {
+                "first_name": "  Ada  ",
+                "last_name": "  Lovelace ",
+                "username": "hijacked",
+                "email": "evil@example.com",
+                "is_staff": True,
+            },
+            format="json",
+            HTTP_X_CSRFTOKEN=csrf,
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.data["first_name"], "Ada")
+        self.assertEqual(resp.data["last_name"], "Lovelace")
+        self.assertEqual(resp.data["username"], "nazeef6")
+        self.assertEqual(resp.data["email"], "nazeef@example.com")
+        self.assertFalse(resp.data["is_staff"])
+
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.first_name, "Ada")
+        self.assertEqual(self.user.last_name, "Lovelace")
+        self.assertEqual(self.user.username, "nazeef6")
+        self.assertEqual(self.user.email, "nazeef@example.com")
+        self.assertFalse(self.user.is_staff)
+
+    def test_patch_me_allows_single_name_and_rejects_empty_or_control_chars(self):
+        csrf = self._login_and_csrf()
+
+        # Clearing last_name while keeping first_name is fine
+        resp = self.client.patch(
+            ME_URL,
+            {"first_name": "Nazeef", "last_name": ""},
+            format="json",
+            HTTP_X_CSRFTOKEN=csrf,
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.data["first_name"], "Nazeef")
+        self.assertEqual(resp.data["last_name"], "")
+
+        # Clearing both fails
+        both_empty = self.client.patch(
+            ME_URL,
+            {"first_name": "   ", "last_name": ""},
+            format="json",
+            HTTP_X_CSRFTOKEN=csrf,
+        )
+        self.assertEqual(both_empty.status_code, 400)
+
+        # Control characters rejected
+        bad_chars = self.client.patch(
+            ME_URL,
+            {"first_name": "Nazeef\nAdmin"},
+            format="json",
+            HTTP_X_CSRFTOKEN=csrf,
+        )
+        self.assertEqual(bad_chars.status_code, 400)
+
+    def test_patch_and_delete_me_blocked_for_demo_and_extension_token(self):
+        demo = get_or_create_demo_user()
+        csrf = self._login_and_csrf(demo)
+
+        self.assertEqual(
+            self.client.patch(
+                ME_URL, {"first_name": "Hacked"}, format="json", HTTP_X_CSRFTOKEN=csrf
+            ).status_code,
+            403,
+        )
+        self.assertEqual(self.client.delete(ME_URL, HTTP_X_CSRFTOKEN=csrf).status_code, 403)
+        self.assertTrue(User.objects.filter(pk=demo.pk).exists())
+
+        # Extension bearer token cannot edit or delete account
+        _, raw_token = ExtensionToken.mint(self.user)
+        ext_client = APIClient()
+        ext_client.credentials(HTTP_AUTHORIZATION=f"Token {raw_token}")
+        self.assertEqual(
+            ext_client.patch(ME_URL, {"first_name": "Ext"}, format="json").status_code,
+            403,
+        )
+        self.assertEqual(ext_client.delete(ME_URL).status_code, 403)
+        self.assertTrue(User.objects.filter(pk=self.user.pk).exists())
+
+    def test_delete_me_blocked_for_staff_and_superuser(self):
+        staff = User.objects.create_user(
+            username="staffer",
+            email="staff@example.com",
+            password="pw-test-only",
+            is_staff=True,
+        )
+        csrf = self._login_and_csrf(staff)
+        resp = self.client.delete(ME_URL, HTTP_X_CSRFTOKEN=csrf)
+        self.assertEqual(resp.status_code, 403)
+        self.assertTrue(User.objects.filter(pk=staff.pk).exists())
+
+    def test_delete_me_cascades_user_data_deletes_files_and_keeps_usage_ledger(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from library.models import Document, Folder, UsageEvent, UsageKind
+
+        folder = Folder.objects.create(name="Papers", owner=self.user)
+        doc = Document.objects.create(
+            title="Test Paper",
+            owner=self.user,
+            folder=folder,
+            file=SimpleUploadedFile("test-delete-me.pdf", b"%PDF-1.4\n%%EOF", content_type="application/pdf"),
+            size_bytes=14,
+            processing_status="completed",
+        )
+        file_name = doc.file.name
+        storage = doc.file.storage
+        self.addCleanup(lambda: storage.delete(file_name) if storage.exists(file_name) else None)
+        self.assertTrue(storage.exists(file_name))
+
+        token_obj, _ = ExtensionToken.mint(self.user)
+        event = UsageEvent.objects.create(
+            user=self.user,
+            kind=UsageKind.CHAT,
+            purpose="rag",
+            cost_usd="0.0005",
+        )
+
+        csrf = self._login_and_csrf()
+        # CSRF enforced
+        self.assertEqual(self.client.delete(ME_URL).status_code, 403)
+
+        resp = self.client.delete(ME_URL, HTTP_X_CSRFTOKEN=csrf)
+        self.assertEqual(resp.status_code, 204)
+
+        # User and owned rows are gone, PDF file removed from storage
+        self.assertFalse(User.objects.filter(pk=self.user.pk).exists())
+        self.assertFalse(Folder.objects.filter(pk=folder.pk).exists())
+        self.assertFalse(Document.objects.filter(pk=doc.pk).exists())
+        self.assertFalse(ExtensionToken.objects.filter(pk=token_obj.pk).exists())
+        self.assertFalse(storage.exists(file_name))
+
+        # UsageEvent preserved with user=None for aggregate spend accounting
+        event.refresh_from_db()
+        self.assertIsNone(event.user_id)
+
+        # Session cleared
+        self.assertEqual(self.client.get(ME_URL).status_code, 401)
+
+    def test_owner_display_name_exposed_on_documents_folders_and_shared_with_me(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from library.models import Document, DocumentShare, Folder, FolderShare
+
+        collab = User.objects.create_user(
+            username="collab1",
+            email="collab@example.com",
+            password="pw-test-only",
+            first_name="Bob",
+            last_name="Lee",
+        )
+        folder = Folder.objects.create(name="ML", owner=self.user)
+        doc = Document.objects.create(
+            title="Attention",
+            owner=self.user,
+            folder=folder,
+            file=SimpleUploadedFile("attn.pdf", b"%PDF-1.4\n%%EOF", content_type="application/pdf"),
+            size_bytes=14,
+            processing_status="completed",
+        )
+        self.addCleanup(lambda: doc.file.storage.delete(doc.file.name) if doc.file and doc.file.storage.exists(doc.file.name) else None)
+        FolderShare.objects.create(folder=folder, user=collab, role="viewer", created_by=self.user)
+        DocumentShare.objects.create(document=doc, user=collab, role="viewer", created_by=self.user)
+
+        # Collaborator fetches shared-with-me, folder detail, and doc detail
+        collab_client = APIClient()
+        collab_client.force_authenticate(user=collab)
+
+        doc_resp = collab_client.get(f"/api/v1/library/documents/{doc.id}/")
+        self.assertEqual(doc_resp.status_code, 200)
+        self.assertEqual(doc_resp.data["owner"], "nazeef6")
+        self.assertEqual(doc_resp.data["owner_display_name"], "Nazeef Tawfeeq")
+
+        folder_resp = collab_client.get(f"/api/v1/library/folders/{folder.id}/")
+        self.assertEqual(folder_resp.status_code, 200)
+        self.assertEqual(folder_resp.data["owner"], "nazeef6")
+        self.assertEqual(folder_resp.data["owner_display_name"], "Nazeef Tawfeeq")
+
+        shared_resp = collab_client.get("/api/v1/library/shared/with-me/")
+        self.assertEqual(shared_resp.status_code, 200)
+        self.assertEqual(shared_resp.data["folders"][0]["owner_display_name"], "Nazeef Tawfeeq")
+        self.assertEqual(
+            shared_resp.data["folders"][0]["share_info"]["shared_by_display_name"],
+            "Nazeef Tawfeeq",
+        )
+        self.assertEqual(shared_resp.data["documents"][0]["owner_display_name"], "Nazeef Tawfeeq")
+        self.assertEqual(
+            shared_resp.data["documents"][0]["share_info"]["shared_by_display_name"],
+            "Nazeef Tawfeeq",
+        )
+
+        # Updating display name via PATCH /me/ immediately reflects everywhere
+        csrf = self._login_and_csrf()
+        self.assertEqual(
+            self.client.patch(
+                ME_URL,
+                {"first_name": "Nazeef", "last_name": "T."},
+                format="json",
+                HTTP_X_CSRFTOKEN=csrf,
+            ).status_code,
+            200,
+        )
+        doc_resp2 = collab_client.get(f"/api/v1/library/documents/{doc.id}/")
+        self.assertEqual(doc_resp2.data["owner_display_name"], "Nazeef T.")

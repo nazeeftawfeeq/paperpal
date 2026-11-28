@@ -51,6 +51,7 @@ import { Popover, PopoverAnchor, PopoverContent } from "../../../components/ui/p
 import { Separator } from "../../../components/ui/separator";
 import { Tip } from "../../../components/ui/tooltip";
 import { listDocumentShares } from "../../../lib/api";
+import { displayName, userInitials } from "../../../lib/auth";
 import { cn } from "../../../lib/utils";
 import { ExportList } from "../../export/ExportList";
 import { isActive, type ExportItem } from "../../export/useExports";
@@ -81,12 +82,17 @@ function ThemeSwatch({ theme }: { theme: Theme }) {
   );
 }
 
-type Person = { id: number; username: string; first_name?: string; last_name?: string };
+type Person = {
+  id: number;
+  username: string;
+  first_name?: string;
+  last_name?: string;
+  display_name?: string;
+};
 type Collaborator = { user: Person; role: string };
 
-function initials(p: Person) {
-  if (p.first_name && p.last_name) return (p.first_name[0] + p.last_name[0]).toUpperCase();
-  return p.username.slice(0, 2).toUpperCase();
+function personLabel(p: Person): string {
+  return p.display_name?.trim() || displayName(p);
 }
 
 const AVATAR_COLORS = ["#E8590C", "#1C7ED6", "#2F9E44", "#AE3EC9", "#0C8599", "#D6336C", "#5F3DC4"];
@@ -96,16 +102,19 @@ function Avatars({ people }: { people: Collaborator[] }) {
   const shown = people.slice(0, 4);
   return (
     <div className="mr-1 hidden items-center -space-x-1.5 lg:flex" aria-label={`${people.length} people have access`}>
-      {shown.map(({ user, role }) => (
-        <Tip key={`${user.id}-${user.username}`} label={`${user.first_name || user.username} · ${role}`}>
-          <span
-            className="flex size-7 items-center justify-center rounded-full text-[10px] font-semibold text-white ring-2 ring-background"
-            style={{ background: AVATAR_COLORS[(user.id || user.username.length) % AVATAR_COLORS.length] }}
-          >
-            {initials(user)}
-          </span>
-        </Tip>
-      ))}
+      {shown.map(({ user, role }) => {
+        const label = personLabel(user);
+        return (
+          <Tip key={`${user.id}-${user.username}`} label={`${label} · ${role}`}>
+            <span
+              className="flex size-7 items-center justify-center rounded-full text-[10px] font-semibold text-white ring-2 ring-background"
+              style={{ background: AVATAR_COLORS[(user.id || user.username.length) % AVATAR_COLORS.length] }}
+            >
+              {userInitials(label)}
+            </span>
+          </Tip>
+        );
+      })}
       {people.length > shown.length && (
         <span className="flex size-7 items-center justify-center rounded-full bg-muted text-[10px] font-semibold ring-2 ring-background">
           +{people.length - shown.length}
@@ -126,14 +135,14 @@ function useCollaborators(sharesVersion: number) {
         const owner: Collaborator =
           doc.my_role === "owner"
             ? { user: { id: me.id, username: me.username, first_name: me.first_name, last_name: me.last_name }, role: "owner" }
-            : { user: { id: 0, username: doc.owner }, role: "owner" };
+            : { user: { id: 0, username: doc.owner, display_name: doc.owner_display_name }, role: "owner" };
         setPeople([owner, ...shares]);
       })
       .catch(() => setPeople([]));
     return () => {
       alive = false;
     };
-  }, [doc.id, doc.my_role, doc.owner, me, sharesVersion]);
+  }, [doc.id, doc.my_role, doc.owner, doc.owner_display_name, me, sharesVersion]);
   return people;
 }
 

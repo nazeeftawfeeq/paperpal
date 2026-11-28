@@ -33,9 +33,17 @@ export function isItemShared(item: Pick<Folder | Document, "is_shared" | "my_rol
   return Boolean(item.is_shared || (item.my_role && item.my_role !== "owner"));
 }
 
-export function ownerDisplayName(item: Pick<Folder | Document, "my_role" | "owner" | "share_info">): string {
+export function ownerDisplayName(
+  item: Pick<Folder | Document, "my_role" | "owner" | "owner_display_name" | "share_info">,
+): string {
   if (!item.my_role || item.my_role === "owner") return "You";
-  return item.owner || item.share_info?.shared_by || "Shared";
+  return (
+    item.owner_display_name ||
+    item.share_info?.shared_by_display_name ||
+    item.owner ||
+    item.share_info?.shared_by ||
+    "Shared"
+  );
 }
 
 export function formatFileSize(bytes: number): string {

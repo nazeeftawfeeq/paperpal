@@ -29,7 +29,7 @@ import {
   type ShareRole,
   type ShareUser,
 } from "../../../lib/api";
-import { userInitials } from "../../../lib/auth";
+import { displayName, userInitials } from "../../../lib/auth";
 import { apiErrorMessage } from "../../../lib/errors";
 
 export type ShareModalProps = {
@@ -69,6 +69,7 @@ export default function ShareModal({
   const [inviting, setInviting] = useState(false);
   const [busyRowId, setBusyRowId] = useState<number | null>(null);
   const [ownerUsername, setOwnerUsername] = useState<string | null>(null);
+  const [ownerDisplayName, setOwnerDisplayName] = useState<string | null>(null);
   const [shares, setShares] = useState<ShareRow[]>([]);
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<ShareRole>("viewer");
@@ -90,6 +91,7 @@ export default function ShareModal({
       .then(([item, data]) => {
         if (!alive) return;
         setOwnerUsername(item.owner || null);
+        setOwnerDisplayName(item.owner_display_name || item.owner || null);
         setShares(
           data.map((s) => ({
             id: s.id,
@@ -286,27 +288,34 @@ export default function ShareModal({
                 </div>
               ) : (
                 <>
-                  {ownerUsername && (
-                    <div className="flex items-center gap-2.5 px-3 py-2.5">
-                      <div
-                        aria-hidden
-                        className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary/12 text-xs font-semibold text-primary"
-                      >
-                        {userInitials(ownerUsername)}
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-sm font-medium text-foreground">
-                          {ownerUsername}
-                          {currentUser?.username === ownerUsername && (
-                            <span className="ml-1.5 text-xs font-normal text-muted-foreground">
-                              (you)
-                            </span>
-                          )}
+                  {ownerUsername &&
+                    (() => {
+                      const isOwnerSelf = currentUser?.username === ownerUsername;
+                      const ownerLabel = isOwnerSelf
+                        ? displayName(currentUser)
+                        : ownerDisplayName || ownerUsername;
+                      return (
+                        <div className="flex items-center gap-2.5 px-3 py-2.5">
+                          <div
+                            aria-hidden
+                            className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary/12 text-xs font-semibold text-primary"
+                          >
+                            {userInitials(ownerLabel)}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-sm font-medium text-foreground">
+                              {ownerLabel}
+                              {isOwnerSelf && (
+                                <span className="ml-1.5 text-xs font-normal text-muted-foreground">
+                                  (you)
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <Badge variant="secondary">Owner</Badge>
                         </div>
-                      </div>
-                      <Badge variant="secondary">Owner</Badge>
-                    </div>
-                  )}
+                      );
+                    })()}
 
                   {shares.map((share) => {
                     const name = personLabel(share.user);

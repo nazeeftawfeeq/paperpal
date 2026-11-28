@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { useViewport, type ViewportTier } from "../../hooks/useViewport";
 import type { Document } from "../../lib/api";
 import { useExports, type ExportOptions } from "../export/useExports";
+import { SettingsModal, type SettingsTab } from "../settings/SettingsModal";
 import { DocumentList } from "./DocumentList";
 import { InspectorPanel } from "./InspectorPanel";
 import { LibraryCommandPalette } from "./LibraryCommandPalette";
@@ -28,6 +29,13 @@ export default function LibraryPage() {
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [exportsOpen, setExportsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>("profile");
+
+  const openSettings = useCallback((tab: SettingsTab = "profile") => {
+    setSettingsTab(tab);
+    setSettingsOpen(true);
+  }, []);
 
   const prevTierRef = useRef<ViewportTier>(viewport.tier);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -140,6 +148,7 @@ export default function LibraryPage() {
           onDownloadExport={exportsState.download}
           onCancelExport={(id) => void exportsState.cancel(id)}
           onRemoveExport={(id) => void exportsState.remove(id)}
+          onOpenSettings={openSettings}
         />
 
         <main className="relative min-w-0 flex-1 overflow-hidden bg-background">
@@ -198,6 +207,12 @@ export default function LibraryPage() {
 
       <LibraryDialogs data={data} dialogs={dialogs} onStartExport={handleStartExport} />
 
+      <SettingsModal
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
+        initialTab={settingsTab}
+      />
+
       <LibraryCommandPalette
         open={paletteOpen} onOpenChange={setPaletteOpen} folders={data.allTreeFolders}
         onSwitchView={data.switchView} onOpenFolder={(id) => data.openFolder(id, "home")}
@@ -206,6 +221,7 @@ export default function LibraryPage() {
         onSemanticSearch={(q) => void data.runSemanticSearch(q)}
         onFocusSearch={() => searchInputRef.current?.focus()}
         onToggleSidebar={() => setSidebar(!sidebarOpen)} onToggleInspector={() => setInspector(!inspectorOpen)}
+        onOpenSettings={() => openSettings("profile")}
         onConnectExtension={() => navigate("/connect-extension")}
         focusedRow={data.focusedRow} onMoveFocus={data.moveFocus}
         onOpenFocusedRow={() => data.focusedRow && data.openRow(data.focusedRow)} onEscape={handleEscape}

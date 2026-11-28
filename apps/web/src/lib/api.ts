@@ -109,6 +109,8 @@ export type User = {
   first_name?: string;
   last_name?: string;
   date_joined: string;
+  is_staff?: boolean;
+  providers?: string[];
 };
 
 export type Document = {
@@ -120,6 +122,7 @@ export type Document = {
   size_bytes: number;
   page_count: number;
   owner: string;
+  owner_display_name?: string;
   created_at: string;
   updated_at: string;
   folder?: number | null;
@@ -131,6 +134,7 @@ export type Document = {
   is_in_shared_folder?: boolean;
   share_info?: {
     shared_by: string;
+    shared_by_display_name?: string | null;
     shared_by_email: string;
     role: string;
     shared_at: string;
@@ -276,6 +280,7 @@ export type Folder = {
   children_count: number;
   documents_count: number;
   owner?: string;
+  owner_display_name?: string;
   created_at: string;
   // NEW FIELDS:
   is_shared?: boolean;
@@ -283,6 +288,7 @@ export type Folder = {
   my_role?: 'owner' | 'viewer' | 'commenter' | 'editor' | null;
   share_info?: {
     shared_by: string;
+    shared_by_display_name?: string | null;
     shared_by_email: string;
     role: string;
     shared_at: string;
@@ -322,6 +328,19 @@ export interface MintedExtensionToken {
 export async function me(): Promise<User> {
   const r = await api.get<User>("/accounts/me/", { _skipAuthRedirect: true });
   return r.data;
+}
+
+export async function updateProfile(patch: {
+  first_name?: string;
+  last_name?: string;
+}): Promise<User> {
+  const r = await api.patch<User>("/accounts/me/", patch);
+  return r.data;
+}
+
+export async function deleteAccount(): Promise<void> {
+  await api.delete("/accounts/me/", { _skipAuthRedirect: true });
+  clearCsrfCache();
 }
 
 /* ---------------- Usage & limits (GET /accounts/usage/) ---------------- */

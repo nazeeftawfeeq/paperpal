@@ -7,6 +7,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.demo import DisallowDemoWrite
+from accounts.serializers import user_display_name
 
 from ..models import Document, DocumentShare, Folder, FolderShare
 from ..permissions import effective_role_for_document, effective_role_for_folder
@@ -378,6 +379,7 @@ class SharedWithMeView(APIView):
             serialized = FolderSerializer(folder, context={"request": request}).data
             serialized['share_info'] = {
                 'shared_by': share.created_by.username if share else None,
+                'shared_by_display_name': user_display_name(share.created_by) if share else None,
                 'shared_by_email': share.created_by.email if share else None,
                 'role': share.role if share else None,
                 'shared_at': share.created_at.isoformat() if share else None,
@@ -393,6 +395,7 @@ class SharedWithMeView(APIView):
             serialized = DocumentSerializer(doc, context={"request": request}).data
             serialized['share_info'] = {
                 'shared_by': share.created_by.username if share else None,
+                'shared_by_display_name': user_display_name(share.created_by) if share else None,
                 'shared_by_email': share.created_by.email if share else None,
                 'role': share.role if share else None,
                 'shared_at': share.created_at.isoformat() if share else None,

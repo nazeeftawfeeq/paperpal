@@ -2,30 +2,40 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import {
   APP_THEME_STORAGE_KEY,
   VIEWER_THEME_STORAGE_KEY,
-  resolveInitialAppTheme,
+  resolveAppTheme,
+  resolveInitialThemePreference,
   type ActiveTheme,
   type AppTheme,
+  type ThemePreference,
 } from "./theme";
 
-function readInitialAppTheme(): AppTheme {
-  if (typeof window === "undefined") return "light";
+function readInitialPreference(): ThemePreference {
+  if (typeof window === "undefined") return "system";
   try {
-    return resolveInitialAppTheme({
+    return resolveInitialThemePreference({
       storedAppTheme: localStorage.getItem(APP_THEME_STORAGE_KEY),
       storedViewerTheme: localStorage.getItem(VIEWER_THEME_STORAGE_KEY),
-      prefersDark: Boolean(window.matchMedia?.("(prefers-color-scheme: dark)").matches),
     });
   } catch {
-    return "light";
+    return "system";
   }
 }
 
+function readSystemPrefersDark(): boolean {
+  if (typeof window === "undefined") return false;
+  return Boolean(window.matchMedia?.("(prefers-color-scheme: dark)").matches);
+}
+
 interface ThemeContextValue {
-  /** Global app theme shared across Login, Library, and Viewer (persisted). */
+  /** Resolved Light/Dark app theme shared across Login, Library, and Viewer. */
   theme: AppTheme;
+  /** User's saved theme preference ("light", "dark", or "system"). */
+  preference: ThemePreference;
+  /** Set theme preference ("light", "dark", or "system"). Clears any temporary viewer-only override. */
+  setPreference: (preference: ThemePreference) => void;
   /** Set global Light or Dark theme. Clears any temporary viewer-only override. */
   setTheme: (theme: AppTheme) => void;
-  /** Toggle global Light / Dark theme. */
+  /** Toggle global Light / Dark theme (persists explicit opposite of current resolved theme). */
   toggleTheme: () => void;
   /** The theme currently applied to `<html>` (includes Viewer-only Sepia when active). */
   effectiveTheme: ActiveTheme;
@@ -36,9 +46,20 @@ interface ThemeContextValue {
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [theme, setThemeState] = useState<AppTheme>(readInitialAppTheme);
+  const [preference, setPreferenceState] = useState<ThemePreference>(readInitialPreference);
+  const [systemDark, setSystemDark] = useState<boolean>(readSystemPrefersDark);
   const [viewerOverride, setViewerOverride] = useState<ActiveTheme | null>(null);
 
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = (e: MediaQueryListEvent) => setSystemDark(e.matches);
+    setSystemDark(mq.matches);
+    mq.addEventListener?.("change", onChange);
+    return () => mq.removeEventListener?.("change", onChange);
+  }, []);
+
+  const theme: AppTheme = resolveAppTheme(preference, systemDark);
   const effectiveTheme: ActiveTheme = viewerOverride ?? theme;
 
   // Apply theme tokens on <html> so Radix portals and Sonner toasts follow.
@@ -48,38 +69,39 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     root.style.colorScheme = effectiveTheme === "dark" ? "dark" : "light";
   }, [effectiveTheme]);
 
-  const setTheme = useCallback((next: AppTheme) => {
+  const setPreference = useCallback((next: ThemePreference) => {
     try {
       localStorage.setItem(APP_THEME_STORAGE_KEY, next);
     } catch {
       /* ignore storage errors */
     }
     setViewerOverride(null);
-    setThemeState(next);
+    setPreferenceState(next);
   }, []);
 
+  const setTheme = useCallback(
+    (next: AppTheme) => {
+      setPreference(next);
+    },
+    [setPreference],
+  );
+
   const toggleTheme = useCallback(() => {
-    setThemeState((prev) => {
-      const next: AppTheme = prev === "dark" ? "light" : "dark";
-      try {
-        localStorage.setItem(APP_THEME_STORAGE_KEY, next);
-      } catch {
-        /* ignore storage errors */
-      }
-      return next;
-    });
-    setViewerOverride(null);
-  }, []);
+    const next: AppTheme = theme === "dark" ? "light" : "dark";
+    setPreference(next);
+  }, [theme, setPreference]);
 
   const value = useMemo<ThemeContextValue>(
     () => ({
       theme,
+      preference,
+      setPreference,
       setTheme,
       toggleTheme,
       effectiveTheme,
       setViewerOverride,
     }),
-    [theme, setTheme, toggleTheme, effectiveTheme],
+    [theme, preference, setPreference, setTheme, toggleTheme, effectiveTheme],
   );
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
