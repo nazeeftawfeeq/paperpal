@@ -38,7 +38,7 @@ function Avatar({ user }: { user: AnnotationAuthor }) {
   return (
     <span
       aria-hidden
-      className="tw:flex tw:size-5 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-full tw:bg-muted tw:text-[10px] tw:font-semibold tw:text-muted-foreground"
+      className="flex size-5 shrink-0 items-center justify-center rounded-full bg-muted text-[10px] font-semibold text-muted-foreground"
     >
       {authorInitials(user)}
     </span>
@@ -97,25 +97,25 @@ function ReplyRow({ comment, meId, role, onEdit, onDelete }: ReplyRowProps) {
   return (
     <div
       data-comment-id={comment.id}
-      className="tw:group/reply tw:space-y-1 tw:border-t tw:border-border/70 tw:pt-2"
+      className="group/reply space-y-1 border-t border-border/70 pt-2"
     >
-      <div className="tw:flex tw:items-center tw:gap-1.5">
+      <div className="flex items-center gap-1.5">
         <Avatar user={comment.user} />
-        <span className="tw:min-w-0 tw:truncate tw:text-xs tw:font-medium tw:text-foreground">
+        <span className="min-w-0 truncate text-xs font-medium text-foreground">
           {authorName(comment.user)}
         </span>
         <time
           dateTime={comment.created_at}
           title={comment.edited_at ? `${exactTime} (edited)` : exactTime}
-          className="tw:shrink-0 tw:text-[11px] tw:text-muted-foreground"
+          className="shrink-0 text-[11px] text-muted-foreground"
         >
           {timeLabel}
         </time>
         {comment.edited_at && (
-          <span className="tw:shrink-0 tw:text-[10px] tw:text-muted-foreground/80">(edited)</span>
+          <span className="shrink-0 text-[10px] text-muted-foreground/80">(edited)</span>
         )}
         {(editable || deletable) && !editing && (
-          <div className="tw:ml-auto tw:flex tw:shrink-0 tw:items-center tw:gap-0.5 tw:opacity-100 tw:transition-opacity tw:md:opacity-0 tw:md:group-hover/reply:opacity-100 tw:md:group-focus-within/reply:opacity-100">
+          <div className="ml-auto flex shrink-0 items-center gap-0.5 opacity-100 transition-opacity md:opacity-0 md:group-hover/reply:opacity-100 md:group-focus-within/reply:opacity-100">
             {editable && (
               <Tip label="Edit reply">
                 <Button
@@ -124,13 +124,13 @@ function ReplyRow({ comment, meId, role, onEdit, onDelete }: ReplyRowProps) {
                   size="icon-sm"
                   disabled={busy}
                   aria-label="Edit reply"
-                  className="pp-compact-icon tw:size-6 tw:text-muted-foreground"
+                  className="size-6 text-muted-foreground"
                   onClick={() => {
                     setDraft(comment.body);
                     setEditing(true);
                   }}
                 >
-                  <Pencil className="tw:size-3" />
+                  <Pencil className="size-3" />
                 </Button>
               </Tip>
             )}
@@ -142,10 +142,10 @@ function ReplyRow({ comment, meId, role, onEdit, onDelete }: ReplyRowProps) {
                   size="icon-sm"
                   disabled={busy}
                   aria-label="Delete reply"
-                  className="pp-compact-icon tw:size-6 tw:text-muted-foreground tw:hover:text-destructive"
+                  className="size-6 text-muted-foreground hover:text-destructive"
                   onClick={() => void remove()}
                 >
-                  <Trash2 className="tw:size-3" />
+                  <Trash2 className="size-3" />
                 </Button>
               </Tip>
             )}
@@ -154,13 +154,13 @@ function ReplyRow({ comment, meId, role, onEdit, onDelete }: ReplyRowProps) {
       </div>
 
       {editing ? (
-        <div className="tw:space-y-1.5 tw:pl-6" onKeyDown={(e) => e.stopPropagation()}>
+        <div className="space-y-1.5 pl-6" onKeyDown={(e) => e.stopPropagation()}>
           <Textarea
             autoFocus
             value={draft}
             maxLength={10000}
             aria-label="Edit reply"
-            className="tw:max-h-40 tw:min-h-14 tw:resize-y tw:text-xs"
+            className="max-h-40 min-h-14 resize-y text-xs"
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
@@ -173,12 +173,12 @@ function ReplyRow({ comment, meId, role, onEdit, onDelete }: ReplyRowProps) {
               }
             }}
           />
-          <div className="tw:flex tw:justify-end tw:gap-1.5">
+          <div className="flex justify-end gap-1.5">
             <Button
               type="button"
               size="sm"
               variant="ghost"
-              className="pp-compact tw:h-7 tw:px-2 tw:text-xs"
+              className="h-7 px-2 text-xs"
               disabled={busy}
               onClick={() => {
                 setDraft(comment.body);
@@ -190,7 +190,7 @@ function ReplyRow({ comment, meId, role, onEdit, onDelete }: ReplyRowProps) {
             <Button
               type="button"
               size="sm"
-              className="pp-compact tw:h-7 tw:px-2.5 tw:text-xs"
+              className="h-7 px-2.5 text-xs"
               disabled={busy || !draft.trim()}
               onClick={() => void saveEdit()}
             >
@@ -199,7 +199,7 @@ function ReplyRow({ comment, meId, role, onEdit, onDelete }: ReplyRowProps) {
           </div>
         </div>
       ) : (
-        <p className="tw:pl-6 tw:text-[13px] tw:leading-snug tw:whitespace-pre-wrap tw:break-words tw:text-foreground">
+        <p className="pl-6 text-[13px] leading-snug whitespace-pre-wrap break-words text-foreground">
           {comment.body}
         </p>
       )}
@@ -300,44 +300,44 @@ export function CommentThreadCard({
         if (unread) onMarkRead(row);
       }}
       className={cn(
-        "tw:flex tw:overflow-hidden tw:rounded-lg tw:border tw:bg-card tw:transition-colors",
-        resolved ? "tw:border-border/70 tw:opacity-85" : "tw:border-border",
-        unread && "tw:border-primary/45 tw:bg-primary/[0.03]",
-        active && "tw:border-primary/65 tw:ring-1 tw:ring-primary/50",
+        "flex overflow-hidden rounded-lg border bg-card transition-colors",
+        resolved ? "border-border/70 opacity-85" : "border-border",
+        unread && "border-primary/45 bg-primary/[0.03]",
+        active && "border-primary/65 ring-1 ring-primary/50",
       )}
     >
       {/* Left colour bar matching the anchored annotation */}
-      <div aria-hidden className="tw:w-1 tw:shrink-0" style={{ background: row.color }} />
+      <div aria-hidden className="w-1 shrink-0" style={{ background: row.color }} />
 
-      <div className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col tw:gap-2 tw:p-2.5">
+      <div className="flex min-w-0 flex-1 flex-col gap-2 p-2.5">
         {/* Header: unread dot, anchor kind + page badge, resolved pill, resolve/reopen button */}
-        <div className="tw:flex tw:items-center tw:gap-1.5">
+        <div className="flex items-center gap-1.5">
           {unread && (
             <span
               data-testid="unread-dot"
               aria-label="Unread"
               title="Unread activity"
-              className="tw:size-2 tw:shrink-0 tw:rounded-full tw:bg-primary"
+              className="size-2 shrink-0 rounded-full bg-primary"
             />
           )}
           <button
             type="button"
-            className="pp-compact tw:flex tw:min-w-0 tw:flex-1 tw:items-center tw:gap-1.5 tw:p-0 tw:text-left tw:text-xs tw:text-muted-foreground tw:hover:text-foreground"
+            className="flex min-w-0 flex-1 items-center gap-1.5 p-0 text-left text-xs text-muted-foreground hover:text-foreground"
             onClick={(e) => {
               e.stopPropagation();
               handleJump();
             }}
           >
-            <Icon className="tw:size-3.5 tw:shrink-0" aria-hidden />
-            <span className="tw:truncate tw:font-medium tw:text-foreground">{KIND_LABEL[row.kind]}</span>
-            <span className="tw:shrink-0 tw:rounded tw:bg-muted tw:px-1.5 tw:py-0.5 tw:text-[11px] tw:font-medium tw:tabular-nums tw:text-muted-foreground">
+            <Icon className="size-3.5 shrink-0" aria-hidden />
+            <span className="truncate font-medium text-foreground">{KIND_LABEL[row.kind]}</span>
+            <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-muted-foreground">
               p. {page}
             </span>
           </button>
 
           {resolved && (
-            <span className="tw:inline-flex tw:shrink-0 tw:items-center tw:gap-1 tw:rounded-full tw:bg-muted tw:px-2 tw:py-0.5 tw:text-[10px] tw:font-medium tw:text-muted-foreground">
-              <CheckCircle2 className="tw:size-3 tw:text-emerald-600 dark:tw:text-emerald-400" aria-hidden />
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+              <CheckCircle2 className="size-3 text-emerald-600 dark:text-emerald-400" aria-hidden />
               Resolved
             </span>
           )}
@@ -350,18 +350,18 @@ export function CommentThreadCard({
                 size="icon-sm"
                 disabled={resolving}
                 aria-label={resolved ? "Reopen thread" : "Resolve thread"}
-                className="pp-compact-icon tw:size-6 tw:shrink-0 tw:text-muted-foreground tw:hover:text-foreground"
+                className="size-6 shrink-0 text-muted-foreground hover:text-foreground"
                 onClick={(e) => {
                   e.stopPropagation();
                   void toggleResolve();
                 }}
               >
                 {resolving ? (
-                  <Loader2 className="tw:size-3.5 tw:animate-spin" />
+                  <Loader2 className="size-3.5 animate-spin" />
                 ) : resolved ? (
-                  <RotateCcw className="tw:size-3.5" />
+                  <RotateCcw className="size-3.5" />
                 ) : (
-                  <CheckCircle2 className="tw:size-3.5" />
+                  <CheckCircle2 className="size-3.5" />
                 )}
               </Button>
             </Tip>
@@ -372,7 +372,7 @@ export function CommentThreadCard({
         {(quote || row.kind === "area" || row.kind === "ink" || row.kind === "ink_highlight" || freetextSnippet) && (
           <button
             type="button"
-            className="pp-compact tw:block tw:w-full tw:p-0 tw:text-left"
+            className="block w-full p-0 text-left"
             onClick={(e) => {
               e.stopPropagation();
               handleJump();
@@ -380,7 +380,7 @@ export function CommentThreadCard({
           >
             {quote && (
               <p
-                className="tw:border-l-2 tw:border-border tw:pl-2 tw:text-xs tw:leading-snug tw:text-muted-foreground tw:italic"
+                className="border-l-2 border-border pl-2 text-xs leading-snug text-muted-foreground italic"
                 style={{ display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}
               >
                 “{quote}”
@@ -388,7 +388,7 @@ export function CommentThreadCard({
             )}
             {freetextSnippet && (
               <p
-                className="tw:border-l-2 tw:border-border tw:pl-2 tw:text-xs tw:leading-snug tw:text-muted-foreground"
+                className="border-l-2 border-border pl-2 text-xs leading-snug text-muted-foreground"
                 style={{ display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}
               >
                 {freetextSnippet}
@@ -401,21 +401,21 @@ export function CommentThreadCard({
 
         {/* Root comment written on the annotation itself */}
         {rootComment && (
-          <div className="tw:space-y-1">
-            <div className="tw:flex tw:items-center tw:gap-1.5">
+          <div className="space-y-1">
+            <div className="flex items-center gap-1.5">
               <Avatar user={row.user} />
-              <span className="tw:min-w-0 tw:truncate tw:text-xs tw:font-medium tw:text-foreground">
+              <span className="min-w-0 truncate text-xs font-medium text-foreground">
                 {authorName(row.user)}
               </span>
               <time
                 dateTime={row.created_at}
                 title={format(new Date(row.created_at), "PPpp")}
-                className="tw:shrink-0 tw:text-[11px] tw:text-muted-foreground"
+                className="shrink-0 text-[11px] text-muted-foreground"
               >
                 {formatDistanceToNow(new Date(row.created_at), { addSuffix: true })}
               </time>
             </div>
-            <p className="tw:pl-6 tw:text-[13px] tw:leading-snug tw:whitespace-pre-wrap tw:break-words tw:text-foreground">
+            <p className="pl-6 text-[13px] leading-snug whitespace-pre-wrap break-words text-foreground">
               {rootComment}
             </p>
           </div>
@@ -423,7 +423,7 @@ export function CommentThreadCard({
 
         {/* Replies */}
         {replies.length > 0 && (
-          <div className="tw:space-y-2">
+          <div className="space-y-2">
             {replies.map((c) => (
               <ReplyRow
                 key={c.id}
@@ -439,7 +439,7 @@ export function CommentThreadCard({
 
         {/* Resolved attribution */}
         {resolved && row.resolved_by && row.resolved_at && (
-          <p className="tw:text-[11px] tw:text-muted-foreground">
+          <p className="text-[11px] text-muted-foreground">
             Resolved by {authorName(row.resolved_by)} ·{" "}
             {formatDistanceToNow(new Date(row.resolved_at), { addSuffix: true })}
           </p>
@@ -448,7 +448,7 @@ export function CommentThreadCard({
         {/* Reply input (commenter+ and owner) */}
         {canReply && (
           <div
-            className="tw:flex tw:items-end tw:gap-1.5 tw:border-t tw:border-border/70 tw:pt-2"
+            className="flex items-end gap-1.5 border-t border-border/70 pt-2"
             onClick={(e) => e.stopPropagation()}
             onKeyDown={(e) => e.stopPropagation()}
           >
@@ -460,7 +460,7 @@ export function CommentThreadCard({
               disabled={sending}
               aria-label={`Reply on ${KIND_LABEL[row.kind]} on page ${page}`}
               placeholder={replies.length === 0 && !rootComment ? "Start a discussion…" : "Reply…"}
-              className="tw:max-h-28 tw:min-h-8 tw:flex-1 tw:resize-none tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-2.5 tw:py-1.5 tw:text-xs tw:leading-snug tw:outline-none tw:placeholder:text-muted-foreground tw:focus-visible:border-ring tw:focus-visible:ring-2 tw:focus-visible:ring-ring/25"
+              className="max-h-28 min-h-8 flex-1 resize-none rounded-md border border-input bg-background px-2.5 py-1.5 text-xs leading-snug outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/25"
               onChange={(e) => setReplyDraft(e.target.value)}
               onFocus={() => {
                 if (unread) onMarkRead(row);
@@ -476,11 +476,11 @@ export function CommentThreadCard({
               type="button"
               size="icon-sm"
               aria-label="Send reply"
-              className="pp-compact-icon tw:size-8 tw:shrink-0 tw:rounded-full"
+              className="size-8 shrink-0 rounded-full"
               disabled={sending || !replyDraft.trim()}
               onClick={() => void submitReply()}
             >
-              {sending ? <Loader2 className="tw:size-3.5 tw:animate-spin" /> : <ArrowUp className="tw:size-3.5" />}
+              {sending ? <Loader2 className="size-3.5 animate-spin" /> : <ArrowUp className="size-3.5" />}
             </Button>
           </div>
         )}

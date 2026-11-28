@@ -234,7 +234,7 @@ export function NotesPanel() {
     content: EMPTY_DOC,
     editorProps: {
       attributes: {
-        class: "pp-notes tw:min-h-full tw:outline-none",
+        class: "pp-notes min-h-full outline-none",
         role: "textbox",
         "aria-multiline": "true",
         "aria-label": "Document notebook",
@@ -438,8 +438,8 @@ export function NotesPanel() {
   return (
     <div
       className={cn(
-        "tw:relative tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:transition-colors",
-        dragOver && "tw:bg-primary/5",
+        "relative flex min-h-0 flex-1 flex-col transition-colors",
+        dragOver && "bg-primary/5",
       )}
       onDragOver={(e) => {
         if (!hasDraggedAnnotation(e.dataTransfer)) return;
@@ -473,7 +473,7 @@ export function NotesPanel() {
               <Ellipsis />
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="tw:w-52">
+          <DropdownMenuContent align="end" className="w-52">
             <DropdownMenuItem disabled={!loaded || editorMetrics.empty} onSelect={handleDownloadMarkdown}>
               <Download /> Download as Markdown
             </DropdownMenuItem>
@@ -485,17 +485,17 @@ export function NotesPanel() {
       </PanelActions>
 
       {!loaded ? (
-        <div className="tw:space-y-3 tw:p-4" aria-busy aria-label="Loading notebook">
-          <div className="pp-shimmer tw:h-4 tw:w-1/2 tw:rounded" />
-          <div className="pp-shimmer tw:h-3 tw:w-full tw:rounded" />
-          <div className="pp-shimmer tw:h-3 tw:w-5/6 tw:rounded" />
-          <div className="pp-shimmer tw:h-3 tw:w-2/3 tw:rounded" />
+        <div className="space-y-3 p-4" aria-busy aria-label="Loading notebook">
+          <div className="pp-shimmer h-4 w-1/2 rounded" />
+          <div className="pp-shimmer h-3 w-full rounded" />
+          <div className="pp-shimmer h-3 w-5/6 rounded" />
+          <div className="pp-shimmer h-3 w-2/3 rounded" />
         </div>
       ) : loadError ? (
-        <div className="tw:flex tw:flex-1 tw:flex-col tw:items-center tw:justify-center tw:gap-2 tw:p-6 tw:text-center">
-          <AlertCircle className="tw:size-6 tw:text-destructive" />
-          <p className="tw:text-sm tw:font-medium">Couldn't load your notes</p>
-          <p className="tw:text-xs tw:text-muted-foreground">Check your connection and try again.</p>
+        <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
+          <AlertCircle className="size-6 text-destructive" />
+          <p className="text-sm font-medium">Couldn't load your notes</p>
+          <p className="text-xs text-muted-foreground">Check your connection and try again.</p>
           <Button
             size="sm"
             variant="outline"
@@ -531,63 +531,63 @@ export function NotesPanel() {
 
           <div
             ref={scrollAreaRef}
-            className="tw:min-h-0 tw:flex-1 tw:cursor-text tw:overflow-y-auto tw:px-3.5 tw:py-3"
+            className="min-h-0 flex-1 cursor-text overflow-y-auto px-3.5 py-3"
             onClick={(e) => {
               if (e.target === e.currentTarget) editor.commands.focus("end");
             }}
           >
-            <EditorContent editor={editor} className="tw:flex tw:min-h-full tw:flex-col" />
+            <EditorContent editor={editor} className="flex min-h-full flex-col" />
           </div>
 
           {dragOver && (
             <div
               aria-hidden
-              className="tw:pointer-events-none tw:absolute tw:inset-2 tw:z-20 tw:flex tw:items-end tw:justify-center tw:rounded-lg tw:border-2 tw:border-dashed tw:border-primary/60 tw:bg-primary/5 tw:pb-4"
+              className="pointer-events-none absolute inset-2 z-20 flex items-end justify-center rounded-lg border-2 border-dashed border-primary/60 bg-primary/5 pb-4"
             >
-              <span className="tw:inline-flex tw:items-center tw:gap-1.5 tw:rounded-full tw:bg-primary tw:px-3 tw:py-1 tw:text-xs tw:font-medium tw:text-primary-foreground tw:shadow-sm">
-                <NotebookPen className="tw:size-3.5" /> Drop to add quote to notebook
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3 py-1 text-xs font-medium text-primary-foreground shadow-sm">
+                <NotebookPen className="size-3.5" /> Drop to add quote to notebook
               </span>
             </div>
           )}
 
           {/* Footer: privacy reminder, word count and autosave status */}
-          <div className="tw:flex tw:shrink-0 tw:items-center tw:justify-between tw:gap-2 tw:border-t tw:border-border tw:px-3 tw:py-1.5 tw:text-[11px] tw:text-muted-foreground">
-            <span className="tw:inline-flex tw:items-center tw:gap-1 tw:truncate">
-              <Lock className="tw:size-3 tw:shrink-0" aria-hidden />
+          <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border px-3 py-1.5 text-[11px] text-muted-foreground">
+            <span className="inline-flex items-center gap-1 truncate">
+              <Lock className="size-3 shrink-0" aria-hidden />
               <span>Private to you</span>
               {editorMetrics.words > 0 && (
                 <>
                   <span aria-hidden>·</span>
-                  <span className="tw:tabular-nums">
+                  <span className="tabular-nums">
                     {editorMetrics.words} {editorMetrics.words === 1 ? "word" : "words"}
                   </span>
                 </>
               )}
             </span>
 
-            <span className="tw:flex tw:shrink-0 tw:items-center tw:gap-1.5" data-testid="note-save-status" aria-live="polite">
+            <span className="flex shrink-0 items-center gap-1.5" data-testid="note-save-status" aria-live="polite">
               {status === "saving" && (
                 <>
-                  <Loader2 className="tw:size-3 tw:animate-spin" aria-hidden />
+                  <Loader2 className="size-3 animate-spin" aria-hidden />
                   <span>Saving…</span>
                 </>
               )}
               {status === "saved" && (
                 <span
-                  className="tw:inline-flex tw:items-center tw:gap-1"
+                  className="inline-flex items-center gap-1"
                   title={savedAt ? `Saved at ${format(savedAt, "PPpp")}` : "Saved"}
                 >
-                  <Check className="tw:size-3 tw:text-emerald-600 tw:dark:text-emerald-400" aria-hidden />
+                  <Check className="size-3 text-emerald-600 dark:text-emerald-400" aria-hidden />
                   <span>Saved</span>
                 </span>
               )}
               {status === "error" && (
-                <span className="tw:inline-flex tw:items-center tw:gap-1 tw:text-destructive" title={errorMsg ?? undefined}>
-                  <AlertCircle className="tw:size-3" aria-hidden />
+                <span className="inline-flex items-center gap-1 text-destructive" title={errorMsg ?? undefined}>
+                  <AlertCircle className="size-3" aria-hidden />
                   <span>Save failed</span>
                   <button
                     type="button"
-                    className="pp-compact tw:underline tw:hover:opacity-80"
+                    className="underline hover:opacity-80"
                     onClick={() => void flushSave()}
                   >
                     Retry

@@ -106,9 +106,9 @@ function InspectorBody(props: InspectorPanelProps) {
 
   if (!doc && !clip) {
     return (
-      <div className="tw:flex tw:h-full tw:flex-col">
-        <div className="tw:flex tw:h-11 tw:shrink-0 tw:items-center tw:justify-between tw:border-b tw:border-border tw:px-4">
-          <span className="tw:text-xs tw:font-semibold tw:tracking-wider tw:text-muted-foreground tw:uppercase">
+      <div className="flex h-full flex-col">
+        <div className="flex h-11 shrink-0 items-center justify-between border-b border-border px-4">
+          <span className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
             Details
           </span>
           {!props.isOverlay && (
@@ -118,15 +118,15 @@ function InspectorBody(props: InspectorPanelProps) {
               size="icon-sm"
               aria-label="Close inspector"
               onClick={() => props.onOpenChange(false)}
-              className="pp-compact-icon tw:size-7 tw:text-muted-foreground tw:hover:text-foreground"
+              className="size-7 text-muted-foreground hover:text-foreground"
             >
-              <X className="tw:size-4" aria-hidden />
+              <X className="size-4" aria-hidden />
             </Button>
           )}
         </div>
-        <div className="tw:flex tw:flex-1 tw:flex-col tw:items-center tw:justify-center tw:p-6 tw:text-center">
-          <BookOpen className="tw:size-6 tw:text-muted-foreground/50" aria-hidden />
-          <p className="tw:mt-2 tw:text-xs tw:leading-relaxed tw:text-muted-foreground">
+        <div className="flex flex-1 flex-col items-center justify-center p-6 text-center">
+          <BookOpen className="size-6 text-muted-foreground/50" aria-hidden />
+          <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
             Select a paper or web clip to inspect its summary, metadata, and collaborators.
           </p>
         </div>
@@ -136,10 +136,10 @@ function InspectorBody(props: InspectorPanelProps) {
 
   if (clip) {
     return (
-      <div className="tw:flex tw:h-full tw:flex-col tw:overflow-hidden">
-        <div className="tw:flex tw:h-11 tw:shrink-0 tw:items-center tw:justify-between tw:border-b tw:border-border tw:px-4">
-          <span className="tw:inline-flex tw:items-center tw:gap-1.5 tw:text-xs tw:font-semibold tw:tracking-wider tw:text-muted-foreground tw:uppercase">
-            <Globe className="tw:size-3.5" aria-hidden />
+      <div className="flex h-full flex-col overflow-hidden">
+        <div className="flex h-11 shrink-0 items-center justify-between border-b border-border px-4">
+          <span className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+            <Globe className="size-3.5" aria-hidden />
             Web Clip
           </span>
           {!props.isOverlay && (
@@ -149,32 +149,32 @@ function InspectorBody(props: InspectorPanelProps) {
               size="icon-sm"
               aria-label="Close inspector"
               onClick={() => props.onOpenChange(false)}
-              className="pp-compact-icon tw:size-7 tw:text-muted-foreground tw:hover:text-foreground"
+              className="size-7 text-muted-foreground hover:text-foreground"
             >
-              <X className="tw:size-4" aria-hidden />
+              <X className="size-4" aria-hidden />
             </Button>
           )}
         </div>
 
-        <div className="tw:min-h-0 tw:flex-1 tw:space-y-4 tw:overflow-y-auto tw:p-4">
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
           <div>
-            <h2 className="tw:font-serif tw:text-lg tw:font-normal tw:leading-snug tw:text-foreground">
+            <h2 className="font-serif text-lg font-normal leading-snug text-foreground">
               {clip.title || clip.domain}
             </h2>
-            <p className="tw:mt-1 tw:truncate tw:text-xs tw:text-muted-foreground">
+            <p className="mt-1 truncate text-xs text-muted-foreground">
               {clip.domain}
               {clip.author ? ` · ${clip.author}` : ""}
             </p>
           </div>
 
-          <div className="tw:flex tw:flex-wrap tw:gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button
               type="button"
               size="sm"
               onClick={() => window.open(clip.url, "_blank", "noopener,noreferrer")}
-              className="tw:flex-1"
+              className="flex-1"
             >
-              <ExternalLink className="tw:size-3.5" aria-hidden />
+              <ExternalLink className="size-3.5" aria-hidden />
               Open URL
             </Button>
             <Button
@@ -183,9 +183,9 @@ function InspectorBody(props: InspectorPanelProps) {
               size="sm"
               disabled={isDemo}
               onClick={() => props.onDeleteWebClip(clip)}
-              className="tw:text-destructive tw:hover:bg-destructive/10 tw:hover:text-destructive"
+              className="text-destructive hover:bg-destructive/10 hover:text-destructive"
             >
-              <Trash2 className="tw:size-3.5" aria-hidden />
+              <Trash2 className="size-3.5" aria-hidden />
               Delete
             </Button>
           </div>
@@ -193,15 +193,15 @@ function InspectorBody(props: InspectorPanelProps) {
           <Separator />
 
           <div>
-            <h3 className="tw:text-[11px] tw:font-semibold tw:tracking-wider tw:text-muted-foreground tw:uppercase">
+            <h3 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
               Summary
             </h3>
             {clip.summary ? (
-              <p className="tw:mt-1.5 tw:text-xs tw:leading-relaxed tw:text-foreground/90 tw:whitespace-pre-line">
+              <p className="mt-1.5 text-xs leading-relaxed text-foreground/90 whitespace-pre-line">
                 {clip.summary}
               </p>
             ) : (
-              <p className="tw:mt-1.5 tw:text-xs tw:text-muted-foreground">
+              <p className="mt-1.5 text-xs text-muted-foreground">
                 No summary available yet.
               </p>
             )}
@@ -211,10 +211,10 @@ function InspectorBody(props: InspectorPanelProps) {
             <>
               <Separator />
               <div>
-                <h3 className="tw:text-[11px] tw:font-semibold tw:tracking-wider tw:text-muted-foreground tw:uppercase">
+                <h3 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
                   Excerpt
                 </h3>
-                <p className="tw:mt-1.5 tw:line-clamp-6 tw:text-xs tw:leading-relaxed tw:text-muted-foreground">
+                <p className="mt-1.5 line-clamp-6 text-xs leading-relaxed text-muted-foreground">
                   {clip.extracted_text}
                 </p>
               </div>
@@ -222,10 +222,10 @@ function InspectorBody(props: InspectorPanelProps) {
           )}
 
           <Separator />
-          <dl className="tw:space-y-1.5 tw:text-xs">
-            <div className="tw:flex tw:justify-between tw:gap-2">
-              <dt className="tw:text-muted-foreground">Saved</dt>
-              <dd className="tw:m-0 tw:tabular-nums tw:text-foreground">
+          <dl className="space-y-1.5 text-xs">
+            <div className="flex justify-between gap-2">
+              <dt className="text-muted-foreground">Saved</dt>
+              <dd className="m-0 tabular-nums text-foreground">
                 {formatDateTime(clip.created_at)}
               </dd>
             </div>
@@ -250,11 +250,11 @@ function InspectorBody(props: InspectorPanelProps) {
   const shownSummary = isLongSummary && !summaryExpanded ? `${summary.slice(0, 340)}…` : summary;
 
   return (
-    <div className="tw:flex tw:h-full tw:flex-col tw:overflow-hidden">
+    <div className="flex h-full flex-col overflow-hidden">
       {/* Header */}
-      <div className="tw:flex tw:h-11 tw:shrink-0 tw:items-center tw:justify-between tw:border-b tw:border-border tw:px-4">
-        <span className="tw:inline-flex tw:items-center tw:gap-1.5 tw:text-xs tw:font-semibold tw:tracking-wider tw:text-muted-foreground tw:uppercase">
-          <FileText className="tw:size-3.5" aria-hidden />
+      <div className="flex h-11 shrink-0 items-center justify-between border-b border-border px-4">
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+          <FileText className="size-3.5" aria-hidden />
           Details
         </span>
         {!props.isOverlay && (
@@ -264,31 +264,31 @@ function InspectorBody(props: InspectorPanelProps) {
             size="icon-sm"
             aria-label="Close inspector"
             onClick={() => props.onOpenChange(false)}
-            className="pp-compact-icon tw:size-7 tw:text-muted-foreground tw:hover:text-foreground"
+            className="size-7 text-muted-foreground hover:text-foreground"
           >
-            <X className="tw:size-4" aria-hidden />
+            <X className="size-4" aria-hidden />
           </Button>
         )}
       </div>
 
       {/* Scrollable body */}
-      <div className="tw:min-h-0 tw:flex-1 tw:space-y-4 tw:overflow-y-auto tw:p-4">
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
         {/* Title & core citation line */}
         <div>
-          <h2 className="tw:font-serif tw:text-[1.125rem] tw:font-normal tw:leading-snug tw:text-foreground">
+          <h2 className="font-serif text-[1.125rem] font-normal leading-snug text-foreground">
             {title}
           </h2>
           {activeDoc.extracted_title && activeDoc.extracted_title !== activeDoc.title && (
-            <p className="tw:mt-1 tw:truncate tw:text-xs tw:text-muted-foreground">
+            <p className="mt-1 truncate text-xs text-muted-foreground">
               {activeDoc.title}
             </p>
           )}
           {activeDoc.author && (
-            <p className="tw:mt-1.5 tw:text-xs tw:leading-snug tw:text-foreground/85">
+            <p className="mt-1.5 text-xs leading-snug text-foreground/85">
               {activeDoc.author}
             </p>
           )}
-          <div className="tw:mt-2 tw:flex tw:flex-wrap tw:items-center tw:gap-x-2 tw:gap-y-1 tw:text-xs tw:tabular-nums tw:text-muted-foreground">
+          <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs tabular-nums text-muted-foreground">
             {activeDoc.publication_year && <span>{activeDoc.publication_year}</span>}
             {activeDoc.page_count > 0 && (
               <span>
@@ -297,7 +297,7 @@ function InspectorBody(props: InspectorPanelProps) {
             )}
             {activeDoc.size_bytes > 0 && <span>{formatFileSize(activeDoc.size_bytes)}</span>}
             {activeDoc.was_ocr_processed && (
-              <Badge variant="outline" className="tw:h-4.5 tw:px-1.5 tw:text-[10px]">
+              <Badge variant="outline" className="h-4.5 px-1.5 text-[10px]">
                 OCR
               </Badge>
             )}
@@ -305,15 +305,15 @@ function InspectorBody(props: InspectorPanelProps) {
         </div>
 
         {/* Primary & secondary quick actions */}
-        <div className="tw:space-y-2">
-          <div className="tw:flex tw:gap-2">
+        <div className="space-y-2">
+          <div className="flex gap-2">
             <Button
               type="button"
               size="sm"
               onClick={() => props.onOpenDocument(activeDoc.id)}
-              className="tw:flex-1"
+              className="flex-1"
             >
-              <BookOpen className="tw:size-3.5" aria-hidden />
+              <BookOpen className="size-3.5" aria-hidden />
               Open PDF
             </Button>
             <Button
@@ -322,19 +322,19 @@ function InspectorBody(props: InspectorPanelProps) {
               size="sm"
               onClick={() => props.onCite(activeDoc)}
             >
-              <Quote className="tw:size-3.5" aria-hidden />
+              <Quote className="size-3.5" aria-hidden />
               Cite
             </Button>
           </div>
-          <div className="tw:flex tw:flex-wrap tw:gap-1.5">
+          <div className="flex flex-wrap gap-1.5">
             <Button
               type="button"
               variant="outline"
               size="sm"
               onClick={() => props.onExport(activeDoc)}
-              className="pp-compact tw:h-7 tw:flex-1 tw:px-2 tw:text-xs"
+              className="h-7 flex-1 px-2 text-xs"
             >
-              <FileDown className="tw:size-3.5" aria-hidden />
+              <FileDown className="size-3.5" aria-hidden />
               Export
             </Button>
             <Button
@@ -350,9 +350,9 @@ function InspectorBody(props: InspectorPanelProps) {
                   readOnly: !owned,
                 })
               }
-              className="pp-compact tw:h-7 tw:flex-1 tw:px-2 tw:text-xs"
+              className="h-7 flex-1 px-2 text-xs"
             >
-              <Share2 className="tw:size-3.5" aria-hidden />
+              <Share2 className="size-3.5" aria-hidden />
               {owned ? "Share" : "Access"}
             </Button>
             <Button
@@ -364,9 +364,9 @@ function InspectorBody(props: InspectorPanelProps) {
               onClick={() =>
                 owned ? props.onDeleteDoc(activeDoc) : props.onRemoveSharedDoc(activeDoc)
               }
-              className="pp-compact tw:h-7 tw:px-2 tw:text-xs tw:text-destructive tw:hover:bg-destructive/10 tw:hover:text-destructive"
+              className="h-7 px-2 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
             >
-              <Trash2 className="tw:size-3.5" aria-hidden />
+              <Trash2 className="size-3.5" aria-hidden />
             </Button>
           </div>
         </div>
@@ -377,50 +377,50 @@ function InspectorBody(props: InspectorPanelProps) {
             role="status"
             className={
               isFailed
-                ? "tw:rounded-lg tw:border tw:border-destructive/30 tw:bg-destructive/5 tw:p-3 tw:text-xs"
-                : "tw:rounded-lg tw:border tw:border-primary/25 tw:bg-primary/5 tw:p-3 tw:text-xs"
+                ? "rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-xs"
+                : "rounded-lg border border-primary/25 bg-primary/5 p-3 text-xs"
             }
           >
-            <div className="tw:flex tw:items-center tw:justify-between tw:gap-2">
-              <span className="tw:inline-flex tw:items-center tw:gap-1.5 tw:font-medium">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 font-medium">
                 {isFailed ? (
-                  <AlertCircle className="tw:size-3.5 tw:text-destructive" aria-hidden />
+                  <AlertCircle className="size-3.5 text-destructive" aria-hidden />
                 ) : (
-                  <Loader2 className="tw:size-3.5 tw:animate-spin tw:text-primary" aria-hidden />
+                  <Loader2 className="size-3.5 animate-spin text-primary" aria-hidden />
                 )}
                 {processingStatusLabel(activeDoc.processing_status)}
               </span>
               {isProcessing && activeDoc.processing_progress !== undefined && (
-                <span className="tw:tabular-nums tw:text-muted-foreground">
+                <span className="tabular-nums text-muted-foreground">
                   {activeDoc.processing_progress}%
                 </span>
               )}
             </div>
 
             {isProcessing && activeDoc.processing_progress !== undefined && (
-              <div className="tw:mt-2 tw:h-1 tw:overflow-hidden tw:rounded-full tw:bg-muted">
+              <div className="mt-2 h-1 overflow-hidden rounded-full bg-muted">
                 <div
-                  className="tw:h-full tw:bg-primary tw:transition-[width]"
+                  className="h-full bg-primary transition-[width]"
                   style={{ width: `${activeDoc.processing_progress}%` }}
                 />
               </div>
             )}
 
             {activeDoc.processing_error && (
-              <p className="tw:mt-1.5 tw:text-destructive">{activeDoc.processing_error}</p>
+              <p className="mt-1.5 text-destructive">{activeDoc.processing_error}</p>
             )}
 
             {owned && !isDemo && (
-              <div className="tw:mt-2.5 tw:flex tw:gap-2">
+              <div className="mt-2.5 flex gap-2">
                 {isFailed ? (
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
                     onClick={() => props.onRetryProcessing(activeDoc.id)}
-                    className="pp-compact tw:h-7 tw:px-2.5 tw:text-xs"
+                    className="h-7 px-2.5 text-xs"
                   >
-                    <RotateCw className="tw:size-3" aria-hidden />
+                    <RotateCw className="size-3" aria-hidden />
                     Retry processing
                   </Button>
                 ) : (
@@ -429,7 +429,7 @@ function InspectorBody(props: InspectorPanelProps) {
                     variant="outline"
                     size="sm"
                     onClick={() => props.onCancelProcessing(activeDoc.id)}
-                    className="pp-compact tw:h-7 tw:px-2.5 tw:text-xs"
+                    className="h-7 px-2.5 text-xs"
                   >
                     Cancel
                   </Button>
@@ -445,26 +445,26 @@ function InspectorBody(props: InspectorPanelProps) {
 
         {/* AI Summary */}
         <div>
-          <h3 className="tw:text-[11px] tw:font-semibold tw:tracking-wider tw:text-muted-foreground tw:uppercase">
+          <h3 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
             AI Summary
           </h3>
           {summary ? (
-            <div className="tw:mt-1.5">
-              <p className="tw:text-xs tw:leading-relaxed tw:text-foreground/90 tw:whitespace-pre-line">
+            <div className="mt-1.5">
+              <p className="text-xs leading-relaxed text-foreground/90 whitespace-pre-line">
                 {shownSummary}
               </p>
               {isLongSummary && (
                 <button
                   type="button"
                   onClick={() => setSummaryExpanded((v) => !v)}
-                  className="pp-compact tw:mt-1 tw:text-xs tw:font-medium tw:text-primary tw:hover:underline"
+                  className="mt-1 text-xs font-medium text-primary hover:underline"
                 >
                   {summaryExpanded ? "Show less" : "Show more"}
                 </button>
               )}
             </div>
           ) : (
-            <p className="tw:mt-1.5 tw:text-xs tw:text-muted-foreground">
+            <p className="mt-1.5 text-xs text-muted-foreground">
               {isProcessing
                 ? "Summary will appear once processing finishes."
                 : "No summary available for this paper."}
@@ -476,9 +476,9 @@ function InspectorBody(props: InspectorPanelProps) {
 
         {/* Shared with */}
         <div>
-          <div className="tw:flex tw:items-center tw:justify-between">
-            <h3 className="tw:inline-flex tw:items-center tw:gap-1.5 tw:text-[11px] tw:font-semibold tw:tracking-wider tw:text-muted-foreground tw:uppercase">
-              <Users className="tw:size-3" aria-hidden />
+          <div className="flex items-center justify-between">
+            <h3 className="inline-flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+              <Users className="size-3" aria-hidden />
               Shared with {shares.length > 0 ? `(${shares.length})` : ""}
             </h3>
             {owned && !isDemo && (
@@ -492,7 +492,7 @@ function InspectorBody(props: InspectorPanelProps) {
                     readOnly: false,
                   })
                 }
-                className="pp-compact tw:text-xs tw:font-medium tw:text-primary tw:hover:underline"
+                className="text-xs font-medium text-primary hover:underline"
               >
                 Manage
               </button>
@@ -500,29 +500,29 @@ function InspectorBody(props: InspectorPanelProps) {
           </div>
 
           {sharesLoading ? (
-            <div className="tw:mt-2 tw:space-y-2">
-              <Skeleton className="tw:h-6 tw:w-40" />
+            <div className="mt-2 space-y-2">
+              <Skeleton className="h-6 w-40" />
             </div>
           ) : shares.length === 0 ? (
-            <p className="tw:mt-1.5 tw:text-xs tw:text-muted-foreground">
+            <p className="mt-1.5 text-xs text-muted-foreground">
               Private — only {owned ? "you have" : `${ownerDisplayName(activeDoc)} has`} access.
             </p>
           ) : (
-            <ul className="tw:mt-2 tw:space-y-1.5">
+            <ul className="mt-2 space-y-1.5">
               {shares.map((share) => {
                 const name = personName(share);
                 return (
-                  <li key={share.id} className="tw:flex tw:items-center tw:gap-2 tw:text-xs">
+                  <li key={share.id} className="flex items-center gap-2 text-xs">
                     <span
                       aria-hidden
-                      className="tw:flex tw:size-6 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-full tw:bg-muted tw:text-[10px] tw:font-semibold tw:text-foreground/80"
+                      className="flex size-6 shrink-0 items-center justify-center rounded-full bg-muted text-[10px] font-semibold text-foreground/80"
                     >
                       {userInitials(name)}
                     </span>
-                    <span className="tw:min-w-0 tw:flex-1 tw:truncate tw:text-foreground">
+                    <span className="min-w-0 flex-1 truncate text-foreground">
                       {name}
                     </span>
-                    <Badge variant="outline" className="tw:h-4.5 tw:px-1.5 tw:text-[10px] tw:capitalize">
+                    <Badge variant="outline" className="h-4.5 px-1.5 text-[10px] capitalize">
                       {share.role}
                     </Badge>
                   </li>
@@ -535,39 +535,39 @@ function InspectorBody(props: InspectorPanelProps) {
         <Separator />
 
         {/* Bibliographic & file details */}
-        <dl className="tw:space-y-1.5 tw:text-xs">
-          <div className="tw:flex tw:justify-between tw:gap-3">
-            <dt className="tw:shrink-0 tw:text-muted-foreground">Owner</dt>
-            <dd className="tw:m-0 tw:truncate tw:text-foreground">{ownerDisplayName(activeDoc)}</dd>
+        <dl className="space-y-1.5 text-xs">
+          <div className="flex justify-between gap-3">
+            <dt className="shrink-0 text-muted-foreground">Owner</dt>
+            <dd className="m-0 truncate text-foreground">{ownerDisplayName(activeDoc)}</dd>
           </div>
           {activeDoc.folder_path && (
-            <div className="tw:flex tw:justify-between tw:gap-3">
-              <dt className="tw:shrink-0 tw:text-muted-foreground">Folder</dt>
-              <dd className="tw:m-0 tw:inline-flex tw:min-w-0 tw:items-center tw:gap-1 tw:truncate tw:text-foreground">
-                <FolderIcon className="tw:size-3 tw:shrink-0 tw:text-muted-foreground" aria-hidden />
-                <span className="tw:truncate">{activeDoc.folder_path}</span>
+            <div className="flex justify-between gap-3">
+              <dt className="shrink-0 text-muted-foreground">Folder</dt>
+              <dd className="m-0 inline-flex min-w-0 items-center gap-1 truncate text-foreground">
+                <FolderIcon className="size-3 shrink-0 text-muted-foreground" aria-hidden />
+                <span className="truncate">{activeDoc.folder_path}</span>
               </dd>
             </div>
           )}
           {activeDoc.journal && (
-            <div className="tw:flex tw:justify-between tw:gap-3">
-              <dt className="tw:shrink-0 tw:text-muted-foreground">Venue</dt>
-              <dd className="tw:m-0 tw:truncate tw:text-right tw:text-foreground">
+            <div className="flex justify-between gap-3">
+              <dt className="shrink-0 text-muted-foreground">Venue</dt>
+              <dd className="m-0 truncate text-right text-foreground">
                 {activeDoc.journal}
               </dd>
             </div>
           )}
           {activeDoc.doi && (
-            <div className="tw:flex tw:justify-between tw:gap-3">
-              <dt className="tw:shrink-0 tw:text-muted-foreground">DOI</dt>
-              <dd className="tw:m-0 tw:truncate tw:font-mono tw:text-[11px] tw:text-foreground">
+            <div className="flex justify-between gap-3">
+              <dt className="shrink-0 text-muted-foreground">DOI</dt>
+              <dd className="m-0 truncate font-mono text-[11px] text-foreground">
                 {activeDoc.doi}
               </dd>
             </div>
           )}
-          <div className="tw:flex tw:justify-between tw:gap-3">
-            <dt className="tw:shrink-0 tw:text-muted-foreground">Added</dt>
-            <dd className="tw:m-0 tw:tabular-nums tw:text-foreground">
+          <div className="flex justify-between gap-3">
+            <dt className="shrink-0 text-muted-foreground">Added</dt>
+            <dd className="m-0 tabular-nums text-foreground">
               {formatDateTime(activeDoc.created_at)}
             </dd>
           </div>
@@ -583,9 +583,9 @@ export function InspectorPanel(props: InspectorPanelProps) {
       <Sheet open={props.open} onOpenChange={props.onOpenChange}>
         <SheetContent
           side="bottom"
-          className="tw:h-[82dvh] tw:gap-0 tw:overflow-hidden tw:p-0"
+          className="h-[82dvh] gap-0 overflow-hidden p-0"
         >
-          <SheetHeader className="tw:sr-only">
+          <SheetHeader className="sr-only">
             <SheetTitle>Item details</SheetTitle>
             <SheetDescription>Summary, metadata, and sharing</SheetDescription>
           </SheetHeader>
@@ -600,9 +600,9 @@ export function InspectorPanel(props: InspectorPanelProps) {
       <Sheet open={props.open} onOpenChange={props.onOpenChange}>
         <SheetContent
           side="right"
-          className="tw:w-[340px] tw:gap-0 tw:overflow-hidden tw:p-0 tw:sm:max-w-[340px]"
+          className="w-[340px] gap-0 overflow-hidden p-0 sm:max-w-[340px]"
         >
-          <SheetHeader className="tw:sr-only">
+          <SheetHeader className="sr-only">
             <SheetTitle>Item details</SheetTitle>
             <SheetDescription>Summary, metadata, and sharing</SheetDescription>
           </SheetHeader>
@@ -617,7 +617,7 @@ export function InspectorPanel(props: InspectorPanelProps) {
   return (
     <aside
       aria-label="Details inspector"
-      className="tw:h-full tw:w-80 tw:shrink-0 tw:border-l tw:border-border tw:bg-background"
+      className="h-full w-80 shrink-0 border-l border-border bg-background"
     >
       <InspectorBody {...props} />
     </aside>

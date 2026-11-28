@@ -15,10 +15,10 @@ import { CommentsPanel } from "../panels/comments/CommentsPanel";
 const NotesPanel = lazy(() => import("../panels/notes/NotesPanel").then((m) => ({ default: m.NotesPanel })));
 
 const notesFallback = (
-  <div className="tw:space-y-3 tw:p-4" aria-busy aria-label="Loading notebook">
-    <div className="pp-shimmer tw:h-4 tw:w-1/2 tw:rounded" />
-    <div className="pp-shimmer tw:h-3 tw:w-full tw:rounded" />
-    <div className="pp-shimmer tw:h-3 tw:w-5/6 tw:rounded" />
+  <div className="space-y-3 p-4" aria-busy aria-label="Loading notebook">
+    <div className="pp-shimmer h-4 w-1/2 rounded" />
+    <div className="pp-shimmer h-3 w-full rounded" />
+    <div className="pp-shimmer h-3 w-5/6 rounded" />
   </div>
 );
 

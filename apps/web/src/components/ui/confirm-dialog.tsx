@@ -47,17 +47,17 @@ export function ConfirmDialog({
 
   return (
     <Dialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
-      <DialogContent className="tw:sm:max-w-sm" showCloseButton={false}>
+      <DialogContent className="sm:max-w-sm" showCloseButton={false}>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
-          <DialogDescription className="tw:whitespace-pre-line">{description}</DialogDescription>
+          <DialogDescription className="whitespace-pre-line">{description}</DialogDescription>
         </DialogHeader>
         <DialogFooter>
           <Button variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>
             {cancelLabel}
           </Button>
           <Button variant={variant} disabled={busy} onClick={() => void handleConfirm()}>
-            {busy && <Loader2 className="tw:size-4 tw:animate-spin" aria-hidden />}
+            {busy && <Loader2 className="size-4 animate-spin" aria-hidden />}
             {confirmLabel}
           </Button>
         </DialogFooter>

@@ -38,7 +38,7 @@ interface CapturedSelection {
 }
 
 const MENU_ITEM_CLS =
-  "tw:flex tw:w-full tw:items-center tw:gap-2.5 tw:rounded-md tw:px-2 tw:py-1.5 tw:text-left tw:text-sm tw:outline-none tw:transition-colors tw:hover:bg-accent tw:hover:text-accent-foreground tw:focus-visible:bg-accent tw:focus-visible:text-accent-foreground tw:[&_svg]:size-4 tw:[&_svg]:shrink-0 tw:[&_svg]:text-muted-foreground";
+  "flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-sm outline-none transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground";
 
 export function SelectionToolbar() {
   const { doc, role, askAI, runAIAction, addQuoteToNotebook, requestFocusComment } = useViewer();
@@ -170,66 +170,66 @@ export function SelectionToolbar() {
     <div
       role="toolbar"
       aria-label="Selected text"
-      className="pp-ui tw:flex tw:max-w-[calc(100vw-1rem)] tw:flex-wrap tw:items-center tw:justify-center tw:gap-0.5 tw:rounded-2xl tw:border tw:border-border tw:bg-popover tw:p-1 tw:text-popover-foreground tw:shadow-lg tw:md:flex-nowrap tw:md:rounded-full"
+      className="flex max-w-[calc(100vw-1rem)] flex-wrap items-center justify-center gap-0.5 rounded-2xl border border-border bg-popover p-1 text-popover-foreground shadow-lg md:flex-nowrap md:rounded-full"
       onPointerDown={(e) => e.stopPropagation()}
     >
       {editable && (
         <>
-          <div className="tw:flex tw:items-center" role="group" aria-label="Highlight in a colour">
+          <div className="flex items-center" role="group" aria-label="Highlight in a colour">
             {ANNOTATION_COLORS.map((c) => (
               <Tip key={c.value} label={`Highlight: ${describe(c.value)}`}>
                 <button
                   type="button"
                   aria-label={`Highlight ${c.name.toLowerCase()}`}
-                  className="tw:size-7 tw:rounded-full tw:p-1 tw:hover:bg-accent"
+                  className="size-7 rounded-full p-1 hover:bg-accent"
                   onClick={() => void mark("highlight", c.value)}
                 >
                   <span
-                    className="tw:block tw:size-full tw:rounded-full tw:ring-1 tw:ring-black/10"
+                    className="block size-full rounded-full ring-1 ring-black/10"
                     style={{ background: c.value, boxShadow: c.value === current ? "0 0 0 2px var(--popover), 0 0 0 3.5px var(--ring)" : undefined }}
                   />
                 </button>
               </Tip>
             ))}
           </div>
-          <Separator orientation="vertical" className="tw:mx-0.5 tw:h-5" />
+          <Separator orientation="vertical" className="mx-0.5 h-5" />
           {MARKUP_STYLES.filter((m) => m.kind !== "highlight").map(({ kind, label, Icon }) => (
             <Tip key={kind} label={`${label} (${describe(current).toLowerCase() || "current colour"})`}>
-              <Button variant="ghost" size="icon-sm" className="tw:relative tw:rounded-full" aria-label={label} onClick={() => void mark(kind)}>
+              <Button variant="ghost" size="icon-sm" className="relative rounded-full" aria-label={label} onClick={() => void mark(kind)}>
                 <Icon />
                 <span
                   aria-hidden
-                  className="tw:pointer-events-none tw:absolute tw:bottom-[3px] tw:left-1/2 tw:h-[3px] tw:w-3 tw:-translate-x-1/2 tw:rounded-full"
+                  className="pointer-events-none absolute bottom-[3px] left-1/2 h-[3px] w-3 -translate-x-1/2 rounded-full"
                   style={{ background: current }}
                 />
               </Button>
             </Tip>
           ))}
           <Tip label="Highlight and comment">
-            <Button variant="ghost" size="icon-sm" className="tw:rounded-full" aria-label="Highlight and comment" onClick={() => void mark("highlight", current, true)}>
+            <Button variant="ghost" size="icon-sm" className="rounded-full" aria-label="Highlight and comment" onClick={() => void mark("highlight", current, true)}>
               <MessageSquarePlus />
             </Button>
           </Tip>
-          <Separator orientation="vertical" className="tw:mx-0.5 tw:h-5" />
+          <Separator orientation="vertical" className="mx-0.5 h-5" />
         </>
       )}
       <Tip label="Add to notebook as quote">
         <Button
           variant="ghost"
           size="icon-sm"
-          className="tw:rounded-full"
+          className="rounded-full"
           aria-label="Add to notebook"
           onClick={() => void quoteToNotebook()}
         >
           <NotebookPen />
         </Button>
       </Tip>
-      <div className="tw:flex tw:items-center" role="group" aria-label="AI actions">
+      <div className="flex items-center" role="group" aria-label="AI actions">
         <Tip label="Ask PaperPal about this">
           <Button
             variant="ghost"
             size="sm"
-            className="tw:rounded-l-full tw:rounded-r-none tw:pr-1.5"
+            className="rounded-l-full rounded-r-none pr-1.5"
             onClick={() => void handleAsk()}
           >
             <Sparkles /> Ask
@@ -247,13 +247,13 @@ export function SelectionToolbar() {
               type="button"
               variant="ghost"
               size="icon-sm"
-              className="pp-bar-zoom tw:w-8 tw:rounded-l-none tw:rounded-r-full tw:px-0 tw:md:w-6"
+              className="pp-bar-zoom w-8 rounded-l-none rounded-r-full px-0 md:w-6"
               aria-label="More AI actions"
               aria-haspopup="menu"
               aria-expanded={menuOpen}
               title="Explain, Define, Summarise page"
             >
-              <ChevronDown className="tw:size-3.5" />
+              <ChevronDown className="size-3.5" />
             </Button>
           </PopoverTrigger>
           <PopoverContent
@@ -261,19 +261,19 @@ export function SelectionToolbar() {
             aria-label="More AI actions"
             align="center"
             sideOffset={6}
-            className="tw:w-56 tw:rounded-xl tw:p-1.5 tw:shadow-xl"
+            className="w-56 rounded-xl p-1.5 shadow-xl"
             onPointerDown={(e) => e.stopPropagation()}
           >
             <button type="button" role="menuitem" className={MENU_ITEM_CLS} onClick={() => void handleExplain()}>
               <HelpCircle /> Explain
             </button>
             <button type="button" role="menuitem" className={MENU_ITEM_CLS} onClick={() => void handleDefine()}>
-              <BookOpen /> <span className="tw:truncate">{defineLabel}</span>
+              <BookOpen /> <span className="truncate">{defineLabel}</span>
             </button>
             <button type="button" role="menuitem" className={MENU_ITEM_CLS} onClick={() => void handleSummarisePage()}>
               <FileText /> {pageLabel}
             </button>
-            <Separator className="tw:my-1" />
+            <Separator className="my-1" />
             <button type="button" role="menuitem" className={MENU_ITEM_CLS} onClick={() => void handleAsk()}>
               <Sparkles /> Ask a question…
             </button>
@@ -284,7 +284,7 @@ export function SelectionToolbar() {
         <Button
           variant="ghost"
           size="icon-sm"
-          className="tw:rounded-full"
+          className="rounded-full"
           aria-label="Copy"
           onClick={async () => {
             await navigator.clipboard.writeText(await selection.readText());

@@ -1,18 +1,12 @@
 /*
- * Tailwind v4 + shadcn/ui design tokens for the new viewer (specs/viewer.md §3).
+ * Unified Tailwind CSS v4 + shadcn/ui design system for PaperPal.
  *
- * Bootstrap still styles the library and auth pages, so:
- * - no Preflight: only Tailwind's theme variables and utilities are imported;
- * - every Tailwind class carries the `tw:` prefix (`tw:flex`, `tw:hover:bg-accent`), so
- *   none collides with a Bootstrap class of the same name (.border, .rounded, .collapse...);
- * - the utilities are unlayered: Bootstrap's reboot is unlayered too, and unlayered rules
- *   always beat layered ones, so layered utilities would lose to `button { ... }`;
- * - a small reset scoped to `.pp-ui` (the viewer root and every portal and toast, which add
- *   the class themselves) stands in for Preflight, using :where() so any utility overrides it.
+ * - Standard `@import "tailwindcss";` with native Preflight and `@import "tw-animate-css";`.
+ * - OKLCH Light/Dark tokens shared globally across Login, Library, and Viewer (`data-theme` on <html>).
+ * - Sepia stays a Viewer-only reading theme (`--page-tint` multiplied over PDF pages).
  */
-@import "tailwindcss/theme.css" layer(theme) prefix(tw);
-@import "tailwindcss/utilities.css" prefix(tw);
-@import "tw-animate-css/prefix";
+@import "tailwindcss";
+@import "tw-animate-css";
 
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
@@ -49,8 +43,8 @@
   --font-serif: "Newsreader Variable", "Newsreader", Georgia, Cambria, "Times New Roman", Times, serif;
 }
 
-/* Tokens live on :root so Radix portals (rendered into <body>) get them too.
-   The viewer sets data-theme on <html> while it is open. Light is the default. */
+/* Tokens live on :root so Radix portals and Sonner toasts (rendered into <body>) inherit them.
+   ThemeProvider sets data-theme on <html>. Light is the default. */
 :root {
   --radius: 0.625rem;
   --background: oklch(1 0 0);
@@ -71,9 +65,9 @@
   --border: oklch(0.92 0.004 286);
   --input: oklch(0.92 0.004 286);
   --ring: oklch(0.6 0.15 264);
-  /* the area behind the pages */
+  /* the area behind PDF pages and framed surfaces */
   --canvas: oklch(0.94 0.004 265);
-  /* annotation palette (Zotero-style meanings come in Phase 3) */
+  /* annotation palette */
   --ann-yellow: #ffd54f;
   --ann-red: #ff6b6b;
   --ann-green: #51cf66;
@@ -103,8 +97,8 @@
   --canvas: oklch(0.16 0.004 285);
 }
 
-/* Sepia: warm paper and ink for long reading. The pages are tinted too (--page-tint, multiplied
-   with each page in navigation/PageLayers). */
+/* Sepia: warm paper and ink for long reading (Viewer-only). Pages are tinted via --page-tint,
+   multiplied over each page in navigation/PageLayers. */
 [data-theme="sepia"] {
   --background: oklch(0.965 0.02 85);
   --foreground: oklch(0.3 0.03 60);
@@ -127,51 +121,43 @@
   --page-tint: #f4ecd8;
 }
 
-/* The Bootstrap dialogs the viewer still opens (Share, Cite) take their colours from Bootstrap's
-   --bs-* variables; in sepia and dark they come from our tokens, so the dialogs match the theme.
-   (Dark also sets data-bs-theme="dark", for the close button and form arrows.) html[...] outranks
-   Bootstrap's own [data-bs-theme] rules. */
-html[data-theme="sepia"],
-html[data-theme="dark"] {
-  --bs-body-bg: var(--background);
-  --bs-body-color: var(--foreground);
-  --bs-emphasis-color: var(--foreground);
-  --bs-secondary-color: var(--muted-foreground);
-  --bs-secondary-bg: var(--secondary);
-  --bs-tertiary-bg: var(--muted);
-  --bs-border-color: var(--border);
-  --bs-border-color-translucent: var(--border);
-  --bs-heading-color: var(--foreground);
-}
-/* Their buttons and focus rings in the theme's accent (blue, brown in sepia, lighter in dark). */
-html[data-theme] .btn-primary {
-  --bs-btn-color: var(--primary-foreground);
-  --bs-btn-bg: var(--primary);
-  --bs-btn-border-color: var(--primary);
-  --bs-btn-hover-color: var(--primary-foreground);
-  --bs-btn-hover-bg: color-mix(in oklch, var(--primary), var(--foreground) 12%);
-  --bs-btn-hover-border-color: color-mix(in oklch, var(--primary), var(--foreground) 12%);
-  --bs-btn-active-color: var(--primary-foreground);
-  --bs-btn-active-bg: color-mix(in oklch, var(--primary), var(--foreground) 18%);
-  --bs-btn-active-border-color: color-mix(in oklch, var(--primary), var(--foreground) 18%);
-  --bs-btn-disabled-color: var(--primary-foreground);
-  --bs-btn-disabled-bg: var(--primary);
-  --bs-btn-disabled-border-color: var(--primary);
-}
-html[data-theme] :is(.form-control, .form-select):focus {
-  border-color: var(--ring);
-  box-shadow: 0 0 0 3px color-mix(in oklch, var(--ring), transparent 70%);
-}
-html[data-theme] .bg-primary {
-  background-color: var(--primary) !important;
-}
+@layer base {
+  *,
+  ::after,
+  ::before,
+  ::backdrop,
+  ::file-selector-button {
+    border-color: var(--border);
+  }
 
-/* Bootstrap's bg-* utilities read the rgb triplets, which our oklch tokens can't give. */
-html:is([data-theme="sepia"], [data-theme="dark"]) .bg-body {
-  background-color: var(--bs-body-bg) !important;
-}
-html:is([data-theme="sepia"], [data-theme="dark"]) .bg-body-tertiary {
-  background-color: var(--bs-tertiary-bg) !important;
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    min-width: 320px;
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 1px;
+  }
+
+  /* Lucide icons a touch lighter than their default 2 px stroke. */
+  svg.lucide {
+    stroke-width: 1.75;
+  }
 }
 
 /* A page's skeleton fades in only if its picture takes a moment, so a fast page never flashes it. */
@@ -226,8 +212,7 @@ html:is([data-theme="sepia"], [data-theme="dark"]) .bg-body-tertiary {
   }
 }
 
-/* AI answers rendered from Markdown (panels/ai/Markdown.tsx). Plain selectors: the reset below
-   uses :where(), so these win over it. */
+/* AI answers rendered from Markdown (panels/ai/Markdown.tsx). */
 .pp-markdown > * + * {
   margin-top: 0.65em;
 }
@@ -274,6 +259,7 @@ html:is([data-theme="sepia"], [data-theme="dark"]) .bg-body-tertiary {
 .pp-markdown code {
   border-radius: 0.3em;
   background: var(--muted);
+  color: inherit;
   padding: 0.1em 0.35em;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.88em;
@@ -316,16 +302,6 @@ html:is([data-theme="sepia"], [data-theme="dark"]) .bg-body-tertiary {
 .pp-markdown th {
   background: var(--muted);
   font-weight: 600;
-}
-
-/* Lucide icons a touch lighter than their default 2 px stroke, as current interfaces draw them. */
-.pp-ui svg.lucide {
-  stroke-width: 1.75;
-}
-
-/* Inline code in answers: Bootstrap's reboot colours <code> pink. */
-.pp-markdown code {
-  color: inherit;
 }
 
 /* Private per-document Tiptap notebook (panels/notes/NotesPanel.tsx). */
@@ -431,13 +407,9 @@ html:is([data-theme="sepia"], [data-theme="dark"]) .bg-body-tertiary {
   pointer-events: none;
 }
 
-/* Citation chips sit in the line of text, so they are exempt from the 44 px minimum that
-   index.css gives every button on phones; a wider invisible area takes the tap instead. */
+/* Citation chips sit inline in AI answers; a wider invisible pseudo-element expands the tap area. */
 button.pp-citation {
   position: relative;
-  min-width: 1.15rem !important;
-  min-height: 1.15rem !important;
-  padding: 0 0.25rem !important;
 }
 button.pp-citation::after {
   content: "";
@@ -445,118 +417,46 @@ button.pp-citation::after {
   inset: -0.6rem -0.3rem;
 }
 
-/* Compact chips, checkboxes, sheet tabs and inline controls inside viewer panels: exempt from
-   index.css's blanket 44px + 12px-padding mobile button override so pills, cards and phone sheet
-   tabs stay tidy on 390px screens. */
+/* Phone touch targets (>= 44 px height on primary chrome controls) and iOS input auto-zoom guard. */
 @media (max-width: 767px) {
-  button.pp-compact {
-    min-width: auto !important;
-    min-height: 1.75rem !important;
-    padding: 0.25rem 0.5rem !important;
+  button[data-slot="tabs-trigger"] {
+    min-height: 2.75rem;
   }
-  button.pp-compact-icon {
-    min-width: 1.75rem !important;
-    min-height: 1.75rem !important;
-    padding: 0.25rem !important;
+  button.pp-sheet-btn {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
   }
-  .pp-ui button[data-slot="checkbox"] {
-    min-width: 1rem !important;
-    min-height: 1rem !important;
-    padding: 0 !important;
+  button.pp-top-btn,
+  a.pp-top-btn {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
   }
-  .pp-ui button[data-slot="tabs-trigger"] {
-    min-width: 0 !important;
-    min-height: 2.75rem !important;
-    padding: 0.25rem 0.375rem !important;
+  button.pp-bar-btn,
+  a.pp-bar-btn {
+    min-width: 2.5rem;
+    min-height: 2.75rem;
   }
-  .pp-ui button.pp-sheet-btn {
-    min-width: 2.75rem !important;
-    min-height: 2.75rem !important;
-    padding: 0.375rem !important;
+  button.pp-bar-zoom {
+    min-height: 2.75rem;
   }
-  .pp-ui button.pp-top-btn,
-  .pp-ui a.pp-top-btn {
-    min-width: 2.75rem !important;
-    min-height: 2.75rem !important;
-    padding: 0 !important;
+  input:not(.pp-page-input),
+  textarea,
+  select {
+    font-size: 16px;
   }
-  .pp-ui button.pp-bar-btn,
-  .pp-ui a.pp-bar-btn {
-    min-width: 2.5rem !important;
-    min-height: 2.75rem !important;
-    padding: 0 !important;
-  }
-  .pp-ui button.pp-bar-zoom {
-    min-width: auto !important;
-    min-height: 2.75rem !important;
-    padding: 0 0.375rem !important;
-  }
-  .pp-ui input.pp-page-input {
-    font-size: 0.875rem !important;
-  }
-}
-
-/* Scoped stand-in for Preflight. :where() keeps it at zero specificity. */
-:where(.pp-ui),
-:where(.pp-ui) *,
-:where(.pp-ui) ::before,
-:where(.pp-ui) ::after {
-  box-sizing: border-box;
-  border: 0 solid var(--border);
-}
-:where(.pp-ui) {
-  font-family: var(--font-sans);
-  color: var(--foreground);
-  -webkit-font-smoothing: antialiased;
-  line-height: 1.5;
-}
-:where(.pp-ui) :is(h1, h2, h3, h4, h5, h6, p, figure, blockquote, ul, ol, dl, dd) {
-  margin: 0;
-  font-size: inherit;
-  font-weight: inherit;
-  line-height: inherit;
-}
-:where(.pp-ui) :is(ul, ol) {
-  padding: 0;
-  list-style: none;
-}
-:where(.pp-ui) :is(button, input, textarea, select) {
-  font: inherit;
-  color: inherit;
-  margin: 0;
-  background: transparent;
-  border-radius: 0;
-}
-:where(.pp-ui) button {
-  cursor: pointer;
-  padding: 0;
-}
-:where(.pp-ui) button:disabled {
-  cursor: default;
-}
-:where(.pp-ui) a {
-  color: inherit;
-  text-decoration: inherit;
-}
-:where(.pp-ui) :is(svg, img) {
-  vertical-align: middle;
-}
-:where(.pp-ui :focus-visible) {
-  outline: 2px solid var(--ring);
-  outline-offset: 1px;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  :where(.pp-ui) *,
-  :where(.pp-ui) *::before,
-  :where(.pp-ui) *::after {
+  *,
+  *::before,
+  *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
   /* Keep citation/annotation flash boxes statically visible for their 2 s timeout without motion. */
-  .pp-ui .pp-flash {
+  .pp-flash {
     animation: none !important;
     opacity: 1 !important;
   }
@@ -567,11 +467,11 @@ button.pp-citation::after {
  * freehand highlighter) with `mix-blend-mode: multiply` on the shapes inside its <svg>, not on
  * the box around it as it does for saved annotations. Chrome blends those shapes with the page;
  * Firefox blends them only inside the svg, so the preview covered the text in solid colour.
- * Scoped to Firefox so Blink does not re-evaluate `:has()` + `[style*=...]` across `.pp-ui div`
+ * Scoped to Firefox and the viewer root so Blink does not re-evaluate `:has()` + `[style*=...]`
  * on every scroll/zoom frame (specs/viewer.md Phase 8).
  */
 @supports (-moz-appearance: none) {
-  .pp-ui div:has(> svg [style*="mix-blend-mode: multiply"]) {
+  [data-viewer-root] div:has(> svg [style*="mix-blend-mode: multiply"]) {
     mix-blend-mode: multiply;
   }
 }

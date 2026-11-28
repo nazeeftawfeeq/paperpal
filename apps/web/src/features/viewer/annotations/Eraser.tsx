@@ -153,7 +153,7 @@ export function EraserTrail() {
   const pts = current.points.map((p) => page.transform.toPixels(p));
   const d = pts.map((p, i) => `${i ? "L" : "M"}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" ") + (pts.length === 1 ? " l0.01 0" : "");
   return (
-    <svg aria-hidden data-testid="eraser-trail" className="tw:pointer-events-none tw:absolute tw:inset-0 tw:size-full tw:overflow-visible">
+    <svg aria-hidden data-testid="eraser-trail" className="pointer-events-none absolute inset-0 size-full overflow-visible">
       <path d={d} fill="none" stroke="rgb(120 120 130 / 0.35)" strokeWidth={ERASER_RADIUS_PX * 2} strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );

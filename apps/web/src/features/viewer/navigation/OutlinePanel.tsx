@@ -32,16 +32,16 @@ export function OutlinePanel() {
 
   if (status === "idle" || status === "loading") {
     return (
-      <div role="status" className="tw:flex tw:items-center tw:gap-2 tw:p-4 tw:text-sm tw:text-muted-foreground">
-        <Loader2 className="tw:size-4 tw:animate-spin" aria-hidden /> Reading the contents…
+      <div role="status" className="flex items-center gap-2 p-4 text-sm text-muted-foreground">
+        <Loader2 className="size-4 animate-spin" aria-hidden /> Reading the contents…
       </div>
     );
   }
   if (status === "error" || status === "forbidden") {
     return (
-      <div role="alert" className="tw:flex tw:flex-col tw:items-center tw:gap-2 tw:px-6 tw:py-10 tw:text-center">
-        <AlertCircle className="tw:size-5 tw:text-destructive" aria-hidden />
-        <p className="tw:text-sm tw:font-medium">The contents couldn't be read.</p>
+      <div role="alert" className="flex flex-col items-center gap-2 px-6 py-10 text-center">
+        <AlertCircle className="size-5 text-destructive" aria-hidden />
+        <p className="text-sm font-medium">The contents couldn't be read.</p>
         {status === "error" && (
           <Button size="sm" variant="outline" onClick={() => void outline.ensureLoaded().catch(() => undefined)}>
             Retry
@@ -52,16 +52,16 @@ export function OutlinePanel() {
   }
   if (!rows.length) {
     return (
-      <div className="tw:flex tw:flex-col tw:items-center tw:gap-2 tw:px-6 tw:py-10 tw:text-center tw:text-sm tw:text-muted-foreground">
-        <TableOfContents className="tw:size-6 tw:opacity-60" />
+      <div className="flex flex-col items-center gap-2 px-6 py-10 text-center text-sm text-muted-foreground">
+        <TableOfContents className="size-6 opacity-60" />
         <p>This PDF has no table of contents.</p>
-        <p className="tw:text-xs">Use the thumbnails or search to find your way around.</p>
+        <p className="text-xs">Use the thumbnails or search to find your way around.</p>
       </div>
     );
   }
 
   return (
-    <ul ref={list} role="tree" aria-label="Contents" className="tw:min-h-0 tw:flex-1 tw:overflow-y-auto tw:p-2 tw:text-sm">
+    <ul ref={list} role="tree" aria-label="Contents" className="min-h-0 flex-1 overflow-y-auto p-2 text-sm">
       {rows.map(({ item, depth, hasChildren, expanded }) => {
         const isCurrent = item.ref.objectNumber === current?.objectNumber;
         return (
@@ -72,28 +72,28 @@ export function OutlinePanel() {
             aria-expanded={hasChildren ? expanded : undefined}
             aria-current={isCurrent ? "location" : undefined}
             data-ref={item.ref.objectNumber}
-            className="tw:flex tw:items-start"
+            className="flex items-start"
             style={{ paddingInlineStart: depth * 14 }}
           >
             {hasChildren ? (
               <button
                 type="button"
                 aria-label={expanded ? `Collapse ${item.title}` : `Expand ${item.title}`}
-                className="tw:mt-1 tw:flex tw:size-6 tw:shrink-0 tw:items-center tw:justify-center tw:rounded tw:text-muted-foreground tw:hover:bg-accent"
+                className="mt-1 flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-accent"
                 onClick={() => outline.toggle(item.ref)}
               >
-                <ChevronRight className={cn("tw:size-3.5 tw:transition-transform", expanded && "tw:rotate-90")} />
+                <ChevronRight className={cn("size-3.5 transition-transform", expanded && "rotate-90")} />
               </button>
             ) : (
-              <span className="tw:size-6 tw:shrink-0" />
+              <span className="size-6 shrink-0" />
             )}
             <button
               type="button"
               className={cn(
-                "tw:min-w-0 tw:flex-1 tw:rounded-md tw:px-2 tw:py-1.5 tw:text-left tw:leading-snug tw:hover:bg-accent",
-                isCurrent && "tw:bg-accent tw:font-medium tw:text-primary",
-                item.bold && "tw:font-semibold",
-                item.italic && "tw:italic",
+                "min-w-0 flex-1 rounded-md px-2 py-1.5 text-left leading-snug hover:bg-accent",
+                isCurrent && "bg-accent font-medium text-primary",
+                item.bold && "font-semibold",
+                item.italic && "italic",
               )}
               style={item.color && !isCurrent ? { color: item.color } : undefined}
               onClick={() => {

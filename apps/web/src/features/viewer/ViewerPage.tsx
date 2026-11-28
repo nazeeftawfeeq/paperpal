@@ -49,7 +49,7 @@ import { CitationsModal } from "../citations/CitationsModal";
 
 function Centered({ children }: { children: React.ReactNode }) {
   return (
-    <div className="pp-ui tw:flex tw:h-dvh tw:flex-col tw:items-center tw:justify-center tw:gap-3 tw:bg-canvas tw:p-6 tw:text-center tw:text-sm tw:text-muted-foreground">
+    <div className="flex h-dvh flex-col items-center justify-center gap-3 bg-canvas p-6 text-center text-sm text-muted-foreground">
       {children}
     </div>
   );
@@ -63,13 +63,13 @@ function OpeningPages() {
       aria-busy
       aria-label="Opening the PDF"
       className={cn(
-        "tw:flex tw:min-w-0 tw:flex-1 tw:flex-col tw:items-center tw:gap-4 tw:overflow-hidden tw:bg-canvas tw:px-1 tw:md:px-6",
-        isPhone ? "tw:pt-16" : "tw:pt-4",
+        "flex min-w-0 flex-1 flex-col items-center gap-4 overflow-hidden bg-canvas px-1 md:px-6",
+        isPhone ? "pt-16" : "pt-4",
       )}
     >
       {[0, 1].map((i) => (
-        <div key={i} className="tw:relative tw:aspect-[8.5/11] tw:w-full tw:max-w-[816px] tw:shrink-0 tw:rounded-sm tw:bg-white tw:shadow-sm">
-          <SkeletonLines lines={18} className="tw:animate-pulse" />
+        <div key={i} className="relative aspect-[8.5/11] w-full max-w-[816px] shrink-0 rounded-sm bg-white shadow-sm">
+          <SkeletonLines lines={18} className="animate-pulse" />
         </div>
       ))}
     </div>
@@ -139,9 +139,9 @@ function Pages() {
   const nearBottom = usePointerNearEdge("bottom", 140, focusMode && !isPhone);
   const floatingBarVisible = (focusMode || isPhone) && !barHidden;
   return (
-    <main aria-label="Document pages" data-testid="pdf-canvas" className="tw:relative tw:min-h-0 tw:min-w-0 tw:flex-1 tw:bg-canvas">
+    <main aria-label="Document pages" data-testid="pdf-canvas" className="relative min-h-0 min-w-0 flex-1 bg-canvas">
       <div
-        className="tw:absolute tw:inset-0"
+        className="absolute inset-0"
         onPointerDown={() => {
           // Dismiss ToolOptions as soon as a pointer/touch gesture begins on the PDF stage
           // (SelectionToolbar, AnnotationPopover, and BottomBar/ToolOptions stop propagation or sit outside).
@@ -181,16 +181,16 @@ function Pages() {
       </div>
       <div
         className={cn(
-          "tw:pointer-events-none tw:absolute tw:inset-x-0 tw:z-20 tw:flex tw:justify-center tw:transition-[top] tw:duration-200",
-          floatingBarVisible ? "tw:top-14" : "tw:top-2",
+          "pointer-events-none absolute inset-x-0 z-20 flex justify-center transition-[top] duration-200",
+          floatingBarVisible ? "top-14" : "top-2",
         )}
       >
         <SearchPill />
       </div>
       <div
         className={cn(
-          "tw:pointer-events-none tw:absolute tw:inset-x-0 tw:bottom-4 tw:hidden tw:justify-center tw:px-2 tw:transition-opacity tw:duration-300 tw:md:flex",
-          focusMode && !nearBottom && "tw:opacity-0 tw:focus-within:opacity-100",
+          "pointer-events-none absolute inset-x-0 bottom-4 hidden justify-center px-2 transition-opacity duration-300 md:flex",
+          focusMode && !nearBottom && "opacity-0 focus-within:opacity-100",
         )}
       >
         <BottomBar />
@@ -229,10 +229,13 @@ function Layout({
   return (
     <TooltipProvider>
       <ColorMeanings>
-        <div className="pp-ui tw:flex tw:h-dvh tw:flex-col tw:overflow-hidden tw:bg-canvas tw:text-foreground">
+        <div
+          data-viewer-root
+          className="flex h-dvh flex-col overflow-hidden bg-canvas text-foreground"
+        >
           <DocumentGate
             fallback={
-              <div className="tw:relative tw:flex tw:min-h-0 tw:flex-1 tw:flex-col">
+              <div className="relative flex min-h-0 flex-1 flex-col">
                 <TopBar {...topBarProps} />
                 <OpeningPages />
               </div>
@@ -240,11 +243,11 @@ function Layout({
             error={() => (
               <Centered>
                 <p>This PDF couldn't be opened.</p>
-                <div className="tw:flex tw:items-center tw:gap-3">
+                <div className="flex items-center gap-3">
                   <Button size="sm" variant="outline" onClick={() => window.location.reload()}>
                     Reload
                   </Button>
-                  <Link to="/library" className="tw:text-primary tw:underline">
+                  <Link to="/library" className="text-primary underline">
                     Back to the library
                   </Link>
                 </div>
@@ -258,15 +261,15 @@ function Layout({
               <AutoHideBar />
               <StagePaddingSync />
               <ViewerCommands onShare={() => setShareOpen(true)} onCite={() => setCiteOpen(true)} onExport={() => setExportOpen(true)} />
-              <div className="tw:relative tw:flex tw:min-h-0 tw:flex-1 tw:flex-col">
+              <div className="relative flex min-h-0 flex-1 flex-col">
                 <TopBar {...topBarProps} />
-                <div className="tw:relative tw:flex tw:min-h-0 tw:flex-1">
+                <div className="relative flex min-h-0 flex-1">
                   <LeftRail />
-                  <div className="tw:flex tw:min-h-0 tw:min-w-0 tw:flex-1 tw:flex-col">
+                  <div className="flex min-h-0 min-w-0 flex-1 flex-col">
                     <Pages />
                     {/* Phones: the bar under the pages; focus mode puts it away with the top bar. */}
                     {!(focusMode && barHidden) && (
-                      <div className="tw:md:hidden">
+                      <div className="md:hidden">
                         <BottomBar />
                       </div>
                     )}
@@ -362,13 +365,13 @@ export default function ViewerPage() {
     return (
       <Centered>
         <p role="alert">{error.message}</p>
-        <div className="tw:flex tw:items-center tw:gap-3">
+        <div className="flex items-center gap-3">
           {error.retryable && (
             <Button size="sm" variant="outline" onClick={() => setRetryTick((n) => n + 1)}>
               Retry
             </Button>
           )}
-          <Link to="/library" className="tw:text-primary tw:underline">
+          <Link to="/library" className="text-primary underline">
             Back to the library
           </Link>
         </div>
@@ -378,7 +381,7 @@ export default function ViewerPage() {
   if (!doc || !initialDocuments || userLoading || !currentUser) {
     return (
       <Centered>
-        <Loader2 className="tw:size-6 tw:animate-spin" aria-label="Loading document" />
+        <Loader2 className="size-6 animate-spin" aria-label="Loading document" />
       </Centered>
     );
   }

@@ -26,27 +26,27 @@ function PanelBody({ phone }: { phone: boolean }) {
   const current = panelDef(tab);
   return (
     <PanelActionsSlot.Provider value={slot}>
-      <div className="tw:flex tw:min-h-11 tw:shrink-0 tw:items-center tw:gap-1 tw:border-b tw:border-border tw:py-1 tw:pr-1.5 tw:pl-3">
-        <h2 className="tw:min-w-0 tw:flex-1 tw:truncate tw:text-sm tw:font-semibold">{current.label}</h2>
-        <div ref={setSlot} className="tw:flex tw:items-center" />
+      <div className="flex min-h-11 shrink-0 items-center gap-1 border-b border-border py-1 pr-1.5 pl-3">
+        <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{current.label}</h2>
+        <div ref={setSlot} className="flex items-center" />
         <Button variant="ghost" size="icon-sm" className={phone ? "pp-sheet-btn" : undefined} aria-label="Close panel" onClick={() => setPanelOpen(false)}>
           <X />
         </Button>
       </div>
       {phone && (
-        <div className="tw:shrink-0 tw:border-b tw:border-border tw:px-2 tw:py-1.5">
-          <Tabs value={tab} onValueChange={(t) => openPanel(t as PanelTab)} className="tw:w-full">
-            <TabsList className="tw:flex tw:h-11 tw:w-full">
+        <div className="shrink-0 border-b border-border px-2 py-1.5">
+          <Tabs value={tab} onValueChange={(t) => openPanel(t as PanelTab)} className="w-full">
+            <TabsList className="flex h-11 w-full">
               {PANELS.map(({ id, short, icon: Icon }) => {
                 const hasUnread = id === "comments" && unreadCount > 0;
                 return (
-                  <TabsTrigger key={id} value={id} className="tw:relative tw:flex-auto tw:gap-1 tw:px-1.5 tw:text-xs tw:[&_svg]:size-3.5">
-                    <Icon className="tw:shrink-0" /> <span>{short}</span>
+                  <TabsTrigger key={id} value={id} className="relative flex-auto gap-1 px-1.5 text-xs [&_svg]:size-3.5">
+                    <Icon className="shrink-0" /> <span>{short}</span>
                     {hasUnread && (
                       <span
                         data-testid="comments-tab-unread"
                         aria-hidden
-                        className="tw:size-1.5 tw:shrink-0 tw:rounded-full tw:bg-primary"
+                        className="size-1.5 shrink-0 rounded-full bg-primary"
                       />
                     )}
                   </TabsTrigger>
@@ -56,7 +56,7 @@ function PanelBody({ phone }: { phone: boolean }) {
           </Tabs>
         </div>
       )}
-      <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col" key={tab}>
+      <div className="flex min-h-0 flex-1 flex-col" key={tab}>
         {current.render()}
       </div>
     </PanelActionsSlot.Provider>
@@ -74,12 +74,12 @@ export function RightPanel() {
   if (isPhone) {
     return (
       <>
-        <div className="tw:fixed tw:inset-0 tw:z-[1060] tw:bg-black/30 tw:animate-in tw:fade-in-0" onClick={() => setPanelOpen(false)} />
+        <div className="fixed inset-0 z-[1060] bg-black/30 animate-in fade-in-0" onClick={() => setPanelOpen(false)} />
         <section
           aria-label="Side panel"
-          className="pp-ui tw:fixed tw:inset-x-0 tw:bottom-0 tw:z-[1070] tw:flex tw:h-[min(80dvh,calc(100dvh-2.5rem))] tw:flex-col tw:rounded-t-2xl tw:border-t tw:border-border tw:bg-background tw:pb-[env(safe-area-inset-bottom)] tw:shadow-2xl tw:animate-in tw:slide-in-from-bottom"
+          className="fixed inset-x-0 bottom-0 z-[1070] flex h-[min(80dvh,calc(100dvh-2.5rem))] flex-col rounded-t-2xl border-t border-border bg-background pb-[env(safe-area-inset-bottom)] shadow-2xl animate-in slide-in-from-bottom"
         >
-          <div className="tw:mx-auto tw:mt-2 tw:h-1 tw:w-10 tw:shrink-0 tw:rounded-full tw:bg-muted-foreground/30" aria-hidden />
+          <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-muted-foreground/30" aria-hidden />
           <PanelBody phone />
         </section>
       </>
@@ -100,14 +100,14 @@ export function RightPanel() {
       <>
         <div
           data-testid="panel-backdrop"
-          className="tw:absolute tw:inset-0 tw:z-20 tw:bg-black/25 tw:animate-in tw:fade-in-0"
+          className="absolute inset-0 z-20 bg-black/25 animate-in fade-in-0"
           onClick={() => setPanelOpen(false)}
         />
         <aside
           aria-label={panelDef(tab).label}
           data-testid="right-panel"
           data-layout="drawer"
-          className="pp-ui tw:absolute tw:inset-y-0 tw:right-0 tw:z-25 tw:flex tw:flex-col tw:border-l tw:border-border tw:bg-background tw:shadow-xl tw:animate-in tw:slide-in-from-right tw:duration-200"
+          className="absolute inset-y-0 right-0 z-25 flex flex-col border-l border-border bg-background shadow-xl animate-in slide-in-from-right duration-200"
           style={{ width: effectiveWidth }}
         >
           <PanelBody phone={false} />
@@ -121,7 +121,7 @@ export function RightPanel() {
       aria-label={panelDef(tab).label}
       data-testid="right-panel"
       data-layout="docked"
-      className="pp-ui tw:relative tw:flex tw:h-full tw:shrink-0 tw:flex-col tw:border-l tw:border-border tw:bg-background"
+      className="relative flex h-full shrink-0 flex-col border-l border-border bg-background"
       style={{ width: effectiveWidth }}
     >
       <div
@@ -129,7 +129,7 @@ export function RightPanel() {
         aria-orientation="vertical"
         aria-label="Resize panel"
         tabIndex={0}
-        className="tw:absolute tw:inset-y-0 tw:-left-1 tw:z-10 tw:w-2 tw:cursor-col-resize tw:transition-colors tw:hover:bg-primary/30 tw:focus-visible:bg-primary/40"
+        className="absolute inset-y-0 -left-1 z-10 w-2 cursor-col-resize transition-colors hover:bg-primary/30 focus-visible:bg-primary/40"
         onPointerDown={(e) => {
           drag.current = { x: e.clientX, w: effectiveWidth };
           e.currentTarget.setPointerCapture(e.pointerId);

@@ -204,18 +204,18 @@ export default function ShareModal({
   return (
     <>
       <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-        <DialogContent className="tw:sm:max-w-md">
+        <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle className="tw:truncate tw:pr-6">
+            <DialogTitle className="truncate pr-6">
               {readOnly ? "Shared with" : "Share"}
             </DialogTitle>
-            <DialogDescription className="tw:truncate">{targetName}</DialogDescription>
+            <DialogDescription className="truncate">{targetName}</DialogDescription>
           </DialogHeader>
 
           {error && (
             <div
               role="alert"
-              className="tw:rounded-lg tw:border tw:border-destructive/30 tw:bg-destructive/5 tw:px-3 tw:py-2 tw:text-xs tw:text-destructive"
+              className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
             >
               {error}
             </div>
@@ -223,8 +223,8 @@ export default function ShareModal({
 
           {/* Exact-email invite form */}
           {!readOnly && (
-            <form onSubmit={(e) => void handleInvite(e)} className="tw:flex tw:flex-col tw:gap-2">
-              <div className="tw:flex tw:flex-col tw:gap-2 tw:sm:flex-row">
+            <form onSubmit={(e) => void handleInvite(e)} className="flex flex-col gap-2">
+              <div className="flex flex-col gap-2 sm:flex-row">
                 <Input
                   type="email"
                   value={email}
@@ -235,51 +235,51 @@ export default function ShareModal({
                   placeholder="Collaborator's exact email"
                   aria-label="Collaborator's exact email"
                   disabled={inviting || loading}
-                  className="tw:flex-1"
+                  className="flex-1"
                 />
-                <div className="tw:flex tw:gap-2">
+                <div className="flex gap-2">
                   <select
                     value={role}
                     onChange={(e) => setRole(e.target.value as ShareRole)}
                     aria-label="Permission role"
                     disabled={inviting || loading}
-                    className="tw:h-9 tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-2.5 tw:text-sm tw:text-foreground tw:outline-none tw:focus-visible:border-ring tw:focus-visible:ring-[3px] tw:focus-visible:ring-ring/40"
+                    className="h-9 rounded-md border border-input bg-background px-2.5 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/40"
                   >
                     <option value="viewer">Viewer</option>
                     <option value="commenter">Commenter</option>
                   </select>
                   <Button type="submit" disabled={inviting || loading || !email.trim()}>
                     {inviting ? (
-                      <Loader2 className="tw:size-4 tw:animate-spin" aria-hidden />
+                      <Loader2 className="size-4 animate-spin" aria-hidden />
                     ) : (
-                      <UserPlus className="tw:size-4" aria-hidden />
+                      <UserPlus className="size-4" aria-hidden />
                     )}
                     Invite
                   </Button>
                 </div>
               </div>
-              <p className="tw:text-[11px] tw:text-muted-foreground">
+              <p className="text-[11px] text-muted-foreground">
                 Viewers can read and ask AI. Commenters can also highlight, annotate, and reply.
               </p>
             </form>
           )}
 
           {/* People with access */}
-          <div className="tw:flex tw:flex-col tw:gap-2">
-            <div className="tw:flex tw:items-center tw:gap-1.5 tw:text-xs tw:font-medium tw:text-muted-foreground">
-              <Users className="tw:size-3.5" aria-hidden />
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+              <Users className="size-3.5" aria-hidden />
               <span>People with access</span>
             </div>
 
-            <div className="tw:max-h-64 tw:divide-y tw:divide-border tw:overflow-y-auto tw:rounded-lg tw:border tw:border-border">
+            <div className="max-h-64 divide-y divide-border overflow-y-auto rounded-lg border border-border">
               {loading ? (
-                <div className="tw:space-y-3 tw:p-3" aria-busy aria-label="Loading people with access">
+                <div className="space-y-3 p-3" aria-busy aria-label="Loading people with access">
                   {[0, 1].map((i) => (
-                    <div key={i} className="tw:flex tw:items-center tw:gap-2.5">
-                      <Skeleton className="tw:size-8 tw:rounded-full" />
-                      <div className="tw:flex-1 tw:space-y-1.5">
-                        <Skeleton className="tw:h-3.5 tw:w-32" />
-                        <Skeleton className="tw:h-3 tw:w-44" />
+                    <div key={i} className="flex items-center gap-2.5">
+                      <Skeleton className="size-8 rounded-full" />
+                      <div className="flex-1 space-y-1.5">
+                        <Skeleton className="h-3.5 w-32" />
+                        <Skeleton className="h-3 w-44" />
                       </div>
                     </div>
                   ))}
@@ -287,18 +287,18 @@ export default function ShareModal({
               ) : (
                 <>
                   {ownerUsername && (
-                    <div className="tw:flex tw:items-center tw:gap-2.5 tw:px-3 tw:py-2.5">
+                    <div className="flex items-center gap-2.5 px-3 py-2.5">
                       <div
                         aria-hidden
-                        className="tw:flex tw:size-8 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-full tw:bg-primary/12 tw:text-xs tw:font-semibold tw:text-primary"
+                        className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary/12 text-xs font-semibold text-primary"
                       >
                         {userInitials(ownerUsername)}
                       </div>
-                      <div className="tw:min-w-0 tw:flex-1">
-                        <div className="tw:truncate tw:text-sm tw:font-medium tw:text-foreground">
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-sm font-medium text-foreground">
                           {ownerUsername}
                           {currentUser?.username === ownerUsername && (
-                            <span className="tw:ml-1.5 tw:text-xs tw:font-normal tw:text-muted-foreground">
+                            <span className="ml-1.5 text-xs font-normal text-muted-foreground">
                               (you)
                             </span>
                           )}
@@ -313,41 +313,41 @@ export default function ShareModal({
                     const isSelf = currentUser?.id === share.user.id;
                     const rowBusy = busyRowId === share.id;
                     return (
-                      <div key={share.id} className="tw:flex tw:items-center tw:gap-2.5 tw:px-3 tw:py-2.5">
+                      <div key={share.id} className="flex items-center gap-2.5 px-3 py-2.5">
                         <div
                           aria-hidden
-                          className="tw:flex tw:size-8 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-full tw:bg-muted tw:text-xs tw:font-semibold tw:text-foreground/80"
+                          className="flex size-8 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-semibold text-foreground/80"
                         >
                           {userInitials(name)}
                         </div>
-                        <div className="tw:min-w-0 tw:flex-1">
-                          <div className="tw:truncate tw:text-sm tw:font-medium tw:text-foreground">
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-sm font-medium text-foreground">
                             {name}
                             {isSelf && (
-                              <span className="tw:ml-1.5 tw:text-xs tw:font-normal tw:text-muted-foreground">
+                              <span className="ml-1.5 text-xs font-normal text-muted-foreground">
                                 (you)
                               </span>
                             )}
                           </div>
                           {share.user.email && (
-                            <div className="tw:truncate tw:text-xs tw:text-muted-foreground">
+                            <div className="truncate text-xs text-muted-foreground">
                               {share.user.email}
                             </div>
                           )}
                         </div>
 
                         {readOnly ? (
-                          <Badge variant="outline" className="tw:capitalize">
+                          <Badge variant="outline" className="capitalize">
                             {share.role}
                           </Badge>
                         ) : (
-                          <div className="tw:flex tw:shrink-0 tw:items-center tw:gap-1.5">
+                          <div className="flex shrink-0 items-center gap-1.5">
                             <select
                               value={share.role}
                               onChange={(e) => void handleChangeRole(share, e.target.value as ShareRole)}
                               aria-label={`Role for ${name}`}
                               disabled={rowBusy}
-                              className="tw:h-8 tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-2 tw:text-xs tw:text-foreground tw:outline-none tw:focus-visible:border-ring tw:focus-visible:ring-[3px] tw:focus-visible:ring-ring/40"
+                              className="h-8 rounded-md border border-input bg-background px-2 text-xs text-foreground outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/40"
                             >
                               <option value="viewer">Viewer</option>
                               <option value="commenter">Commenter</option>
@@ -359,9 +359,9 @@ export default function ShareModal({
                               disabled={rowBusy}
                               onClick={() => setRemoveTarget(share)}
                               aria-label={`Remove ${name}'s access`}
-                              className="pp-compact-icon tw:size-8 tw:text-muted-foreground tw:hover:bg-destructive/10 tw:hover:text-destructive"
+                              className="size-8 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                             >
-                              <X className="tw:size-4" aria-hidden />
+                              <X className="size-4" aria-hidden />
                             </Button>
                           </div>
                         )}
@@ -370,7 +370,7 @@ export default function ShareModal({
                   })}
 
                   {!ownerUsername && shares.length === 0 && (
-                    <div className="tw:px-3 tw:py-6 tw:text-center tw:text-xs tw:text-muted-foreground">
+                    <div className="px-3 py-6 text-center text-xs text-muted-foreground">
                       No one else has access yet.
                     </div>
                   )}

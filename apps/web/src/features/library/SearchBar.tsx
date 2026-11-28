@@ -83,14 +83,14 @@ export function SearchBar({
       role="search"
       aria-label="Search library"
       className={cn(
-        "tw:flex tw:items-center tw:gap-1.5 tw:rounded-lg tw:border tw:border-input tw:bg-muted/40 tw:px-2 tw:transition-colors tw:focus-within:border-ring tw:focus-within:bg-background tw:focus-within:ring-2 tw:focus-within:ring-ring/25",
-        compact ? "tw:h-10 tw:w-full" : "tw:h-8 tw:w-full tw:max-w-md",
+        "flex items-center gap-1.5 rounded-lg border border-input bg-muted/40 px-2 transition-colors focus-within:border-ring focus-within:bg-background focus-within:ring-2 focus-within:ring-ring/25",
+        compact ? "h-10 w-full" : "h-8 w-full max-w-md",
       )}
     >
       {semanticLoading ? (
-        <Loader2 className="tw:size-3.5 tw:shrink-0 tw:animate-spin tw:text-primary" aria-hidden />
+        <Loader2 className="size-3.5 shrink-0 animate-spin text-primary" aria-hidden />
       ) : (
-        <Search className="tw:size-3.5 tw:shrink-0 tw:text-muted-foreground" aria-hidden />
+        <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
       )}
 
       <input
@@ -107,7 +107,7 @@ export function SearchBar({
         }
         aria-label={mode === "filter" ? "Filter library" : "Semantic search"}
         disabled={mode === "semantic" && aiPaused}
-        className="tw:min-w-0 tw:flex-1 tw:bg-transparent tw:text-xs tw:text-foreground tw:outline-none tw:placeholder:text-muted-foreground tw:disabled:cursor-not-allowed tw:disabled:opacity-60 tw:[&::-webkit-search-cancel-button]:hidden"
+        className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-60 [&::-webkit-search-cancel-button]:hidden"
       />
 
       {value && (
@@ -115,9 +115,9 @@ export function SearchBar({
           type="button"
           onClick={handleClear}
           aria-label="Clear search"
-          className="pp-compact-icon tw:inline-flex tw:size-5 tw:shrink-0 tw:items-center tw:justify-center tw:rounded tw:text-muted-foreground tw:hover:text-foreground"
+          className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground"
         >
-          <X className="tw:size-3" aria-hidden />
+          <X className="size-3" aria-hidden />
         </button>
       )}
 
@@ -125,7 +125,7 @@ export function SearchBar({
       <div
         role="group"
         aria-label="Search mode"
-        className="tw:flex tw:shrink-0 tw:items-center tw:rounded-md tw:bg-muted tw:p-0.5"
+        className="flex shrink-0 items-center rounded-md bg-muted p-0.5"
       >
         <button
           type="button"
@@ -135,10 +135,10 @@ export function SearchBar({
             onClearSemantic();
           }}
           className={cn(
-            "pp-compact tw:rounded tw:px-1.5 tw:py-0.5 tw:text-[11px] tw:font-medium tw:transition-colors",
+            " rounded px-1.5 py-0.5 text-[11px] font-medium transition-colors",
             mode === "filter"
-              ? "tw:bg-background tw:text-foreground tw:shadow-2xs"
-              : "tw:text-muted-foreground tw:hover:text-foreground",
+              ? "bg-background text-foreground shadow-2xs"
+              : "text-muted-foreground hover:text-foreground",
           )}
         >
           Filter
@@ -162,10 +162,10 @@ export function SearchBar({
               requestAnimationFrame(() => inputRef.current?.focus());
             }}
             className={cn(
-              "pp-compact tw:rounded tw:px-1.5 tw:py-0.5 tw:text-[11px] tw:font-medium tw:transition-colors tw:disabled:opacity-45",
+              " rounded px-1.5 py-0.5 text-[11px] font-medium transition-colors disabled:opacity-45",
               mode === "semantic"
-                ? "tw:bg-background tw:text-primary tw:shadow-2xs"
-                : "tw:text-muted-foreground tw:hover:text-foreground",
+                ? "bg-background text-primary shadow-2xs"
+                : "text-muted-foreground hover:text-foreground",
             )}
           >
             Semantic
@@ -176,7 +176,7 @@ export function SearchBar({
       {!compact && !value && mode === "filter" && (
         <kbd
           aria-hidden
-          className="tw:hidden tw:h-4.5 tw:min-w-4.5 tw:items-center tw:justify-center tw:rounded tw:border tw:border-border tw:bg-background tw:px-1 tw:text-[10px] tw:font-medium tw:text-muted-foreground tw:md:inline-flex"
+          className="hidden h-4.5 min-w-4.5 items-center justify-center rounded border border-border bg-background px-1 text-[10px] font-medium text-muted-foreground md:inline-flex"
         >
           /
         </kbd>
@@ -207,25 +207,25 @@ export function SemanticSearchResults({
   onOpenDocument,
 }: SemanticSearchResultsProps) {
   return (
-    <div className="tw:flex tw:h-full tw:flex-col tw:overflow-hidden">
+    <div className="flex h-full flex-col overflow-hidden">
       {/* Header strip */}
-      <div className="tw:flex tw:shrink-0 tw:items-center tw:justify-between tw:gap-3 tw:border-b tw:border-border tw:px-4 tw:py-2.5">
-        <div className="tw:flex tw:min-w-0 tw:items-center tw:gap-2.5">
+      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-4 py-2.5">
+        <div className="flex min-w-0 items-center gap-2.5">
           <Button
             type="button"
             variant="ghost"
             size="sm"
             onClick={onBack}
-            className="pp-compact tw:h-7 tw:px-2 tw:text-xs"
+            className="h-7 px-2 text-xs"
           >
-            <ArrowLeft className="tw:size-3.5" aria-hidden />
+            <ArrowLeft className="size-3.5" aria-hidden />
             Back
           </Button>
-          <div className="tw:min-w-0">
-            <h2 className="tw:truncate tw:text-sm tw:font-medium tw:text-foreground">
+          <div className="min-w-0">
+            <h2 className="truncate text-sm font-medium text-foreground">
               Semantic results for &ldquo;{query}&rdquo;
             </h2>
-            <p className="tw:text-xs tw:text-muted-foreground tw:tabular-nums">
+            <p className="text-xs text-muted-foreground tabular-nums">
               {loading
                 ? "Searching passages…"
                 : `${results.length} ${results.length === 1 ? "match" : "matches"}${
@@ -237,23 +237,23 @@ export function SemanticSearchResults({
       </div>
 
       {/* Results body */}
-      <div className="tw:min-h-0 tw:flex-1 tw:overflow-y-auto tw:p-4">
+      <div className="min-h-0 flex-1 overflow-y-auto p-4">
         {loading ? (
-          <div className="tw:mx-auto tw:max-w-3xl tw:space-y-3" aria-busy aria-label="Searching">
+          <div className="mx-auto max-w-3xl space-y-3" aria-busy aria-label="Searching">
             {[0, 1, 2].map((i) => (
               <div
                 key={i}
-                className="tw:space-y-2.5 tw:rounded-lg tw:border tw:border-border tw:bg-card tw:p-4"
+                className="space-y-2.5 rounded-lg border border-border bg-card p-4"
               >
-                <Skeleton className="tw:h-4 tw:w-2/3" />
-                <Skeleton className="tw:h-3 tw:w-1/3" />
-                <Skeleton className="tw:h-14 tw:w-full" />
+                <Skeleton className="h-4 w-2/3" />
+                <Skeleton className="h-3 w-1/3" />
+                <Skeleton className="h-14 w-full" />
               </div>
             ))}
           </div>
         ) : error ? (
-          <div className="tw:mx-auto tw:max-w-md tw:py-12 tw:text-center">
-            <p role="alert" className="tw:text-sm tw:text-destructive">
+          <div className="mx-auto max-w-md py-12 text-center">
+            <p role="alert" className="text-sm text-destructive">
               {error}
             </p>
             <Button
@@ -261,69 +261,69 @@ export function SemanticSearchResults({
               variant="outline"
               size="sm"
               onClick={onRetry}
-              className="tw:mt-3"
+              className="mt-3"
             >
-              <RotateCw className="tw:size-3.5" aria-hidden />
+              <RotateCw className="size-3.5" aria-hidden />
               Try again
             </Button>
           </div>
         ) : results.length === 0 ? (
-          <div className="tw:mx-auto tw:max-w-md tw:py-16 tw:text-center">
-            <p className="tw:text-sm tw:font-medium tw:text-foreground">
+          <div className="mx-auto max-w-md py-16 text-center">
+            <p className="text-sm font-medium text-foreground">
               No matching passages for &ldquo;{query}&rdquo;
             </p>
-            <p className="tw:mt-1 tw:text-xs tw:text-muted-foreground">
+            <p className="mt-1 text-xs text-muted-foreground">
               Try rephrasing your question or check that your papers have finished indexing.
             </p>
-            <Button type="button" variant="outline" size="sm" onClick={onBack} className="tw:mt-4">
+            <Button type="button" variant="outline" size="sm" onClick={onBack} className="mt-4">
               Return to library
             </Button>
           </div>
         ) : (
-          <div className="tw:mx-auto tw:max-w-3xl tw:space-y-3">
+          <div className="mx-auto max-w-3xl space-y-3">
             {results.map((item) => {
               const title = item.extracted_title || item.title;
               const pct = Math.round(item.similarity_score * 100);
               return (
                 <article
                   key={`${item.type}-${item.id}`}
-                  className="tw:rounded-lg tw:border tw:border-border tw:bg-card tw:p-4 tw:transition-colors tw:hover:border-border/80"
+                  className="rounded-lg border border-border bg-card p-4 transition-colors hover:border-border/80"
                 >
-                  <div className="tw:flex tw:items-start tw:justify-between tw:gap-3">
-                    <div className="tw:flex tw:min-w-0 tw:items-start tw:gap-2.5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex min-w-0 items-start gap-2.5">
                       {item.type === "document" ? (
                         <FileText
-                          className="tw:mt-0.5 tw:size-4 tw:shrink-0 tw:text-muted-foreground"
+                          className="mt-0.5 size-4 shrink-0 text-muted-foreground"
                           aria-hidden
                         />
                       ) : (
                         <Globe
-                          className="tw:mt-0.5 tw:size-4 tw:shrink-0 tw:text-muted-foreground"
+                          className="mt-0.5 size-4 shrink-0 text-muted-foreground"
                           aria-hidden
                         />
                       )}
-                      <div className="tw:min-w-0">
-                        <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-2">
-                          <h3 className="tw:text-sm tw:font-medium tw:leading-snug tw:text-foreground">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="text-sm font-medium leading-snug text-foreground">
                             {title}
                           </h3>
                           {item.type === "web_clip" && (
-                            <Badge variant="outline" className="tw:text-[10px]">
+                            <Badge variant="outline" className="text-[10px]">
                               Web clip
                             </Badge>
                           )}
                         </div>
-                        <div className="tw:mt-0.5 tw:flex tw:flex-wrap tw:items-center tw:gap-x-2 tw:gap-y-0.5 tw:text-xs tw:text-muted-foreground">
-                          {item.author && <span className="tw:truncate">{item.author}</span>}
+                        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+                          {item.author && <span className="truncate">{item.author}</span>}
                           {item.publication_year && (
-                            <span className="tw:tabular-nums">{item.publication_year}</span>
+                            <span className="tabular-nums">{item.publication_year}</span>
                           )}
                           {item.page_count ? (
-                            <span className="tw:tabular-nums">{item.page_count} pages</span>
+                            <span className="tabular-nums">{item.page_count} pages</span>
                           ) : null}
                           {item.type === "document" && item.folder_path && (
-                            <span className="tw:inline-flex tw:items-center tw:gap-1">
-                              <FolderIcon className="tw:size-3" aria-hidden />
+                            <span className="inline-flex items-center gap-1">
+                              <FolderIcon className="size-3" aria-hidden />
                               {item.folder_path}
                             </span>
                           )}
@@ -332,20 +332,20 @@ export function SemanticSearchResults({
                       </div>
                     </div>
 
-                    <Badge variant="secondary" className="tw:shrink-0 tw:tabular-nums">
+                    <Badge variant="secondary" className="shrink-0 tabular-nums">
                       {pct}% match
                     </Badge>
                   </div>
 
                   {item.matching_chunks.length > 0 && (
-                    <div className="tw:mt-3 tw:space-y-2">
+                    <div className="mt-3 space-y-2">
                       {item.matching_chunks.map((chunk, idx) => (
                         <div
                           key={idx}
-                          className="tw:rounded-md tw:border tw:border-border/70 tw:bg-muted/35 tw:px-3 tw:py-2 tw:text-xs tw:leading-relaxed tw:text-foreground/90"
+                          className="rounded-md border border-border/70 bg-muted/35 px-3 py-2 text-xs leading-relaxed text-foreground/90"
                         >
                           {item.type === "document" && chunk.page_number !== undefined && (
-                            <span className="tw:mr-2 tw:inline-flex tw:rounded tw:bg-background tw:px-1.5 tw:py-0.5 tw:text-[10px] tw:font-medium tw:tabular-nums tw:text-muted-foreground tw:ring-1 tw:ring-border">
+                            <span className="mr-2 inline-flex rounded bg-background px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-muted-foreground ring-1 ring-border">
                               p. {chunk.page_number + 1}
                             </span>
                           )}
@@ -355,13 +355,13 @@ export function SemanticSearchResults({
                     </div>
                   )}
 
-                  <div className="tw:mt-3 tw:flex tw:justify-end">
+                  <div className="mt-3 flex justify-end">
                     {item.type === "document" ? (
                       <Button
                         type="button"
                         size="sm"
                         onClick={() => onOpenDocument(item.id)}
-                        className="pp-compact tw:h-7 tw:px-2.5 tw:text-xs"
+                        className="h-7 px-2.5 text-xs"
                       >
                         Open paper
                       </Button>
@@ -373,9 +373,9 @@ export function SemanticSearchResults({
                         onClick={() =>
                           item.url && window.open(item.url, "_blank", "noopener,noreferrer")
                         }
-                        className="pp-compact tw:h-7 tw:px-2.5 tw:text-xs"
+                        className="h-7 px-2.5 text-xs"
                       >
-                        <ExternalLink className="tw:size-3.5" aria-hidden />
+                        <ExternalLink className="size-3.5" aria-hidden />
                         Open URL
                       </Button>
                     )}

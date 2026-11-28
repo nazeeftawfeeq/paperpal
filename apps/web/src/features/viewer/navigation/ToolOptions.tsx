@@ -46,7 +46,7 @@ function Modes<T extends string>({
   onPick: (value: T) => void;
 }) {
   return (
-    <div className="tw:flex tw:items-center tw:gap-0.5 tw:rounded-full tw:bg-muted tw:p-0.5" role="radiogroup" aria-label={label} onKeyDown={handleRadioGroupKeyDown}>
+    <div className="flex items-center gap-0.5 rounded-full bg-muted p-0.5" role="radiogroup" aria-label={label} onKeyDown={handleRadioGroupKeyDown}>
       {modes.map(({ value: v, label: l, hint, Icon }) => (
         <button
           key={v}
@@ -56,12 +56,12 @@ function Modes<T extends string>({
           aria-label={l}
           title={hint}
           className={cn(
-            "tw:flex tw:h-7 tw:items-center tw:gap-1 tw:rounded-full tw:px-2.5 tw:text-xs tw:font-medium tw:text-muted-foreground tw:hover:text-foreground",
-            value === v && "tw:bg-background tw:text-foreground tw:shadow-sm",
+            "flex h-7 items-center gap-1 rounded-full px-2.5 text-xs font-medium text-muted-foreground hover:text-foreground",
+            value === v && "bg-background text-foreground shadow-sm",
           )}
           onClick={() => onPick(v)}
         >
-          <Icon className="tw:size-3.5" /> <span className="tw:hidden tw:md:inline">{l}</span>
+          <Icon className="size-3.5" /> <span className="hidden md:inline">{l}</span>
         </button>
       ))}
     </div>
@@ -87,7 +87,7 @@ function Widths({
   onPick: (width: number) => void;
 }) {
   return (
-    <div className="tw:flex tw:items-center tw:gap-0.5" role="radiogroup" aria-label={label} onKeyDown={handleRadioGroupKeyDown}>
+    <div className="flex items-center gap-0.5" role="radiogroup" aria-label={label} onKeyDown={handleRadioGroupKeyDown}>
       {widths.map((w) => (
         <button
           key={w}
@@ -97,13 +97,13 @@ function Widths({
           aria-label={`${w} pt`}
           title={`${w} pt`}
           className={cn(
-            "tw:flex tw:size-8 tw:items-center tw:justify-center tw:rounded-md tw:hover:bg-accent",
-            value === w && "tw:bg-accent tw:ring-1 tw:ring-ring",
+            "flex size-8 items-center justify-center rounded-md hover:bg-accent",
+            value === w && "bg-accent ring-1 ring-ring",
           )}
           onClick={() => onPick(w)}
         >
           <span
-            className="tw:block tw:w-4 tw:rounded-full"
+            className="block w-4 rounded-full"
             style={{ height: previewPx(w), background: color, opacity: translucent ? 0.6 : 1 }}
           />
         </button>
@@ -114,7 +114,7 @@ function Widths({
 
 function FontSizes({ value, onPick }: { value: number; onPick: (size: number) => void }) {
   return (
-    <div className="tw:flex tw:items-center tw:gap-0.5" role="radiogroup" aria-label="Text size" onKeyDown={handleRadioGroupKeyDown}>
+    <div className="flex items-center gap-0.5" role="radiogroup" aria-label="Text size" onKeyDown={handleRadioGroupKeyDown}>
       {FONT_SIZES.map((s) => (
         <button
           key={s}
@@ -124,8 +124,8 @@ function FontSizes({ value, onPick }: { value: number; onPick: (size: number) =>
           aria-label={`${s} pt`}
           title={`${s} pt`}
           className={cn(
-            "tw:flex tw:h-8 tw:min-w-8 tw:items-center tw:justify-center tw:rounded-md tw:px-1 tw:text-xs tw:tabular-nums tw:hover:bg-accent",
-            value === s && "tw:bg-accent tw:font-semibold tw:ring-1 tw:ring-ring",
+            "flex h-8 min-w-8 items-center justify-center rounded-md px-1 text-xs tabular-nums hover:bg-accent",
+            value === s && "bg-accent font-semibold ring-1 ring-ring",
           )}
           onClick={() => onPick(s)}
         >
@@ -154,16 +154,16 @@ export function ToolOptions() {
       role="toolbar"
       aria-label={label}
       className={cn(
-        "pp-ui tw:pointer-events-auto tw:flex tw:max-w-[calc(100vw-1rem)] tw:flex-wrap tw:items-center tw:justify-center tw:gap-x-2 tw:gap-y-1",
-        "tw:rounded-2xl tw:border tw:border-border tw:bg-popover/95 tw:px-2 tw:py-1 tw:text-popover-foreground tw:shadow-lg tw:backdrop-blur",
-        "tw:md:flex-nowrap tw:md:rounded-full",
+        " pointer-events-auto flex max-w-[calc(100vw-1rem)] flex-wrap items-center justify-center gap-x-2 gap-y-1",
+        "rounded-2xl border border-border bg-popover/95 px-2 py-1 text-popover-foreground shadow-lg backdrop-blur",
+        "md:flex-nowrap md:rounded-full",
       )}
       onPointerDown={(e) => e.stopPropagation()}
     >
       {children}
     </div>
   );
-  const divider = <Separator orientation="vertical" className="tw:hidden tw:h-5 tw:md:block" />;
+  const divider = <Separator orientation="vertical" className="hidden h-5 md:block" />;
 
   if (active === ERASER_TOOL) {
     return row("Eraser options", <Modes<EraserMode> label="Eraser" value={eraserMode} modes={ERASER_MODES} onPick={setEraserMode} />);

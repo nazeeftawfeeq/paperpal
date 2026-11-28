@@ -310,7 +310,7 @@ test.describe('on a phone', () => {
 
   test('the bar fits one row and the Add menu picks note, text box and area', async ({ page }) => {
     await openDocument(page, seed().documents.text)
-    const bar = page.locator('input[aria-label="Page number"]:visible').locator('xpath=ancestor::div[contains(@class,"tw:border-t")][1]')
+    const bar = page.locator('input[aria-label="Page number"]:visible').locator('xpath=ancestor::div[contains(@class,"border-t")][1]')
     const box = await bar.boundingBox()
     expect(box!.height).toBeLessThanOrEqual(50)
     expect(await bar.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)

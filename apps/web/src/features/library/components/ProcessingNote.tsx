@@ -37,10 +37,10 @@ export function ProcessingNote({
   return (
     <div
       role="status"
-      className="tw:rounded-lg tw:border tw:border-amber-500/30 tw:bg-amber-500/10 tw:p-3 tw:text-xs tw:leading-relaxed tw:text-foreground"
+      className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs leading-relaxed text-foreground"
     >
-      <div className="tw:flex tw:items-start tw:gap-2">
-        <Info className="tw:mt-0.5 tw:size-3.5 tw:shrink-0 tw:text-amber-600 tw:dark:text-amber-400" aria-hidden />
+      <div className="flex items-start gap-2">
+        <Info className="mt-0.5 size-3.5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden />
         <span>{doc.processing_note}</span>
       </div>
       {canRetry && (
@@ -50,12 +50,12 @@ export function ProcessingNote({
           size="sm"
           disabled={busy}
           onClick={() => void retry()}
-          className="pp-compact tw:mt-2.5 tw:h-7 tw:px-2.5 tw:text-xs"
+          className="mt-2.5 h-7 px-2.5 text-xs"
         >
           {busy ? (
-            <Loader2 className="tw:size-3 tw:animate-spin" aria-hidden />
+            <Loader2 className="size-3 animate-spin" aria-hidden />
           ) : (
-            <RotateCw className="tw:size-3" aria-hidden />
+            <RotateCw className="size-3" aria-hidden />
           )}
           {busy ? "Retrying…" : "Retry processing"}
         </Button>

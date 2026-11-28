@@ -124,13 +124,13 @@ function EmptyAnnotations({ editable, onPickTool }: { editable: boolean; onPickT
   ];
 
   return (
-    <div className="tw:flex tw:h-full tw:flex-col tw:items-center tw:justify-center tw:gap-4 tw:overflow-y-auto tw:px-5 tw:py-8">
-      <div className="tw:flex tw:flex-col tw:items-center tw:gap-2 tw:text-center">
-        <div className="tw:flex tw:size-12 tw:items-center tw:justify-center tw:rounded-full tw:bg-muted tw:text-muted-foreground">
-          <LayoutList className="tw:size-6" />
+    <div className="flex h-full flex-col items-center justify-center gap-4 overflow-y-auto px-5 py-8">
+      <div className="flex flex-col items-center gap-2 text-center">
+        <div className="flex size-12 items-center justify-center rounded-full bg-muted text-muted-foreground">
+          <LayoutList className="size-6" />
         </div>
-        <p className="tw:text-sm tw:font-semibold">No annotations yet</p>
-        <p className="tw:max-w-xs tw:text-xs tw:text-muted-foreground">
+        <p className="text-sm font-semibold">No annotations yet</p>
+        <p className="max-w-xs text-xs text-muted-foreground">
           {editable
             ? "Every highlight, note, area and drawing you make appears here so you can filter, search and edit them in one place."
             : "Highlights, notes and markups added by the owner or commenters will appear here."}
@@ -138,25 +138,25 @@ function EmptyAnnotations({ editable, onPickTool }: { editable: boolean; onPickT
       </div>
 
       {editable && (
-        <ul className="tw:w-full tw:max-w-xs tw:space-y-1.5" aria-label="Annotation tools">
+        <ul className="w-full max-w-xs space-y-1.5" aria-label="Annotation tools">
           {tools.map(({ id, icon: Icon, key, title, desc }) => (
             <li key={id}>
               <button
                 type="button"
-                className="tw:flex tw:w-full tw:items-start tw:gap-2.5 tw:rounded-lg tw:border tw:border-border tw:bg-card tw:p-2.5 tw:text-left tw:transition-colors tw:hover:border-primary/40 tw:hover:bg-accent/50"
+                className="flex w-full items-start gap-2.5 rounded-lg border border-border bg-card p-2.5 text-left transition-colors hover:border-primary/40 hover:bg-accent/50"
                 onClick={() => onPickTool(id)}
               >
-                <span className="tw:mt-0.5 tw:flex tw:size-7 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-md tw:bg-muted tw:text-foreground">
-                  <Icon className="tw:size-4" />
+                <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md bg-muted text-foreground">
+                  <Icon className="size-4" />
                 </span>
-                <span className="tw:min-w-0 tw:flex-1">
-                  <span className="tw:flex tw:items-center tw:justify-between tw:gap-2">
-                    <span className="tw:text-xs tw:font-medium tw:text-foreground">{title}</span>
-                    <kbd className="tw:hidden tw:h-5 tw:min-w-5 tw:items-center tw:justify-center tw:rounded tw:border tw:border-border tw:bg-muted tw:px-1 tw:font-sans tw:text-[10px] tw:font-medium tw:text-muted-foreground tw:md:inline-flex">
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-foreground">{title}</span>
+                    <kbd className="hidden h-5 min-w-5 items-center justify-center rounded border border-border bg-muted px-1 font-sans text-[10px] font-medium text-muted-foreground md:inline-flex">
                       {key}
                     </kbd>
                   </span>
-                  <span className="tw:mt-0.5 tw:block tw:text-[11px] tw:leading-snug tw:text-muted-foreground">{desc}</span>
+                  <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">{desc}</span>
                 </span>
               </button>
             </li>
@@ -213,15 +213,15 @@ function BulkTagPopover({
     <Popover open={open} onOpenChange={setOpen}>
       <Tip label="Tag selected">
         <PopoverTrigger asChild>
-          <Button variant="ghost" size="icon-sm" className="pp-compact-icon tw:size-7" aria-label="Tag selected" disabled={disabled}>
-            <Tag className="tw:size-3.5" />
+          <Button variant="ghost" size="icon-sm" className="size-7" aria-label="Tag selected" disabled={disabled}>
+            <Tag className="size-3.5" />
           </Button>
         </PopoverTrigger>
       </Tip>
-      <PopoverContent align="end" className="tw:w-64 tw:space-y-2.5 tw:p-3" aria-label="Bulk tags">
-        <p className="tw:text-xs tw:font-medium">Tag selected annotations</p>
+      <PopoverContent align="end" className="w-64 space-y-2.5 p-3" aria-label="Bulk tags">
+        <p className="text-xs font-medium">Tag selected annotations</p>
         <form
-          className="tw:flex tw:gap-1.5"
+          className="flex gap-1.5"
           onSubmit={(e) => {
             e.preventDefault();
             void submit(input);
@@ -232,23 +232,23 @@ function BulkTagPopover({
             value={input}
             maxLength={50}
             placeholder="Add a tag…"
-            className="tw:h-8 tw:min-w-0 tw:flex-1 tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-2 tw:text-xs tw:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-ring"
+            className="h-8 min-w-0 flex-1 rounded-md border border-input bg-background px-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
             onChange={(e) => setInput(e.target.value)}
           />
-          <Button type="submit" size="sm" className="pp-compact tw:h-8 tw:px-2.5 tw:text-xs" disabled={!input.trim()}>
+          <Button type="submit" size="sm" className="h-8 px-2.5 text-xs" disabled={!input.trim()}>
             Add
           </Button>
         </form>
 
         {suggestions.length > 0 && (
-          <div className="tw:space-y-1">
-            <p className="tw:text-[11px] tw:text-muted-foreground">Your tags</p>
-            <div className="tw:flex tw:flex-wrap tw:gap-1">
+          <div className="space-y-1">
+            <p className="text-[11px] text-muted-foreground">Your tags</p>
+            <div className="flex flex-wrap gap-1">
               {suggestions.map((t) => (
                 <button
                   key={t}
                   type="button"
-                  className="pp-compact tw:h-6 tw:rounded-full tw:border tw:border-dashed tw:border-border tw:px-2 tw:text-[11px] tw:text-muted-foreground tw:hover:border-solid tw:hover:text-foreground"
+                  className="h-6 rounded-full border border-dashed border-border px-2 text-[11px] text-muted-foreground hover:border-solid hover:text-foreground"
                   onClick={() => void submit(t)}
                 >
                   + {t}
@@ -259,20 +259,20 @@ function BulkTagPopover({
         )}
 
         {sharedTags.length > 0 && (
-          <div className="tw:space-y-1 tw:border-t tw:border-border tw:pt-2">
-            <p className="tw:text-[11px] tw:text-muted-foreground">On selected (click to remove)</p>
-            <div className="tw:flex tw:flex-wrap tw:gap-1">
+          <div className="space-y-1 border-t border-border pt-2">
+            <p className="text-[11px] text-muted-foreground">On selected (click to remove)</p>
+            <div className="flex flex-wrap gap-1">
               {sharedTags.map(({ name, count }) => (
                 <button
                   key={name}
                   type="button"
                   aria-label={`Remove tag ${name} from selected`}
-                  className="pp-compact tw:inline-flex tw:h-6 tw:items-center tw:gap-1 tw:rounded-full tw:bg-muted tw:px-2 tw:text-[11px] tw:hover:bg-destructive/15 tw:hover:text-destructive"
+                  className="inline-flex h-6 items-center gap-1 rounded-full bg-muted px-2 text-[11px] hover:bg-destructive/15 hover:text-destructive"
                   onClick={() => void onRemoveTag(name)}
                 >
                   {name}
-                  <span className="tw:text-muted-foreground">({count})</span>
-                  <X className="tw:size-3" />
+                  <span className="text-muted-foreground">({count})</span>
+                  <X className="size-3" />
                 </button>
               ))}
             </div>
@@ -306,14 +306,14 @@ function BulkColorPopover({
     <Popover open={open} onOpenChange={setOpen}>
       <Tip label="Recolour selected">
         <PopoverTrigger asChild>
-          <Button variant="ghost" size="icon-sm" className="pp-compact-icon tw:size-7" aria-label="Recolour selected" disabled={disabled}>
-            <Palette className="tw:size-3.5" />
+          <Button variant="ghost" size="icon-sm" className="size-7" aria-label="Recolour selected" disabled={disabled}>
+            <Palette className="size-3.5" />
           </Button>
         </PopoverTrigger>
       </Tip>
-      <PopoverContent align="end" className="tw:w-60 tw:space-y-2.5 tw:p-3" aria-label="Bulk colour">
-        <p className="tw:text-xs tw:font-medium">Recolour selected</p>
-        <div className="tw:space-y-1">
+      <PopoverContent align="end" className="w-60 space-y-2.5 p-3" aria-label="Bulk colour">
+        <p className="text-xs font-medium">Recolour selected</p>
+        <div className="space-y-1">
           {ANNOTATION_COLORS.map((c) => {
             const meaning = meaningOf(c.value);
             return (
@@ -321,30 +321,30 @@ function BulkColorPopover({
                 key={c.value}
                 type="button"
                 aria-label={`Set colour to ${c.name}`}
-                className="pp-compact tw:flex tw:w-full tw:items-center tw:gap-2 tw:rounded-md tw:px-2 tw:py-1.5 tw:text-left tw:text-xs tw:hover:bg-accent"
+                className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-accent"
                 onClick={() => void pick(c.value)}
               >
-                <span className="tw:size-4 tw:shrink-0 tw:rounded-full tw:ring-1 tw:ring-black/15" style={{ background: c.value }} />
-                <span className="tw:font-medium">{c.name}</span>
-                {meaning && <span className="tw:truncate tw:text-muted-foreground">· {meaning}</span>}
+                <span className="size-4 shrink-0 rounded-full ring-1 ring-black/15" style={{ background: c.value }} />
+                <span className="font-medium">{c.name}</span>
+                {meaning && <span className="truncate text-muted-foreground">· {meaning}</span>}
               </button>
             );
           })}
         </div>
         {hasInkOrFreetext && (
-          <div className="tw:space-y-1.5 tw:border-t tw:border-border tw:pt-2">
-            <p className="tw:text-[11px] tw:text-muted-foreground">Ink & text colours</p>
-            <div className="tw:flex tw:items-center tw:gap-1">
+          <div className="space-y-1.5 border-t border-border pt-2">
+            <p className="text-[11px] text-muted-foreground">Ink & text colours</p>
+            <div className="flex items-center gap-1">
               {INK_COLORS.map((c) => (
                 <button
                   key={c.value}
                   type="button"
                   aria-label={`Set colour to ${c.name}`}
                   title={c.name}
-                  className="pp-compact-icon tw:flex tw:size-7 tw:items-center tw:justify-center tw:rounded-full tw:hover:bg-accent"
+                  className="flex size-7 items-center justify-center rounded-full hover:bg-accent"
                   onClick={() => void pick(c.value)}
                 >
-                  <span className="tw:size-4 tw:rounded-full tw:ring-1 tw:ring-black/15" style={{ background: c.value }} />
+                  <span className="size-4 rounded-full ring-1 ring-black/15" style={{ background: c.value }} />
                 </button>
               ))}
             </div>
@@ -540,7 +540,7 @@ export function AnnotationsPanel() {
   const allVisibleSelected = visible.length > 0 && visible.every((r) => selectedIds.has(r.client_id));
 
   return (
-    <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col">
+    <div className="flex min-h-0 flex-1 flex-col">
       <PanelActions>
         {sync.rows.length > 0 && (
           <Tip label={selectMode ? "Done selecting" : "Select annotations"}>
@@ -549,7 +549,7 @@ export function AnnotationsPanel() {
               size="icon-sm"
               aria-label={selectMode ? "Done selecting" : "Select annotations"}
               aria-pressed={selectMode || selectedIds.size > 0}
-              className={cn("pp-sheet-btn", (selectMode || selectedIds.size > 0) && "tw:bg-accent tw:text-primary")}
+              className={cn("pp-sheet-btn", (selectMode || selectedIds.size > 0) && "bg-accent text-primary")}
               onClick={() => {
                 if (selectMode || selectedIds.size > 0) {
                   setSelectMode(false);
@@ -569,7 +569,7 @@ export function AnnotationsPanel() {
               <Ellipsis />
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="tw:w-56">
+          <DropdownMenuContent align="end" className="w-56">
             <DropdownMenuItem disabled={!visible.length} onSelect={() => void handleCopyMarkdown(visible)}>
               <Copy /> Copy {filtered ? "filtered" : "all"} as Markdown
             </DropdownMenuItem>
@@ -582,12 +582,12 @@ export function AnnotationsPanel() {
       </PanelActions>
 
       {!sync.loaded ? (
-        <div className="tw:space-y-2.5 tw:p-3" aria-busy aria-label="Loading annotations">
+        <div className="space-y-2.5 p-3" aria-busy aria-label="Loading annotations">
           {[0, 1, 2].map((i) => (
-            <div key={i} className="tw:space-y-2 tw:rounded-lg tw:border tw:border-border tw:p-3">
-              <div className="pp-shimmer tw:h-3 tw:w-1/2 tw:rounded" />
-              <div className="pp-shimmer tw:h-3 tw:w-full tw:rounded" />
-              <div className="pp-shimmer tw:h-3 tw:w-3/4 tw:rounded" />
+            <div key={i} className="space-y-2 rounded-lg border border-border p-3">
+              <div className="pp-shimmer h-3 w-1/2 rounded" />
+              <div className="pp-shimmer h-3 w-full rounded" />
+              <div className="pp-shimmer h-3 w-3/4 rounded" />
             </div>
           ))}
         </div>
@@ -598,16 +598,16 @@ export function AnnotationsPanel() {
       ) : (
         <>
           {/* Search + Filter + Sort toolbar */}
-          <div className="tw:flex tw:shrink-0 tw:flex-col tw:gap-2 tw:border-b tw:border-border tw:p-2.5">
-            <div className="tw:flex tw:items-center tw:gap-1.5">
-              <div className="tw:flex tw:h-8 tw:min-w-0 tw:flex-1 tw:items-center tw:gap-1.5 tw:rounded-md tw:border tw:border-input tw:bg-background tw:pr-1 tw:pl-2 tw:focus-within:ring-2 tw:focus-within:ring-ring/50">
-                <Search className="tw:size-3.5 tw:shrink-0 tw:text-muted-foreground" aria-hidden />
+          <div className="flex shrink-0 flex-col gap-2 border-b border-border p-2.5">
+            <div className="flex items-center gap-1.5">
+              <div className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-md border border-input bg-background pr-1 pl-2 focus-within:ring-2 focus-within:ring-ring/50">
+                <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
                 <input
                   type="search"
                   aria-label="Search annotations"
                   placeholder="Search annotations…"
                   value={filters.query}
-                  className="tw:h-full tw:min-w-0 tw:flex-1 tw:bg-transparent tw:text-xs tw:outline-none tw:focus-visible:outline-none tw:placeholder:text-muted-foreground tw:[&::-webkit-search-cancel-button]:hidden"
+                  className="h-full min-w-0 flex-1 bg-transparent text-xs outline-none focus-visible:outline-none placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden"
                   onChange={(e) => setFilters((f) => ({ ...f, query: e.target.value }))}
                   onKeyDown={(e) => {
                     if (e.key === "Escape" && filters.query) {
@@ -621,10 +621,10 @@ export function AnnotationsPanel() {
                   <button
                     type="button"
                     aria-label="Clear search"
-                    className="pp-compact-icon tw:flex tw:size-5 tw:items-center tw:justify-center tw:rounded tw:text-muted-foreground tw:hover:bg-accent"
+                    className="flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-accent"
                     onClick={() => setFilters((f) => ({ ...f, query: "" }))}
                   >
-                    <X className="tw:size-3" />
+                    <X className="size-3" />
                   </button>
                 )}
               </div>
@@ -638,14 +638,14 @@ export function AnnotationsPanel() {
                       size="sm"
                       aria-label="Filter annotations"
                       className={cn(
-                        "pp-compact tw:h-8 tw:gap-1 tw:px-2 tw:text-xs",
-                        filterCount > 0 && "tw:border-primary/40 tw:bg-primary/10 tw:text-primary",
+                        " h-8 gap-1 px-2 text-xs",
+                        filterCount > 0 && "border-primary/40 bg-primary/10 text-primary",
                       )}
                     >
-                      <SlidersHorizontal className="tw:size-3.5" />
-                      <span className="tw:hidden tw:sm:inline">Filter</span>
+                      <SlidersHorizontal className="size-3.5" />
+                      <span className="hidden sm:inline">Filter</span>
                       {filterCount > 0 && (
-                        <span className="tw:rounded-full tw:bg-primary tw:px-1.5 tw:text-[10px] tw:font-semibold tw:text-primary-foreground tw:tabular-nums">
+                        <span className="rounded-full bg-primary px-1.5 text-[10px] font-semibold text-primary-foreground tabular-nums">
                           {filterCount}
                         </span>
                       )}
@@ -654,15 +654,15 @@ export function AnnotationsPanel() {
                 </Tip>
                 <PopoverContent
                   align="end"
-                  className="tw:max-h-[70dvh] tw:w-72 tw:max-w-[calc(100vw-2rem)] tw:space-y-3 tw:overflow-y-auto tw:p-3"
+                  className="max-h-[70dvh] w-72 max-w-[calc(100vw-2rem)] space-y-3 overflow-y-auto p-3"
                   aria-label="Annotation filters"
                 >
-                  <div className="tw:flex tw:items-center tw:justify-between">
-                    <span className="tw:text-xs tw:font-semibold">Filters</span>
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold">Filters</span>
                     {filterCount > 0 && (
                       <button
                         type="button"
-                        className="pp-compact tw:text-xs tw:text-primary tw:hover:underline"
+                        className="text-xs text-primary hover:underline"
                         onClick={() => setFilters((f) => ({ ...f, kinds: [], colors: [], tags: [], authors: [], pageFrom: null, pageTo: null }))}
                       >
                         Reset
@@ -672,9 +672,9 @@ export function AnnotationsPanel() {
 
                   {/* Type */}
                   {filterKinds.length > 0 && (
-                    <div className="tw:space-y-1.5">
-                      <p className="tw:text-[11px] tw:font-medium tw:text-muted-foreground">Type</p>
-                      <div className="tw:flex tw:flex-wrap tw:gap-1">
+                    <div className="space-y-1.5">
+                      <p className="text-[11px] font-medium text-muted-foreground">Type</p>
+                      <div className="flex flex-wrap gap-1">
                         {filterKinds.map((kind) => {
                           const Icon = KIND_ICON[kind];
                           const on = filters.kinds.includes(kind);
@@ -685,16 +685,16 @@ export function AnnotationsPanel() {
                               type="button"
                               aria-pressed={on}
                               className={cn(
-                                "pp-compact tw:inline-flex tw:h-7 tw:items-center tw:gap-1 tw:rounded-full tw:border tw:px-2 tw:text-xs tw:transition-colors",
+                                " inline-flex h-7 items-center gap-1 rounded-full border px-2 text-xs transition-colors",
                                 on
-                                  ? "tw:border-primary tw:bg-primary/10 tw:font-medium tw:text-primary"
-                                  : "tw:border-border tw:bg-background tw:text-foreground/80 tw:hover:bg-accent",
+                                  ? "border-primary bg-primary/10 font-medium text-primary"
+                                  : "border-border bg-background text-foreground/80 hover:bg-accent",
                               )}
                               onClick={() => setFilters((f) => ({ ...f, kinds: toggleItem(f.kinds, kind) }))}
                             >
-                              <Icon className="tw:size-3" aria-hidden />
+                              <Icon className="size-3" aria-hidden />
                               {KIND_LABEL[kind]}
-                              <span className="tw:text-[10px] tw:text-muted-foreground tw:tabular-nums">{count}</span>
+                              <span className="text-[10px] text-muted-foreground tabular-nums">{count}</span>
                             </button>
                           );
                         })}
@@ -703,9 +703,9 @@ export function AnnotationsPanel() {
                   )}
 
                   {/* Colour / meaning */}
-                  <div className="tw:space-y-1.5">
-                    <p className="tw:text-[11px] tw:font-medium tw:text-muted-foreground">Colour</p>
-                    <div className="tw:flex tw:flex-wrap tw:gap-1">
+                  <div className="space-y-1.5">
+                    <p className="text-[11px] font-medium text-muted-foreground">Colour</p>
+                    <div className="flex flex-wrap gap-1">
                       {filterColors.map((c) => {
                         const on = filters.colors.includes(c.value);
                         const count = facets.colors.get(c.value) ?? 0;
@@ -715,21 +715,21 @@ export function AnnotationsPanel() {
                             type="button"
                             aria-pressed={on}
                             className={cn(
-                              "pp-compact tw:inline-flex tw:h-7 tw:items-center tw:gap-1.5 tw:rounded-full tw:border tw:px-2 tw:text-xs tw:transition-colors",
+                              " inline-flex h-7 items-center gap-1.5 rounded-full border px-2 text-xs transition-colors",
                               on
-                                ? "tw:border-primary tw:bg-primary/10 tw:font-medium tw:text-primary"
-                                : "tw:border-border tw:bg-background tw:text-foreground/80 tw:hover:bg-accent",
-                              count === 0 && !on && "tw:opacity-55",
+                                ? "border-primary bg-primary/10 font-medium text-primary"
+                                : "border-border bg-background text-foreground/80 hover:bg-accent",
+                              count === 0 && !on && "opacity-55",
                             )}
                             onClick={() => setFilters((f) => ({ ...f, colors: toggleItem(f.colors, c.value) }))}
                           >
                             <span
                               aria-hidden
-                              className="tw:size-2.5 tw:shrink-0 tw:rounded-full tw:ring-1 tw:ring-black/15"
+                              className="size-2.5 shrink-0 rounded-full ring-1 ring-black/15"
                               style={{ background: c.value }}
                             />
                             <span>{c.meaning || c.name}</span>
-                            <span className="tw:text-[10px] tw:text-muted-foreground tw:tabular-nums">{count}</span>
+                            <span className="text-[10px] text-muted-foreground tabular-nums">{count}</span>
                           </button>
                         );
                       })}
@@ -738,9 +738,9 @@ export function AnnotationsPanel() {
 
                   {/* Tags */}
                   {(facets.tags.length > 0 || filters.tags.length > 0) && (
-                    <div className="tw:space-y-1.5">
-                      <p className="tw:text-[11px] tw:font-medium tw:text-muted-foreground">Tag</p>
-                      <div className="tw:flex tw:flex-wrap tw:gap-1">
+                    <div className="space-y-1.5">
+                      <p className="text-[11px] font-medium text-muted-foreground">Tag</p>
+                      <div className="flex flex-wrap gap-1">
                         {facets.tags.map(({ name, count }) => {
                           const on = filters.tags.some((t) => t.toLowerCase() === name.toLowerCase());
                           return (
@@ -749,10 +749,10 @@ export function AnnotationsPanel() {
                               type="button"
                               aria-pressed={on}
                               className={cn(
-                                "pp-compact tw:inline-flex tw:h-7 tw:items-center tw:gap-1 tw:rounded-full tw:border tw:px-2 tw:text-xs tw:transition-colors",
+                                " inline-flex h-7 items-center gap-1 rounded-full border px-2 text-xs transition-colors",
                                 on
-                                  ? "tw:border-primary tw:bg-primary/10 tw:font-medium tw:text-primary"
-                                  : "tw:border-border tw:bg-background tw:text-foreground/80 tw:hover:bg-accent",
+                                  ? "border-primary bg-primary/10 font-medium text-primary"
+                                  : "border-border bg-background text-foreground/80 hover:bg-accent",
                               )}
                               onClick={() =>
                                 setFilters((f) => ({
@@ -761,9 +761,9 @@ export function AnnotationsPanel() {
                                 }))
                               }
                             >
-                              <Tag className="tw:size-3" aria-hidden />
+                              <Tag className="size-3" aria-hidden />
                               {name}
-                              <span className="tw:text-[10px] tw:text-muted-foreground tw:tabular-nums">{count}</span>
+                              <span className="text-[10px] text-muted-foreground tabular-nums">{count}</span>
                             </button>
                           );
                         })}
@@ -773,9 +773,9 @@ export function AnnotationsPanel() {
 
                   {/* Author */}
                   {facets.authors.length > 0 && (
-                    <div className="tw:space-y-1.5">
-                      <p className="tw:text-[11px] tw:font-medium tw:text-muted-foreground">Author</p>
-                      <div className="tw:flex tw:flex-wrap tw:gap-1">
+                    <div className="space-y-1.5">
+                      <p className="text-[11px] font-medium text-muted-foreground">Author</p>
+                      <div className="flex flex-wrap gap-1">
                         {facets.authors.map(({ user, count }) => {
                           const on = filters.authors.includes(user.id);
                           return (
@@ -784,15 +784,15 @@ export function AnnotationsPanel() {
                               type="button"
                               aria-pressed={on}
                               className={cn(
-                                "pp-compact tw:inline-flex tw:h-7 tw:items-center tw:gap-1 tw:rounded-full tw:border tw:px-2 tw:text-xs tw:transition-colors",
+                                " inline-flex h-7 items-center gap-1 rounded-full border px-2 text-xs transition-colors",
                                 on
-                                  ? "tw:border-primary tw:bg-primary/10 tw:font-medium tw:text-primary"
-                                  : "tw:border-border tw:bg-background tw:text-foreground/80 tw:hover:bg-accent",
+                                  ? "border-primary bg-primary/10 font-medium text-primary"
+                                  : "border-border bg-background text-foreground/80 hover:bg-accent",
                               )}
                               onClick={() => setFilters((f) => ({ ...f, authors: toggleItem(f.authors, user.id) }))}
                             >
                               {authorName(user)}
-                              <span className="tw:text-[10px] tw:text-muted-foreground tw:tabular-nums">{count}</span>
+                              <span className="text-[10px] text-muted-foreground tabular-nums">{count}</span>
                             </button>
                           );
                         })}
@@ -801,9 +801,9 @@ export function AnnotationsPanel() {
                   )}
 
                   {/* Page range */}
-                  <div className="tw:space-y-1.5">
-                    <p className="tw:text-[11px] tw:font-medium tw:text-muted-foreground">Page range</p>
-                    <div className="tw:flex tw:items-center tw:gap-2">
+                  <div className="space-y-1.5">
+                    <p className="text-[11px] font-medium text-muted-foreground">Page range</p>
+                    <div className="flex items-center gap-2">
                       <input
                         type="number"
                         min={1}
@@ -811,13 +811,13 @@ export function AnnotationsPanel() {
                         aria-label="From page"
                         placeholder="From"
                         value={filters.pageFrom ?? ""}
-                        className="tw:h-8 tw:w-20 tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-2 tw:text-xs tw:tabular-nums tw:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-ring"
+                        className="h-8 w-20 rounded-md border border-input bg-background px-2 text-xs tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         onChange={(e) => {
                           const n = e.target.value ? Number(e.target.value) : null;
                           setFilters((f) => ({ ...f, pageFrom: n && Number.isFinite(n) && n >= 1 ? Math.floor(n) : null }));
                         }}
                       />
-                      <span className="tw:text-xs tw:text-muted-foreground">to</span>
+                      <span className="text-xs text-muted-foreground">to</span>
                       <input
                         type="number"
                         min={1}
@@ -825,7 +825,7 @@ export function AnnotationsPanel() {
                         aria-label="To page"
                         placeholder="To"
                         value={filters.pageTo ?? ""}
-                        className="tw:h-8 tw:w-20 tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-2 tw:text-xs tw:tabular-nums tw:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-ring"
+                        className="h-8 w-20 rounded-md border border-input bg-background px-2 text-xs tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         onChange={(e) => {
                           const n = e.target.value ? Number(e.target.value) : null;
                           setFilters((f) => ({ ...f, pageTo: n && Number.isFinite(n) && n >= 1 ? Math.floor(n) : null }));
@@ -840,12 +840,12 @@ export function AnnotationsPanel() {
               <DropdownMenu>
                 <Tip label={`Sort: ${filters.sort === "page" ? "Page order" : "Newest"}`}>
                   <DropdownMenuTrigger asChild>
-                    <Button variant="outline" size="icon-sm" className="pp-compact-icon tw:size-8 tw:shrink-0" aria-label="Sort annotations">
-                      <ArrowUpDown className="tw:size-3.5" />
+                    <Button variant="outline" size="icon-sm" className="size-8 shrink-0" aria-label="Sort annotations">
+                      <ArrowUpDown className="size-3.5" />
                     </Button>
                   </DropdownMenuTrigger>
                 </Tip>
-                <DropdownMenuContent align="end" className="tw:w-44">
+                <DropdownMenuContent align="end" className="w-44">
                   <DropdownMenuRadioGroup
                     value={filters.sort}
                     onValueChange={(v) => setFilters((f) => ({ ...f, sort: v as AnnotationSort }))}
@@ -858,33 +858,33 @@ export function AnnotationsPanel() {
             </div>
 
             {/* Count + quick prev/next steppers */}
-            <div className="tw:flex tw:items-center tw:justify-between tw:gap-2">
-              <span className="tw:text-xs tw:text-muted-foreground tw:tabular-nums" data-testid="annotations-count" aria-live="polite">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs text-muted-foreground tabular-nums" data-testid="annotations-count" aria-live="polite">
                 {countText}
               </span>
-              <div className="tw:flex tw:items-center tw:gap-0.5">
+              <div className="flex items-center gap-0.5">
                 <Tip label="Previous annotation ([)">
                   <Button
                     variant="ghost"
                     size="icon-sm"
-                    className="pp-compact-icon tw:size-6"
+                    className="size-6"
                     aria-label="Previous annotation"
                     disabled={!visible.length}
                     onClick={() => step(-1)}
                   >
-                    <ChevronLeft className="tw:size-3.5" />
+                    <ChevronLeft className="size-3.5" />
                   </Button>
                 </Tip>
                 <Tip label="Next annotation (])">
                   <Button
                     variant="ghost"
                     size="icon-sm"
-                    className="pp-compact-icon tw:size-6"
+                    className="size-6"
                     aria-label="Next annotation"
                     disabled={!visible.length}
                     onClick={() => step(1)}
                   >
-                    <ChevronRight className="tw:size-3.5" />
+                    <ChevronRight className="size-3.5" />
                   </Button>
                 </Tip>
               </div>
@@ -892,37 +892,37 @@ export function AnnotationsPanel() {
 
             {/* Active filter pills */}
             {filterCount > 0 && (
-              <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-1" aria-label="Active filters">
+              <div className="flex flex-wrap items-center gap-1" aria-label="Active filters">
                 {filters.kinds.map((k) => (
                   <button
                     key={`k:${k}`}
                     type="button"
-                    className="pp-compact tw:inline-flex tw:h-5 tw:items-center tw:gap-1 tw:rounded-full tw:bg-primary/10 tw:px-2 tw:text-[11px] tw:text-primary tw:hover:bg-primary/20"
+                    className="inline-flex h-5 items-center gap-1 rounded-full bg-primary/10 px-2 text-[11px] text-primary hover:bg-primary/20"
                     onClick={() => setFilters((f) => ({ ...f, kinds: f.kinds.filter((x) => x !== k) }))}
                   >
-                    {KIND_LABEL[k]} <X className="tw:size-2.5" />
+                    {KIND_LABEL[k]} <X className="size-2.5" />
                   </button>
                 ))}
                 {filters.colors.map((hex) => (
                   <button
                     key={`c:${hex}`}
                     type="button"
-                    className="pp-compact tw:inline-flex tw:h-5 tw:items-center tw:gap-1 tw:rounded-full tw:bg-primary/10 tw:px-2 tw:text-[11px] tw:text-primary tw:hover:bg-primary/20"
+                    className="inline-flex h-5 items-center gap-1 rounded-full bg-primary/10 px-2 text-[11px] text-primary hover:bg-primary/20"
                     onClick={() => setFilters((f) => ({ ...f, colors: f.colors.filter((x) => x !== hex) }))}
                   >
-                    <span className="tw:size-2 tw:rounded-full" style={{ background: hex }} />
+                    <span className="size-2 rounded-full" style={{ background: hex }} />
                     {meaningOf(hex) || ANNOTATION_COLORS.find((c) => c.value === hex)?.name || hex}
-                    <X className="tw:size-2.5" />
+                    <X className="size-2.5" />
                   </button>
                 ))}
                 {filters.tags.map((t) => (
                   <button
                     key={`t:${t}`}
                     type="button"
-                    className="pp-compact tw:inline-flex tw:h-5 tw:items-center tw:gap-1 tw:rounded-full tw:bg-primary/10 tw:px-2 tw:text-[11px] tw:text-primary tw:hover:bg-primary/20"
+                    className="inline-flex h-5 items-center gap-1 rounded-full bg-primary/10 px-2 text-[11px] text-primary hover:bg-primary/20"
                     onClick={() => setFilters((f) => ({ ...f, tags: f.tags.filter((x) => x.toLowerCase() !== t.toLowerCase()) }))}
                   >
-                    #{t} <X className="tw:size-2.5" />
+                    #{t} <X className="size-2.5" />
                   </button>
                 ))}
                 {filters.authors.map((id) => {
@@ -931,17 +931,17 @@ export function AnnotationsPanel() {
                     <button
                       key={`a:${id}`}
                       type="button"
-                      className="pp-compact tw:inline-flex tw:h-5 tw:items-center tw:gap-1 tw:rounded-full tw:bg-primary/10 tw:px-2 tw:text-[11px] tw:text-primary tw:hover:bg-primary/20"
+                      className="inline-flex h-5 items-center gap-1 rounded-full bg-primary/10 px-2 text-[11px] text-primary hover:bg-primary/20"
                       onClick={() => setFilters((f) => ({ ...f, authors: f.authors.filter((x) => x !== id) }))}
                     >
-                      {found ? authorName(found.user) : `User ${id}`} <X className="tw:size-2.5" />
+                      {found ? authorName(found.user) : `User ${id}`} <X className="size-2.5" />
                     </button>
                   );
                 })}
                 {(filters.pageFrom !== null || filters.pageTo !== null) && (
                   <button
                     type="button"
-                    className="pp-compact tw:inline-flex tw:h-5 tw:items-center tw:gap-1 tw:rounded-full tw:bg-primary/10 tw:px-2 tw:text-[11px] tw:text-primary tw:hover:bg-primary/20"
+                    className="inline-flex h-5 items-center gap-1 rounded-full bg-primary/10 px-2 text-[11px] text-primary hover:bg-primary/20"
                     onClick={() => setFilters((f) => ({ ...f, pageFrom: null, pageTo: null }))}
                   >
                     {filters.pageFrom !== null && filters.pageTo !== null
@@ -949,12 +949,12 @@ export function AnnotationsPanel() {
                       : filters.pageFrom !== null
                         ? `from p. ${filters.pageFrom}`
                         : `up to p. ${filters.pageTo}`}
-                    <X className="tw:size-2.5" />
+                    <X className="size-2.5" />
                   </button>
                 )}
                 <button
                   type="button"
-                  className="pp-compact tw:text-[11px] tw:text-muted-foreground tw:hover:text-foreground tw:hover:underline"
+                  className="text-[11px] text-muted-foreground hover:text-foreground hover:underline"
                   onClick={resetAnnotationFilters}
                 >
                   Clear all
@@ -968,11 +968,11 @@ export function AnnotationsPanel() {
             <div
               role="toolbar"
               aria-label="Bulk annotation actions"
-              className="tw:flex tw:shrink-0 tw:items-center tw:gap-1 tw:border-b tw:border-border tw:bg-muted/60 tw:px-2.5 tw:py-1.5"
+              className="flex shrink-0 items-center gap-1 border-b border-border bg-muted/60 px-2.5 py-1.5"
             >
               <button
                 type="button"
-                className="pp-compact tw:inline-flex tw:items-center tw:gap-1.5 tw:rounded tw:px-1.5 tw:py-0.5 tw:text-xs tw:font-medium tw:hover:bg-accent"
+                className="inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 text-xs font-medium hover:bg-accent"
                 onClick={() => {
                   if (allVisibleSelected) {
                     setSelectedIds(new Set());
@@ -983,21 +983,21 @@ export function AnnotationsPanel() {
               >
                 <span
                   className={cn(
-                    "tw:flex tw:size-3.5 tw:items-center tw:justify-center tw:rounded-[3px] tw:border",
-                    allVisibleSelected ? "tw:border-primary tw:bg-primary tw:text-primary-foreground" : "tw:border-input tw:bg-background",
+                    "flex size-3.5 items-center justify-center rounded-[3px] border",
+                    allVisibleSelected ? "border-primary bg-primary text-primary-foreground" : "border-input bg-background",
                   )}
                 >
-                  {allVisibleSelected && <Check className="tw:size-2.5 tw:stroke-[2.5]" />}
+                  {allVisibleSelected && <Check className="size-2.5 stroke-[2.5]" />}
                 </span>
-                <span className="tw:tabular-nums">{selectedRows.length} selected</span>
+                <span className="tabular-nums">{selectedRows.length} selected</span>
               </button>
 
-              <div className="tw:ml-auto tw:flex tw:items-center tw:gap-0.5">
+              <div className="ml-auto flex items-center gap-0.5">
                 <Tip label="Add selected to notebook">
                   <Button
                     variant="ghost"
                     size="icon-sm"
-                    className="pp-compact-icon tw:size-7"
+                    className="size-7"
                     aria-label="Add selected to notebook"
                     disabled={selectedRows.length === 0}
                     onClick={() => {
@@ -1006,19 +1006,19 @@ export function AnnotationsPanel() {
                       setSelectMode(false);
                     }}
                   >
-                    <NotebookPen className="tw:size-3.5" />
+                    <NotebookPen className="size-3.5" />
                   </Button>
                 </Tip>
                 <Tip label="Copy as Markdown">
                   <Button
                     variant="ghost"
                     size="icon-sm"
-                    className="pp-compact-icon tw:size-7"
+                    className="size-7"
                     aria-label="Copy as Markdown"
                     disabled={selectedRows.length === 0}
                     onClick={() => void handleCopyMarkdown(selectedRows)}
                   >
-                    <Copy className="tw:size-3.5" />
+                    <Copy className="size-3.5" />
                   </Button>
                 </Tip>
                 <BulkColorPopover
@@ -1036,26 +1036,26 @@ export function AnnotationsPanel() {
                   <Button
                     variant="ghost"
                     size="icon-sm"
-                    className="pp-compact-icon tw:size-7 tw:text-muted-foreground tw:hover:text-destructive"
+                    className="size-7 text-muted-foreground hover:text-destructive"
                     aria-label="Delete selected"
                     disabled={deletableSelected.length === 0}
                     onClick={() => setConfirmDeleteOpen(true)}
                   >
-                    <Trash2 className="tw:size-3.5" />
+                    <Trash2 className="size-3.5" />
                   </Button>
                 </Tip>
                 <Tip label="Clear selection">
                   <Button
                     variant="ghost"
                     size="icon-sm"
-                    className="pp-compact-icon tw:size-7"
+                    className="size-7"
                     aria-label="Clear selection"
                     onClick={() => {
                       setSelectedIds(new Set());
                       setSelectMode(false);
                     }}
                   >
-                    <X className="tw:size-3.5" />
+                    <X className="size-3.5" />
                   </Button>
                 </Tip>
               </div>
@@ -1063,12 +1063,12 @@ export function AnnotationsPanel() {
           )}
 
           {/* Cards list */}
-          <div ref={listRef} className="tw:min-h-0 tw:flex-1 tw:space-y-2 tw:overflow-y-auto tw:p-2.5" role="list" aria-label="Annotations">
+          <div ref={listRef} className="min-h-0 flex-1 space-y-2 overflow-y-auto p-2.5" role="list" aria-label="Annotations">
             {visible.length === 0 ? (
-              <div className="tw:flex tw:flex-col tw:items-center tw:justify-center tw:gap-2 tw:px-4 tw:py-12 tw:text-center">
-                <p className="tw:text-sm tw:font-medium">No matching annotations</p>
-                <p className="tw:text-xs tw:text-muted-foreground">Try clearing a filter or searching for something else.</p>
-                <Button variant="outline" size="sm" className="tw:mt-1" onClick={resetAnnotationFilters}>
+              <div className="flex flex-col items-center justify-center gap-2 px-4 py-12 text-center">
+                <p className="text-sm font-medium">No matching annotations</p>
+                <p className="text-xs text-muted-foreground">Try clearing a filter or searching for something else.</p>
+                <Button variant="outline" size="sm" className="mt-1" onClick={resetAnnotationFilters}>
                   Clear filters
                 </Button>
               </div>

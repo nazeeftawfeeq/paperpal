@@ -26,8 +26,8 @@ function Toggle({ label, pressed, onChange, children }: { label: string; pressed
         aria-label={label}
         aria-pressed={pressed}
         className={cn(
-          "tw:flex tw:size-7 tw:items-center tw:justify-center tw:rounded-md tw:text-muted-foreground tw:hover:bg-accent",
-          pressed && "tw:bg-primary/15 tw:text-primary tw:hover:bg-primary/20",
+          "flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent",
+          pressed && "bg-primary/15 text-primary hover:bg-primary/20",
         )}
         onClick={() => onChange(!pressed)}
       >
@@ -49,12 +49,12 @@ function useCountLabel() {
 
 function HitText({ hit }: { hit: SearchHit }) {
   const s = hit.snippet;
-  if (!s) return <span className="tw:text-muted-foreground">Match</span>;
+  if (!s) return <span className="text-muted-foreground">Match</span>;
   return (
     <>
-      {s.before && <span className="tw:text-muted-foreground">…{s.before}</span>}
-      <mark className="tw:rounded-sm tw:bg-[#FFE066] tw:px-0.5 tw:text-black">{s.match}</mark>
-      {s.after && <span className="tw:text-muted-foreground">{s.after}…</span>}
+      {s.before && <span className="text-muted-foreground">…{s.before}</span>}
+      <mark className="rounded-sm bg-[#FFE066] px-0.5 text-black">{s.match}</mark>
+      {s.after && <span className="text-muted-foreground">{s.after}…</span>}
     </>
   );
 }
@@ -148,16 +148,16 @@ export function SearchPanel() {
   }, [hits]);
 
   return (
-    <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col">
-      <div className="tw:flex tw:flex-col tw:gap-2 tw:border-b tw:border-border tw:p-2">
-        <div className="tw:flex tw:h-9 tw:items-center tw:gap-1 tw:rounded-md tw:border tw:border-input tw:bg-background tw:pr-1 tw:pl-2 tw:focus-within:ring-2 tw:focus-within:ring-ring/50">
-          <Search className="tw:size-4 tw:shrink-0 tw:text-muted-foreground" />
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex flex-col gap-2 border-b border-border p-2">
+        <div className="flex h-9 items-center gap-1 rounded-md border border-input bg-background pr-1 pl-2 focus-within:ring-2 focus-within:ring-ring/50">
+          <Search className="size-4 shrink-0 text-muted-foreground" />
           <input
             ref={input}
             type="search"
             aria-label="Search in document"
             placeholder="Search in document"
-            className="tw:h-full tw:min-w-0 tw:flex-1 tw:bg-transparent tw:text-sm tw:outline-none tw:focus-visible:outline-none tw:placeholder:text-muted-foreground tw:[&::-webkit-search-cancel-button]:hidden"
+            className="h-full min-w-0 flex-1 bg-transparent text-sm outline-none focus-visible:outline-none placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden"
             value={text}
             onChange={(e) => {
               setText(e.target.value);
@@ -180,23 +180,23 @@ export function SearchPanel() {
               }
             }}
           />
-          {status === "searching" && <Loader2 aria-label="Searching" className="tw:size-3.5 tw:shrink-0 tw:animate-spin tw:text-muted-foreground" />}
+          {status === "searching" && <Loader2 aria-label="Searching" className="size-3.5 shrink-0 animate-spin text-muted-foreground" />}
           {text && (
             <button
               type="button"
               aria-label="Clear search"
-              className="tw:flex tw:size-6 tw:items-center tw:justify-center tw:rounded tw:text-muted-foreground tw:hover:bg-accent"
+              className="flex size-6 items-center justify-center rounded text-muted-foreground hover:bg-accent"
               onClick={() => {
                 setText("");
                 run("");
                 input.current?.focus();
               }}
             >
-              <X className="tw:size-3.5" />
+              <X className="size-3.5" />
             </button>
           )}
         </div>
-        <div className="tw:flex tw:items-center tw:gap-0.5">
+        <div className="flex items-center gap-0.5">
           <Toggle
             label="Match case"
             pressed={matchCase}
@@ -205,7 +205,7 @@ export function SearchPanel() {
               if (text.trim()) run(text, { matchCase: on, wholeWord });
             }}
           >
-            <CaseSensitive className="tw:size-4" />
+            <CaseSensitive className="size-4" />
           </Toggle>
           <Toggle
             label="Whole words"
@@ -215,9 +215,9 @@ export function SearchPanel() {
               if (text.trim()) run(text, { matchCase, wholeWord: on });
             }}
           >
-            <WholeWord className="tw:size-4" />
+            <WholeWord className="size-4" />
           </Toggle>
-          <span className="tw:ml-1 tw:min-w-0 tw:flex-1 tw:truncate tw:text-xs tw:text-muted-foreground tw:tabular-nums" aria-live="polite" data-testid="search-count">
+          <span className="ml-1 min-w-0 flex-1 truncate text-xs text-muted-foreground tabular-nums" aria-live="polite" data-testid="search-count">
             {count}
           </span>
           <Tip label="Previous match (Shift+Enter)">
@@ -233,25 +233,25 @@ export function SearchPanel() {
         </div>
       </div>
 
-      <div ref={list} className="tw:min-h-0 tw:flex-1 tw:overflow-y-auto tw:p-1" role="list" aria-label="Matches">
+      <div ref={list} className="min-h-0 flex-1 overflow-y-auto p-1" role="list" aria-label="Matches">
         {!query?.text && (
-          <p className="tw:px-3 tw:py-8 tw:text-center tw:text-sm tw:text-muted-foreground">
+          <p className="px-3 py-8 text-center text-sm text-muted-foreground">
             Find words in this PDF. Matches are highlighted on the pages and counted on the thumbnails.
           </p>
         )}
         {query?.text && status === "error" && (
-          <div role="alert" className="tw:flex tw:flex-col tw:items-center tw:gap-2 tw:px-4 tw:py-8 tw:text-center">
-            <AlertCircle className="tw:size-5 tw:text-destructive" aria-hidden />
-            <p className="tw:text-sm tw:font-medium">Search couldn't finish</p>
+          <div role="alert" className="flex flex-col items-center gap-2 px-4 py-8 text-center">
+            <AlertCircle className="size-5 text-destructive" aria-hidden />
+            <p className="text-sm font-medium">Search couldn't finish</p>
             <Button size="sm" variant="outline" onClick={() => run(text)}>
               Retry
             </Button>
           </div>
         )}
         {query?.text && status !== "searching" && status !== "error" && hits.length === 0 && (
-          <div className="tw:flex tw:flex-col tw:items-center tw:gap-2 tw:px-4 tw:py-8 tw:text-center">
-            <p className="tw:text-sm tw:font-medium">No matches for “{query.text}”</p>
-            <p className="tw:text-xs tw:text-muted-foreground">
+          <div className="flex flex-col items-center gap-2 px-4 py-8 text-center">
+            <p className="text-sm font-medium">No matches for “{query.text}”</p>
+            <p className="text-xs text-muted-foreground">
               {matchCase || wholeWord
                 ? "Try turning off match case or whole words, or search for a shorter phrase."
                 : "Try a different spelling or a shorter phrase."}
@@ -270,8 +270,8 @@ export function SearchPanel() {
           </div>
         )}
         {byPage.map((group) => (
-          <section key={group.pageIndex} className="tw:mb-1">
-            <h3 className="tw:sticky tw:top-0 tw:bg-background/95 tw:px-2 tw:py-1 tw:text-xs tw:font-medium tw:text-muted-foreground tw:backdrop-blur">
+          <section key={group.pageIndex} className="mb-1">
+            <h3 className="sticky top-0 bg-background/95 px-2 py-1 text-xs font-medium text-muted-foreground backdrop-blur">
               Page {group.pageIndex + 1}
             </h3>
             {group.hits.map(({ hit, index }) => (
@@ -281,8 +281,8 @@ export function SearchPanel() {
                 role="listitem"
                 aria-current={index === activeHitIndex ? "true" : undefined}
                 className={cn(
-                  "tw:block tw:w-full tw:rounded-md tw:px-2 tw:py-1.5 tw:text-left tw:text-[13px] tw:leading-snug tw:break-words tw:hover:bg-accent",
-                  index === activeHitIndex && "tw:bg-accent tw:ring-1 tw:ring-[#FF9632]",
+                  "block w-full rounded-md px-2 py-1.5 text-left text-[13px] leading-snug break-words hover:bg-accent",
+                  index === activeHitIndex && "bg-accent ring-1 ring-[#FF9632]",
                 )}
                 onClick={() => {
                   search.goToHit(index);
@@ -295,7 +295,7 @@ export function SearchPanel() {
           </section>
         ))}
         {hits.length > LIST_LIMIT && (
-          <p className="tw:px-3 tw:py-2 tw:text-xs tw:text-muted-foreground">
+          <p className="px-3 py-2 text-xs text-muted-foreground">
             Showing the first {LIST_LIMIT} of {hits.length} matches. Next and previous go through them all.
           </p>
         )}
@@ -315,8 +315,8 @@ export function SearchPill() {
   const count = useCountLabel();
   if (hitCount === 0 || (railOpen && railTab === "search")) return null;
   return (
-    <div className="pp-ui tw:pointer-events-auto tw:flex tw:items-center tw:gap-0.5 tw:rounded-full tw:border tw:border-border tw:bg-popover/95 tw:py-0.5 tw:pr-0.5 tw:pl-3 tw:text-popover-foreground tw:shadow-lg tw:backdrop-blur">
-      <button type="button" title="Open search results" className="tw:text-xs tw:tabular-nums tw:hover:underline" onClick={() => focusSearch()}>
+    <div className="pointer-events-auto flex items-center gap-0.5 rounded-full border border-border bg-popover/95 py-0.5 pr-0.5 pl-3 text-popover-foreground shadow-lg backdrop-blur">
+      <button type="button" title="Open search results" className="text-xs tabular-nums hover:underline" onClick={() => focusSearch()}>
         {count}
       </button>
       <Button variant="ghost" size="icon-sm" aria-label="Previous match" onClick={() => search.previousHit()}>

@@ -250,11 +250,11 @@ export default function MoveModal({
           title={disabled ? "Can't move into this folder" : undefined}
           style={{ paddingLeft: `${depth * 18 + 6}px` }}
           className={cn(
-            "tw:group tw:flex tw:items-center tw:gap-1.5 tw:rounded-md tw:py-1.5 tw:pr-1.5 tw:text-sm tw:transition-colors",
+            "group flex items-center gap-1.5 rounded-md py-1.5 pr-1.5 text-sm transition-colors",
             disabled
-              ? "tw:cursor-not-allowed tw:opacity-45"
-              : "tw:cursor-pointer tw:hover:bg-accent/70",
-            isSelected && !disabled && "tw:bg-primary/10 tw:font-medium tw:text-primary tw:hover:bg-primary/15",
+              ? "cursor-not-allowed opacity-45"
+              : "cursor-pointer hover:bg-accent/70",
+            isSelected && !disabled && "bg-primary/10 font-medium text-primary hover:bg-primary/15",
           )}
         >
           <button
@@ -265,25 +265,25 @@ export default function MoveModal({
               toggleExpand(node.id);
             }}
             aria-label={isExpanded ? "Collapse" : "Expand"}
-            className="pp-compact-icon tw:inline-flex tw:size-5 tw:shrink-0 tw:items-center tw:justify-center tw:rounded tw:text-muted-foreground tw:hover:text-foreground tw:disabled:opacity-0"
+            className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground disabled:opacity-0"
           >
             {hasChildren || isRoot ? (
               isExpanded ? (
-                <ChevronDown className="tw:size-3.5" aria-hidden />
+                <ChevronDown className="size-3.5" aria-hidden />
               ) : (
-                <ChevronRight className="tw:size-3.5" aria-hidden />
+                <ChevronRight className="size-3.5" aria-hidden />
               )
             ) : null}
           </button>
 
           <FolderIcon
             className={cn(
-              "tw:size-4 tw:shrink-0",
-              isSelected && !disabled ? "tw:text-primary" : "tw:text-muted-foreground",
+              "size-4 shrink-0",
+              isSelected && !disabled ? "text-primary" : "text-muted-foreground",
             )}
             aria-hidden
           />
-          <span className="tw:min-w-0 tw:flex-1 tw:truncate">{node.name}</span>
+          <span className="min-w-0 flex-1 truncate">{node.name}</span>
 
           {!disabled && (
             <button
@@ -294,9 +294,9 @@ export default function MoveModal({
               }}
               title={`New folder in ${node.name}`}
               aria-label={`New folder in ${node.name}`}
-              className="pp-compact-icon tw:inline-flex tw:size-6 tw:shrink-0 tw:items-center tw:justify-center tw:rounded tw:text-muted-foreground tw:opacity-0 tw:transition-opacity tw:group-hover:opacity-100 tw:focus-visible:opacity-100 tw:hover:bg-background tw:hover:text-foreground"
+              className="inline-flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:bg-background hover:text-foreground"
             >
-              <Plus className="tw:size-3.5" aria-hidden />
+              <Plus className="size-3.5" aria-hidden />
             </button>
           )}
         </div>
@@ -310,7 +310,7 @@ export default function MoveModal({
 
   return (
     <Dialog open={open} onOpenChange={(next) => !next && !busy && onClose()}>
-      <DialogContent className="tw:sm:max-w-md">
+      <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Move to folder</DialogTitle>
           <DialogDescription>
@@ -319,10 +319,10 @@ export default function MoveModal({
         </DialogHeader>
 
         {/* Search + inline New folder button */}
-        <div className="tw:flex tw:items-center tw:gap-2">
-          <div className="tw:relative tw:flex-1">
+        <div className="flex items-center gap-2">
+          <div className="relative flex-1">
             <Search
-              className="tw:pointer-events-none tw:absolute tw:top-1/2 tw:left-2.5 tw:size-4 tw:-translate-y-1/2 tw:text-muted-foreground"
+              className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
               aria-hidden
             />
             <Input
@@ -331,7 +331,7 @@ export default function MoveModal({
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search folders…"
               aria-label="Search folders"
-              className="tw:pl-8"
+              className="pl-8"
             />
           </div>
           <Button
@@ -340,9 +340,9 @@ export default function MoveModal({
             size="sm"
             onClick={() => startNewFolder(selected)}
             disabled={busy || creatingFolder || (selected !== null && disabledSet.has(selected))}
-            className="tw:h-9 tw:shrink-0"
+            className="h-9 shrink-0"
           >
-            <FolderPlus className="tw:size-4" aria-hidden />
+            <FolderPlus className="size-4" aria-hidden />
             New folder
           </Button>
         </div>
@@ -351,9 +351,9 @@ export default function MoveModal({
         {creatingParentId !== undefined && (
           <form
             onSubmit={(e) => void handleCreateFolder(e)}
-            className="tw:grid tw:gap-2 tw:rounded-lg tw:border tw:border-border tw:bg-muted/40 tw:p-2.5"
+            className="grid gap-2 rounded-lg border border-border bg-muted/40 p-2.5"
           >
-            <div className="tw:flex tw:items-center tw:gap-2">
+            <div className="flex items-center gap-2">
               <Input
                 ref={newFolderInputRef}
                 value={newFolderName}
@@ -370,10 +370,10 @@ export default function MoveModal({
                 placeholder={`New folder in ${creatingParentName}…`}
                 aria-label="New folder name"
                 disabled={creatingFolder}
-                className="tw:h-8 tw:flex-1 tw:text-xs"
+                className="h-8 flex-1 text-xs"
               />
               <Button type="submit" size="sm" disabled={creatingFolder || !newFolderName.trim()}>
-                {creatingFolder && <Loader2 className="tw:size-3.5 tw:animate-spin" aria-hidden />}
+                {creatingFolder && <Loader2 className="size-3.5 animate-spin" aria-hidden />}
                 Create
               </Button>
               <Button
@@ -387,7 +387,7 @@ export default function MoveModal({
               </Button>
             </div>
             {createError && (
-              <p role="alert" className="tw:text-xs tw:text-destructive">
+              <p role="alert" className="text-xs text-destructive">
                 {createError}
               </p>
             )}
@@ -398,19 +398,19 @@ export default function MoveModal({
         <div
           role="tree"
           aria-label="Destination folders"
-          className="tw:max-h-64 tw:min-h-44 tw:overflow-y-auto tw:rounded-lg tw:border tw:border-border tw:bg-muted/25 tw:p-1.5"
+          className="max-h-64 min-h-44 overflow-y-auto rounded-lg border border-border bg-muted/25 p-1.5"
         >
           {loadingTree && !root.loaded ? (
-            <div className="tw:space-y-2 tw:p-2" aria-busy aria-label="Loading folders">
-              <Skeleton className="tw:h-6 tw:w-36" />
-              <Skeleton className="tw:ml-4 tw:h-6 tw:w-44" />
-              <Skeleton className="tw:ml-4 tw:h-6 tw:w-32" />
+            <div className="space-y-2 p-2" aria-busy aria-label="Loading folders">
+              <Skeleton className="h-6 w-36" />
+              <Skeleton className="ml-4 h-6 w-44" />
+              <Skeleton className="ml-4 h-6 w-32" />
             </div>
           ) : (
             <>
               {renderNode(filteredTree)}
               {!filteredTree.children.length && query.trim() && (
-                <p className="tw:py-6 tw:text-center tw:text-xs tw:text-muted-foreground">
+                <p className="py-6 text-center text-xs text-muted-foreground">
                   No folders match &ldquo;{query.trim()}&rdquo;.
                 </p>
               )}
@@ -418,17 +418,17 @@ export default function MoveModal({
           )}
         </div>
 
-        <DialogFooter className="tw:sm:items-center tw:sm:justify-between">
-          <p className="tw:truncate tw:text-xs tw:text-muted-foreground">
+        <DialogFooter className="sm:items-center sm:justify-between">
+          <p className="truncate text-xs text-muted-foreground">
             Destination:{" "}
-            <span className="tw:font-medium tw:text-foreground">{selectedName}</span>
+            <span className="font-medium text-foreground">{selectedName}</span>
           </p>
-          <div className="tw:flex tw:flex-col-reverse tw:gap-2 tw:sm:flex-row">
+          <div className="flex flex-col-reverse gap-2 sm:flex-row">
             <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
               Cancel
             </Button>
             <Button type="button" disabled={busy} onClick={() => void handleSubmit()}>
-              {busy && <Loader2 className="tw:size-4 tw:animate-spin" aria-hidden />}
+              {busy && <Loader2 className="size-4 animate-spin" aria-hidden />}
               {busy ? "Moving…" : "Move here"}
             </Button>
           </div>

@@ -26,13 +26,13 @@ export function PageChips({ pages, className }: { pages: number[]; className?: s
   const goToPage = useGoToPage();
   if (!pages.length) return null;
   return (
-    <div className={cn("tw:mt-2 tw:flex tw:flex-wrap tw:gap-1", className)}>
+    <div className={cn("mt-2 flex flex-wrap gap-1", className)}>
       {pages.map((page) => (
         <button
           key={page}
           type="button"
           onClick={() => goToPage(page)}
-          className="tw:rounded-full tw:border tw:border-border tw:bg-background tw:px-2 tw:py-0.5 tw:text-xs tw:font-medium tw:text-foreground/80 tw:transition-colors tw:hover:border-primary tw:hover:text-primary"
+          className="rounded-full border border-border bg-background px-2 py-0.5 text-xs font-medium text-foreground/80 transition-colors hover:border-primary hover:text-primary"
         >
           p. {page} →
         </button>
@@ -43,12 +43,12 @@ export function PageChips({ pages, className }: { pages: number[]; className?: s
 
 export function EmptyState({ icon, title, children }: { icon: ReactNode; title: string; children?: ReactNode }) {
   return (
-    <div className="tw:flex tw:h-full tw:flex-col tw:items-center tw:justify-center tw:gap-2 tw:px-6 tw:py-10 tw:text-center">
-      <div className="tw:flex tw:size-12 tw:items-center tw:justify-center tw:rounded-full tw:bg-muted tw:text-muted-foreground tw:[&_svg]:size-6">
+    <div className="flex h-full flex-col items-center justify-center gap-2 px-6 py-10 text-center">
+      <div className="flex size-12 items-center justify-center rounded-full bg-muted text-muted-foreground [&_svg]:size-6">
         {icon}
       </div>
-      <p className="tw:text-sm tw:font-medium">{title}</p>
-      {children && <div className="tw:text-xs tw:text-muted-foreground">{children}</div>}
+      <p className="text-sm font-medium">{title}</p>
+      {children && <div className="text-xs text-muted-foreground">{children}</div>}
     </div>
   );
 }
@@ -64,12 +64,12 @@ export function PanelErrorState({
   onRetry?: () => void;
 }) {
   return (
-    <div role="alert" className="tw:flex tw:flex-1 tw:flex-col tw:items-center tw:justify-center tw:gap-2 tw:p-6 tw:text-center">
-      <AlertCircle className="tw:size-6 tw:text-destructive" aria-hidden />
-      <p className="tw:text-sm tw:font-medium">{title}</p>
-      <p className="tw:max-w-xs tw:text-xs tw:text-muted-foreground">{description}</p>
+    <div role="alert" className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
+      <AlertCircle className="size-6 text-destructive" aria-hidden />
+      <p className="text-sm font-medium">{title}</p>
+      <p className="max-w-xs text-xs text-muted-foreground">{description}</p>
       {onRetry && (
-        <Button size="sm" variant="outline" className="tw:mt-1" onClick={onRetry}>
+        <Button size="sm" variant="outline" className="mt-1" onClick={onRetry}>
           Retry
         </Button>
       )}
@@ -81,7 +81,7 @@ export function PanelErrorState({
 export function QuoteBlock({ text, className, lines = 3 }: { text: string; className?: string; lines?: number }) {
   return (
     <p
-      className={cn("tw:border-l-2 tw:border-foreground/25 tw:pl-2 tw:text-muted-foreground tw:italic", className)}
+      className={cn("border-l-2 border-foreground/25 pl-2 text-muted-foreground italic", className)}
       style={{ display: "-webkit-box", WebkitLineClamp: lines, WebkitBoxOrient: "vertical", overflow: "hidden" }}
     >
       {text}
@@ -94,11 +94,11 @@ export function UserBubble({ children, quote, className }: { children: ReactNode
   return (
     <div
       className={cn(
-        "tw:ml-auto tw:w-fit tw:max-w-[85%] tw:rounded-2xl tw:rounded-br-md tw:bg-muted tw:px-3.5 tw:py-2 tw:text-sm tw:whitespace-pre-wrap tw:text-foreground",
+        "ml-auto w-fit max-w-[85%] rounded-2xl rounded-br-md bg-muted px-3.5 py-2 text-sm whitespace-pre-wrap text-foreground",
         className,
       )}
     >
-      {quote && <QuoteBlock text={quote} className="tw:mb-1.5 tw:text-xs" />}
+      {quote && <QuoteBlock text={quote} className="mb-1.5 text-xs" />}
       {children}
     </div>
   );
@@ -155,18 +155,18 @@ export function Composer({
   }, [autoFocusKey]);
 
   return (
-    <div className="tw:bg-background tw:px-3 tw:pt-2 tw:pb-[max(0.5rem,env(safe-area-inset-bottom))]">
-      <div className="tw:rounded-3xl tw:border tw:border-input tw:bg-card tw:shadow-xs tw:transition-[border-color,box-shadow] tw:focus-within:border-ring tw:focus-within:ring-[3px] tw:focus-within:ring-ring/25">
+    <div className="bg-background px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+      <div className="rounded-3xl border border-input bg-card shadow-xs transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/25">
         {quote && (
-          <div className="tw:mx-2 tw:mt-2 tw:flex tw:items-start tw:gap-2 tw:rounded-2xl tw:bg-muted tw:py-1.5 tw:pr-1 tw:pl-2.5" data-testid="quote-chip">
-            <Quote className="tw:mt-0.5 tw:size-3.5 tw:shrink-0 tw:text-muted-foreground" aria-hidden />
-            <QuoteBlock text={quote} lines={2} className="tw:min-w-0 tw:flex-1 tw:border-0 tw:pl-0 tw:text-xs" />
-            <Button variant="ghost" size="icon-sm" className="tw:size-6 tw:rounded-full" aria-label="Remove the quoted passage" onClick={onRemoveQuote}>
-              <X className="tw:size-3.5" />
+          <div className="mx-2 mt-2 flex items-start gap-2 rounded-2xl bg-muted py-1.5 pr-1 pl-2.5" data-testid="quote-chip">
+            <Quote className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+            <QuoteBlock text={quote} lines={2} className="min-w-0 flex-1 border-0 pl-0 text-xs" />
+            <Button variant="ghost" size="icon-sm" className="size-6 rounded-full" aria-label="Remove the quoted passage" onClick={onRemoveQuote}>
+              <X className="size-3.5" />
             </Button>
           </div>
         )}
-        <div className="tw:flex tw:items-end tw:gap-1 tw:p-1.5 tw:pl-3">
+        <div className="flex items-end gap-1 p-1.5 pl-3">
           <textarea
             ref={ref}
             rows={1}
@@ -182,7 +182,7 @@ export function Composer({
                 if (canSend) onSend();
               }
             }}
-            className="tw:max-h-40 tw:min-h-9 tw:flex-1 tw:resize-none tw:bg-transparent tw:py-2 tw:text-sm tw:outline-none tw:focus:outline-none tw:focus-visible:outline-none tw:placeholder:text-muted-foreground"
+            className="max-h-40 min-h-9 flex-1 resize-none bg-transparent py-2 text-sm outline-none focus:outline-none focus-visible:outline-none placeholder:text-muted-foreground"
           />
           {extra}
           {busy && onStop ? (
@@ -190,20 +190,20 @@ export function Composer({
               type="button"
               variant="secondary"
               size="icon-sm"
-              className="tw:rounded-full"
+              className="rounded-full"
               aria-label="Stop generating"
               onClick={onStop}
             >
-              <Square className="tw:size-3 tw:fill-current" />
+              <Square className="size-3 fill-current" />
             </Button>
           ) : (
-            <Button size="icon-sm" className="tw:rounded-full" aria-label="Send" disabled={!canSend} onClick={onSend}>
-              {busy ? <Loader2 className="tw:animate-spin" /> : <ArrowUp />}
+            <Button size="icon-sm" className="rounded-full" aria-label="Send" disabled={!canSend} onClick={onSend}>
+              {busy ? <Loader2 className="animate-spin" /> : <ArrowUp />}
             </Button>
           )}
         </div>
       </div>
-      {hint && <p className="tw:mt-1.5 tw:px-2 tw:text-center tw:text-[11px] tw:leading-tight tw:text-muted-foreground">{hint}</p>}
+      {hint && <p className="mt-1.5 px-2 text-center text-[11px] leading-tight text-muted-foreground">{hint}</p>}
     </div>
   );
 }

@@ -109,7 +109,7 @@ export function CommentsPanel() {
   ];
 
   return (
-    <div className="tw:flex tw:min-h-0 tw:flex-1 tw:flex-col">
+    <div className="flex min-h-0 flex-1 flex-col">
       <PanelActions>
         {sync.unreadCount > 0 && (
           <Tip label="Mark all comments as read">
@@ -128,12 +128,12 @@ export function CommentsPanel() {
       </PanelActions>
 
       {!sync.loaded ? (
-        <div className="tw:space-y-2.5 tw:p-3" aria-busy aria-label="Loading comments">
+        <div className="space-y-2.5 p-3" aria-busy aria-label="Loading comments">
           {[0, 1, 2].map((i) => (
-            <div key={i} className="tw:space-y-2 tw:rounded-lg tw:border tw:border-border tw:p-3">
-              <div className="pp-shimmer tw:h-3 tw:w-1/2 tw:rounded" />
-              <div className="pp-shimmer tw:h-3 tw:w-full tw:rounded" />
-              <div className="pp-shimmer tw:h-3 tw:w-2/3 tw:rounded" />
+            <div key={i} className="space-y-2 rounded-lg border border-border p-3">
+              <div className="pp-shimmer h-3 w-1/2 rounded" />
+              <div className="pp-shimmer h-3 w-full rounded" />
+              <div className="pp-shimmer h-3 w-2/3 rounded" />
             </div>
           ))}
         </div>
@@ -142,11 +142,11 @@ export function CommentsPanel() {
       ) : counts.total === 0 ? (
         <EmptyState icon={<MessageCircle />} title="No comment threads yet">
           {canReply ? (
-            <p className="tw:max-w-xs">
+            <p className="max-w-xs">
               Comments are anchored to annotations. Add a comment to any highlight or note, or click the comment icon on an annotation to start a discussion.
             </p>
           ) : (
-            <p className="tw:max-w-xs">
+            <p className="max-w-xs">
               Discussions anchored to highlights and notes by the owner or commenters will appear here.
             </p>
           )}
@@ -154,12 +154,12 @@ export function CommentsPanel() {
       ) : (
         <>
           {/* Filter bar: Open / Resolved / All + search */}
-          <div className="tw:flex tw:shrink-0 tw:flex-col tw:gap-2 tw:border-b tw:border-border tw:p-2.5">
+          <div className="flex shrink-0 flex-col gap-2 border-b border-border p-2.5">
             <div
               role="radiogroup"
               aria-label="Filter threads"
               onKeyDown={handleRadioGroupKeyDown}
-              className="tw:grid tw:grid-cols-3 tw:gap-0.5 tw:rounded-lg tw:bg-muted tw:p-0.5"
+              className="grid grid-cols-3 gap-0.5 rounded-lg bg-muted p-0.5"
             >
               {filters.map((f) => {
                 const selected = filter === f.id;
@@ -170,28 +170,28 @@ export function CommentsPanel() {
                     role="radio"
                     aria-checked={selected}
                     className={cn(
-                      "pp-compact tw:flex tw:h-7 tw:items-center tw:justify-center tw:gap-1 tw:rounded-md tw:text-xs tw:font-medium tw:transition-colors",
+                      " flex h-7 items-center justify-center gap-1 rounded-md text-xs font-medium transition-colors",
                       selected
-                        ? "tw:bg-background tw:text-foreground tw:shadow-xs"
-                        : "tw:text-muted-foreground tw:hover:text-foreground",
+                        ? "bg-background text-foreground shadow-xs"
+                        : "text-muted-foreground hover:text-foreground",
                     )}
                     onClick={() => setFilter(f.id)}
                   >
                     <span>{f.label}</span>
-                    <span className="tw:tabular-nums tw:text-[11px] tw:text-muted-foreground">{f.count}</span>
+                    <span className="tabular-nums text-[11px] text-muted-foreground">{f.count}</span>
                   </button>
                 );
               })}
             </div>
 
-            <div className="tw:flex tw:h-8 tw:items-center tw:gap-1.5 tw:rounded-md tw:border tw:border-input tw:bg-background tw:pr-1 tw:pl-2 tw:focus-within:ring-2 tw:focus-within:ring-ring/50">
-              <Search className="tw:size-3.5 tw:shrink-0 tw:text-muted-foreground" aria-hidden />
+            <div className="flex h-8 items-center gap-1.5 rounded-md border border-input bg-background pr-1 pl-2 focus-within:ring-2 focus-within:ring-ring/50">
+              <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
               <input
                 type="search"
                 aria-label="Search comments"
                 placeholder="Search comments…"
                 value={query}
-                className="tw:h-full tw:min-w-0 tw:flex-1 tw:bg-transparent tw:text-xs tw:outline-none tw:focus-visible:outline-none tw:placeholder:text-muted-foreground tw:[&::-webkit-search-cancel-button]:hidden"
+                className="h-full min-w-0 flex-1 bg-transparent text-xs outline-none focus-visible:outline-none placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden"
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === "Escape" && query) {
@@ -205,34 +205,34 @@ export function CommentsPanel() {
                 <button
                   type="button"
                   aria-label="Clear comment search"
-                  className="pp-compact-icon tw:flex tw:size-5 tw:items-center tw:justify-center tw:rounded tw:text-muted-foreground tw:hover:bg-accent"
+                  className="flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-accent"
                   onClick={() => setQuery("")}
                 >
-                  <X className="tw:size-3.5" />
+                  <X className="size-3.5" />
                 </button>
               )}
             </div>
           </div>
 
           {/* Thread list */}
-          <div ref={listRef} className="tw:min-h-0 tw:flex-1 tw:space-y-2.5 tw:overflow-y-auto tw:p-2.5">
+          <div ref={listRef} className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-2.5">
             {visible.length === 0 ? (
-              <div className="tw:flex tw:flex-col tw:items-center tw:gap-2 tw:py-10 tw:text-center">
-                <p className="tw:text-sm tw:font-medium">
+              <div className="flex flex-col items-center gap-2 py-10 text-center">
+                <p className="text-sm font-medium">
                   {query.trim()
                     ? "No matching comments"
                     : filter === "open"
                       ? "No open threads"
                       : "No resolved threads"}
                 </p>
-                <p className="tw:max-w-xs tw:text-xs tw:text-muted-foreground">
+                <p className="max-w-xs text-xs text-muted-foreground">
                   {query.trim()
                     ? "Try a different search term or switch the status filter."
                     : filter === "open" && counts.resolved > 0
                       ? `All ${counts.resolved} thread${counts.resolved === 1 ? "" : "s"} on this paper ${counts.resolved === 1 ? "is" : "are"} resolved.`
                       : "Resolved discussions will show up here."}
                 </p>
-                <div className="tw:mt-1 tw:flex tw:gap-2">
+                <div className="mt-1 flex gap-2">
                   {query.trim() && (
                     <Button type="button" size="sm" variant="outline" onClick={() => setQuery("")}>
                       Clear search
@@ -273,7 +273,7 @@ export function CommentsPanel() {
           </div>
 
           {!canReply && (
-            <p className="tw:shrink-0 tw:border-t tw:border-border tw:px-3 tw:py-2 tw:text-center tw:text-[11px] tw:text-muted-foreground">
+            <p className="shrink-0 border-t border-border px-3 py-2 text-center text-[11px] text-muted-foreground">
               View-only access. Ask the owner for commenter access to reply or resolve threads.
             </p>
           )}

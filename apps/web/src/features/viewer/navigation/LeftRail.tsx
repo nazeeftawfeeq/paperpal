@@ -35,16 +35,16 @@ function SidebarBody() {
   const { railTab, openRail, focusSearch, setRailOpen } = useViewer();
   return (
     <>
-      <div className="tw:flex tw:h-10 tw:shrink-0 tw:items-center tw:gap-1 tw:border-b tw:border-border tw:px-2">
+      <div className="flex h-10 shrink-0 items-center gap-1 border-b border-border px-2">
         <Tabs
           value={railTab}
           onValueChange={(t) => (t === "search" ? focusSearch() : openRail(t as RailTab))}
-          className="tw:min-w-0 tw:flex-1 tw:gap-0"
+          className="min-w-0 flex-1 gap-0"
         >
-          <TabsList className="tw:h-7 tw:w-full">
+          <TabsList className="h-7 w-full">
             {TABS.map(({ id, label, short, keys }) => (
               <Tip key={id} label={`${label} (${shortcutText(keys)})`} side="bottom">
-                <TabsTrigger value={id} className="tw:px-1.5 tw:text-xs">
+                <TabsTrigger value={id} className="px-1.5 text-xs">
                   {short}
                 </TabsTrigger>
               </Tip>
@@ -52,7 +52,7 @@ function SidebarBody() {
           </TabsList>
         </Tabs>
         <Tip label="Close sidebar" side="bottom">
-          <Button variant="ghost" size="icon-sm" className="tw:size-7 tw:shrink-0" aria-label="Close sidebar" onClick={() => setRailOpen(false)}>
+          <Button variant="ghost" size="icon-sm" className="size-7 shrink-0" aria-label="Close sidebar" onClick={() => setRailOpen(false)}>
             <X />
           </Button>
         </Tip>
@@ -66,19 +66,19 @@ function PhoneSheet() {
   const { railTab, openRail, focusSearch, setRailOpen } = useViewer();
   return (
     <>
-      <div className="tw:fixed tw:inset-0 tw:z-[1060] tw:bg-black/30 tw:animate-in tw:fade-in-0" onClick={() => setRailOpen(false)} />
+      <div className="fixed inset-0 z-[1060] bg-black/30 animate-in fade-in-0" onClick={() => setRailOpen(false)} />
       <section
         aria-label="Pages, contents and search"
-        className="pp-ui tw:fixed tw:inset-x-0 tw:bottom-0 tw:z-[1070] tw:flex tw:h-[min(80dvh,calc(100dvh-2.5rem))] tw:flex-col tw:rounded-t-2xl tw:border-t tw:border-border tw:bg-background tw:pb-[env(safe-area-inset-bottom)] tw:shadow-2xl tw:animate-in tw:slide-in-from-bottom"
+        className="fixed inset-x-0 bottom-0 z-[1070] flex h-[min(80dvh,calc(100dvh-2.5rem))] flex-col rounded-t-2xl border-t border-border bg-background pb-[env(safe-area-inset-bottom)] shadow-2xl animate-in slide-in-from-bottom"
       >
-        <div className="tw:mx-auto tw:mt-2 tw:h-1 tw:w-10 tw:shrink-0 tw:rounded-full tw:bg-muted-foreground/30" aria-hidden />
+        <div className="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-muted-foreground/30" aria-hidden />
         <Tabs
           value={railTab}
           onValueChange={(t) => (t === "search" ? focusSearch() : openRail(t as RailTab))}
-          className="tw:min-h-0 tw:flex-1 tw:gap-0"
+          className="min-h-0 flex-1 gap-0"
         >
-          <div className="tw:flex tw:items-center tw:gap-2 tw:border-b tw:border-border tw:px-3 tw:py-2">
-            <TabsList className="tw:h-11 tw:flex-1">
+          <div className="flex items-center gap-2 border-b border-border px-3 py-2">
+            <TabsList className="h-11 flex-1">
               {TABS.map(({ id, short, icon: Icon }) => (
                 <TabsTrigger key={id} value={id}>
                   <Icon /> {short}
@@ -90,7 +90,7 @@ function PhoneSheet() {
             </Button>
           </div>
           {TABS.map(({ id }) => (
-            <TabsContent key={id} value={id} className="tw:flex tw:min-h-0 tw:flex-col">
+            <TabsContent key={id} value={id} className="flex min-h-0 flex-col">
               {railTab === id && <RailContent tab={id} />}
             </TabsContent>
           ))}
@@ -114,14 +114,14 @@ export function LeftRail() {
       <>
         <div
           data-testid="panel-backdrop"
-          className="tw:absolute tw:inset-0 tw:z-20 tw:bg-black/25 tw:animate-in tw:fade-in-0"
+          className="absolute inset-0 z-20 bg-black/25 animate-in fade-in-0"
           onClick={() => setRailOpen(false)}
         />
         <aside
           aria-label={current.label}
           data-testid="left-sidebar"
           data-layout="drawer"
-          className="pp-ui tw:absolute tw:inset-y-0 tw:left-0 tw:z-25 tw:flex tw:flex-col tw:border-r tw:border-border tw:bg-background tw:shadow-xl tw:animate-in tw:slide-in-from-left tw:duration-200"
+          className="absolute inset-y-0 left-0 z-25 flex flex-col border-r border-border bg-background shadow-xl animate-in slide-in-from-left duration-200"
           style={{ width: RAIL_PANEL_WIDTH }}
         >
           <SidebarBody />
@@ -135,7 +135,7 @@ export function LeftRail() {
       aria-label={current.label}
       data-testid="left-sidebar"
       data-layout="docked"
-      className="pp-ui tw:flex tw:h-full tw:shrink-0 tw:flex-col tw:border-r tw:border-border tw:bg-background"
+      className="flex h-full shrink-0 flex-col border-r border-border bg-background"
       style={{ width: RAIL_PANEL_WIDTH }}
     >
       <SidebarBody />

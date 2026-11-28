@@ -94,19 +94,19 @@ export function AreaThumbnail({ row }: { row: AnnotationRow }) {
   const aspect = Math.max(0.5, Math.min(4, clamped.width / clamped.height));
 
   return (
-    <div ref={hostRef} className="tw:overflow-hidden tw:rounded-md tw:border tw:border-border tw:bg-white" data-testid="area-thumbnail">
+    <div ref={hostRef} className="overflow-hidden rounded-md border border-border bg-white" data-testid="area-thumbnail">
       {url ? (
         <img
           src={url}
           alt={`Area snapshot from page ${row.page_index + 1}`}
-          className="tw:block tw:max-h-40 tw:w-full tw:object-contain"
+          className="block max-h-40 w-full object-contain"
         />
       ) : failed ? (
-        <div className="tw:flex tw:h-16 tw:items-center tw:justify-center tw:bg-muted/40 tw:text-xs tw:text-muted-foreground">
+        <div className="flex h-16 items-center justify-center bg-muted/40 text-xs text-muted-foreground">
           Area preview unavailable
         </div>
       ) : (
-        <div className="pp-shimmer tw:max-h-40 tw:w-full" style={{ aspectRatio: String(aspect) }} aria-label="Loading area preview" />
+        <div className="pp-shimmer max-h-40 w-full" style={{ aspectRatio: String(aspect) }} aria-label="Loading area preview" />
       )}
     </div>
   );
@@ -145,11 +145,11 @@ export function InkPreview({ row }: { row: AnnotationRow }) {
 
   if (!view) return null;
   return (
-    <div className="tw:flex tw:h-11 tw:items-center tw:justify-center tw:overflow-hidden tw:rounded-md tw:border tw:border-border/70 tw:bg-muted/30 tw:px-2">
+    <div className="flex h-11 items-center justify-center overflow-hidden rounded-md border border-border/70 bg-muted/30 px-2">
       <svg
         viewBox={view.viewBox}
         preserveAspectRatio="xMidYMid meet"
-        className="tw:h-full tw:w-full"
+        className="h-full w-full"
         aria-hidden
       >
         {view.paths.map((p, i) => (

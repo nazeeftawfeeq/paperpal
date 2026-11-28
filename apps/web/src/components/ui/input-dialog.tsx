@@ -86,16 +86,16 @@ export function InputDialog({
 
   return (
     <Dialog open={open} onOpenChange={(next) => !saving && onOpenChange(next)}>
-      <DialogContent className="tw:sm:max-w-sm">
-        <form onSubmit={(e) => void handleSubmit(e)} className="tw:grid tw:gap-4">
+      <DialogContent className="sm:max-w-sm">
+        <form onSubmit={(e) => void handleSubmit(e)} className="grid gap-4">
           <DialogHeader>
             <DialogTitle>{title}</DialogTitle>
             {description && <DialogDescription>{description}</DialogDescription>}
           </DialogHeader>
 
-          <div className="tw:grid tw:gap-1.5">
+          <div className="grid gap-1.5">
             {label && (
-              <label htmlFor={inputId} className="tw:text-xs tw:font-medium tw:text-muted-foreground">
+              <label htmlFor={inputId} className="text-xs font-medium text-muted-foreground">
                 {label}
               </label>
             )}
@@ -112,7 +112,7 @@ export function InputDialog({
               aria-invalid={error ? true : undefined}
             />
             {error && (
-              <p role="alert" className="tw:text-xs tw:text-destructive">
+              <p role="alert" className="text-xs text-destructive">
                 {error}
               </p>
             )}
@@ -123,7 +123,7 @@ export function InputDialog({
               {cancelLabel}
             </Button>
             <Button type="submit" disabled={saving || !value.trim()}>
-              {saving && <Loader2 className="tw:size-4 tw:animate-spin" aria-hidden />}
+              {saving && <Loader2 className="size-4 animate-spin" aria-hidden />}
               {saving ? "Saving…" : confirmLabel}
             </Button>
           </DialogFooter>

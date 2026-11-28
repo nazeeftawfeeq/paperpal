@@ -41,11 +41,10 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   const effectiveTheme: ActiveTheme = viewerOverride ?? theme;
 
-  // Apply theme tokens on <html> so Radix portals, Sonner toasts, and remaining Bootstrap surfaces follow.
+  // Apply theme tokens on <html> so Radix portals and Sonner toasts follow.
   useEffect(() => {
     const root = document.documentElement;
     root.setAttribute("data-theme", effectiveTheme);
-    root.setAttribute("data-bs-theme", effectiveTheme === "dark" ? "dark" : "light");
     root.style.colorScheme = effectiveTheme === "dark" ? "dark" : "light";
   }, [effectiveTheme]);
 

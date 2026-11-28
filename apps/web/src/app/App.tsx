@@ -43,31 +43,31 @@ function ShellBanners() {
   };
 
   return (
-    <div className="tw:shrink-0">
+    <div className="shrink-0">
       {showDemo && (
         <div
           role="status"
           data-testid="demo-banner"
-          className="tw:flex tw:items-center tw:justify-between tw:gap-3 tw:border-b tw:border-border tw:bg-muted/60 tw:px-3.5 tw:py-1.5 tw:text-xs tw:text-foreground"
+          className="flex items-center justify-between gap-3 border-b border-border bg-muted/60 px-3.5 py-1.5 text-xs text-foreground"
         >
-          <div className="tw:flex tw:min-w-0 tw:items-center tw:gap-2">
-            <Info className="tw:size-3.5 tw:shrink-0 tw:text-primary" aria-hidden />
-            <p className="tw:truncate">
-              <span className="tw:font-medium">Demo mode</span>
-              <span className="tw:text-muted-foreground">
+          <div className="flex min-w-0 items-center gap-2">
+            <Info className="size-3.5 shrink-0 text-primary" aria-hidden />
+            <p className="truncate">
+              <span className="font-medium">Demo mode</span>
+              <span className="text-muted-foreground">
                 {" "}
                 — exploring pre-loaded papers (resets nightly). Uploads, deletes, and sharing are disabled.
               </span>
             </p>
           </div>
-          <div className="tw:flex tw:shrink-0 tw:items-center tw:gap-1.5">
+          <div className="flex shrink-0 items-center gap-1.5">
             <Button
               type="button"
               variant="outline"
               size="sm"
               disabled={switchingAccount}
               onClick={() => void handleSignInOwn()}
-              className="pp-compact tw:h-6 tw:px-2 tw:text-xs"
+              className="h-6 px-2 text-xs"
             >
               Sign in
             </Button>
@@ -77,9 +77,9 @@ function ShellBanners() {
               size="icon-sm"
               onClick={() => setDemoDismissed(true)}
               aria-label="Dismiss demo notice"
-              className="pp-compact-icon tw:size-6 tw:text-muted-foreground tw:hover:text-foreground"
+              className="size-6 text-muted-foreground hover:text-foreground"
             >
-              <X className="tw:size-3.5" aria-hidden />
+              <X className="size-3.5" aria-hidden />
             </Button>
           </div>
         </div>
@@ -89,10 +89,10 @@ function ShellBanners() {
         <div
           role="status"
           data-testid="ai-paused-banner"
-          className="tw:flex tw:items-center tw:gap-2 tw:border-b tw:border-amber-500/25 tw:bg-amber-500/10 tw:px-3.5 tw:py-1.5 tw:text-xs tw:text-foreground"
+          className="flex items-center gap-2 border-b border-amber-500/25 bg-amber-500/10 px-3.5 py-1.5 text-xs text-foreground"
         >
-          <CirclePause className="tw:size-3.5 tw:shrink-0 tw:text-amber-600 tw:dark:text-amber-400" aria-hidden />
-          <p className="tw:min-w-0 tw:flex-1 tw:leading-snug">
+          <CirclePause className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden />
+          <p className="min-w-0 flex-1 leading-snug">
             {usage?.ai.message ||
               "PaperPal's AI is currently paused. Reading, annotating, and browsing your library still work."}
           </p>
@@ -109,9 +109,9 @@ export default function App() {
     <UsageProvider>
       <UploadProgressProvider>
         <TooltipProvider delayDuration={300}>
-          <div className="pp-ui tw:flex tw:h-dvh tw:flex-col tw:overflow-hidden tw:bg-background tw:text-foreground">
+          <div className="flex h-dvh flex-col overflow-hidden bg-background text-foreground">
             <ShellBanners />
-            <div className="tw:min-h-0 tw:flex-1 tw:overflow-hidden">
+            <div className="min-h-0 flex-1 overflow-hidden">
               <Outlet />
             </div>
             <Toaster theme={effectiveTheme === "dark" ? "dark" : "light"} />
