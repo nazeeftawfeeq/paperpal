@@ -178,6 +178,9 @@ AUTH_PASSWORD_VALIDATORS = [
 if TESTING:
     PASSWORD_HASHERS = ['django.contrib.auth.hashers.MD5PasswordHasher']
 
+# Block unmocked OpenAI / Silero VAD network calls across the entire test suite.
+TEST_RUNNER = "config.test_runner.PaperPalTestRunner"
+
 
 # Internationalization
 # https://docs.djangoproject.com/en/5.2/topics/i18n/

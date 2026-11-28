@@ -947,51 +947,25 @@ from unittest import mock
 from django.test import override_settings
 
 from .models import AIConversation, WebClip
+from .testing import (
+    FakeLLM,
+    LLM_CLIENT_TARGET as LLM_CLIENT,
+    MockLLMMixin,
+    make_pdf_bytes as _pdf_bytes,
+    make_stream_chunks as _fake_stream_chunks,
+    mock_llm,
+    unit_vector as _vec,
+)
 
 CLIP_URL = "/api/v1/library/documents/clip_from_web/"
 CHAT_URL = "/api/v1/library/ai-conversations/chat_with_content/"
 
 
-LLM_CLIENT = "library.services.llm.get_client"
-
-
 def _fake_openai_client():
-    """A stand-in for the OpenAI client (patch LLM_CLIENT) whose chat completion returns a fixed answer."""
-    client = mock.MagicMock()
-    completion = mock.MagicMock()
-    completion.model = "gpt-4o-mini"
-    completion.choices = [mock.MagicMock(message=mock.MagicMock(content="fake answer"))]
-    completion.usage.prompt_tokens = 30
-    completion.usage.completion_tokens = 12
-    client.chat.completions.create.return_value = completion
+    """Backwards-compatible wrapper around the shared FakeLLM client."""
+    client = FakeLLM().client
+    client.embeddings.create.side_effect = None
     return client
-
-
-def _fake_stream_chunks(parts, *, model="gpt-4o-mini", prompt_tokens=30, completion_tokens=12, fail_after=None):
-    """A stand-in for OpenAI's streaming chat completion response (with a final usage-only chunk)."""
-    class _Stream:
-        def __init__(self):
-            self.closed = False
-
-        def close(self):
-            self.closed = True
-
-        def __iter__(self):
-            for idx, text in enumerate(parts):
-                if fail_after is not None and idx >= fail_after:
-                    raise RuntimeError("upstream secret stack detail")
-                chunk = mock.MagicMock()
-                chunk.model = model
-                chunk.usage = None
-                chunk.choices = [mock.MagicMock(delta=mock.MagicMock(content=text))]
-                yield chunk
-            final = mock.MagicMock()
-            final.model = model
-            final.choices = []
-            final.usage = mock.MagicMock(prompt_tokens=prompt_tokens, completion_tokens=completion_tokens)
-            yield final
-
-    return _Stream()
 
 
 def _parse_sse(streaming_response) -> list[tuple[str, dict]]:
@@ -1428,11 +1402,6 @@ class LLMServiceTestCase(TestCase):
         return self._user
 
 
-def _vec(*head):
-    """A 1536-dim vector starting with ``head`` (rest zeros)."""
-    return list(head) + [0.0] * (1536 - len(head))
-
-
 @override_settings(OPENAI_API_KEY="test-key", ENABLE_EMBEDDINGS=True)
 class RAGTestCase(TestCase):
     def setUp(self):
@@ -1787,19 +1756,6 @@ class BulkUploadTestCase(TestCase):
         self.assertEqual([(c["title"], c["index"]) for c in r.data["created"]], [("a", 1), ("b", 2)])
         self.assertEqual(r.data["skipped"], [{"name": "notes.txt", "reason": "Not a PDF"}])
         self.assertNotEqual(r.data["created"][0]["folder"], r.data["created"][1]["folder"])
-
-
-def _pdf_bytes(text=None):
-    """A one-page PDF: blank (like a scan with no text layer) or with ``text``."""
-    import io as _io
-    from reportlab.pdfgen import canvas
-    buf = _io.BytesIO()
-    c = canvas.Canvas(buf)
-    if text:
-        c.drawString(72, 720, text)
-    c.showPage()
-    c.save()
-    return buf.getvalue()
 
 
 @override_settings(OPENAI_API_KEY="test-key", ENABLE_OCR=True, OCR_STRATEGY="smart", OCR_MIN_CHARS_PER_PAGE=10)
@@ -2785,3 +2741,41 @@ class AnnotationCommentsTestCase(TestCase):
     def test_human_chat_endpoint_is_removed(self):
         r = self.as_user(self.owner).get("/api/v1/library/chat-messages/")
         self.assertEqual(r.status_code, 404)
+
+
+@override_settings(OPENAI_API_KEY="test-key")
+class LLMFixtureAndNetworkGuardTestCase(TestCase):
+    """Unmocked AI calls fail fast under PaperPalTestRunner; mock_llm/MockLLMMixin handle all wrappers."""
+
+    def test_unmocked_llm_calls_are_blocked_by_test_runner(self):
+        from .services import llm
+
+        for call in (
+            lambda: llm.chat([{"role": "user", "content": "hi"}], purpose="guard"),
+            lambda: list(llm.chat_stream([{"role": "user", "content": "hi"}], purpose="guard")),
+            lambda: llm.embed(["hello"], purpose="guard"),
+            lambda: llm.transcribe(mock.MagicMock(), purpose="guard"),
+        ):
+            with self.subTest(call=call):
+                with self.assertRaisesRegex(RuntimeError, "Unmocked AI client call blocked"):
+                    call()
+
+    def test_mock_llm_context_manager_mocks_all_wrappers_and_captures_usage(self):
+        from .services import llm
+
+        with mock_llm(chat_text="ok", transcript_text="spoken", transcript_duration=2.25) as fake:
+            chat_res = llm.chat([{"role": "user", "content": "q"}], purpose="rag")
+            self.assertEqual(chat_res.text, "ok")
+
+            fake.set_stream(["a", "b"])
+            stream = llm.chat_stream([{"role": "user", "content": "q"}], purpose="rag_stream")
+            self.assertEqual(list(stream), ["a", "b"])
+
+            vecs = llm.embed(["one", "two"], purpose="embed_test")
+            self.assertEqual(len(vecs), 2)
+            self.assertEqual(len(vecs[0]), 1536)
+
+            tr = llm.transcribe(mock.MagicMock(), purpose="voice_query")
+            self.assertEqual((tr.text, tr.duration), ("spoken", 2.25))
+
+            self.assertEqual([u.purpose for u in fake.usages], ["rag", "rag_stream", "embed_test", "voice_query"])
