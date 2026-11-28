@@ -272,11 +272,27 @@ test.describe('Phase 2 — Tri-pane Library workspace (owner)', () => {
     await navDialog.getByRole('button', { name: 'My Library' }).click()
     await expect(navDialog).toBeHidden()
 
-    // Tapping a document opens bottom Sheet inspector
+    // Picking an action from the row's 3-dot menu opens that dialog without also opening Item details
     await page.getByRole('button', { name: 'Toggle sidebar' }).click()
     await page.getByRole('dialog', { name: 'Library navigation' }).getByRole('button', { name: 'All Papers' }).click()
     const firstDoc = page.locator('[data-row-key^="doc:"]').first()
     await expect(firstDoc).toBeVisible()
+
+    await firstDoc.getByRole('button', { name: /^More actions for/ }).click()
+    await page.getByRole('menuitem', { name: 'Share' }).click()
+    await expect(page.getByRole('dialog', { name: 'Share' })).toBeVisible()
+    await expect(page.getByRole('dialog', { name: 'Item details' })).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog', { name: 'Share' })).toBeHidden()
+
+    await firstDoc.getByRole('button', { name: /^More actions for/ }).click()
+    await page.getByRole('menuitem', { name: 'Rename' }).click()
+    await expect(page.getByRole('dialog', { name: /rename/i })).toBeVisible()
+    await expect(page.getByRole('dialog', { name: 'Item details' })).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog', { name: /rename/i })).toBeHidden()
+
+    // Tapping the document row itself still opens the bottom Sheet inspector
     await firstDoc.click()
     const inspectorSheet = page.getByRole('dialog', { name: 'Item details' })
     await expect(inspectorSheet).toBeVisible()
