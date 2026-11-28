@@ -265,7 +265,11 @@ def run_ocr_and_overwrite(
 METADATA_SYSTEM_PROMPT = (
     "Extract the following metadata from this research paper/document:\n"
     "- title: The document title\n"
-    "- author: Author name(s) (comma-separated if multiple)\n"
+    "- author: Author full name(s), comma-separated in 'First Last' order if multiple. "
+    "Strip any superscript affiliation letters, footnote numbers, or symbols that PDF text "
+    "extraction merges onto the end of names (e.g., 'Jane Smitha,1, John Doea,*' before an "
+    "'a Department of...' affiliation line -> 'Jane Smith, John Doe'). Omit affiliations, "
+    "emails, ORCID IDs, and markers like *, †, ‡.\n"
     "- year: Publication year (integer)\n"
     "- doi: DOI identifier (if present)\n"
     "- journal: Journal or conference name (if present)\n"

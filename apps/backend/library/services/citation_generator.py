@@ -2,8 +2,89 @@
 Citation generator for various academic citation styles.
 Generates properly formatted citations from document metadata.
 """
+import re
+import unicodedata
 from typing import Optional
 from ..models import Document
+
+_NAME_SUFFIXES = {"jr", "jr.", "sr", "sr.", "ii", "iii", "iv"}
+
+
+def _parse_author_list(authors: str) -> list[str]:
+    """Split a comma-separated (or 'and'-separated) author string into clean non-empty names."""
+    parts = [p.strip() for p in authors.split(",") if p.strip()]
+    return parts
+
+
+def _split_name(name: str) -> tuple[str, list[str], str]:
+    """Split 'First Middle Last [Jr.]' -> (last, given_parts, suffix).
+
+    Single-token names (e.g. organizations like 'OpenAI') return (name, [], '').
+    """
+    tokens = name.strip().split()
+    if len(tokens) <= 1:
+        return (name.strip(), [], "")
+
+    suffix = ""
+    if len(tokens) >= 3 and tokens[-1].lower() in _NAME_SUFFIXES:
+        suffix = tokens[-1]
+        tokens = tokens[:-1]
+
+    return (tokens[-1], tokens[:-1], suffix)
+
+
+def _initials(given: list[str]) -> str:
+    """['Nazeef', 'Tawfeeq'] -> 'N. T.'"""
+    out = []
+    for part in given:
+        cleaned = part.strip()
+        if not cleaned:
+            continue
+        if len(cleaned) == 2 and cleaned.endswith("."):
+            out.append(cleaned)
+        else:
+            out.append(f"{cleaned[0]}.")
+    return " ".join(out)
+
+
+def _format_last_initials(name: str) -> str:
+    """'Nazeef Tawfeeq Jalal' -> 'Jalal, N. T.'; 'OpenAI' -> 'OpenAI'."""
+    last, given, suffix = _split_name(name)
+    if not given:
+        return last
+    res = f"{last}, {_initials(given)}"
+    if suffix:
+        res += f", {suffix}"
+    return res
+
+
+def _format_last_first(name: str) -> str:
+    """'Nazeef Tawfeeq Jalal' -> 'Jalal, Nazeef Tawfeeq'; 'OpenAI' -> 'OpenAI'."""
+    last, given, suffix = _split_name(name)
+    if not given:
+        return last
+    res = f"{last}, {' '.join(given)}"
+    if suffix:
+        res += f", {suffix}"
+    return res
+
+
+def _format_initials_last(name: str) -> str:
+    """'Nazeef Tawfeeq Jalal' -> 'N. T. Jalal'; 'OpenAI' -> 'OpenAI'."""
+    last, given, suffix = _split_name(name)
+    if not given:
+        return last
+    res = f"{_initials(given)} {last}"
+    if suffix:
+        res += f", {suffix}"
+    return res
+
+
+def _sanitize_cite_key(text: str) -> str:
+    """Convert a surname to a safe lowercase ASCII alphanumeric BibTeX key prefix."""
+    ascii_str = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+    cleaned = re.sub(r"[^a-z0-9]", "", ascii_str.lower())
+    return cleaned or "unknown"
 
 
 class CitationGenerator:
@@ -52,21 +133,19 @@ class CitationGenerator:
         return str(self.document.publication_year) if self.document.publication_year else None
 
     def _format_apa_authors(self, authors: str) -> str:
-        """Format authors for APA style (Last, F., & Last, F.)"""
-        # For simplicity, if already formatted nicely, return as-is
-        # In production, you'd parse and reformat properly
-        author_list = [a.strip() for a in authors.split(',')]
-
+        """Format authors for APA 7th style (Last, F. M., & Last, F. M.)."""
+        author_list = [_format_last_initials(a) for a in _parse_author_list(authors)]
+        if not author_list:
+            return authors
         if len(author_list) == 1:
-            return author_list[0]
+            res = author_list[0]
         elif len(author_list) == 2:
-            return f"{author_list[0]}, & {author_list[1]}"
-        elif len(author_list) > 2:
-            # For 3+ authors, list all with & before last
-            formatted = ', '.join(author_list[:-1])
-            return f"{formatted}, & {author_list[-1]}"
-
-        return authors
+            res = f"{author_list[0]}, & {author_list[1]}"
+        elif len(author_list) <= 20:
+            res = f"{', '.join(author_list[:-1])}, & {author_list[-1]}"
+        else:
+            res = f"{', '.join(author_list[:19])}, ... {author_list[-1]}"
+        return res if res.endswith(".") else f"{res}."
 
     def generate_apa(self) -> str:
         """
@@ -125,16 +204,16 @@ class CitationGenerator:
         """
         parts = []
 
-        # Authors (Last, First, and First Last)
+        # Authors (Last, First, and First Last / Last, First, et al.)
         authors = self._get_authors()
         if authors:
-            author_list = [a.strip() for a in authors.split(',')]
+            author_list = _parse_author_list(authors)
             if len(author_list) == 1:
-                parts.append(f"{author_list[0]}.")
+                parts.append(f"{_format_last_first(author_list[0])}.")
             elif len(author_list) == 2:
-                parts.append(f"{author_list[0]}, and {author_list[1]}.")
-            else:
-                parts.append(f"{author_list[0]}, et al.")
+                parts.append(f"{_format_last_first(author_list[0])}, and {author_list[1]}.")
+            elif len(author_list) > 2:
+                parts.append(f"{_format_last_first(author_list[0])}, et al.")
 
         # Title in quotes
         title = self._get_title()
@@ -182,17 +261,21 @@ class CitationGenerator:
         """
         parts = []
 
-        # Authors
+        # Authors (First author inverted: Last, First; subsequent: First Last)
         authors = self._get_authors()
         if authors:
-            author_list = [a.strip() for a in authors.split(',')]
+            author_list = _parse_author_list(authors)
             if len(author_list) == 1:
-                parts.append(f"{author_list[0]}.")
+                parts.append(f"{_format_last_first(author_list[0])}.")
             elif len(author_list) <= 3:
-                formatted = ', '.join(author_list[:-1])
-                parts.append(f"{formatted}, and {author_list[-1]}.")
-            else:
-                parts.append(f"{author_list[0]} et al.")
+                first = _format_last_first(author_list[0])
+                rest = author_list[1:]
+                if len(rest) == 1:
+                    parts.append(f"{first}, and {rest[0]}.")
+                else:
+                    parts.append(f"{first}, {', '.join(rest[:-1])}, and {rest[-1]}.")
+            elif len(author_list) > 3:
+                parts.append(f"{_format_last_first(author_list[0])}, et al.")
 
         # Title in quotes
         title = self._get_title()
@@ -233,18 +316,22 @@ class CitationGenerator:
     def generate_ieee(self) -> str:
         """
         Generate IEEE citation.
-        Format: [1] Authors, "Title," Journal, vol. X, no. Y, pp. pages, Year.
+        Format: Authors, "Title," Journal, vol. X, no. Y, pp. pages, Year.
         """
         parts = []
 
-        # Authors (First Initial. Last)
+        # Authors (F. M. Last)
         authors = self._get_authors()
         if authors:
-            author_list = [a.strip() for a in authors.split(',')]
-            if len(author_list) <= 3:
-                parts.append(', '.join(author_list))
-            else:
-                parts.append(f"{author_list[0]} et al.")
+            author_list = [_format_initials_last(a) for a in _parse_author_list(authors)]
+            if len(author_list) == 1:
+                parts.append(f"{author_list[0]},")
+            elif len(author_list) == 2:
+                parts.append(f"{author_list[0]} and {author_list[1]},")
+            elif len(author_list) <= 3:
+                parts.append(f"{', '.join(author_list[:-1])}, and {author_list[-1]},")
+            elif len(author_list) > 3:
+                parts.append(f"{author_list[0]} et al.,")
 
         # Title in quotes
         title = self._get_title()
@@ -290,13 +377,15 @@ class CitationGenerator:
         year = self._get_year()
 
         if authors:
-            author_list = [a.strip() for a in authors.split(',')]
+            author_list = [_format_last_initials(a) for a in _parse_author_list(authors)]
             if len(author_list) == 1:
                 author_str = author_list[0]
             elif len(author_list) == 2:
                 author_str = f"{author_list[0]} and {author_list[1]}"
-            else:
+            elif len(author_list) > 2:
                 author_str = f"{author_list[0]} et al."
+            else:
+                author_str = authors
 
             if year:
                 parts.append(f"{author_str} ({year})")
@@ -341,11 +430,12 @@ class CitationGenerator:
         # Create citation key from first author last name and year
         cite_key = "unknown"
         authors = self._get_authors()
+        author_list = _parse_author_list(authors) if authors else []
         year = self._get_year()
 
-        if authors:
-            first_author = authors.split(',')[0].strip().split()[-1]
-            cite_key = first_author.lower().replace(' ', '')
+        if author_list:
+            first_last, _, _ = _split_name(author_list[0])
+            cite_key = _sanitize_cite_key(first_last)
             if year:
                 cite_key += year
 
@@ -358,9 +448,9 @@ class CitationGenerator:
         title = self._get_title()
         lines.append(f'  title = {{{title}}},')
 
-        # Author
-        if authors:
-            lines.append(f'  author = {{{authors}}},')
+        # Author (BibTeX requires ' and ' between authors)
+        if author_list:
+            lines.append(f'  author = {{{" and ".join(author_list)}}},')
 
         # Year
         if year:

@@ -4678,3 +4678,71 @@ class ReembedCommandTestCase(MockLLMMixin, TestCase):
         from django.core.management.base import CommandError
         with self.assertRaisesRegex(CommandError, "LLM_API_KEY"):
             self.run_command()
+
+
+class CitationAndMetadataPromptTestCase(TestCase):
+    """Tests for CitationGenerator author formatting and metadata extraction prompt."""
+
+    def _make_doc(self, **kwargs):
+        defaults = dict(
+            title="fallback.pdf",
+            extracted_title="Sources set the ceiling: claim-level verification of LLM-written drug interaction explanations",
+            author="Nazeef Tawfeeq Jalal, Obayed Ur Rahman, Shumaiha Rahman, Sami Uddin, Riasat Khan",
+            publication_year=2025,
+            journal="Journal of Biomedical Informatics",
+            volume="162",
+            issue="3",
+            pages="101-115",
+            doi="10.1016/j.jbi.2025.101",
+        )
+        defaults.update(kwargs)
+        return Document(**defaults)
+
+    def test_apa_formats_author_initials_and_ampersand(self):
+        from library.services.citation_generator import CitationGenerator
+
+        cit = CitationGenerator(self._make_doc()).generate("apa")
+        self.assertTrue(
+            cit.startswith(
+                "Jalal, N. T., Rahman, O. U., Rahman, S., Uddin, S., & Khan, R. (2025)."
+            ),
+            cit,
+        )
+
+    def test_mla_and_chicago_invert_first_author(self):
+        from library.services.citation_generator import CitationGenerator
+
+        doc2 = self._make_doc(author="Nazeef Tawfeeq Jalal, Obayed Ur Rahman")
+        self.assertTrue(CitationGenerator(doc2).generate("mla").startswith("Jalal, Nazeef Tawfeeq, and Obayed Ur Rahman."))
+        self.assertTrue(CitationGenerator(self._make_doc()).generate("mla").startswith("Jalal, Nazeef Tawfeeq, et al."))
+        self.assertTrue(CitationGenerator(doc2).generate("chicago").startswith("Jalal, Nazeef Tawfeeq, and Obayed Ur Rahman."))
+        self.assertTrue(CitationGenerator(self._make_doc()).generate("chicago").startswith("Jalal, Nazeef Tawfeeq, et al."))
+
+    def test_ieee_and_harvard_author_formatting(self):
+        from library.services.citation_generator import CitationGenerator
+
+        doc2 = self._make_doc(author="Nazeef Tawfeeq Jalal, Obayed Ur Rahman")
+        self.assertTrue(CitationGenerator(doc2).generate("ieee").startswith("N. T. Jalal and O. U. Rahman, \"Sources"))
+        self.assertTrue(CitationGenerator(self._make_doc()).generate("ieee").startswith("N. T. Jalal et al., \"Sources"))
+        self.assertTrue(CitationGenerator(doc2).generate("harvard").startswith("Jalal, N. T. and Rahman, O. U. (2025)"))
+        self.assertTrue(CitationGenerator(self._make_doc()).generate("harvard").startswith("Jalal, N. T. et al. (2025)"))
+
+    def test_bibtex_uses_and_separator_and_ascii_key(self):
+        from library.services.citation_generator import CitationGenerator
+
+        bib = CitationGenerator(self._make_doc(author="José García-López, Obayed Ur Rahman")).generate("bibtex")
+        self.assertIn("@article{garcialopez2025,", bib)
+        self.assertIn("author = {José García-López and Obayed Ur Rahman},", bib)
+
+    def test_single_token_organization_author_preserved(self):
+        from library.services.citation_generator import CitationGenerator
+
+        doc = self._make_doc(author="OpenAI")
+        self.assertTrue(CitationGenerator(doc).generate("apa").startswith("OpenAI. (2025)."))
+        self.assertTrue(CitationGenerator(doc).generate("ieee").startswith("OpenAI, \"Sources"))
+
+    def test_metadata_prompt_instructs_stripping_superscript_affiliations(self):
+        from library.tasks import METADATA_SYSTEM_PROMPT
+
+        self.assertIn("superscript affiliation", METADATA_SYSTEM_PROMPT.lower())
+        self.assertIn("First Last", METADATA_SYSTEM_PROMPT)
