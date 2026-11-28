@@ -225,6 +225,10 @@ SOCIALACCOUNT_PROVIDERS = {
 # Demo login & optional Cloudflare Turnstile verification.
 DEMO_USERNAME = os.getenv("DEMO_USERNAME", "demo").strip() or "demo"
 DEMO_LOGIN_ENABLED = env_bool("DEMO_LOGIN_ENABLED", True)
+# The demo library (`manage.py seed_demo`, library/demo/): where the papers' PDFs are cached
+# (gitignored), and the UTC hour of the nightly reset of what visitors changed (-1 turns it off).
+DEMO_PAPERS_DIR = Path(os.getenv("DEMO_PAPERS_DIR", "") or BASE_DIR / "demo-papers")
+DEMO_RESET_HOUR_UTC = int(os.getenv("DEMO_RESET_HOUR_UTC", "3"))
 TURNSTILE_SECRET_KEY = os.getenv("TURNSTILE_SECRET_KEY", "").strip()
 
 # Django admin: mounted only when ADMIN_URL is set to a non-obvious path (never "admin/").
