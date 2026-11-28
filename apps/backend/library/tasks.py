@@ -13,6 +13,7 @@ from celery import shared_task
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
+from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile, File
 from tenacity import retry, stop_after_attempt, wait_exponential
 
@@ -495,26 +496,33 @@ def ai_pages(page_texts: list[str]) -> list[str]:
 
 
 def apply_metadata(document: Document, metadata: Dict[str, Any]) -> None:
-    """Store the LLM's metadata reply on the document (best-effort, truncated to the columns)."""
+    """
+    Store the LLM's metadata reply on the document (best-effort, truncated to the columns).
+
+    Each value is checked against its model field first and dropped if it doesn't pass:
+    ``Document.save()`` runs ``full_clean()``, so one bad value (an invalid URL) would otherwise
+    fail the whole document.
+    """
     if not metadata:
         return
+    values: Dict[str, Any] = {}
 
     title = metadata.get('title')
     if title:
-        document.extracted_title = str(title)[:500]
+        values['extracted_title'] = str(title)[:500]
 
     # Author could be a string or a list
     author = metadata.get('author')
     if author:
         if isinstance(author, list):
-            document.author = ', '.join(str(a) for a in author)[:500]
+            values['author'] = ', '.join(str(a) for a in author)[:500]
         else:
-            document.author = str(author)[:500]
+            values['author'] = str(author)[:500]
 
     year = metadata.get('year')
     if year and isinstance(year, (int, str)):
         try:
-            document.publication_year = int(year)
+            values['publication_year'] = int(year)
         except (ValueError, TypeError):
             pass
 
@@ -522,7 +530,7 @@ def apply_metadata(document: Document, metadata: Dict[str, Any]) -> None:
     for field, limit in (('doi', 100), ('journal', 300), ('volume', 50), ('issue', 50), ('pages', 50), ('publisher', 300)):
         value = metadata.get(field)
         if value:
-            setattr(document, field, str(value)[:limit])
+            values[field] = str(value)[:limit]
 
     url = metadata.get('url')
     if url:
@@ -530,9 +538,14 @@ def apply_metadata(document: Document, metadata: Dict[str, Any]) -> None:
         # Add https:// if URL doesn't have a scheme
         if url_str and not url_str.startswith(('http://', 'https://')):
             url_str = 'https://' + url_str
-        # Basic validation - only save if it looks like a URL
-        if url_str.startswith('https://') and '.' in url_str:
-            document.url = url_str[:200]
+        if url_str.startswith('https://'):
+            values['url'] = url_str[:200]
+
+    for name, value in values.items():
+        try:
+            setattr(document, name, Document._meta.get_field(name).clean(value, document))
+        except ValidationError:
+            logger.info(f"Document {document.id}: ignoring the metadata {name} {str(value)[:80]!r}: not valid")
 
     document.save(update_fields=[
         'extracted_title', 'author', 'publication_year',
@@ -985,6 +998,27 @@ def cleanup_expired_exports():
         'deleted_size_mb': round(deleted_size_mb, 2),
         'errors': errors
     }
+
+
+@shared_task
+def reset_demo_account():
+    """
+    Nightly (beat, ``DEMO_RESET_HOUR_UTC``): throw away what demo visitors changed and put the
+    demo library's sample annotations, notebook and AI conversation back. No AI calls.
+    """
+    from .demo.seed import reset_demo_content
+
+    report = reset_demo_content()
+    if report is None:
+        logger.info("Demo reset: there is no demo user (run manage.py seed_demo)")
+        return None
+    for skipped in report.skipped:
+        logger.warning(f"Demo reset: skipped {skipped}")
+    logger.info(
+        f"Demo reset: {report.documents} papers, {report.annotations} annotations, "
+        f"{report.conversations} conversations"
+    )
+    return {"documents": report.documents, "annotations": report.annotations, "skipped": len(report.skipped)}
 
 
 def embed_web_clip(clip: WebClip) -> int:

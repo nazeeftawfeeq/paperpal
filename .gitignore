@@ -17,6 +17,8 @@ apps/backend/documents/
 apps/backend/diagnostics/
 # Model eval output and its downloaded papers (manage.py eval_models)
 apps/backend/eval-results/
+# The demo account's papers, downloaded by manage.py seed_demo
+apps/backend/demo-papers/
 # Celery Beat local scheduler state (SQLite/shelve db + WAL files)
 celerybeat-schedule*
 celerybeat.pid

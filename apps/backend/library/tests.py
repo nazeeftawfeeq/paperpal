@@ -4760,3 +4760,27 @@ class CitationAndMetadataPromptTestCase(TestCase):
 
         self.assertIn("superscript affiliation", METADATA_SYSTEM_PROMPT.lower())
         self.assertIn("First Last", METADATA_SYSTEM_PROMPT)
+
+
+class ApplyMetadataTestCase(TestCase):
+    """The LLM's metadata reply is stored best-effort: a bad URL is dropped, not fatal."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(username="meta", password="testpass123")
+        self.doc = Document.objects.create(
+            owner=self.user, title="paper",
+            file=SimpleUploadedFile("paper.pdf", tiny_pdf(), content_type="application/pdf"),
+        )
+
+    def test_invalid_url_is_ignored_and_the_rest_is_saved(self):
+        from .tasks import apply_metadata
+        # Document.save() runs full_clean(): one bad value used to fail the whole document.
+        apply_metadata(self.doc, {"title": "Real title", "url": "arxiv.org/abs/2201.11903 [cs.CL]", "year": 2022})
+        self.doc.refresh_from_db()
+        self.assertEqual((self.doc.extracted_title, self.doc.publication_year, self.doc.url), ("Real title", 2022, ""))
+
+    def test_valid_url_gets_https(self):
+        from .tasks import apply_metadata
+        apply_metadata(self.doc, {"url": "arxiv.org/abs/2201.11903"})
+        self.doc.refresh_from_db()
+        self.assertEqual(self.doc.url, "https://arxiv.org/abs/2201.11903")

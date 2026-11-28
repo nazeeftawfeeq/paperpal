@@ -10,6 +10,7 @@ from .models import (
     AIConversation, WebClip, WebClipChunk, ReadingState, ZoomMode,
     DocumentNote, Tag, ANNOTATION_COLOR_MEANINGS,
 )
+from accounts.demo import is_demo_user
 from .permissions import effective_role_for_folder, effective_role_for_document, ShareRole as SR, ROLE_ORDER
 
 User = get_user_model()
@@ -665,9 +666,18 @@ class FolderSerializer(serializers.ModelSerializer):
         return value
 
 
-# --- Shares (unchanged from your version) ------------------------------------
+# --- Shares --------------------------------------------------------------------
 
-class FolderShareSerializer(serializers.ModelSerializer):
+class NoDemoRecipientMixin:
+    """Nothing can be shared with the demo account: every demo visitor would see it."""
+
+    def validate_user_id(self, user):
+        if is_demo_user(user):
+            raise serializers.ValidationError("You can't share with the demo account.")
+        return user
+
+
+class FolderShareSerializer(NoDemoRecipientMixin, serializers.ModelSerializer):
     user = SimpleUserSerializer(read_only=True)
     user_id = serializers.PrimaryKeyRelatedField(
         source="user", queryset=User.objects.all(), write_only=True
@@ -691,7 +701,7 @@ class FolderShareSerializer(serializers.ModelSerializer):
         return super().create(validated)
 
 
-class DocumentShareSerializer(serializers.ModelSerializer):
+class DocumentShareSerializer(NoDemoRecipientMixin, serializers.ModelSerializer):
     user = SimpleUserSerializer(read_only=True)
     user_id = serializers.PrimaryKeyRelatedField(
         source="user", queryset=User.objects.all(), write_only=True
