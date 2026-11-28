@@ -13,7 +13,6 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 from pathlib import Path
 from dotenv import load_dotenv
 import json, os, sys, dj_database_url
-from datetime import timedelta
 
 from django.core.exceptions import ImproperlyConfigured
 
@@ -57,8 +56,14 @@ INSTALLED_APPS = [
     'rest_framework',
     'corsheaders',
     'django_celery_results',
+    'allauth',
+    'allauth.account',
+    'allauth.socialaccount',
+    'allauth.headless',
+    'allauth.socialaccount.providers.google',
+    'allauth.socialaccount.providers.github',
     'accounts',
-    'library'
+    'library',
 ]
 
 MIDDLEWARE = [
@@ -68,49 +73,169 @@ MIDDLEWARE = [
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
+    'allauth.account.middleware.AccountMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
 
+AUTHENTICATION_BACKENDS = [
+    "django.contrib.auth.backends.ModelBackend",
+    "allauth.account.auth_backends.AuthenticationBackend",
+]
+
 REST_FRAMEWORK = {
+    # ExtensionTokenAuthentication is first so unauthenticated requests get HTTP 401
+    # (with WWW-Authenticate: Token) instead of SessionAuthentication's 403.
     "DEFAULT_AUTHENTICATION_CLASSES": (
-        "rest_framework_simplejwt.authentication.JWTAuthentication",
+        "accounts.authentication.ExtensionTokenAuthentication",
+        "rest_framework.authentication.SessionAuthentication",
     ),
     "DEFAULT_PERMISSION_CLASSES": ("rest_framework.permissions.IsAuthenticated",),
+    "DEFAULT_THROTTLE_RATES": {
+        "demo_login": os.getenv("THROTTLE_DEMO_LOGIN", "10/hour"),
+        "extension_token": os.getenv("THROTTLE_EXTENSION_TOKEN", "5/hour"),
+    },
 }
 
 
+# ============================================================================
+# AUTHENTICATION, COOKIES, CORS & CSRF (django-allauth headless + social-only)
+# ============================================================================
 
-SIMPLE_JWT = {
-    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=30),   
-    "REFRESH_TOKEN_LIFETIME": timedelta(days=30),     
-    "ROTATE_REFRESH_TOKENS": False,
-    "BLACKLIST_AFTER_ROTATION": False,
-    "AUTH_HEADER_TYPES": ("Bearer",),
-}
+TESTING = sys.argv[1:2] == ["test"]
 
+FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:5173").rstrip("/")
 
-# CORS Configuration - can be customized via CORS_ORIGINS env variable
+# Cookies: httpOnly session cookie, Lax SameSite, Secure outside local HTTP dev / tests.
+# In production set SESSION_COOKIE_DOMAIN (e.g. ".paperpal.example.com") so the frontend
+# and api subdomain share same-site cookies.
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SAMESITE = "Lax"
+SESSION_COOKIE_SECURE = env_bool("SESSION_COOKIE_SECURE", not DEBUG and not TESTING)
+SESSION_COOKIE_DOMAIN = os.getenv("SESSION_COOKIE_DOMAIN", "").strip() or None
+
+CSRF_COOKIE_HTTPONLY = False  # SPA reads csrftoken cookie to send X-CSRFToken header
+CSRF_COOKIE_SAMESITE = "Lax"
+CSRF_COOKIE_SECURE = env_bool("CSRF_COOKIE_SECURE", not DEBUG and not TESTING)
+CSRF_COOKIE_DOMAIN = os.getenv("CSRF_COOKIE_DOMAIN", "").strip() or SESSION_COOKIE_DOMAIN
+
+# CORS Configuration - explicit origins only; credentials enabled for cookie sessions.
+CORS_ALLOW_CREDENTIALS = True
+CORS_ALLOW_ALL_ORIGINS = False
 CORS_ORIGINS_ENV = os.getenv(
     "CORS_ORIGINS",
-    "http://localhost:5173,http://127.0.0.1:5173"
+    "http://localhost:5173,http://127.0.0.1:5173",
 )
-CORS_ALLOWED_ORIGINS = [origin.strip() for origin in CORS_ORIGINS_ENV.split(",") if origin.strip()]
+CORS_ALLOWED_ORIGINS = [
+    origin.strip() for origin in CORS_ORIGINS_ENV.split(",") if origin.strip()
+]
 
-# Allow Chrome extension origins during development
-# In production, you would specify the exact extension ID
-CHROME_EXTENSION_REGEX = os.getenv(
-    "CHROME_EXTENSION_REGEX",
-    r"^chrome-extension://[a-z]+$"  # Chrome extension IDs are lowercase letters
-)
+# Chrome extension origin: pin EXTENSION_ID in production (chrome-extension://<id>).
+# A wildcard regex is only allowed as a dev default when DEBUG=True and EXTENSION_ID is unset.
+EXTENSION_ID = os.getenv("EXTENSION_ID", "").strip()
+if EXTENSION_ID:
+    ext_origin = f"chrome-extension://{EXTENSION_ID}"
+    if ext_origin not in CORS_ALLOWED_ORIGINS:
+        CORS_ALLOWED_ORIGINS.append(ext_origin)
+
+_default_ext_regex = r"^chrome-extension://[a-z]+$" if (DEBUG and not EXTENSION_ID) else ""
+CHROME_EXTENSION_REGEX = os.getenv("CHROME_EXTENSION_REGEX", _default_ext_regex).strip()
 if CHROME_EXTENSION_REGEX:
-    CORS_ALLOW_ALL_ORIGINS = False
-    # Chrome extensions use chrome-extension:// protocol
-    # We need to use CORS_ALLOWED_ORIGIN_REGEXES for extension support
-    import re
-    CORS_ALLOWED_ORIGIN_REGEXES = [
-        CHROME_EXTENSION_REGEX,
+    CORS_ALLOWED_ORIGIN_REGEXES = [CHROME_EXTENSION_REGEX]
+
+CSRF_TRUSTED_ORIGINS_ENV = os.getenv("CSRF_TRUSTED_ORIGINS", "").strip()
+if CSRF_TRUSTED_ORIGINS_ENV:
+    CSRF_TRUSTED_ORIGINS = [
+        origin.strip() for origin in CSRF_TRUSTED_ORIGINS_ENV.split(",") if origin.strip()
     ]
+else:
+    CSRF_TRUSTED_ORIGINS = [
+        origin for origin in CORS_ALLOWED_ORIGINS if origin.startswith(("http://", "https://"))
+    ]
+
+# django-allauth: headless browser mode, OAuth providers only (Google + GitHub).
+HEADLESS_ONLY = True
+HEADLESS_CLIENTS = ("browser",)
+HEADLESS_FRONTEND_URLS = {
+    "account_signup": f"{FRONTEND_URL}/login",
+    "socialaccount_login_error": f"{FRONTEND_URL}/login?error=social",
+}
+
+SOCIALACCOUNT_ONLY = True
+ACCOUNT_LOGIN_METHODS = {"email"}
+ACCOUNT_SIGNUP_FIELDS = ["email*"]
+ACCOUNT_UNIQUE_EMAIL = True
+ACCOUNT_EMAIL_VERIFICATION = "none"
+ACCOUNT_USERNAME_BLACKLIST = ["demo", "admin", "root", "system"]
+ACCOUNT_ADAPTER = "accounts.adapters.AccountAdapter"
+
+SOCIALACCOUNT_ADAPTER = "accounts.adapters.SocialAccountAdapter"
+SOCIALACCOUNT_AUTO_SIGNUP = True
+SOCIALACCOUNT_QUERY_EMAIL = True
+SOCIALACCOUNT_EMAIL_VERIFICATION = "none"
+SOCIALACCOUNT_EMAIL_AUTHENTICATION = True
+SOCIALACCOUNT_EMAIL_AUTHENTICATION_AUTO_CONNECT = True
+SOCIALACCOUNT_STORE_TOKENS = False
+
+GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "").strip()
+GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET", "").strip()
+GITHUB_CLIENT_ID = os.getenv("GITHUB_CLIENT_ID", "").strip()
+GITHUB_CLIENT_SECRET = os.getenv("GITHUB_CLIENT_SECRET", "").strip()
+
+SOCIALACCOUNT_PROVIDERS = {
+    "google": {
+        "SCOPE": ["openid", "profile", "email"],
+        "AUTH_PARAMS": {"access_type": "online"},
+        "FETCH_USERINFO": True,
+        **(
+            {
+                "APP": {
+                    "client_id": GOOGLE_CLIENT_ID,
+                    "secret": GOOGLE_CLIENT_SECRET,
+                    "key": "",
+                }
+            }
+            if GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET
+            else {}
+        ),
+    },
+    "github": {
+        "SCOPE": ["user:email"],
+        "VERIFIED_EMAIL": False,
+        **(
+            {
+                "APP": {
+                    "client_id": GITHUB_CLIENT_ID,
+                    "secret": GITHUB_CLIENT_SECRET,
+                    "key": "",
+                }
+            }
+            if GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET
+            else {}
+        ),
+    },
+}
+
+# Demo login & optional Cloudflare Turnstile verification.
+DEMO_USERNAME = os.getenv("DEMO_USERNAME", "demo").strip() or "demo"
+DEMO_LOGIN_ENABLED = env_bool("DEMO_LOGIN_ENABLED", True)
+TURNSTILE_SECRET_KEY = os.getenv("TURNSTILE_SECRET_KEY", "").strip()
+
+# Django admin: mounted only when ADMIN_URL is set to a non-obvious path (never "admin/").
+_raw_admin_url = os.getenv("ADMIN_URL", "").strip().lstrip("/")
+if _raw_admin_url and not _raw_admin_url.endswith("/"):
+    _raw_admin_url += "/"
+if _raw_admin_url.lower() == "admin/":
+    raise ImproperlyConfigured(
+        "ADMIN_URL must not be 'admin/' — choose a non-obvious path such as 'manage-7f3k/'."
+    )
+ADMIN_URL = _raw_admin_url
+ADMIN_LOGIN_RATE_LIMIT = int(os.getenv("ADMIN_LOGIN_RATE_LIMIT", "5"))
+ADMIN_LOGIN_RATE_WINDOW_SECONDS = int(os.getenv("ADMIN_LOGIN_RATE_WINDOW_SECONDS", "60"))
+
+# Reverse proxy IP trust (for admin login throttle & allauth rate limits).
+ALLAUTH_TRUSTED_PROXY_COUNT = int(os.getenv("TRUSTED_PROXY_COUNT", "0"))
+ALLAUTH_TRUSTED_CLIENT_IP_HEADER = os.getenv("TRUSTED_CLIENT_IP_HEADER", "").strip() or None
 
 
 
@@ -144,7 +269,6 @@ MEDIA_ROOT = BASE_DIR / "media"
 
 
 # PostgreSQL with pgvector is required; there is no SQLite fallback (it can't run the vector migrations).
-TESTING = sys.argv[1:2] == ["test"]
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 if not DATABASE_URL:
     raise ImproperlyConfigured("DATABASE_URL must be set (PostgreSQL with the pgvector extension).")
@@ -275,10 +399,29 @@ if USE_R2:
 
 
 # ============================================================================
-# CELERY CONFIGURATION
+# CACHE & CELERY CONFIGURATION
 # ============================================================================
 
-CELERY_BROKER_URL = os.getenv('REDIS_URL', 'redis://localhost:6379/0')
+REDIS_URL = os.getenv('REDIS_URL', 'redis://localhost:6379/0')
+CELERY_BROKER_URL = REDIS_URL
+
+# Use Redis for throttling/caching in dev and prod; use in-memory cache during `manage.py test`
+# so tests stay isolated and don't require a live Redis server in CI.
+if TESTING or not REDIS_URL:
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+            "LOCATION": "paperpal-test-cache",
+        }
+    }
+else:
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.redis.RedisCache",
+            "LOCATION": os.getenv("REDIS_CACHE_URL", REDIS_URL),
+            "KEY_PREFIX": "paperpal",
+        }
+    }
 CELERY_RESULT_BACKEND = 'django-db'
 CELERY_CACHE_BACKEND = 'django-cache'
 

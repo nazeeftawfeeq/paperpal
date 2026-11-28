@@ -3,6 +3,8 @@ from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 
+from accounts.demo import DisallowDemoWrite
+
 from ..models import AIConversation, WebClip
 from ..serializers import AIConversationSerializer, WebClipSerializer
 
@@ -13,7 +15,7 @@ class WebClipViewSet(viewsets.ModelViewSet):
     Each user can only see and manage their own web clips.
     """
     serializer_class = WebClipSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, DisallowDemoWrite]
     http_method_names = ['get', 'delete', 'head', 'options']  # No POST/PUT/PATCH - use clip_from_web
 
     def get_queryset(self):
