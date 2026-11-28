@@ -3,9 +3,12 @@ The single entry point for AI provider calls (chat, embeddings, transcription).
 
 Every call site goes through these wrappers instead of building its own client, so that:
 - there is one cached client per API key and base URL (connection reuse, one place to configure it);
+- every call is checked first by the call guards below (``quotas.ensure_ai_available``: the
+  ``AI_ENABLED`` kill switch and the ``AI_DAILY_BUDGET_USD`` circuit breaker), which raise
+  ``AIUnavailable`` instead of calling the provider;
 - every call reports what it used (provider, model, tokens, audio seconds, cost) through the
-  usage hooks below, which per-user quotas and the daily budget will build on
-  (specs/ai-cost-limits.md);
+  usage hooks below (``quotas.record_usage`` writes a ``UsageEvent`` row per call, which the
+  per-user quotas and the daily budget count; specs/ai-cost-limits.md);
 - switching providers (specs/ai-providers.md) is a change to this file and settings only.
 
 Providers: chat and embeddings go to OpenRouter (``LLM_BASE_URL`` / ``LLM_API_KEY``). Chat sends
@@ -68,6 +71,9 @@ class Usage:
     user_id: Optional[int] = None
     cost_usd: Optional[float] = None  # what the provider charged, when it says (OpenRouter does)
     host: Optional[str] = None  # the upstream host that served an OpenRouter request
+    # A stream that ended early (Stop generating, a dropped connection, an upstream error):
+    # the provider sent no usage, so the tokens are estimated from the text.
+    partial: bool = False
 
 
 UsageHook = Callable[[Usage], None]
@@ -85,11 +91,67 @@ def unregister_usage_hook(hook: UsageHook) -> None:
         _usage_hooks.remove(hook)
 
 
+# ---------------------------------------------------------------------------
+# Call guards
+# ---------------------------------------------------------------------------
+
+class AIUnavailable(Exception):
+    """
+    AI is off site-wide: ``AI_ENABLED`` is off (``reason="disabled"``) or today's spend reached
+    ``AI_DAILY_BUDGET_USD`` (``reason="budget"``). Raised by a call guard before any provider
+    request; views answer HTTP 503 and processing skips the AI steps.
+    """
+
+    def __init__(self, reason: str, message: str) -> None:
+        super().__init__(message)
+        self.reason = reason
+        self.message = message
+
+
+# ``guard(kind, purpose, user_id)`` runs before every provider call and raises to stop it.
+CallGuard = Callable[[str, str, Optional[int]], None]
+_call_guards: list[CallGuard] = []
+
+
+def register_call_guard(guard: CallGuard) -> None:
+    """Run ``guard(kind, purpose, user_id)`` before every provider call (it raises to block it)."""
+    if guard not in _call_guards:
+        _call_guards.append(guard)
+
+
+def unregister_call_guard(guard: CallGuard) -> None:
+    if guard in _call_guards:
+        _call_guards.remove(guard)
+
+
+def _guard(kind: str, purpose: str, user: Any) -> None:
+    # Unlike usage hooks, a failing guard stops the call: spending is refused, not allowed.
+    for guard in list(_call_guards):
+        guard(kind, purpose, _user_id(user))
+
+
+def estimate_tokens(text: str) -> int:
+    """A rough token count (4 characters a token) for usage the provider didn't report."""
+    return max(0, -(-len(text or "") // 4))
+
+
+def _messages_text(messages: list[dict]) -> str:
+    parts = []
+    for message in messages or ():
+        content = message.get("content") if isinstance(message, dict) else None
+        if isinstance(content, str):
+            parts.append(content)
+        elif isinstance(content, list):  # multi-part content
+            parts.extend(str(p.get("text", "")) for p in content if isinstance(p, dict))
+    return "\n".join(parts)
+
+
 def _log_usage(usage: Usage) -> None:
     logger.info(
-        "AI usage: kind=%s purpose=%s model=%s host=%s in=%s out=%s audio_s=%s items=%s pages=%s cost=%s user=%s",
+        "AI usage: kind=%s purpose=%s model=%s host=%s in=%s out=%s audio_s=%s items=%s pages=%s cost=%s user=%s%s",
         usage.kind, usage.purpose, usage.model, usage.host, usage.input_tokens, usage.output_tokens,
         usage.audio_seconds, usage.items, usage.pages, usage.cost_usd, usage.user_id,
+        " (partial)" if usage.partial else "",
     )
 
 
@@ -278,8 +340,10 @@ def chat(
 
     ``params`` are passed through to the API (temperature, max_tokens, response_format, ...).
     ``model`` defaults to ``LLM_CHAT_MODEL`` with ``LLM_FALLBACK_MODELS`` behind it.
-    Raises the provider's exception on failure; callers decide whether to retry or degrade.
+    Raises ``AIUnavailable`` when a call guard refuses the call, or the provider's exception on
+    failure; callers decide whether to retry or degrade.
     """
+    _guard("chat", purpose, user)
     model, params = _chat_request(model, params)
     response = _create_completion(model, messages, params)
     usage = getattr(response, "usage", None)
@@ -384,6 +448,10 @@ class ChatStream:
     Once iteration finishes normally, ``result`` holds the complete ``ChatResult`` and
     usage hooks have been called with the provider's final usage chunk. Use ``close()``
     (or a ``with`` block) so an early disconnect closes the underlying HTTP stream.
+
+    A stream that ends early (closed before the end, or an upstream error) was still paid for
+    and still counts against quotas, so it is reported as a ``partial`` usage with token counts
+    estimated from the prompt and the text received so far.
     """
 
     def __init__(
@@ -393,19 +461,42 @@ class ChatStream:
         model: str,
         purpose: str,
         user: Any,
+        messages: Optional[list[dict]] = None,
     ) -> None:
         self._raw_stream = raw_stream
         self._model = model
         self._purpose = purpose
         self._user = user
+        self._messages = messages or []
         self._closed = False
         self._consumed = False
+        self._reported = False
+        self._parts: list[str] = []
+        self._resolved_model = model
+        self._host: Optional[str] = None
         self.result: Optional[ChatResult] = None
+
+    def _report_partial(self) -> None:
+        if self._reported:
+            return
+        self._reported = True
+        _report(Usage(
+            kind="chat",
+            purpose=self._purpose,
+            provider=CHAT_PROVIDER,
+            model=self._resolved_model,
+            input_tokens=estimate_tokens(_messages_text(self._messages)),
+            output_tokens=estimate_tokens("".join(self._parts)),
+            user_id=_user_id(self._user),
+            host=self._host,
+            partial=True,
+        ))
 
     def close(self) -> None:
         if self._closed:
             return
         self._closed = True
+        self._report_partial()
         closer = getattr(self._raw_stream, "close", None)
         if callable(closer):
             try:
@@ -423,7 +514,7 @@ class ChatStream:
         if self._consumed:
             return
         self._consumed = True
-        parts: list[str] = []
+        parts = self._parts
         resolved_model = self._model
         input_tokens = 0
         output_tokens = 0
@@ -434,6 +525,7 @@ class ChatStream:
             for chunk in self._raw_stream:
                 resolved_model = _text(getattr(chunk, "model", None)) or resolved_model
                 host = _text(getattr(chunk, "provider", None)) or host
+                self._resolved_model, self._host = resolved_model, host
                 usage = getattr(chunk, "usage", None)
                 if usage is not None:
                     input_tokens = getattr(usage, "prompt_tokens", 0) or 0
@@ -456,6 +548,7 @@ class ChatStream:
                 host=host,
                 finish_reason=finish_reason,
             )
+            self._reported = True
             _report(Usage(
                 kind="chat",
                 purpose=self._purpose,
@@ -486,13 +579,14 @@ def chat_stream(
     it; OpenRouter always sends usage) so every streaming call still reports token usage to
     registered hooks once it completes.
     """
+    _guard("chat", purpose, user)
     params = dict(params)
     params.pop("stream", None)
     stream_options = dict(params.pop("stream_options", None) or {})
     stream_options.setdefault("include_usage", True)
     model, params = _chat_request(model, params)
     raw = _create_completion(model, messages, {**params, "stream": True, "stream_options": stream_options})
-    return ChatStream(raw, model=model, purpose=purpose, user=user)
+    return ChatStream(raw, model=model, purpose=purpose, user=user, messages=messages)
 
 
 # ---------------------------------------------------------------------------
@@ -554,6 +648,7 @@ def embed(
         raise ValueError(f"Unknown embedding input type: {input_type!r}")
     if not texts:
         return []
+    _guard("embed", purpose, user)
     model = settings.EMBED_MODEL
     dimensions = settings.EMBED_DIMENSIONS
     inputs = [query_input(text) for text in texts] if input_type == "query" else list(texts)
@@ -644,6 +739,7 @@ def transcribe(
     language: Optional[str] = None,
 ) -> Transcript:
     """Transcribe an audio file-like object with Groq Whisper (``temperature=0``, ``verbose_json``)."""
+    _guard("transcribe", purpose, user)
     model = settings.STT_MODEL
     kwargs: dict[str, Any] = {
         "model": model,

@@ -165,6 +165,8 @@ def _embed_with_retries(texts: List[str], *, purpose: str, user, input_type: str
     for attempt in range(EMBED_MAX_ATTEMPTS):
         try:
             return llm.embed(texts, purpose=purpose, user=user, input_type=input_type)
+        except llm.AIUnavailable:
+            raise  # AI is off or over budget: retrying won't help
         except Exception as e:
             if attempt == EMBED_MAX_ATTEMPTS - 1:
                 logger.error(f"Embedding request ({len(texts)} texts) failed after {EMBED_MAX_ATTEMPTS} attempts: {e}")

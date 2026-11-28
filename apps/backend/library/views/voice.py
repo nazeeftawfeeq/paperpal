@@ -7,12 +7,20 @@ from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from django.conf import settings
+
+from .. import quotas
 from ..models import Document
 from ..permissions import effective_role_for_document
 from ..serializers import VoiceQuerySerializer, first_error_message
+from ..services import llm
 from ..services.voice_service import get_document_terms
+from ..throttling import UserScopedRateThrottle
 
 logger = logging.getLogger(__name__)
+
+# Seconds a transcript may run past MAX_VOICE_SECONDS (the recorder stops a little late).
+VOICE_SECONDS_SLACK = 5
 
 
 class VoiceQueryView(APIView):
@@ -31,9 +39,14 @@ class VoiceQueryView(APIView):
         - context_terms: Technical terms used for context
         - duration: Audio duration in seconds
         - language: Detected language
+
+    Rate-limited (``voice`` scope), counts against ``QUOTA_VOICE_PER_DAY`` (429) and needs AI
+    to be on (503). A transcript much longer than ``MAX_VOICE_SECONDS`` is refused (400).
     """
     parser_classes = [MultiPartParser, FormParser]
     permission_classes = [permissions.IsAuthenticated]
+    throttle_classes = [UserScopedRateThrottle]
+    throttle_scope = "voice"
 
     def post(self, request):
         from ..services.voice_service import (
@@ -68,6 +81,9 @@ class VoiceQueryView(APIView):
                     status=status.HTTP_403_FORBIDDEN
                 )
 
+        quotas.ensure_ai_available()
+        quotas.check_quota(request.user, quotas.VOICE)
+
         # Cached technical terms for the whole document (extracted at processing time)
         terms = get_document_terms(document)
 
@@ -83,12 +99,23 @@ class VoiceQueryView(APIView):
 
             result = transcribe_audio(audio_file, prompt=prompt, user=request.user)
 
+            duration = result.get('duration')
+            if duration and duration > settings.MAX_VOICE_SECONDS + VOICE_SECONDS_SLACK:
+                logger.warning("Voice clip of %.1f s refused (MAX_VOICE_SECONDS=%s)", duration, settings.MAX_VOICE_SECONDS)
+                return Response(
+                    {'error': f'Voice questions can be at most {settings.MAX_VOICE_SECONDS} seconds long.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
             return Response({
                 'transcript': result['text'],
                 'context_terms': terms,
                 'duration': result.get('duration'),
                 'language': result.get('language')
             })
+
+        except llm.AIUnavailable:
+            raise
 
         except openai.RateLimitError as exc:
             logger.warning("Voice transcription rate-limited by STT provider")
