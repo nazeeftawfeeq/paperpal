@@ -2,14 +2,13 @@
 Voice transcription service with VAD and domain-aware ASR.
 
 This module provides:
-1. Technical term extraction using LLM (GPT-4o-mini)
+1. Technical term extraction using the chat model (llm.chat_json)
 2. Voice Activity Detection (VAD) to trim silence using Silero VAD
 3. Audio transcription using OpenAI Whisper API with context prompts
 """
 
 import re
 import io
-import json
 import logging
 from typing import Optional
 
@@ -18,39 +17,9 @@ from django.conf import settings
 logger = logging.getLogger(__name__)
 
 
-def extract_terms_with_llm(text: str, max_terms: int = 50, user=None) -> list[str]:
-    """
-    Extract technical terms from text using GPT-4o-mini.
-    
-    This provides much more accurate extraction than regex by understanding
-    context - distinguishing author names from section headers, recognizing
-    dataset names like SLIDESPEECH, etc.
-    
-    Args:
-        text: Source text to extract terms from (can be multiple pages)
-        max_terms: Maximum number of terms to return
-        
-    Returns:
-        List of unique technical terms, author names, and acronyms
-    """
-    if not text or not text.strip():
-        return []
-    
-    # Keep the prompt bounded (TERMS_CHARS_LIMIT, default 8000 chars ≈ 2k tokens)
-    text_sample = text[:settings.TERMS_CHARS_LIMIT]
-    
-    try:
-        from . import llm
+TERMS_SYSTEM_PROMPT = """Extract technical terms from academic text for speech recognition.
 
-        response = llm.chat(
-            purpose="terms",
-            user=user,
-            messages=[
-                {
-                    "role": "system",
-                    "content": """Extract technical terms from academic text for speech recognition.
-
-Return a JSON array of strings containing:
+Return a JSON object {"terms": [...]} whose "terms" array holds strings:
 - Author names (e.g., "Jan Niehues", "Supriti Sinhamahapatra")
 - Dataset/model names (e.g., "SLIDESPEECH", "SALMONN", "BERT")
 - Acronyms (e.g., "ASR", "NLP", "WER")
@@ -62,56 +31,73 @@ Do NOT include:
 - Section headers (Abstract, Introduction, Methods)
 - Generic phrases (this paper, our approach)
 
-Return ONLY the JSON array, no explanation."""
-                },
-                {
-                    "role": "user", 
-                    "content": f"Extract technical terms from this text:\n\n{text_sample}"
-                }
-            ],
-            temperature=0.0,
-            max_tokens=1000
-        )
-        
-        content = response.text.strip()
-        
-        # Parse JSON response
-        # Handle markdown code blocks if present
-        if content.startswith("```"):
-            content = content.split("```")[1]
-            if content.startswith("json"):
-                content = content[4:]
-        
-        terms = json.loads(content)
-        
-        if not isinstance(terms, list):
-            logger.warning(f"LLM returned non-list: {type(terms)}")
-            return []
-        
-        # Deduplicate (case-insensitive) and clean
-        seen_lower = set()
-        clean_terms = []
-        for term in terms:
-            if not isinstance(term, str):
-                continue
-            term = term.strip()
-            if not term or len(term) < 2:
-                continue
-            term_lower = term.lower()
-            if term_lower not in seen_lower:
-                seen_lower.add(term_lower)
-                clean_terms.append(term)
-        
-        logger.info(f"LLM extracted {len(clean_terms)} terms from {len(text_sample)} chars")
-        return clean_terms[:max_terms]
-        
-    except json.JSONDecodeError as e:
-        logger.error(f"Failed to parse LLM response as JSON: {e}")
-        # Fall back to regex extraction
-        return extract_terms_regex(text)[:max_terms]
+Return ONLY the JSON object, no explanation."""
+
+# Parameters for the terms call, shared with the model eval (eval_models).
+TERMS_PARAMS = {"temperature": 0.0, "max_tokens": 1000}
+
+
+def terms_messages(text: str) -> list[dict]:
+    """Messages for term extraction (input bounded by TERMS_CHARS_LIMIT, ~2k tokens)."""
+    return [
+        {"role": "system", "content": TERMS_SYSTEM_PROMPT},
+        {"role": "user", "content": f"Extract technical terms from this text:\n\n{text[:settings.TERMS_CHARS_LIMIT]}"},
+    ]
+
+
+def clean_terms(data, max_terms: int = 50) -> list[str]:
+    """
+    The terms in a parsed reply: ``{"terms": [...]}``, any object holding one list, or a bare
+    list. Deduplicated case-insensitively, keeping the first spelling. Raises ``ValueError``
+    when the reply holds no list.
+    """
+    if isinstance(data, dict):
+        lists = [v for v in data.values() if isinstance(v, list)]
+        data = data.get("terms") if isinstance(data.get("terms"), list) else (lists[0] if len(lists) == 1 else None)
+    if not isinstance(data, list):
+        raise ValueError("terms reply holds no list")
+
+    seen_lower = set()
+    terms = []
+    for term in data:
+        if not isinstance(term, str):
+            continue
+        term = term.strip()
+        if len(term) < 2 or term.lower() in seen_lower:
+            continue
+        seen_lower.add(term.lower())
+        terms.append(term)
+    return terms[:max_terms]
+
+
+def extract_terms_with_llm(text: str, max_terms: int = 50, user=None) -> list[str]:
+    """
+    Extract technical terms from text with the chat model.
+
+    This is much more accurate than regex because the model understands context:
+    it tells author names from section headers and recognises dataset names like
+    SLIDESPEECH. Falls back to ``extract_terms_regex`` if the call fails or the reply
+    isn't JSON.
+
+    Args:
+        text: Source text to extract terms from (can be multiple pages)
+        max_terms: Maximum number of terms to return
+
+    Returns:
+        List of unique technical terms, author names, and acronyms
+    """
+    if not text or not text.strip():
+        return []
+
+    try:
+        from . import llm
+
+        data, _ = llm.chat_json(terms_messages(text), purpose="terms", user=user, **TERMS_PARAMS)
+        terms = clean_terms(data, max_terms)
+        logger.info(f"LLM extracted {len(terms)} terms from {min(len(text), settings.TERMS_CHARS_LIMIT)} chars")
+        return terms
     except Exception as e:
-        logger.error(f"LLM term extraction failed: {e}")
-        # Fall back to regex extraction
+        logger.error(f"LLM term extraction failed, using regex fallback: {e}")
         return extract_terms_regex(text)[:max_terms]
 
 

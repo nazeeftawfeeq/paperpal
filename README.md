@@ -20,7 +20,7 @@
 - **Folder Organization** – Create nested folder structures to organize your research papers
 - **Document Upload** – Upload PDFs with automatic metadata extraction (title, authors, publication year)
 - **Smart Processing** – Automatic text extraction with OCR fallback for scanned documents
-- **Semantic Search** – Find documents using natural language queries powered by OpenAI embeddings
+- **Semantic Search** – Find documents using natural language queries powered by vector embeddings
 
 ### 📖 Advanced PDF Viewer
 - **Responsive Viewer** – Smooth PDF rendering with zoom, page navigation, and thumbnails
@@ -63,7 +63,8 @@ paperpal/
 | Django REST Framework | API layer |
 | Celery + Redis | Async task processing |
 | PostgreSQL + pgvector | Database with vector search |
-| OpenAI API | Embeddings, summarization, chat |
+| OpenRouter (OpenAI-compatible API) | Chat: answers, summaries, metadata, terms |
+| OpenAI API | Embeddings and voice transcription (moving to OpenRouter and Groq) |
 | ocrmypdf / Tesseract | OCR processing |
 | Cloudflare R2 | Object storage |
 
@@ -97,19 +98,17 @@ paperpal/
 - **PostgreSQL 15+** with the [pgvector](https://github.com/pgvector/pgvector) extension installed on the server (see the note below)
 - **Redis** (for the Celery task queue)
 - **Tesseract OCR** and **Ghostscript** on your `PATH` (optional, needed by ocrmypdf to OCR scanned PDFs)
-- **OpenAI API Key** (required for AI features)
+- **OpenRouter API key** (chat features) and **OpenAI API key** (embeddings and voice)
 
 > [!NOTE]
 > You don't need to run `CREATE EXTENSION vector` yourself. Migration `library/0012` runs `CREATE EXTENSION IF NOT EXISTS vector`, so the pgvector package must be installed on the Postgres server and the database role used by Django must be allowed to create extensions (Neon's owner role is). There is no SQLite fallback: `DATABASE_URL` must point at Postgres.
 
 > [!IMPORTANT]
-> An **OpenAI API key** is required for the following features to work:
-> - AI Chat with documents
-> - Auto-summarization
-> - Semantic search (embeddings)
-> - Metadata extraction
-> 
-> Without a valid API key, the app will run but these features will fail.
+> Two API keys are needed for the AI features:
+> - **OpenRouter** (`LLM_API_KEY`): AI chat with documents, auto-summarization, metadata and term extraction
+> - **OpenAI** (`OPENAI_API_KEY`): semantic search (embeddings) and voice questions
+>
+> Without them, the app will run but these features are skipped or fail.
 
 ### Backend Setup
 
@@ -233,7 +232,8 @@ The backend requires the following environment variables (see `apps/backend/.env
 | `SECRET_KEY` | Django secret key. Required unless `DEBUG=True` (then a fixed dev key is used); the app refuses to start without it, or with the dev key, when `DEBUG` is off (generate with: `python -c "from django.core.management.utils import get_random_secret_key; print(get_random_secret_key())"`) |
 | `DATABASE_URL` | PostgreSQL (with pgvector) connection URL with credentials. Always required |
 | `REDIS_URL` | Redis connection for Celery (default: `redis://localhost:6379/0`) |
-| `OPENAI_API_KEY` | OpenAI API key for AI features (required for chat, search, summarization) |
+| `LLM_API_KEY` | OpenRouter API key for chat, summaries, metadata and terms |
+| `OPENAI_API_KEY` | OpenAI API key for embeddings (search, RAG) and voice questions |
 
 #### Storage Configuration (Cloudflare R2)
 
@@ -257,7 +257,11 @@ The backend requires the following environment variables (see `apps/backend/.env
 | `ALLOWED_HOSTS` | Comma-separated list of allowed hosts (for production) | (empty, uses DEBUG defaults) |
 | `ENABLE_OCR` | Enable OCR processing | `1` |
 | `ENABLE_EMBEDDINGS` | Enable semantic search embeddings | `1` |
-| `LLM_CHAT_MODEL` | Model for answers, summaries, metadata and terms | `gpt-4o-mini` |
+| `LLM_BASE_URL` | OpenAI-compatible base URL for chat | `https://openrouter.ai/api/v1` |
+| `LLM_CHAT_MODEL` | OpenRouter model for answers, summaries, metadata and terms | `deepseek/deepseek-v4.1-flash` |
+| `LLM_FALLBACK_MODELS` | Comma-separated models tried in order when the main one fails (at most 3) | `deepseek/deepseek-v4-flash,qwen/qwen3.8-flash` |
+| `LLM_PROVIDER_PREFERENCES` | OpenRouter provider routing (JSON) sent with every chat request | `{"sort": "price"}` (cheapest host) |
+| `LLM_REASONING_EFFORT` | Reasoning effort for thinking models (`none`, `low`, ...; empty = model default) | `none` |
 | `STT_MODEL` | Speech-to-text model for voice questions | `whisper-1` |
 | `METADATA_CHARS_LIMIT` | Characters of a PDF's text sent for metadata extraction | `3000` |
 | `SUMMARY_CHARS_LIMIT` | Characters of a PDF's text sent for summarisation | `30000` |
@@ -366,6 +370,14 @@ python manage.py test
 > [!NOTE]
 > The backend test suite (`library/tests.py`, `accounts/tests.py`) covers annotations, comments, private notebooks, reading state, sharing/permissions, single & bulk uploads, document & web-clip processing (with OCR and fixture PDFs), RAG/AI streaming chat, voice queries, payload limits, PDF exports, settings fail-fast checks, and user-search privacy. `PaperPalTestRunner` blocks unmocked network AI calls so tests never spend API credits. GitHub Actions CI (`.github/workflows/ci.yml`) runs backend tests + migration checks against `pgvector/pgvector:pg16`, web lint/unit tests/build, and extension build + zip artifact upload.
 
+**Chat model eval** (spends real money, a few cents per run): compares chat models on the app's own prompts over 3 open-access arXiv papers (downloaded on first run) and writes `eval-results/<timestamp>/report.md` with scores and the answers side by side.
+```bash
+cd apps/backend
+python manage.py eval_models --dry-run          # the plan and a token estimate, no AI calls
+python manage.py eval_models                    # default candidates
+python manage.py eval_models --models a/x,b/y --questions 3
+```
+
 **Web App:**
 ```bash
 cd apps/web
@@ -418,12 +430,13 @@ Document processing (text extraction, OCR, metadata, summarization, embeddings) 
    celery -A config worker -l info   # add --pool=solo on Windows
    ```
 
-3. **Check Celery logs** for any errors related to OpenAI API, OCR, or database connections.
+3. **Check Celery logs** for any errors related to the AI providers, OCR, or database connections.
 
 ### AI features returning errors
 
-- Verify your `OPENAI_API_KEY` is set correctly in `apps/backend/.env`
-- Check that you have sufficient OpenAI API credits
+- Verify `LLM_API_KEY` (OpenRouter: chat, summaries, metadata) and `OPENAI_API_KEY` (embeddings, voice) are set in `apps/backend/.env`
+- Check that both accounts have credit left
+- Every AI call logs an `AI usage:` line with its model, host, tokens and cost
 - Review the Celery worker logs for detailed error messages
 
 ### OCR not working

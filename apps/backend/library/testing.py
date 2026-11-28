@@ -67,8 +67,10 @@ def make_stream_chunks(
     prompt_tokens: int = 30,
     completion_tokens: int = 12,
     fail_after: Optional[int] = None,
+    cost: Optional[float] = None,
+    host: Optional[str] = None,
 ):
-    """A stand-in for OpenAI's streaming chat completion response (with a final usage-only chunk)."""
+    """A stand-in for a streaming chat completion response (with a final usage-only chunk)."""
 
     class _Stream:
         def __init__(self):
@@ -83,15 +85,18 @@ def make_stream_chunks(
                     raise RuntimeError("upstream secret stack detail")
                 chunk = mock.MagicMock()
                 chunk.model = model
+                chunk.provider = host
                 chunk.usage = None
                 chunk.choices = [mock.MagicMock(delta=mock.MagicMock(content=text))]
                 yield chunk
             final = mock.MagicMock()
             final.model = model
+            final.provider = host
             final.choices = []
             final.usage = mock.MagicMock(
                 prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens,
+                cost=cost,
             )
             yield final
 
@@ -104,18 +109,24 @@ def _make_completion(
     model: str = "gpt-4o-mini",
     prompt_tokens: int = 30,
     completion_tokens: int = 12,
+    cost: Optional[float] = None,
+    host: Optional[str] = None,
+    finish_reason: str = "stop",
 ) -> mock.MagicMock:
     completion = mock.MagicMock()
     completion.model = model
-    completion.choices = [mock.MagicMock(message=mock.MagicMock(content=text))]
+    completion.provider = host  # OpenRouter names the upstream host that served the request
+    completion.choices = [mock.MagicMock(message=mock.MagicMock(content=text), finish_reason=finish_reason)]
     completion.usage.prompt_tokens = prompt_tokens
     completion.usage.completion_tokens = completion_tokens
+    completion.usage.cost = cost  # OpenRouter reports what it charged, in USD
     return completion
 
 
 class FakeLLM:
     """
-    Shared fixture wrapping a mocked OpenAI client behind ``library.services.llm.get_client``.
+    Shared fixture wrapping a mocked OpenAI-compatible client behind ``library.services.llm.get_client``
+    (the same mock answers every kind: chat, embed and transcribe).
 
     Because it patches ``get_client`` rather than bypassing ``llm.chat``/``embed``/``transcribe``,
     every wrapper's model resolution, response normalization, and ``Usage`` hook reporting
@@ -161,6 +172,8 @@ class FakeLLM:
         model: str = "gpt-4o-mini",
         prompt_tokens: int = 30,
         completion_tokens: int = 12,
+        cost: Optional[float] = None,
+        host: Optional[str] = None,
     ) -> None:
         self.client.chat.completions.create.side_effect = None
         self.client.chat.completions.create.return_value = _make_completion(
@@ -168,6 +181,8 @@ class FakeLLM:
             model=model,
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
+            cost=cost,
+            host=host,
         )
 
     def set_chat_sequence(
@@ -198,7 +213,10 @@ class FakeLLM:
         model: str = "gpt-4o-mini",
         prompt_tokens: int = 30,
         completion_tokens: int = 12,
+        cost: Optional[float] = None,
+        host: Optional[str] = None,
     ) -> None:
+        """``fn(messages, kwargs)`` returns the reply text, or raises to fail the call."""
         def _side_effect(*_args, **kwargs):
             text = fn(kwargs.get("messages", []), kwargs)
             return _make_completion(
@@ -206,6 +224,8 @@ class FakeLLM:
                 model=kwargs.get("model") or model,
                 prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens,
+                cost=cost,
+                host=host,
             )
 
         self.client.chat.completions.create.side_effect = _side_effect
@@ -218,6 +238,8 @@ class FakeLLM:
         prompt_tokens: int = 30,
         completion_tokens: int = 12,
         fail_after: Optional[int] = None,
+        cost: Optional[float] = None,
+        host: Optional[str] = None,
     ):
         stream = make_stream_chunks(
             parts,
@@ -225,6 +247,8 @@ class FakeLLM:
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
             fail_after=fail_after,
+            cost=cost,
+            host=host,
         )
         self.client.chat.completions.create.side_effect = None
         self.client.chat.completions.create.return_value = stream

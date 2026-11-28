@@ -992,7 +992,7 @@ def _parse_sse(streaming_response) -> list[tuple[str, dict]]:
 
 @override_settings(
     MAX_QUERY_CHARS=20, MAX_CHAT_CONTENT_CHARS=100, MAX_CLIP_CHARS=200,
-    ENABLE_EMBEDDINGS=False, OPENAI_API_KEY="test-key",
+    ENABLE_EMBEDDINGS=False, OPENAI_API_KEY="test-key", LLM_API_KEY="test-key",
 )
 class AIInputLimitsTestCase(TestCase):
     """clip_from_web and chat_with_content reject oversized input before any AI call."""
@@ -1094,7 +1094,7 @@ class AIInputLimitsTestCase(TestCase):
 SECRET = "sk-proj-SECRET internal detail /srv/path"
 
 
-@override_settings(ENABLE_EMBEDDINGS=True, OPENAI_API_KEY="test-key")
+@override_settings(ENABLE_EMBEDDINGS=True, OPENAI_API_KEY="test-key", LLM_API_KEY="test-key")
 class NoExceptionTextLeakTestCase(TestCase):
     """Server errors return a generic message; the exception text only goes to the log."""
 
@@ -1187,7 +1187,7 @@ class ExportStatusOwnershipTestCase(TestCase):
         self.assertEqual(r.data["download_url"], "https://files.example/exports/doc_annotated.pdf")
 
 
-@override_settings(ENABLE_EMBEDDINGS=True, OPENAI_API_KEY="test-key")
+@override_settings(ENABLE_EMBEDDINGS=True, OPENAI_API_KEY="test-key", LLM_API_KEY="test-key")
 class ProcessWebClipTaskTestCase(TestCase):
     def setUp(self):
         from .tasks import process_web_clip_task
@@ -1251,7 +1251,7 @@ class ProcessWebClipTaskTestCase(TestCase):
     def test_missing_clip_is_skipped(self):
         self.assertEqual(self.task(999999)["status"], "missing")
 
-    @override_settings(ENABLE_EMBEDDINGS=False, OPENAI_API_KEY="")
+    @override_settings(ENABLE_EMBEDDINGS=False, OPENAI_API_KEY="", LLM_API_KEY="")
     def test_no_ai_configured_completes_without_calls(self):
         self.task(self.clip.id)
         self.clip.refresh_from_db()
@@ -1267,7 +1267,7 @@ def _openai_returning(content):
 
 
 @override_settings(
-    OPENAI_API_KEY="test-key", METADATA_CHARS_LIMIT=10, SUMMARY_CHARS_LIMIT=20, TERMS_CHARS_LIMIT=30,
+    OPENAI_API_KEY="test-key", LLM_API_KEY="test-key", METADATA_CHARS_LIMIT=10, SUMMARY_CHARS_LIMIT=20, TERMS_CHARS_LIMIT=30,
 )
 class LLMInputLimitsTestCase(TestCase):
     """Pipeline LLM calls truncate their input to the *_CHARS_LIMIT settings."""
@@ -1308,7 +1308,7 @@ class DocumentTermsTestCase(TestCase):
         self.assertEqual(get_document_terms(Document(technical_terms=None)), [])
 
 
-@override_settings(OPENAI_API_KEY="test-key", LLM_CHAT_MODEL="chat-model", EMBEDDING_MODEL="embed-model", STT_MODEL="stt-model")
+@override_settings(OPENAI_API_KEY="test-key", LLM_API_KEY="test-key", LLM_CHAT_MODEL="chat-model", EMBEDDING_MODEL="embed-model", STT_MODEL="stt-model")
 class LLMServiceTestCase(TestCase):
     """library.services.llm wraps the provider client and reports usage to hooks."""
 
@@ -1402,7 +1402,7 @@ class LLMServiceTestCase(TestCase):
         return self._user
 
 
-@override_settings(OPENAI_API_KEY="test-key", ENABLE_EMBEDDINGS=True)
+@override_settings(OPENAI_API_KEY="test-key", LLM_API_KEY="test-key", ENABLE_EMBEDDINGS=True)
 class RAGTestCase(TestCase):
     def setUp(self):
         from .models import DocumentChunk, DocumentShare
@@ -1758,7 +1758,7 @@ class BulkUploadTestCase(TestCase):
         self.assertNotEqual(r.data["created"][0]["folder"], r.data["created"][1]["folder"])
 
 
-@override_settings(OPENAI_API_KEY="test-key", ENABLE_OCR=True, OCR_STRATEGY="smart", OCR_MIN_CHARS_PER_PAGE=10)
+@override_settings(OPENAI_API_KEY="test-key", LLM_API_KEY="test-key", ENABLE_OCR=True, OCR_STRATEGY="smart", OCR_MIN_CHARS_PER_PAGE=10)
 class ProcessDocumentOCRTestCase(TestCase):
     """process_document_task on an image-only PDF runs OCR (mocked) and reads the OCR'd text."""
 
@@ -1867,7 +1867,7 @@ class RetryProcessingTestCase(TestCase):
         delay.assert_not_called()
 
 
-@override_settings(OPENAI_API_KEY="", ENABLE_OCR=False)
+@override_settings(OPENAI_API_KEY="", LLM_API_KEY="", ENABLE_OCR=False)
 class ProcessDocumentRetryPolicyTestCase(TestCase):
     """process_document_task auto-retries only transient errors."""
 
@@ -2108,7 +2108,7 @@ SEARCH_URL = "/api/v1/library/documents/semantic_search/"
 VOICE_URL = "/api/v1/library/voice-query/"
 
 
-@override_settings(MAX_QUERY_CHARS=20, ENABLE_EMBEDDINGS=True, OPENAI_API_KEY="test-key", MAX_SEARCH_RESULTS=20)
+@override_settings(MAX_QUERY_CHARS=20, ENABLE_EMBEDDINGS=True, OPENAI_API_KEY="test-key", LLM_API_KEY="test-key", MAX_SEARCH_RESULTS=20)
 class AIRequestValidationTestCase(TestCase):
     """ask_ai, semantic_search and voice-query validate their bodies (400) before any AI call."""
 
@@ -2743,7 +2743,7 @@ class AnnotationCommentsTestCase(TestCase):
         self.assertEqual(r.status_code, 404)
 
 
-@override_settings(OPENAI_API_KEY="test-key")
+@override_settings(OPENAI_API_KEY="test-key", LLM_API_KEY="test-key")
 class LLMFixtureAndNetworkGuardTestCase(TestCase):
     """Unmocked AI calls fail fast under PaperPalTestRunner; mock_llm/MockLLMMixin handle all wrappers."""
 
@@ -3217,7 +3217,7 @@ class ProcessingStatusTestCase(TestCase):
         self.assertFalse(Document.objects.filter(id=self.pending_doc.id).exists())
 
 
-@override_settings(OPENAI_API_KEY="test-key", ENABLE_EMBEDDINGS=True)
+@override_settings(OPENAI_API_KEY="test-key", LLM_API_KEY="test-key", ENABLE_EMBEDDINGS=True)
 class AskAIPermissionsAndFlowTestCase(MockLLMMixin, TestCase):
     """ask_ai role access, missing-embeddings guard, and AIConversationViewSet privacy."""
 
@@ -3320,7 +3320,7 @@ class AskAIPermissionsAndFlowTestCase(MockLLMMixin, TestCase):
         self.assertEqual(owner_c.delete(f"/api/v1/library/ai-conversations/{r_owner.data['id']}/").status_code, 204)
 
 
-@override_settings(OPENAI_API_KEY="test-key")
+@override_settings(OPENAI_API_KEY="test-key", LLM_API_KEY="test-key")
 class VoiceQueryViewTestCase(MockLLMMixin, TestCase):
     """VoiceQueryView permissions, term/prompt caps, VAD fallback, and error isolation."""
 
@@ -3425,7 +3425,7 @@ class VoiceQueryViewTestCase(MockLLMMixin, TestCase):
 
 
 @override_settings(
-    OPENAI_API_KEY="test-key",
+    OPENAI_API_KEY="test-key", LLM_API_KEY="test-key",
     MAX_QUERY_CHARS=20,
     MAX_QUOTE_CHARS=25,
     MAX_CHAT_CONTENT_CHARS=50,
@@ -3513,7 +3513,7 @@ class PayloadSizeLimitsTestCase(MockLLMMixin, TestCase):
 
 
 @override_settings(
-    OPENAI_API_KEY="test-key",
+    OPENAI_API_KEY="test-key", LLM_API_KEY="test-key",
     ENABLE_OCR=True,
     OCR_STRATEGY="smart",
     OCR_MIN_CHARS_PER_PAGE=20,
@@ -3645,3 +3645,423 @@ class ProcessDocumentTaskFixturePDFTestCase(MockLLMMixin, TestCase):
         with self.assertLogs("library.tasks", level="ERROR"):
             with self.assertRaises(Document.DoesNotExist):
                 process_document_task(999999)
+
+
+# ---------------------------------------------------------------------------
+# AI providers Phase A: chat through OpenRouter (specs/ai-providers.md)
+# ---------------------------------------------------------------------------
+
+OPENROUTER_SETTINGS = dict(
+    LLM_API_KEY="or-key",
+    LLM_BASE_URL="https://openrouter.ai/api/v1",
+    LLM_CHAT_MODEL="main-model",
+    LLM_FALLBACK_MODELS=["fb-1", "main-model", "fb-2", "fb-3", "fb-4"],
+    LLM_PROVIDER_PREFERENCES={"sort": "price"},
+    LLM_REASONING_EFFORT="none",
+    OPENAI_API_KEY="oa-key",
+    EMBEDDING_MODEL="embed-model",
+    STT_MODEL="stt-model",
+)
+
+
+def _openrouter_404():
+    import httpx
+    import openai
+    request = httpx.Request("POST", "https://openrouter.ai/api/v1/chat/completions")
+    return openai.NotFoundError(
+        "No endpoints found that can handle the requested parameters.",
+        response=httpx.Response(404, request=request), body=None,
+    )
+
+
+@override_settings(**OPENROUTER_SETTINGS)
+class OpenRouterRoutingTestCase(MockLLMMixin, TestCase):
+    """llm.chat()/chat_stream() send OpenRouter's routing options and record cost and host."""
+
+    def setUp(self):
+        super().setUp()
+        from .services import llm
+        self.mod = llm
+
+    def chat_kwargs(self, **params):
+        self.mod.chat([{"role": "user", "content": "hi"}], purpose="rag", **params)
+        return self.llm.client.chat.completions.create.call_args.kwargs
+
+    def test_default_call_sends_fallbacks_cheapest_routing_and_no_reasoning(self):
+        kwargs = self.chat_kwargs(max_tokens=5)
+        self.assertEqual(kwargs["model"], "main-model")
+        self.assertEqual(kwargs["extra_body"], {
+            "models": ["fb-1", "fb-2", "fb-3"],  # the main model is skipped, capped at 3
+            "provider": {"sort": "price"},
+            "reasoning": {"effort": "none", "exclude": True},
+        })
+        self.llm.get_client_mock.assert_called_with("chat")
+
+    def test_explicit_model_runs_alone(self):
+        kwargs = self.chat_kwargs(model="other/model")
+        self.assertEqual(kwargs["model"], "other/model")
+        self.assertNotIn("models", kwargs["extra_body"])
+
+    def test_json_mode_requires_hosts_that_support_it(self):
+        kwargs = self.chat_kwargs(response_format={"type": "json_object"})
+        self.assertEqual(kwargs["extra_body"]["provider"], {"sort": "price", "require_parameters": True})
+        self.assertEqual(kwargs["response_format"], {"type": "json_object"})
+
+    def test_callers_extra_body_wins(self):
+        kwargs = self.chat_kwargs(extra_body={"provider": {"sort": "latency"}, "models": ["x"], "reasoning": {"effort": "low"}})
+        self.assertEqual(kwargs["extra_body"], {
+            "models": ["x"], "provider": {"sort": "latency"}, "reasoning": {"effort": "low"},
+        })
+
+    @override_settings(LLM_PROVIDER_PREFERENCES={}, LLM_REASONING_EFFORT="", LLM_FALLBACK_MODELS=[])
+    def test_empty_settings_send_nothing_extra(self):
+        self.assertNotIn("extra_body", self.chat_kwargs())
+
+    @override_settings(LLM_BASE_URL="https://api.openai.com/v1")
+    def test_other_base_urls_get_no_openrouter_fields(self):
+        self.assertNotIn("extra_body", self.chat_kwargs())
+
+    def test_cost_host_and_serving_model_are_recorded(self):
+        self.llm.set_chat("ok", model="fb-1", cost=0.00042, host="DeepInfra")
+        result = self.mod.chat([{"role": "user", "content": "hi"}], purpose="summary")
+        self.assertEqual(
+            (result.model, result.cost_usd, result.host, result.finish_reason), ("fb-1", 0.00042, "DeepInfra", "stop")
+        )
+        [usage] = self.llm.usages
+        self.assertEqual(
+            (usage.provider, usage.model, usage.cost_usd, usage.host), ("openrouter", "fb-1", 0.00042, "DeepInfra")
+        )
+
+    def test_missing_cost_is_none(self):
+        self.mod.chat([{"role": "user", "content": "hi"}], purpose="summary")
+        self.assertIsNone(self.llm.usages[0].cost_usd)
+        self.assertIsNone(self.llm.usages[0].host)
+
+    def test_empty_reply_is_logged(self):
+        self.llm.set_chat("  ")
+        with self.assertLogs("library.services.llm", level="WARNING") as logs:
+            self.mod.chat([{"role": "user", "content": "hi"}], purpose="summary")
+        self.assertIn("Empty chat reply", logs.output[0])
+
+    def test_stream_is_routed_and_reports_cost(self):
+        self.llm.set_stream(["a", "b"], model="main-model", cost=0.001, host="Fireworks")
+        stream = self.mod.chat_stream([{"role": "user", "content": "hi"}], purpose="rag")
+        self.assertEqual("".join(stream), "ab")
+        kwargs = self.llm.client.chat.completions.create.call_args.kwargs
+        self.assertEqual(kwargs["extra_body"]["models"], ["fb-1", "fb-2", "fb-3"])
+        self.assertEqual(kwargs["stream_options"], {"include_usage": True})
+        self.assertEqual((stream.result.cost_usd, stream.result.host), (0.001, "Fireworks"))
+        self.assertEqual(self.llm.usages[0].cost_usd, 0.001)
+
+    def test_embeddings_and_voice_still_use_openai(self):
+        self.mod.embed(["text"], purpose="query_embedding")
+        self.llm.get_client_mock.assert_called_with("embed")
+        self.mod.transcribe(mock.MagicMock())
+        self.llm.get_client_mock.assert_called_with("transcribe")
+        self.assertEqual([u.provider for u in self.llm.usages], ["openai", "openai"])
+        self.assertNotIn("extra_body", self.llm.embed_calls[0].kwargs)
+
+    def test_credentials_per_kind(self):
+        self.assertEqual(self.mod._credentials("chat"), ("or-key", "https://openrouter.ai/api/v1"))
+        self.assertEqual(self.mod._credentials("embed"), ("oa-key", None))
+        self.assertEqual(self.mod._credentials("transcribe"), ("oa-key", None))
+        with self.assertRaises(ValueError):
+            self.mod._credentials("ocr")
+        self.assertTrue(self.mod.is_configured())
+        with override_settings(LLM_API_KEY=""):
+            self.assertFalse(self.mod.is_configured())
+            self.assertTrue(self.mod.is_configured("embed"))
+
+
+class ParseJSONTestCase(TestCase):
+    def test_tolerates_what_models_wrap_around_json(self):
+        from .services.llm import parse_json
+        fence = "`" * 3
+        cases = {
+            '{"a": 1}': {"a": 1},
+            f'{fence}json\n{{"a": 1}}\n{fence}': {"a": 1},
+            f'{fence}\n["x", "y"]\n{fence}': ["x", "y"],
+            '<think>hmm {"no": 1</think>{"a": 2}': {"a": 2},
+            'Here is the JSON: {"a": 3}. Hope it helps!': {"a": 3},
+            'Terms: ["BERT", "ASR"] and more': ["BERT", "ASR"],
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(parse_json(text), expected)
+
+    def test_raises_without_json(self):
+        from .services.llm import parse_json
+        for text in ("", "no json here", '{"a": 1', "<think>{}</think>"):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                parse_json(text)
+
+
+@override_settings(**OPENROUTER_SETTINGS)
+class ChatJSONTestCase(MockLLMMixin, TestCase):
+    def setUp(self):
+        super().setUp()
+        from .services import llm
+        self.mod = llm
+
+    def test_asks_for_json_mode_and_parses(self):
+        fence = "`" * 3
+        self.llm.set_chat(f'{fence}json\n{{"title": "T"}}\n{fence}')
+        data, result = self.mod.chat_json([{"role": "user", "content": "x"}], purpose="metadata")
+        self.assertEqual(data, {"title": "T"})
+        self.assertEqual(self.llm.chat_calls[0].kwargs["response_format"], {"type": "json_object"})
+
+    def test_retries_without_json_mode_when_no_host_supports_it(self):
+        self.llm.set_chat_sequence([_openrouter_404(), '{"ok": true}'])
+        with self.assertLogs("library.services.llm", level="WARNING"):
+            data, _ = self.mod.chat_json([{"role": "user", "content": "x"}], purpose="metadata")
+        self.assertEqual(data, {"ok": True})
+        first, second = self.llm.chat_calls
+        self.assertIn("response_format", first.kwargs)
+        self.assertNotIn("response_format", second.kwargs)
+        self.assertNotIn("require_parameters", second.kwargs["extra_body"]["provider"])
+
+    def test_invalid_json_raises_with_the_paid_result(self):
+        self.llm.set_chat("Sorry, I can't.", cost=0.0001)
+        with self.assertLogs("library.services.llm", level="WARNING") as logs:
+            with self.assertRaises(self.mod.InvalidJSONReply) as ctx:
+                self.mod.chat_json([{"role": "user", "content": "x"}], purpose="terms")
+        self.assertEqual((ctx.exception.result.text, ctx.exception.result.cost_usd), ("Sorry, I can't.", 0.0001))
+        self.assertTrue(any("Invalid JSON reply" in line for line in logs.output))
+
+
+@override_settings(**OPENROUTER_SETTINGS)
+class PipelineJSONTestCase(MockLLMMixin, TestCase):
+    """Metadata and term extraction use JSON mode, a tolerant parser and their fallbacks."""
+
+    def test_terms_accept_object_array_and_fall_back_to_regex(self):
+        from .services.voice_service import extract_terms_with_llm
+        fence = "`" * 3
+        text = "We train BERT and SALMONN models with self-attention."
+        self.llm.set_chat('{"terms": ["BERT", "bert", "SALMONN", "x", 7]}')
+        self.assertEqual(extract_terms_with_llm(text), ["BERT", "SALMONN"])
+        self.assertEqual(self.llm.chat_calls[-1].kwargs["response_format"], {"type": "json_object"})
+        self.assertIn('{"terms": [...]}', self.llm.last_chat_messages[0]["content"])
+
+        self.llm.set_chat(f'{fence}json\n["ASR", "WER"]\n{fence}')
+        self.assertEqual(extract_terms_with_llm(text), ["ASR", "WER"])
+
+        self.llm.set_chat("I could not find any terms.")
+        with self.assertLogs("library.services", level="WARNING"):
+            fallback = extract_terms_with_llm(text)
+        self.assertIn("BERT", fallback)
+
+    def test_clean_terms_shapes(self):
+        from .services.voice_service import clean_terms
+        self.assertEqual(clean_terms({"keywords": ["A1", "B2"]}), ["A1", "B2"])
+        self.assertEqual(clean_terms(["a", "Ab", "ab"], max_terms=1), ["Ab"])
+        for bad in ({"a": ["x"], "b": ["y"]}, {"terms": "BERT"}, "BERT", None):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                clean_terms(bad)
+
+    def test_metadata_parses_fenced_json(self):
+        from .tasks import extract_metadata_with_llm
+        fence = "`" * 3
+        self.llm.set_chat(f'Sure!\n{fence}json\n{{"title": "Paper", "year": 2020}}\n{fence}')
+        self.assertEqual(extract_metadata_with_llm("text"), {"title": "Paper", "year": 2020})
+        kwargs = self.llm.chat_calls[0].kwargs
+        self.assertEqual(kwargs["response_format"], {"type": "json_object"})
+        self.assertTrue(kwargs["extra_body"]["provider"]["require_parameters"])
+
+    def test_metadata_gives_up_after_three_non_object_replies(self):
+        from .tasks import extract_metadata_with_llm
+        self.llm.set_chat('["not", "an", "object"]')
+        with mock.patch("time.sleep") as sleep, self.assertLogs("library.tasks", level="ERROR"):
+            self.assertEqual(extract_metadata_with_llm("text"), {})
+        self.assertEqual(len(self.llm.chat_calls), 3)
+        self.assertEqual(sleep.call_count, 2)
+
+    @override_settings(LLM_API_KEY="")
+    def test_no_chat_key_skips_pipeline_chat(self):
+        from .tasks import extract_metadata_with_llm, generate_summary_with_llm
+        with self.assertLogs("library.tasks", level="WARNING"):
+            self.assertEqual(extract_metadata_with_llm("text"), {})
+            self.assertEqual(generate_summary_with_llm("text"), "")
+        self.llm.assert_not_called()
+
+
+class EvalHelpersTestCase(TestCase):
+    def test_cited_numbers(self):
+        from .eval.runner import cited_numbers
+        self.assertEqual(cited_numbers("A [1]. B [2, 3]. C [4-5] and [6–7]. Not [x]."), [1, 2, 3, 4, 5, 6, 7])
+        self.assertEqual(cited_numbers("No citations."), [])
+
+    def test_declines(self):
+        from .eval.runner import declines
+        for text in (
+            "The excerpts do not mention the cost.",
+            "This information is not provided in the excerpts.",
+            "I cannot find this in the document.",
+            "There is no information about ImageNet.",
+        ):
+            with self.subTest(text=text):
+                self.assertTrue(declines(text))
+        self.assertFalse(declines("The model reaches 28.4 BLEU [1]."))
+
+    def test_lexical_top_chunks_prefers_rare_shared_words(self):
+        from .eval.runner import lexical_top_chunks
+        from .services.rag import RetrievedChunk
+
+        def chunk(page, text):
+            return RetrievedChunk(0, "t", "t", page, text, 0.0)
+
+        chunks = [
+            chunk(1, "The model is trained on data."),
+            chunk(2, "BLEU score of 28.4 on English-to-German translation."),
+            chunk(3, "The model and the data and the training."),
+        ]
+        top = lexical_top_chunks(chunks, "What BLEU score on English-to-German?", k=2)
+        self.assertEqual(top[0].page_number, 2)
+        self.assertEqual(len(top), 2)
+        self.assertEqual(lexical_top_chunks([], "q"), [])
+
+
+@override_settings(**OPENROUTER_SETTINGS)
+class EvalModelsCommandTestCase(TestCase):
+    """manage.py eval_models runs the app's prompts per model and writes a report, offline here."""
+
+    def setUp(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.papers = self.root / "papers"
+        self.papers.mkdir()
+        (self.papers / "tiny.pdf").write_bytes(_pdf_bytes(pages=[
+            "Tiny Paper About Zebrafish. We report a BLEU score of 28.4.",
+            "The zebrafish model trains for three days on eight GPUs.",
+        ]))
+        self.eval_set = self.root / "eval_set.json"
+        self.eval_set.write_text(json.dumps({"papers": [{
+            "key": "tiny", "arxiv_id": "0000.00000", "title": "Tiny Paper About Zebrafish",
+            "questions": [
+                {"id": "q1", "question": "What BLEU score?", "reference": "28.4", "answerable": True},
+                {"id": "q2", "question": "What does it cost in dollars?", "reference": "Not stated", "answerable": False},
+            ],
+        }]}), encoding="utf-8")
+
+    def call(self, *args):
+        from io import StringIO
+        from django.core.management import call_command
+        out = StringIO()
+        call_command(
+            "eval_models", "--eval-set", str(self.eval_set), "--papers-dir", str(self.papers),
+            "--out", str(self.root / "out"), "--no-download", "--workers", "2", *args, stdout=out,
+        )
+        return out.getvalue()
+
+    def test_dry_run_calls_no_model(self):
+        with mock_llm() as fake:
+            output = self.call("--models", "a/one,b/two", "--dry-run")
+            fake.assert_not_called()
+        self.assertIn("2 models x 5 calls = 10 calls", output)
+        self.assertFalse((self.root / "out").exists())
+
+    def test_run_writes_scores_and_side_by_side_report(self):
+        import json
+
+        def reply(messages, kwargs):
+            system = messages[0]["content"]
+            if kwargs["model"] == "b/two" and "Extract the following metadata" in system:
+                return "no json, sorry"
+            if "Extract the following metadata" in system:
+                return '{"title": "Tiny Paper About Zebrafish", "year": 2025}'
+            if "Extract technical terms" in system:
+                return '{"terms": ["BLEU", "zebrafish"]}'
+            if "Summarize this document" in system:
+                return "A tiny summary."
+            if "dollars" in messages[-1]["content"]:
+                return "The excerpts do not mention the cost."
+            return "The BLEU score is 28.4 [1], see also [9]."
+
+        with mock_llm() as fake:
+            fake.set_chat_responder(reply, cost=0.0002, host="DeepInfra")
+            with self.assertLogs("library.services.llm", level="WARNING"):
+                self.call("--models", "a/one,b/two")
+            sent_models = {c.kwargs["model"] for c in fake.chat_calls}
+            purposes = {u.purpose for u in fake.usages}
+
+        self.assertEqual(sent_models, {"a/one", "b/two"})
+        self.assertTrue(all("models" not in c.kwargs.get("extra_body", {}) for c in fake.chat_calls))
+        self.assertEqual(purposes, {"eval_metadata", "eval_summary", "eval_terms", "eval_answer"})
+        results = json.loads((self.root / "out" / "results.json").read_text(encoding="utf-8"))
+        one, two = results["scores"]["a/one"], results["scores"]["b/two"]
+        self.assertEqual((one["metadata_json_valid"], one["metadata_title_correct"]), (1, 1))
+        self.assertEqual((two["metadata_json_valid"], two["errors"]), (0, 0))
+        self.assertEqual((one["terms_json_valid"], one["summaries_non_empty"]), (1, 1))
+        self.assertEqual((one["answers_cited"], one["answers_invalid_citations"]), (1, 1))
+        self.assertEqual((one["declined_unanswerable"], one["declined_answerable"]), (1, 0))
+        self.assertAlmostEqual(one["cost_usd"], 0.001)  # 5 calls x $0.0002
+        self.assertEqual(one["hosts"], {"DeepInfra": 5})
+        report = (self.root / "out" / "report.md").read_text(encoding="utf-8")
+        self.assertIn("| Metadata valid JSON | 1 / 1 | 0 / 1 |", report)
+        self.assertIn("### q2. What does it cost in dollars?", report)
+        self.assertIn("The excerpts do not mention the cost.", report)
+        self.assertIn("cites missing [9]", report)
+
+    def test_requires_key_and_pdfs(self):
+        from django.core.management.base import CommandError
+        with override_settings(LLM_API_KEY=""), self.assertRaisesMessage(CommandError, "LLM_API_KEY"):
+            self.call()
+        (self.papers / "tiny.pdf").unlink()
+        with self.assertRaisesMessage(CommandError, "tiny"):
+            self.call("--dry-run")
+
+
+def _openrouter_400(message):
+    import httpx
+    import openai
+    request = httpx.Request("POST", "https://openrouter.ai/api/v1/chat/completions")
+    return openai.BadRequestError(message, response=httpx.Response(400, request=request), body=None)
+
+
+MANDATORY = "Error code: 400 - Reasoning is mandatory for this endpoint and cannot be disabled."
+
+
+@override_settings(**OPENROUTER_SETTINGS)
+class MandatoryReasoningTestCase(MockLLMMixin, TestCase):
+    """Models that can't turn reasoning off are retried once at effort=minimal."""
+
+    def setUp(self):
+        super().setUp()
+        from .services import llm
+        self.mod = llm
+
+    def test_chat_retries_at_minimal(self):
+        self.llm.set_chat_sequence([_openrouter_400(MANDATORY), "answer"])
+        result = self.mod.chat([{"role": "user", "content": "hi"}], purpose="rag")
+        self.assertEqual(result.text, "answer")
+        first, second = self.llm.chat_calls
+        self.assertEqual(first.kwargs["extra_body"]["reasoning"]["effort"], "none")
+        self.assertEqual(second.kwargs["extra_body"]["reasoning"], {"effort": "minimal", "exclude": True})
+        self.assertEqual(second.kwargs["extra_body"]["models"], first.kwargs["extra_body"]["models"])
+
+    def test_stream_retries_at_minimal(self):
+        stream = _fake_stream_chunks(["ok"])
+        self.llm.client.chat.completions.create.side_effect = [_openrouter_400(MANDATORY), stream]
+        result = self.mod.chat_stream([{"role": "user", "content": "hi"}], purpose="rag")
+        self.assertEqual("".join(result), "ok")
+        second = self.llm.chat_calls[1].kwargs
+        self.assertTrue(second["stream"])
+        self.assertEqual(second["extra_body"]["reasoning"]["effort"], "minimal")
+
+    def test_other_errors_are_not_retried(self):
+        import openai
+        self.llm.set_chat_sequence([_openrouter_400("Error code: 400 - context length exceeded")])
+        with self.assertRaises(openai.BadRequestError):
+            self.mod.chat([{"role": "user", "content": "hi"}], purpose="rag")
+        self.assertEqual(len(self.llm.chat_calls), 1)
+
+    @override_settings(LLM_REASONING_EFFORT="low")
+    def test_not_retried_when_effort_was_not_none(self):
+        import openai
+        self.llm.set_chat_sequence([_openrouter_400(MANDATORY)])
+        with self.assertRaises(openai.BadRequestError):
+            self.mod.chat([{"role": "user", "content": "hi"}], purpose="rag")
+        self.assertEqual(len(self.llm.chat_calls), 1)
