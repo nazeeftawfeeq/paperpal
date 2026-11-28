@@ -58,6 +58,7 @@ import { useOptionalCapability } from "@embedpdf/react/runtime";
 import { HistoryToken, useHistoryState } from "@embedpdf/react/history";
 
 import { useViewer, type Theme } from "../store";
+import { stageScrollBehavior } from "../shell/a11y";
 import { isOverlayViewport } from "../shell/layout";
 import { canAnnotate } from "../annotations/sync";
 import { ERASER_TOOL } from "../annotations/eraserGeometry";
@@ -128,7 +129,8 @@ export function useViewerCommands({ onShare, onCite, onExport }: DocumentActions
   );
 
   return useMemo<ViewerCommand[]>(() => {
-    const page = (delta: number) => () => stage.scrollBy({ top: delta * stage.getViewportSize().height * 0.9, behavior: "smooth" });
+    const page = (delta: number) => () =>
+      stage.scrollBy({ top: delta * stage.getViewportSize().height * 0.9, behavior: stageScrollBehavior() });
     const tool = (id: string) => () => {
       if (interaction.hasTool(id)) interaction.activateTool(id);
     };

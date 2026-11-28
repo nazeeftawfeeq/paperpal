@@ -69,7 +69,7 @@ function PhoneSheet() {
       <div className="tw:fixed tw:inset-0 tw:z-[1060] tw:bg-black/30 tw:animate-in tw:fade-in-0" onClick={() => setRailOpen(false)} />
       <section
         aria-label="Pages, contents and search"
-        className="pp-ui tw:fixed tw:inset-x-0 tw:bottom-0 tw:z-[1070] tw:flex tw:h-[80dvh] tw:flex-col tw:rounded-t-2xl tw:border-t tw:border-border tw:bg-background tw:shadow-2xl tw:animate-in tw:slide-in-from-bottom"
+        className="pp-ui tw:fixed tw:inset-x-0 tw:bottom-0 tw:z-[1070] tw:flex tw:h-[min(80dvh,calc(100dvh-2.5rem))] tw:flex-col tw:rounded-t-2xl tw:border-t tw:border-border tw:bg-background tw:pb-[env(safe-area-inset-bottom)] tw:shadow-2xl tw:animate-in tw:slide-in-from-bottom"
       >
         <div className="tw:mx-auto tw:mt-2 tw:h-1 tw:w-10 tw:shrink-0 tw:rounded-full tw:bg-muted-foreground/30" aria-hidden />
         <Tabs
@@ -78,7 +78,7 @@ function PhoneSheet() {
           className="tw:min-h-0 tw:flex-1 tw:gap-0"
         >
           <div className="tw:flex tw:items-center tw:gap-2 tw:border-b tw:border-border tw:px-3 tw:py-2">
-            <TabsList className="tw:flex-1">
+            <TabsList className="tw:h-11 tw:flex-1">
               {TABS.map(({ id, short, icon: Icon }) => (
                 <TabsTrigger key={id} value={id}>
                   <Icon /> {short}

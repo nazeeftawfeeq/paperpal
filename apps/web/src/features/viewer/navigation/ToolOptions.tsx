@@ -11,6 +11,7 @@ import { useInteraction, useInteractionState } from "@embedpdf/react/interaction
 
 import { Separator } from "../../../components/ui/separator";
 import { cn } from "../../../lib/utils";
+import { handleRadioGroupKeyDown } from "../shell/a11y";
 import { useViewer, type EraserMode, type HighlightTool } from "../store";
 import { ANNOTATION_COLORS, FONT_SIZES, HIGHLIGHTER_WIDTHS, INK_COLORS, INK_WIDTHS, TOOLS_WITH_OPTIONS } from "../annotations/palette";
 import { Swatches } from "../annotations/controls";
@@ -45,7 +46,7 @@ function Modes<T extends string>({
   onPick: (value: T) => void;
 }) {
   return (
-    <div className="tw:flex tw:items-center tw:gap-0.5 tw:rounded-full tw:bg-muted tw:p-0.5" role="radiogroup" aria-label={label}>
+    <div className="tw:flex tw:items-center tw:gap-0.5 tw:rounded-full tw:bg-muted tw:p-0.5" role="radiogroup" aria-label={label} onKeyDown={handleRadioGroupKeyDown}>
       {modes.map(({ value: v, label: l, hint, Icon }) => (
         <button
           key={v}
@@ -86,7 +87,7 @@ function Widths({
   onPick: (width: number) => void;
 }) {
   return (
-    <div className="tw:flex tw:items-center tw:gap-0.5" role="radiogroup" aria-label={label}>
+    <div className="tw:flex tw:items-center tw:gap-0.5" role="radiogroup" aria-label={label} onKeyDown={handleRadioGroupKeyDown}>
       {widths.map((w) => (
         <button
           key={w}
@@ -113,7 +114,7 @@ function Widths({
 
 function FontSizes({ value, onPick }: { value: number; onPick: (size: number) => void }) {
   return (
-    <div className="tw:flex tw:items-center tw:gap-0.5" role="radiogroup" aria-label="Text size">
+    <div className="tw:flex tw:items-center tw:gap-0.5" role="radiogroup" aria-label="Text size" onKeyDown={handleRadioGroupKeyDown}>
       {FONT_SIZES.map((s) => (
         <button
           key={s}

@@ -7,6 +7,7 @@ import { useStage } from "@embedpdf/react/stage";
 import { useAnnotation } from "@embedpdf/react/annotation";
 
 import { boundsOf, type AnnotationRow } from "../../annotations/sync";
+import { stageScrollBehavior } from "../../shell/a11y";
 import { OVERLAY_QUERY } from "../../shell/layout";
 import { useViewer } from "../../store";
 
@@ -39,7 +40,7 @@ export function useJumpToAnnotation() {
           rect,
           align: { x: "center", y: "center" },
           zoom: "keep",
-          behavior: "smooth",
+          behavior: stageScrollBehavior(),
         });
         setFlash({ pageIndex: row.page_index, rect });
       } else {

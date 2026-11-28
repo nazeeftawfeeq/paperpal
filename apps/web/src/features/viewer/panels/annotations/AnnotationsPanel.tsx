@@ -54,9 +54,10 @@ import { useAnnotationRows } from "../../annotations/useAnnotationSync";
 import { useColorMeanings } from "../../annotations/ColorMeanings";
 import { ANNOTATION_COLORS, INK_COLORS } from "../../annotations/palette";
 import { rememberTagNames, useKnownTags } from "../../annotations/TagEditor";
+import { domScrollBehavior } from "../../shell/a11y";
 import { OVERLAY_QUERY } from "../../shell/layout";
 import { useViewer } from "../../store";
-import { ConfirmDialog, PanelActions } from "../shared";
+import { ConfirmDialog, PanelActions, PanelErrorState } from "../shared";
 import { AnnotationCard, KIND_ICON } from "./AnnotationCard";
 import {
   KIND_LABEL,
@@ -397,13 +398,13 @@ export function AnnotationsPanel() {
     setActiveAnnotationId(pageSelectedNm);
     if (!listRef.current) return;
     const card = listRef.current.querySelector<HTMLElement>(`[data-annotation-id="${CSS.escape(pageSelectedNm)}"]`);
-    card?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    card?.scrollIntoView({ block: "nearest", behavior: domScrollBehavior() });
   }, [pageSelectedNm, setActiveAnnotationId]);
 
   useEffect(() => {
     if (!activeAnnotationId || !listRef.current) return;
     const card = listRef.current.querySelector<HTMLElement>(`[data-annotation-id="${CSS.escape(activeAnnotationId)}"]`);
-    card?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    card?.scrollIntoView({ block: "nearest", behavior: domScrollBehavior() });
   }, [activeAnnotationId, visible.length]);
 
   // Drop selected ids that no longer exist (deleted via page, eraser, undo or polling).
@@ -590,6 +591,8 @@ export function AnnotationsPanel() {
             </div>
           ))}
         </div>
+      ) : sync.loadError ? (
+        <PanelErrorState title="Couldn't load annotations" description={sync.loadError} onRetry={sync.retryLoad} />
       ) : sync.rows.length === 0 ? (
         <EmptyAnnotations editable={editableDoc} onPickTool={pickEmptyTool} />
       ) : (

@@ -12,6 +12,10 @@ import {
   createFromEngine,
   diffRows,
   draftFromRow,
+  filterPollDiff,
+  httpStatus,
+  isNotFoundError,
+  isPollStale,
   isTextMarkup,
   kindOf,
   kindOfSubtype,
@@ -364,6 +368,40 @@ describe("permissions", () => {
     expect(canDeleteComment(reply, 11, "owner")).toBe(true);
     expect(canDeleteComment(reply, 11, "commenter")).toBe(false);
     expect(canDeleteComment(reply, 10, "viewer")).toBe(false);
+  });
+});
+
+describe("poll & delete race guards", () => {
+  it("recognises 404 responses without matching other errors", () => {
+    expect(httpStatus({ response: { status: 404 } })).toBe(404);
+    expect(isNotFoundError({ response: { status: 404 } })).toBe(true);
+    expect(isNotFoundError({ response: { status: 500 } })).toBe(false);
+    expect(isNotFoundError(new Error("Network Error"))).toBe(false);
+    expect(isNotFoundError(null)).toBe(false);
+  });
+
+  it("treats polls as stale when a local mutation happened or is still in flight", () => {
+    expect(isPollStale(3, 3, 0)).toBe(false);
+    expect(isPollStale(3, 4, 0)).toBe(true);
+    expect(isPollStale(3, 3, 1)).toBe(true);
+  });
+
+  it("strips in-flight creating, deleting and updating rows from a poll diff", () => {
+    const diff = {
+      added: [row({ client_id: "creating-1" }), row({ client_id: "deleting-1" }), row({ client_id: "remote-1" })],
+      changed: [row({ client_id: "updating-1" }), row({ client_id: "deleting-1" }), row({ client_id: "remote-2" })],
+      metaChanged: [row({ client_id: "deleting-1" }), row({ client_id: "remote-3" })],
+      removed: ["creating-1", "deleting-1", "remote-4"],
+    };
+    const filtered = filterPollDiff(diff, {
+      creating: new Set(["creating-1"]),
+      deleting: new Set(["deleting-1"]),
+      updating: new Set(["updating-1"]),
+    });
+    expect(filtered.added.map((r) => r.client_id)).toEqual(["remote-1"]);
+    expect(filtered.changed.map((r) => r.client_id)).toEqual(["remote-2"]);
+    expect(filtered.metaChanged.map((r) => r.client_id)).toEqual(["remote-3"]);
+    expect(filtered.removed).toEqual(["remote-4"]);
   });
 });
 
