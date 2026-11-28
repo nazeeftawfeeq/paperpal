@@ -42,6 +42,11 @@ openai==2.8.0
 # Utilities
 tenacity==8.2.3
 
+# Production Server, Static Files & Error Monitoring
+gunicorn==27.0.1
+whitenoise==6.12.0
+sentry-sdk==3.0.1
+
 # Semantic Search
 pgvector==0.3.6
 tiktoken==0.8.0

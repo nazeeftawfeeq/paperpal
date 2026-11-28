@@ -63,6 +63,13 @@ jobs:
             if (!m.externally_connectable?.matches?.length) {
               throw new Error("dist/manifest.json is missing externally_connectable.matches");
             }
+            const webUrl = (process.env.VITE_WEB_URL || "").trim();
+            if (webUrl && !/localhost|127\.0\.0\.1/.test(webUrl)) {
+              const hasLocal = m.externally_connectable.matches.some((u) => /localhost|127\.0\.0\.1/.test(u));
+              if (hasLocal) {
+                throw new Error("Production build leaked localhost into externally_connectable: " + JSON.stringify(m.externally_connectable.matches));
+              }
+            }
             console.log("Verified extension ID:", id, "externally_connectable:", m.externally_connectable.matches);
           '
 

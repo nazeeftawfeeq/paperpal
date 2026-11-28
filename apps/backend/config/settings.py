@@ -24,10 +24,29 @@ load_dotenv(BASE_DIR / ".env")
 
 def env_bool(name: str, default: bool = False) -> bool:
     value = os.getenv(name)
-    if value is None:
+    if value is None or not value.strip():
         return default
     return value.strip().lower() in ("1", "true", "yes", "on")
 
+
+def _parse_proxy_ssl_header(raw: str | None, default_enabled: bool) -> tuple[str, str] | None:
+    if raw is None or not raw.strip():
+        return ("HTTP_X_FORWARDED_PROTO", "https") if default_enabled else None
+    cleaned = raw.strip()
+    lowered = cleaned.lower()
+    if lowered in ("0", "false", "no", "off", "none"):
+        return None
+    if lowered in ("1", "true", "yes", "on"):
+        return ("HTTP_X_FORWARDED_PROTO", "https")
+    parts = [part.strip() for part in cleaned.split(",", 1)]
+    if len(parts) == 2 and parts[0] and parts[1]:
+        return (parts[0], parts[1])
+    raise ImproperlyConfigured(
+        "SECURE_PROXY_SSL_HEADER must be 'Header,value' (e.g. 'HTTP_X_FORWARDED_PROTO,https'), 'true', or 'false'."
+    )
+
+
+TESTING = sys.argv[1:2] == ["test"]
 
 # Fail fast: production (DEBUG off, the default) must set a real SECRET_KEY.
 # Local dev sets DEBUG=True in .env and may then fall back to a fixed dev key.
@@ -40,7 +59,12 @@ if not SECRET_KEY:
     SECRET_KEY = DEV_SECRET_KEY
 elif SECRET_KEY == DEV_SECRET_KEY and not DEBUG:
     raise ImproperlyConfigured("SECRET_KEY must not be the dev key when DEBUG is off.")
-ALLOWED_HOSTS = os.getenv("ALLOWED_HOSTS", "localhost,127.0.0.1").split(",")
+_default_allowed_hosts = "localhost,127.0.0.1" if (DEBUG or TESTING) else ""
+ALLOWED_HOSTS = [
+    host.strip()
+    for host in os.getenv("ALLOWED_HOSTS", _default_allowed_hosts).split(",")
+    if host.strip()
+]
 
 
 # Application definition
@@ -69,6 +93,7 @@ INSTALLED_APPS = [
 MIDDLEWARE = [
     "corsheaders.middleware.CorsMiddleware",
     'django.middleware.security.SecurityMiddleware',
+    'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -109,35 +134,56 @@ REST_FRAMEWORK = {
 
 
 # ============================================================================
-# AUTHENTICATION, COOKIES, CORS & CSRF (django-allauth headless + social-only)
+# AUTHENTICATION, COOKIES, HTTPS, CORS & CSRF (django-allauth headless + social-only)
 # ============================================================================
 
-TESTING = sys.argv[1:2] == ["test"]
+_frontend_url_env = os.getenv("FRONTEND_URL", "").strip()
+FRONTEND_URL = (_frontend_url_env or "http://localhost:5173").rstrip("/")
 
-FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:5173").rstrip("/")
+# Reverse proxy HTTPS & HSTS (all env-driven; safe HTTPS defaults outside DEBUG / tests).
+SECURE_PROXY_SSL_HEADER = _parse_proxy_ssl_header(
+    os.getenv("SECURE_PROXY_SSL_HEADER"),
+    default_enabled=not DEBUG and not TESTING,
+)
+SECURE_SSL_REDIRECT = env_bool("SECURE_SSL_REDIRECT", not DEBUG and not TESTING)
+# Allow internal Docker/local HTTP probes against /api/v1/health/ without a 301 redirect.
+SECURE_REDIRECT_EXEMPT = [r"^api/v1/health/$"]
+SECURE_HSTS_SECONDS = int(
+    os.getenv("SECURE_HSTS_SECONDS", "").strip() or ("0" if (DEBUG or TESTING) else "31536000")
+)
+SECURE_HSTS_INCLUDE_SUBDOMAINS = env_bool(
+    "SECURE_HSTS_INCLUDE_SUBDOMAINS",
+    SECURE_HSTS_SECONDS > 0,
+)
+SECURE_HSTS_PRELOAD = env_bool("SECURE_HSTS_PRELOAD", SECURE_HSTS_SECONDS > 0)
+SECURE_CONTENT_TYPE_NOSNIFF = True
+SECURE_REFERRER_POLICY = os.getenv("SECURE_REFERRER_POLICY", "same-origin").strip() or "same-origin"
 
 # Cookies: httpOnly session cookie, Lax SameSite, Secure outside local HTTP dev / tests.
 # In production set SESSION_COOKIE_DOMAIN (e.g. ".paperpal.example.com") so the frontend
 # and api subdomain share same-site cookies.
-SESSION_COOKIE_HTTPONLY = True
-SESSION_COOKIE_SAMESITE = "Lax"
+SESSION_COOKIE_HTTPONLY = env_bool("SESSION_COOKIE_HTTPONLY", True)
+SESSION_COOKIE_SAMESITE = os.getenv("SESSION_COOKIE_SAMESITE", "Lax").strip() or "Lax"
 SESSION_COOKIE_SECURE = env_bool("SESSION_COOKIE_SECURE", not DEBUG and not TESTING)
 SESSION_COOKIE_DOMAIN = os.getenv("SESSION_COOKIE_DOMAIN", "").strip() or None
 
-CSRF_COOKIE_HTTPONLY = False  # SPA reads csrftoken cookie to send X-CSRFToken header
-CSRF_COOKIE_SAMESITE = "Lax"
+CSRF_COOKIE_HTTPONLY = env_bool("CSRF_COOKIE_HTTPONLY", False)  # SPA reads csrftoken cookie to send X-CSRFToken header
+CSRF_COOKIE_SAMESITE = os.getenv("CSRF_COOKIE_SAMESITE", "Lax").strip() or "Lax"
 CSRF_COOKIE_SECURE = env_bool("CSRF_COOKIE_SECURE", not DEBUG and not TESTING)
 CSRF_COOKIE_DOMAIN = os.getenv("CSRF_COOKIE_DOMAIN", "").strip() or SESSION_COOKIE_DOMAIN
 
 # CORS Configuration - explicit origins only; credentials enabled for cookie sessions.
+# Outside DEBUG/tests, never silently fall back to localhost origins.
 CORS_ALLOW_CREDENTIALS = True
 CORS_ALLOW_ALL_ORIGINS = False
-CORS_ORIGINS_ENV = os.getenv(
-    "CORS_ORIGINS",
-    "http://localhost:5173,http://127.0.0.1:5173",
+_default_cors_origins = (
+    "http://localhost:5173,http://127.0.0.1:5173"
+    if (DEBUG or TESTING)
+    else _frontend_url_env
 )
+CORS_ORIGINS_ENV = os.getenv("CORS_ORIGINS", "").strip() or _default_cors_origins
 CORS_ALLOWED_ORIGINS = [
-    origin.strip() for origin in CORS_ORIGINS_ENV.split(",") if origin.strip()
+    origin.strip().rstrip("/") for origin in CORS_ORIGINS_ENV.split(",") if origin.strip()
 ]
 
 # Chrome extension origin: pinned to the deterministic ID derived from apps/extension/manifest.json "key".
@@ -285,8 +331,14 @@ if not DATABASE_URL:
 # Optional local Postgres+pgvector URL used only during `manage.py test` (avoids remote DB latency).
 TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL", "").strip()
 ACTIVE_DATABASE_URL = TEST_DATABASE_URL if (TESTING and TEST_DATABASE_URL) else DATABASE_URL
+# Keep idle connections short (~60s) with health checks so Neon can scale to zero cleanly.
+DB_CONN_MAX_AGE = max(0, int(os.getenv("DB_CONN_MAX_AGE", "").strip() or "60"))
 DATABASES = {
-    "default": dj_database_url.parse(ACTIVE_DATABASE_URL, conn_max_age=600)
+    "default": dj_database_url.parse(
+        ACTIVE_DATABASE_URL,
+        conn_max_age=DB_CONN_MAX_AGE,
+        conn_health_checks=True,
+    )
 }
 
 
@@ -331,7 +383,14 @@ USE_TZ = True
 # Static files (CSS, JavaScript, Images)
 # https://docs.djangoproject.com/en/5.2/howto/static-files/
 
-STATIC_URL = 'static/'
+STATIC_URL = "/static/"
+STATIC_ROOT = BASE_DIR / "staticfiles"
+
+_staticfiles_backend = (
+    "django.contrib.staticfiles.storage.StaticFilesStorage"
+    if (DEBUG or TESTING)
+    else "whitenoise.storage.CompressedManifestStaticFilesStorage"
+)
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
@@ -381,9 +440,8 @@ if USE_R2:
         "default": {
             "BACKEND": "storages.backends.s3boto3.S3Boto3Storage",
         },
-        # keep staticfiles on the built-in storage
         "staticfiles": {
-            "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage",
+            "BACKEND": _staticfiles_backend,
         },
     }
 
@@ -396,16 +454,60 @@ if USE_R2:
     AWS_S3_SIGNATURE_VERSION = "s3v4"
     AWS_S3_ADDRESSING_STYLE = "path"
     AWS_DEFAULT_ACL = None
-    AWS_QUERYSTRING_AUTH = False
-    AWS_S3_OBJECT_PARAMETERS = {"CacheControl": "max-age=86400"}
+    # Private R2 bucket by default: serve PDFs and exports via short-lived presigned URLs.
+    AWS_QUERYSTRING_AUTH = env_bool("R2_QUERYSTRING_AUTH", True)
+    AWS_QUERYSTRING_EXPIRE = max(60, int(os.getenv("R2_QUERYSTRING_EXPIRE", "").strip() or "3600"))
+    AWS_S3_OBJECT_PARAMETERS = {
+        "CacheControl": "private, max-age=3600" if AWS_QUERYSTRING_AUTH else "max-age=86400"
+    }
 
-    # Public domain for browser access (your r2.dev URL)
-    AWS_S3_CUSTOM_DOMAIN = os.getenv("R2_PUBLIC_BASE", "").replace("https://", "").rstrip("/")
-    if AWS_S3_CUSTOM_DOMAIN:
+    # django-storages bypasses presigning whenever AWS_S3_CUSTOM_DOMAIN is set, so only
+    # apply R2_PUBLIC_BASE when querystring auth is explicitly turned off (public bucket mode).
+    _r2_public_base = os.getenv("R2_PUBLIC_BASE", "").replace("https://", "").rstrip("/")
+    if not AWS_QUERYSTRING_AUTH and _r2_public_base:
+        AWS_S3_CUSTOM_DOMAIN = _r2_public_base
         MEDIA_URL = f"https://{AWS_S3_CUSTOM_DOMAIN}/{AWS_STORAGE_BUCKET_NAME}/"
     else:
-        MEDIA_URL = f"{AWS_S3_ENDPOINT_URL}/{AWS_STORAGE_BUCKET_NAME}/"
-    MEDIA_ROOT = ""   # not used with R2
+        AWS_S3_CUSTOM_DOMAIN = None
+        MEDIA_URL = (
+            f"{AWS_S3_ENDPOINT_URL}/{AWS_STORAGE_BUCKET_NAME}/"
+            if AWS_S3_ENDPOINT_URL and AWS_STORAGE_BUCKET_NAME
+            else "/media/"
+        )
+    MEDIA_ROOT = ""  # not used with R2
+else:
+    STORAGES = {
+        "default": {
+            "BACKEND": "django.core.files.storage.FileSystemStorage",
+        },
+        "staticfiles": {
+            "BACKEND": _staticfiles_backend,
+        },
+    }
+
+
+# ============================================================================
+# ERROR MONITORING (Sentry — enabled only when SENTRY_DSN is set)
+# ============================================================================
+
+SENTRY_DSN = os.getenv("SENTRY_DSN", "").strip()
+SENTRY_ENVIRONMENT = os.getenv("SENTRY_ENVIRONMENT", "production").strip() or "production"
+SENTRY_RELEASE = os.getenv("SENTRY_RELEASE", "").strip() or None
+SENTRY_TRACES_SAMPLE_RATE = float(os.getenv("SENTRY_TRACES_SAMPLE_RATE", "0.0"))
+
+if SENTRY_DSN and not TESTING:
+    import sentry_sdk
+    from sentry_sdk.integrations.celery import CeleryIntegration
+    from sentry_sdk.integrations.django import DjangoIntegration
+
+    sentry_sdk.init(
+        dsn=SENTRY_DSN,
+        integrations=[DjangoIntegration(), CeleryIntegration()],
+        environment=SENTRY_ENVIRONMENT,
+        release=SENTRY_RELEASE,
+        traces_sample_rate=SENTRY_TRACES_SAMPLE_RATE,
+        send_default_pii=False,
+    )
 
 
 # ============================================================================

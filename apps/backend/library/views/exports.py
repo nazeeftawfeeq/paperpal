@@ -1,6 +1,7 @@
 from datetime import timedelta
 import logging
 
+from django.conf import settings
 from django.core.files.storage import default_storage
 from django.utils import timezone
 from rest_framework import permissions, status
@@ -51,14 +52,22 @@ class ExportStatusView(APIView):
             ):
                 return Response({'detail': 'Export not found.'}, status=status.HTTP_404_NOT_FOUND)
             if result and result.get('success'):
+                file_path = result.get('file_path')
+                download_url = result.get('download_url')
+                if file_path and getattr(settings, 'USE_R2', False) and getattr(settings, 'AWS_QUERYSTRING_AUTH', False):
+                    try:
+                        # Re-sign private R2 URLs so polling after the initial signature expires still works.
+                        download_url = default_storage.url(file_path)
+                    except Exception:
+                        logger.warning("Failed to generate fresh URL for export %s", file_path)
                 response = {
                     'task_id': task_id,
                     'status': 'completed',
                     'progress': 100,
                     # Local storage gives a path ("/media/..."): make it absolute, or a web
                     # app on another origin (the Vite dev server) would fetch its own page.
-                    'download_url': _absolute_url(request, result.get('download_url')),
-                    'file_path': result.get('file_path'),
+                    'download_url': _absolute_url(request, download_url),
+                    'file_path': file_path,
                     'file_size': result.get('file_size'),
                     'filename': result.get('filename'),
                     'expires_at': result.get('expires_at'),

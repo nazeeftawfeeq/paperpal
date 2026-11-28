@@ -283,9 +283,11 @@ The backend requires the following environment variables (see `apps/backend/.env
 | `USE_R2` | Enable R2 storage (`1` = enabled, `0` = use local storage) |
 | `R2_ACCESS_KEY_ID` | Cloudflare R2 access key |
 | `R2_SECRET_ACCESS_KEY` | Cloudflare R2 secret key |
-| `R2_BUCKET_NAME` | R2 bucket name |
+| `R2_BUCKET_NAME` | R2 bucket name (private bucket in production) |
 | `R2_ENDPOINT_URL` | R2 S3-compatible endpoint URL |
-| `R2_PUBLIC_BASE` | Public R2 domain for file access |
+| `R2_QUERYSTRING_AUTH` | Presigned URLs for private buckets (default `True`) |
+| `R2_QUERYSTRING_EXPIRE` | Presigned URL lifetime in seconds (default `3600`) |
+| `R2_PUBLIC_BASE` | Optional public R2 domain (used only when `R2_QUERYSTRING_AUTH=False`) |
 
 #### Optional Configuration
 
@@ -295,7 +297,12 @@ The backend requires the following environment variables (see `apps/backend/.env
 | `LOG_LEVEL` | Console log level for the app and libraries | `INFO` |
 | `DJANGO_LOG_LEVEL` | Console log level for Django's own loggers | `INFO` |
 | `CORS_ORIGINS` | Comma-separated list of allowed frontend origins | `http://localhost:5173,http://127.0.0.1:5173` |
-| `ALLOWED_HOSTS` | Comma-separated list of allowed hosts (for production) | (empty, uses DEBUG defaults) |
+| `ALLOWED_HOSTS` | Comma-separated list of allowed hosts (required in production) | `localhost,127.0.0.1` in dev; empty in prod |
+| `DB_CONN_MAX_AGE` | Persistent Postgres connection lifetime in seconds (keep ~60 for Neon scale-to-zero) | `60` |
+| `SECURE_PROXY_SSL_HEADER` | Reverse-proxy HTTPS header (`Header,value`, `true`, or `false`) | `HTTP_X_FORWARDED_PROTO,https` when `DEBUG=False` |
+| `SECURE_SSL_REDIRECT` | Redirect HTTP to HTTPS (`/api/v1/health/` stays exempt for container probes) | `True` when `DEBUG=False` |
+| `SECURE_HSTS_SECONDS` | HSTS max-age in seconds (`SECURE_HSTS_INCLUDE_SUBDOMAINS`, `SECURE_HSTS_PRELOAD` also env-driven) | `31536000` when `DEBUG=False` |
+| `SENTRY_DSN` | Sentry DSN for Django + Celery error monitoring (disabled when blank) | (blank) |
 | `ENABLE_OCR` | Enable OCR processing | `1` |
 | `OCR_STRATEGY` | When to run OCR (`smart`, `always`, `never`) | `smart` |
 | `OCR_MIN_CHARS_PER_PAGE` | Below this chars/page threshold, `smart` triggers OCR | `100` |
@@ -484,17 +491,23 @@ cd apps/extension
 npm run build   # runs tsc, then vite build
 ```
 
-### Building for Production
+### Building & Deploying for Production
 
-**Backend:**
-Configure production settings and deploy using your preferred method (Docker, Gunicorn, etc.)
+See [deploy/README.md](deploy/README.md) for the complete production deployment runbook (Hetzner VPS + Docker Compose + Caddy, Cloudflare Pages, Neon Postgres, private Cloudflare R2 with CORS & lifecycle rules, weekly `pg_dump` backups, and automated GHCR deploys).
 
-**Web App:**
+**Backend (Docker):**
+```bash
+docker build -t paperpal-backend:local apps/backend
+cp deploy/.env.prod.example deploy/.env.prod   # fill in production values
+docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod up -d --build
+```
+
+**Web App (Cloudflare Pages):**
 ```bash
 cd apps/web
-npm run build
+VITE_API_BASE=https://api.paperpal.example.com/api/v1 npm run build
 ```
-The production build will be in the `dist/` folder.
+The production build will be in `apps/web/dist/` (including Cloudflare Pages security headers from `public/_headers`).
 
 ---
 
@@ -537,6 +550,7 @@ The backend exposes a REST API under `/api/v1/`. The main endpoints are:
 
 | Endpoint | Description |
 |----------|-------------|
+| `GET /api/v1/health/` | Unauthenticated health check (verifies PostgreSQL + Redis) |
 | `GET /api/v1/accounts/csrf/` | Issue CSRF cookie for SPA clients |
 | `GET /api/v1/accounts/me/` | Current authenticated user |
 | `POST /api/v1/accounts/logout/` | End browser session |
