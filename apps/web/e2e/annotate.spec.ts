@@ -316,5 +316,12 @@ test.describe('on a phone', () => {
       await page.getByRole('button', { name, exact: true }).tap()
       expect((await engineState(page)).tool).toBe(tool)
     }
+
+    // Ultra-narrow phone (320 px): Draw and Eraser fold into the Add menu so the bar never overflows.
+    await page.setViewportSize({ width: 320, height: 640 })
+    expect(await bar.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await page.getByRole('button', { name: /^Add a note|\(add tools\)/ }).tap()
+    await page.getByRole('button', { name: 'Draw', exact: true }).tap()
+    expect((await engineState(page)).tool).toBe('ink')
   })
 })
