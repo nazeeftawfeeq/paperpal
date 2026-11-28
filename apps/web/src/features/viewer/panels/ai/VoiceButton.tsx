@@ -10,6 +10,13 @@ import { toast } from "sonner";
 import { Button } from "../../../../components/ui/button";
 import { Tip } from "../../../../components/ui/tooltip";
 import { voiceQuery } from "../../../../lib/api";
+import {
+  MAX_VOICE_BYTES,
+  MAX_VOICE_DURATION_SECONDS,
+  computeRms,
+  formatVoiceDuration,
+  isSilentRecording,
+} from "./voice";
 
 interface VoiceButtonProps {
   documentId: number;
@@ -20,7 +27,7 @@ interface VoiceButtonProps {
 
 type RecordingState = "idle" | "recording" | "processing";
 
-const MAX_DURATION = 60;
+const MAX_DURATION = MAX_VOICE_DURATION_SECONDS;
 
 function pickAudioMime(): { mimeType?: string; filename: string } {
   if (typeof MediaRecorder === "undefined" || typeof MediaRecorder.isTypeSupported !== "function") {
@@ -38,12 +45,6 @@ function pickAudioMime(): { mimeType?: string; filename: string } {
   return { filename: "recording.webm" };
 }
 
-function formatDuration(seconds: number) {
-  const mins = Math.floor(seconds / 60);
-  const secs = seconds % 60;
-  return `${mins}:${secs.toString().padStart(2, "0")}`;
-}
-
 export function VoiceButton({
   documentId,
   currentPage,
@@ -56,9 +57,39 @@ export function VoiceButton({
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<number | null>(null);
+  const meterTimerRef = useRef<number | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const meterBufRef = useRef<Float32Array<ArrayBuffer> | null>(null);
+  const peakRmsRef = useRef(0);
+  const sampleCountRef = useRef(0);
   const streamRef = useRef<MediaStream | null>(null);
   const cancelledRef = useRef(false);
   const mountedRef = useRef(true);
+
+  const sampleLevel = useCallback(() => {
+    const analyser = analyserRef.current;
+    const buf = meterBufRef.current;
+    if (!analyser || !buf) return;
+    analyser.getFloatTimeDomainData(buf);
+    const rms = computeRms(buf);
+    if (rms > peakRmsRef.current) peakRmsRef.current = rms;
+    sampleCountRef.current += 1;
+  }, []);
+
+  const stopMeter = useCallback(() => {
+    if (meterTimerRef.current !== null) {
+      window.clearInterval(meterTimerRef.current);
+      meterTimerRef.current = null;
+    }
+    analyserRef.current = null;
+    meterBufRef.current = null;
+    const ctx = audioCtxRef.current;
+    audioCtxRef.current = null;
+    if (ctx) {
+      void ctx.close().catch(() => {});
+    }
+  }, []);
 
   const stopTimer = useCallback(() => {
     if (timerRef.current !== null) {
@@ -68,14 +99,17 @@ export function VoiceButton({
   }, []);
 
   const stopTracks = useCallback(() => {
+    stopMeter();
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
-  }, []);
+  }, [stopMeter]);
 
   const stopRecording = useCallback(
     (discard = false) => {
       cancelledRef.current = discard;
+      if (!discard) sampleLevel();
       stopTimer();
+      stopMeter();
       const recorder = recorderRef.current;
       if (recorder && recorder.state !== "inactive") {
         recorder.stop();
@@ -84,7 +118,7 @@ export function VoiceButton({
         if (mountedRef.current) setState("idle");
       }
     },
-    [stopTimer, stopTracks],
+    [sampleLevel, stopMeter, stopTimer, stopTracks],
   );
 
   // Release microphone and timer if the panel unmounts mid-recording.
@@ -115,6 +149,8 @@ export function VoiceButton({
     try {
       cancelledRef.current = false;
       chunksRef.current = [];
+      peakRmsRef.current = 0;
+      sampleCountRef.current = 0;
 
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
@@ -128,6 +164,23 @@ export function VoiceButton({
         return;
       }
       streamRef.current = stream;
+
+      // Optional RMS silence meter (skips uploading dead air to Groq Whisper).
+      if (typeof AudioContext !== "undefined") {
+        try {
+          const ctx = new AudioContext();
+          const source = ctx.createMediaStreamSource(stream);
+          const analyser = ctx.createAnalyser();
+          analyser.fftSize = 2048;
+          source.connect(analyser);
+          audioCtxRef.current = ctx;
+          analyserRef.current = analyser;
+          meterBufRef.current = new Float32Array(analyser.fftSize);
+          meterTimerRef.current = window.setInterval(sampleLevel, 100);
+        } catch {
+          stopMeter();
+        }
+      }
 
       const { mimeType, filename } = pickAudioMime();
       const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
@@ -150,6 +203,18 @@ export function VoiceButton({
 
         const audioBlob = new Blob(chunksRef.current, { type: mimeType || recorder.mimeType || "audio/webm" });
         chunksRef.current = [];
+
+        if (isSilentRecording(peakRmsRef.current, sampleCountRef.current)) {
+          toast.info("No speech detected. Try speaking closer to the microphone.");
+          if (mountedRef.current) setState("idle");
+          return;
+        }
+
+        if (audioBlob.size > MAX_VOICE_BYTES) {
+          toast.error("Audio clip is too large. Keep voice questions under 30 seconds.");
+          if (mountedRef.current) setState("idle");
+          return;
+        }
 
         try {
           setState("processing");
@@ -204,7 +269,7 @@ export function VoiceButton({
       }
       if (mountedRef.current) setState("idle");
     }
-  }, [documentId, currentPage, onTranscript, stopRecording, stopTimer, stopTracks]);
+  }, [documentId, currentPage, onTranscript, sampleLevel, stopMeter, stopRecording, stopTimer, stopTracks]);
 
   if (state === "recording") {
     return (
@@ -216,7 +281,7 @@ export function VoiceButton({
       >
         <span className="tw:size-2 tw:animate-pulse tw:rounded-full tw:bg-destructive" aria-hidden />
         <span className="tw:min-w-8 tw:text-xs tw:font-medium tw:tabular-nums tw:text-destructive">
-          {formatDuration(duration)}
+          {formatVoiceDuration(duration)}
         </span>
         <Tip label="Cancel recording">
           <Button

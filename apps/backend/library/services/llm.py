@@ -13,7 +13,8 @@ the routing options built in ``_chat_request`` on every request: a ``models`` fa
 ``LLM_PROVIDER_PREFERENCES`` provider routing and ``LLM_REASONING_EFFORT``. Embeddings
 (``EMBED_MODEL``) ask for ``EMBED_DIMENSIONS`` and are cut down and L2-normalised to it if a host
 returns more; search queries get the ``EMBED_QUERY_INSTRUCTION`` prefix, documents don't.
-Transcription still uses OpenAI (``OPENAI_API_KEY``) until specs/ai-providers.md Phase D.
+Transcription goes to Groq (``STT_BASE_URL`` / ``STT_API_KEY``, default ``whisper-large-v3-turbo``)
+with ``temperature=0`` and ``response_format="verbose_json"`` so callers can filter silent segments.
 OCR runs locally through OCRmyPDF v17 + ``pypdfium2`` without Ghostscript
 (``tasks.run_ocr_and_overwrite``) and reports page counts through ``report_local_ocr_usage``
 so per-user CPU quotas can track it alongside provider calls.
@@ -41,7 +42,7 @@ logger = logging.getLogger(__name__)
 # Which provider serves each kind of call (reported in Usage.provider).
 CHAT_PROVIDER = "openrouter"
 EMBED_PROVIDER = "openrouter"
-OPENAI_PROVIDER = "openai"  # transcription until Phase D
+STT_PROVIDER = "groq"
 LOCAL_PROVIDER = "local"  # local OCRmyPDF v17
 # OpenRouter rejects a ``models`` fallback list longer than this.
 MAX_FALLBACK_MODELS = 3
@@ -150,7 +151,7 @@ def _credentials(kind: str) -> tuple[str, Optional[str]]:
     if kind in ("chat", "embed"):
         return settings.LLM_API_KEY, (settings.LLM_BASE_URL or None)
     if kind == "transcribe":
-        return settings.OPENAI_API_KEY, None
+        return settings.STT_API_KEY, (settings.STT_BASE_URL or None)
     raise ValueError(f"Unknown AI call kind: {kind!r}")
 
 
@@ -583,8 +584,19 @@ def embed(
 
 
 # ---------------------------------------------------------------------------
-# Transcription (OpenAI until Phase D)
+# Transcription (Groq Whisper)
 # ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class TranscriptSegment:
+    """One segment from Whisper's ``verbose_json`` reply (used to detect silent hallucinations)."""
+
+    text: str
+    no_speech_prob: Optional[float] = None
+    avg_logprob: Optional[float] = None
+    start: Optional[float] = None
+    end: Optional[float] = None
 
 
 @dataclass(frozen=True)
@@ -592,6 +604,35 @@ class Transcript:
     text: str
     language: Optional[str]
     duration: Optional[float]
+    segments: tuple[TranscriptSegment, ...] = ()
+
+
+def _extract_segments(response: Any) -> tuple[TranscriptSegment, ...]:
+    raw_segments = getattr(response, "segments", None)
+    if not isinstance(raw_segments, (list, tuple)):
+        return ()
+    extracted: list[TranscriptSegment] = []
+    for seg in raw_segments:
+        if isinstance(seg, dict):
+            text = seg.get("text")
+            no_speech = _number(seg.get("no_speech_prob"))
+            avg_logprob = _number(seg.get("avg_logprob"))
+            start = _number(seg.get("start"))
+            end = _number(seg.get("end"))
+        else:
+            text = getattr(seg, "text", None)
+            no_speech = _number(getattr(seg, "no_speech_prob", None))
+            avg_logprob = _number(getattr(seg, "avg_logprob", None))
+            start = _number(getattr(seg, "start", None))
+            end = _number(getattr(seg, "end", None))
+        extracted.append(TranscriptSegment(
+            text=text if isinstance(text, str) else "",
+            no_speech_prob=no_speech,
+            avg_logprob=avg_logprob,
+            start=start,
+            end=end,
+        ))
+    return tuple(extracted)
 
 
 def transcribe(
@@ -602,21 +643,27 @@ def transcribe(
     prompt: Optional[str] = None,
     language: Optional[str] = None,
 ) -> Transcript:
-    """Transcribe an audio file-like object."""
+    """Transcribe an audio file-like object with Groq Whisper (``temperature=0``, ``verbose_json``)."""
     model = settings.STT_MODEL
-    kwargs: dict[str, Any] = {"model": model, "file": audio_file, "response_format": "verbose_json"}
+    kwargs: dict[str, Any] = {
+        "model": model,
+        "file": audio_file,
+        "response_format": "verbose_json",
+        "temperature": 0,
+    }
     if prompt:
         kwargs["prompt"] = prompt
     if language:
         kwargs["language"] = language
     response = get_client("transcribe").audio.transcriptions.create(**kwargs)
     result = Transcript(
-        text=response.text,
-        language=getattr(response, "language", None),
-        duration=getattr(response, "duration", None),
+        text=getattr(response, "text", "") or "",
+        language=_text(getattr(response, "language", None)),
+        duration=_number(getattr(response, "duration", None)),
+        segments=_extract_segments(response),
     )
     _report(Usage(
-        kind="transcribe", purpose=purpose, provider=OPENAI_PROVIDER, model=model,
+        kind="transcribe", purpose=purpose, provider=STT_PROVIDER, model=model,
         audio_seconds=float(result.duration or 0), user_id=_user_id(user),
     ))
     return result

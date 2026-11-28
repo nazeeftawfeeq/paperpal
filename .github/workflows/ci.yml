@@ -41,7 +41,8 @@ jobs:
       SECRET_KEY: "ci-test-secret-key-not-for-production"
       DATABASE_URL: "postgres://postgres:postgres@127.0.0.1:5432/paperpal_test"
       REDIS_URL: "redis://127.0.0.1:6379/0"
-      OPENAI_API_KEY: ""
+      LLM_API_KEY: ""
+      STT_API_KEY: ""
       PYTHONUNBUFFERED: "1"
 
     steps:

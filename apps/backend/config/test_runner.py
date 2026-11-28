@@ -18,10 +18,6 @@ def _block_ai_network(*_args, **_kwargs):
     )
 
 
-def _passthrough_vad(audio_bytes: bytes, sample_rate: int = 16000) -> bytes:
-    return audio_bytes
-
-
 class _OfflineEncoding:
     """Deterministic local tokenizer so tiktoken never downloads BPE files in tests/CI."""
 
@@ -33,7 +29,7 @@ _OFFLINE_ENCODING = _OfflineEncoding()
 
 
 class PaperPalTestRunner(DiscoverRunner):
-    """Fail fast if any test tries to open a real AI client (OpenRouter or OpenAI) or fetch Silero VAD."""
+    """Fail fast if any test tries to open a real AI client (OpenRouter or Groq) or download BPE files."""
 
     def setup_test_environment(self, **kwargs):
         super().setup_test_environment(**kwargs)
@@ -43,10 +39,6 @@ class PaperPalTestRunner(DiscoverRunner):
         self._network_patchers = [
             mock.patch("library.services.llm._client_for", side_effect=_block_ai_network),
             mock.patch("openai.OpenAI", side_effect=_block_ai_network),
-            mock.patch(
-                "library.services.voice_service.trim_silence_vad",
-                side_effect=_passthrough_vad,
-            ),
             mock.patch("tiktoken.encoding_for_model", return_value=_OFFLINE_ENCODING),
             mock.patch("tiktoken.get_encoding", return_value=_OFFLINE_ENCODING),
         ]

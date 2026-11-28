@@ -1,5 +1,6 @@
 import json
 import math
+import os
 from rest_framework import serializers
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -899,7 +900,42 @@ class SemanticSearchSerializer(serializers.Serializer):
         return attrs
 
 
+ALLOWED_VOICE_EXTENSIONS = frozenset({
+    ".webm", ".wav", ".mp3", ".mp4", ".m4a", ".ogg", ".flac", ".mpeg", ".mpga",
+})
+ALLOWED_VOICE_MIME_TYPES = frozenset({
+    "audio/webm", "video/webm",
+    "audio/ogg", "application/ogg", "audio/opus",
+    "audio/mp4", "video/mp4", "audio/m4a", "audio/x-m4a",
+    "audio/mpeg", "audio/x-mpeg", "audio/mp3",
+    "audio/wav", "audio/x-wav", "audio/wave", "audio/vnd.wave",
+    "audio/flac", "audio/x-flac",
+})
+
+
 class VoiceQuerySerializer(serializers.Serializer):
     """Body of POST voice-query/ (multipart). `current_page` is still sent by the web app and ignored."""
     audio = serializers.FileField()
     document_id = serializers.IntegerField(min_value=1)
+
+    def validate_audio(self, value):
+        max_bytes = int(settings.MAX_VOICE_MB * 1024 * 1024)
+        size = getattr(value, "size", None)
+        if size is not None and size > max_bytes:
+            raise serializers.ValidationError(
+                f"Audio clip is too large. Maximum size is {settings.MAX_VOICE_MB:g} MB."
+            )
+
+        name = (getattr(value, "name", "") or "").strip()
+        ext = os.path.splitext(name)[1].lower()
+        if ext not in ALLOWED_VOICE_EXTENSIONS:
+            raise serializers.ValidationError(
+                "Unsupported audio format. Allowed: webm, wav, mp3, m4a, mp4, ogg, flac."
+            )
+
+        raw_mime = (getattr(value, "content_type", "") or "").split(";", 1)[0].strip().lower()
+        if raw_mime not in ALLOWED_VOICE_MIME_TYPES:
+            raise serializers.ValidationError(
+                "Unsupported audio MIME type. Please upload a valid audio recording."
+            )
+        return value

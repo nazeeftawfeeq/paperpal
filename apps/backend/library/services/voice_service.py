@@ -1,14 +1,13 @@
 """
-Voice transcription service with VAD and domain-aware ASR.
+Voice transcription service with domain-aware ASR (Groq Whisper).
 
 This module provides:
 1. Technical term extraction using the chat model (llm.chat_json)
-2. Voice Activity Detection (VAD) to trim silence using Silero VAD
-3. Audio transcription using OpenAI Whisper API with context prompts
+2. Whisper prompt construction capped safely under Whisper's 224-token limit
+3. Audio transcription via llm.transcribe() with verbose_json silence-hallucination filtering
 """
 
 import re
-import io
 import logging
 from typing import Optional
 
@@ -219,122 +218,89 @@ def get_document_terms(document) -> list[str]:
     return terms[:60]
 
 
-def build_whisper_prompt(terms: list[str], title: str = "", max_terms: int = 50) -> str:
+# Whisper's initial prompt limit is 224 tokens; capping at 650 chars (~150-180 tokens)
+# keeps Groq from silently truncating or rejecting long term lists.
+WHISPER_PROMPT_MAX_CHARS = 650
+WHISPER_TITLE_MAX_CHARS = 140
+
+# Silence hallucination guard (replaces Silero VAD): drop a transcript when every
+# verbose_json segment looks like non-speech.
+NO_SPEECH_PROB_THRESHOLD = 0.75
+NO_SPEECH_LOW_LOGPROB_THRESHOLD = 0.6
+LOW_AVG_LOGPROB_THRESHOLD = -1.0
+
+
+def build_whisper_prompt(
+    terms: list[str],
+    title: str = "",
+    max_terms: int = 50,
+    max_chars: int = WHISPER_PROMPT_MAX_CHARS,
+) -> str:
     """
     Build a prompt string for Whisper with technical terms.
-    
-    Uses natural language format following OpenAI's recommendation:
-    the prompt should look like a previous transcript segment.
-    
-    Args:
-        terms: List of technical terms
-        title: Document title (optional, for context)
-        max_terms: Maximum number of terms to include (default: 50)
-        
-    Returns:
-        Prompt string for Whisper API
+
+    Uses natural language format so the prompt looks like a previous transcript segment,
+    while staying safely under Whisper's 224-token limit (<= ``max_chars`` characters)
+    by stopping at whole-term boundaries.
     """
-    if not terms:
+    if not terms or max_chars <= 0:
         return ""
-    
-    # Take top terms (already sorted by importance)
-    selected = terms[:max_terms]
-    terms_str = ", ".join(selected)
-    
-    # Natural language format - mimics a previous transcript segment
-    if title:
-        return f"The following is a question about a research paper titled '{title}' discussing: {terms_str}."
+
+    cleaned_terms = [t for t in (" ".join(str(raw).split()) for raw in terms[:max_terms]) if t]
+    if not cleaned_terms:
+        return ""
+
+    clean_title = " ".join(title.split())[:WHISPER_TITLE_MAX_CHARS].strip() if title else ""
+    if clean_title:
+        prefix = f"The following is a question about a research paper titled '{clean_title}' discussing: "
     else:
-        return f"This is a question about a research paper discussing: {terms_str}."
+        prefix = "This is a question about a research paper discussing: "
+    suffix = "."
+
+    budget = max_chars - len(prefix) - len(suffix)
+    if budget <= 0:
+        return (prefix.rstrip(": ") + suffix)[:max_chars]
+
+    selected: list[str] = []
+    used = 0
+    for term in cleaned_terms:
+        sep = 2 if selected else 0
+        if used + sep + len(term) > budget:
+            break
+        selected.append(term)
+        used += sep + len(term)
+
+    if not selected:
+        return (prefix.rstrip(": ") + suffix)[:max_chars]
+    return f"{prefix}{', '.join(selected)}{suffix}"
 
 
-# ---------------------------------------------------------------------------
-# VAD (Voice Activity Detection) - requires silero-vad and torch
-# ---------------------------------------------------------------------------
-
-def trim_silence_vad(audio_bytes: bytes, sample_rate: int = 16000) -> bytes:
+def is_silent_transcript(segments) -> bool:
     """
-    Use Silero VAD to detect and trim silence from audio.
-    
-    Args:
-        audio_bytes: Raw audio bytes (WAV format expected)
-        sample_rate: Audio sample rate (will resample to 16kHz for VAD)
-        
-    Returns:
-        Trimmed audio bytes (WAV format)
+    Return True when ``verbose_json`` segments indicate the recording was all silence.
+
+    A segment counts as silent when ``no_speech_prob >= 0.75``, or when
+    ``no_speech_prob >= 0.6`` with low confidence (``avg_logprob <= -1.0``).
+    Returns False when no segment metadata is present so real transcripts are not dropped
+    if a provider omits segments.
     """
-    try:
-        import torch
-        import torchaudio
-    except ImportError:
-        logger.warning("torch/torchaudio not installed, skipping VAD")
-        return audio_bytes
-    
-    try:
-        # Load Silero VAD model (cached after first load)
-        model, utils = torch.hub.load(
-            repo_or_dir='snakers4/silero-vad',
-            model='silero_vad',
-            force_reload=False,
-            trust_repo=True
+    if not segments:
+        return False
+    saw_score = False
+    for seg in segments:
+        prob = getattr(seg, "no_speech_prob", None)
+        if prob is None:
+            return False
+        saw_score = True
+        avg_logprob = getattr(seg, "avg_logprob", None)
+        silent = prob >= NO_SPEECH_PROB_THRESHOLD or (
+            prob >= NO_SPEECH_LOW_LOGPROB_THRESHOLD
+            and avg_logprob is not None
+            and avg_logprob <= LOW_AVG_LOGPROB_THRESHOLD
         )
-        get_speech_timestamps, _, read_audio, _, collect_chunks = utils
-        
-        # Load audio from bytes
-        audio_buffer = io.BytesIO(audio_bytes)
-        waveform, sr = torchaudio.load(audio_buffer)
-        
-        # Resample to 16kHz if needed (Silero VAD expects 16kHz)
-        if sr != 16000:
-            resampler = torchaudio.transforms.Resample(sr, 16000)
-            waveform = resampler(waveform)
-            sr = 16000
-        
-        # Convert to mono if stereo
-        if waveform.shape[0] > 1:
-            waveform = waveform.mean(dim=0, keepdim=True)
-        
-        # Get speech timestamps
-        speech_timestamps = get_speech_timestamps(
-            waveform.squeeze(),
-            model,
-            sampling_rate=sr,
-            threshold=0.5,
-            min_speech_duration_ms=100,
-            min_silence_duration_ms=100
-        )
-        
-        if not speech_timestamps:
-            logger.info("No speech detected in audio")
-            return audio_bytes  # Return original if no speech found
-        
-        # Collect speech chunks
-        trimmed_waveform = collect_chunks(speech_timestamps, waveform.squeeze())
-        
-        # Add small padding (100ms) at start and end for natural sound
-        padding_samples = int(0.1 * sr)
-        if len(trimmed_waveform) > padding_samples * 2:
-            trimmed_waveform = trimmed_waveform.unsqueeze(0)
-        else:
-            trimmed_waveform = trimmed_waveform.unsqueeze(0)
-        
-        # Save to bytes
-        output_buffer = io.BytesIO()
-        torchaudio.save(output_buffer, trimmed_waveform, sr, format='wav')
-        output_buffer.seek(0)
-        
-        original_duration = waveform.shape[1] / sr
-        trimmed_duration = trimmed_waveform.shape[1] / sr
-        logger.info(
-            f"VAD: Trimmed audio from {original_duration:.2f}s to {trimmed_duration:.2f}s "
-            f"(removed {original_duration - trimmed_duration:.2f}s silence)"
-        )
-        
-        return output_buffer.read()
-        
-    except Exception as e:
-        logger.error(f"VAD processing failed: {e}")
-        return audio_bytes  # Return original on error
+        if not silent:
+            return False
+    return saw_score
 
 
 # ---------------------------------------------------------------------------
@@ -367,8 +333,20 @@ def transcribe_audio(
     logger.info(f"Transcribing audio with prompt: {prompt[:100] if prompt else 'None'}...")
 
     transcript = llm.transcribe(audio_file, prompt=prompt, language=language, user=user)
+    text = transcript.text.strip()
+    if text and (not re.search(r"\w", text) or is_silent_transcript(transcript.segments)):
+        max_prob = max(
+            (s.no_speech_prob for s in transcript.segments if s.no_speech_prob is not None),
+            default=0.0,
+        )
+        logger.info(
+            "Dropped silent/empty transcription (%d segments, max no_speech_prob=%.2f)",
+            len(transcript.segments), max_prob,
+        )
+        text = ""
+
     result = {
-        "text": transcript.text,
+        "text": text,
         "language": transcript.language,
         "duration": transcript.duration,
     }

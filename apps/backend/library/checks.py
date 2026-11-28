@@ -44,12 +44,20 @@ def check_embedding_dimensions(app_configs=None, **kwargs):
 
 @checks.register()
 def check_removed_embedding_settings(app_configs=None, **kwargs):
-    """``library.W001``: ``EMBEDDING_MODEL`` is still set but no longer read."""
+    """``library.W001`` / ``W002``: removed provider env vars still set in the environment."""
+    warnings: list[checks.CheckMessage] = []
     if os.environ.get("EMBEDDING_MODEL"):
-        return [checks.Warning(
+        warnings.append(checks.Warning(
             "EMBEDDING_MODEL is no longer read; embeddings use EMBED_MODEL "
             f"(now {settings.EMBED_MODEL!r}) on OpenRouter.",
             hint="Remove EMBEDDING_MODEL from apps/backend/.env.",
             id="library.W001",
-        )]
-    return []
+        ))
+    if os.environ.get("OPENAI_API_KEY"):
+        warnings.append(checks.Warning(
+            "OPENAI_API_KEY is no longer read; chat/embeddings use LLM_API_KEY on OpenRouter "
+            "and voice uses STT_API_KEY on Groq.",
+            hint="Revoke the OpenAI key and remove OPENAI_API_KEY from apps/backend/.env.",
+            id="library.W002",
+        ))
+    return warnings

@@ -992,7 +992,7 @@ def _parse_sse(streaming_response) -> list[tuple[str, dict]]:
 
 @override_settings(
     MAX_QUERY_CHARS=20, MAX_CHAT_CONTENT_CHARS=100, MAX_CLIP_CHARS=200,
-    ENABLE_EMBEDDINGS=False, OPENAI_API_KEY="test-key", LLM_API_KEY="test-key",
+    ENABLE_EMBEDDINGS=False, STT_API_KEY="test-key", LLM_API_KEY="test-key",
 )
 class AIInputLimitsTestCase(TestCase):
     """clip_from_web and chat_with_content reject oversized input before any AI call."""
@@ -1094,7 +1094,7 @@ class AIInputLimitsTestCase(TestCase):
 SECRET = "sk-proj-SECRET internal detail /srv/path"
 
 
-@override_settings(ENABLE_EMBEDDINGS=True, OPENAI_API_KEY="test-key", LLM_API_KEY="test-key")
+@override_settings(ENABLE_EMBEDDINGS=True, STT_API_KEY="test-key", LLM_API_KEY="test-key")
 class NoExceptionTextLeakTestCase(TestCase):
     """Server errors return a generic message; the exception text only goes to the log."""
 
@@ -1187,7 +1187,7 @@ class ExportStatusOwnershipTestCase(TestCase):
         self.assertEqual(r.data["download_url"], "https://files.example/exports/doc_annotated.pdf")
 
 
-@override_settings(ENABLE_EMBEDDINGS=True, OPENAI_API_KEY="test-key", LLM_API_KEY="test-key")
+@override_settings(ENABLE_EMBEDDINGS=True, STT_API_KEY="test-key", LLM_API_KEY="test-key")
 class ProcessWebClipTaskTestCase(TestCase):
     def setUp(self):
         from .tasks import process_web_clip_task
@@ -1251,7 +1251,7 @@ class ProcessWebClipTaskTestCase(TestCase):
     def test_missing_clip_is_skipped(self):
         self.assertEqual(self.task(999999)["status"], "missing")
 
-    @override_settings(ENABLE_EMBEDDINGS=False, OPENAI_API_KEY="", LLM_API_KEY="")
+    @override_settings(ENABLE_EMBEDDINGS=False, STT_API_KEY="", LLM_API_KEY="")
     def test_no_ai_configured_completes_without_calls(self):
         self.task(self.clip.id)
         self.clip.refresh_from_db()
@@ -1267,7 +1267,7 @@ def _openai_returning(content):
 
 
 @override_settings(
-    OPENAI_API_KEY="test-key", LLM_API_KEY="test-key", METADATA_CHARS_LIMIT=10, SUMMARY_CHARS_LIMIT=20, TERMS_CHARS_LIMIT=30,
+    STT_API_KEY="test-key", LLM_API_KEY="test-key", METADATA_CHARS_LIMIT=10, SUMMARY_CHARS_LIMIT=20, TERMS_CHARS_LIMIT=30,
 )
 class LLMInputLimitsTestCase(TestCase):
     """Pipeline LLM calls truncate their input to the *_CHARS_LIMIT settings."""
@@ -1308,7 +1308,7 @@ class DocumentTermsTestCase(TestCase):
         self.assertEqual(get_document_terms(Document(technical_terms=None)), [])
 
 
-@override_settings(OPENAI_API_KEY="test-key", LLM_API_KEY="test-key", LLM_CHAT_MODEL="chat-model", EMBED_MODEL="embed-model", STT_MODEL="stt-model")
+@override_settings(STT_API_KEY="test-key", LLM_API_KEY="test-key", LLM_CHAT_MODEL="chat-model", EMBED_MODEL="embed-model", STT_MODEL="stt-model")
 class LLMServiceTestCase(TestCase):
     """library.services.llm wraps the provider client and reports usage to hooks."""
 
@@ -1347,13 +1347,21 @@ class LLMServiceTestCase(TestCase):
 
     def test_transcribe_reports_audio_seconds(self):
         self.client.audio.transcriptions.create.return_value = mock.MagicMock(
-            text="hello", language="english", duration=3.5
+            text="hello",
+            language="english",
+            duration=3.5,
+            segments=[{"text": "hello", "no_speech_prob": 0.05, "avg_logprob": -0.2}],
         )
         result = self.llm.transcribe(mock.MagicMock(), prompt="BERT")
         self.assertEqual((result.text, result.duration), ("hello", 3.5))
+        self.assertEqual(len(result.segments), 1)
+        self.assertEqual(result.segments[0].no_speech_prob, 0.05)
         kwargs = self.client.audio.transcriptions.create.call_args.kwargs
-        self.assertEqual((kwargs["model"], kwargs["prompt"]), ("stt-model", "BERT"))
-        self.assertEqual(self.usages[0].audio_seconds, 3.5)
+        self.assertEqual(
+            (kwargs["model"], kwargs["prompt"], kwargs["temperature"], kwargs["response_format"]),
+            ("stt-model", "BERT", 0, "verbose_json"),
+        )
+        self.assertEqual((self.usages[0].provider, self.usages[0].audio_seconds), ("groq", 3.5))
 
     def test_chat_stream_yields_deltas_and_reports_final_usage(self):
         fake = _fake_stream_chunks(["Hello", " ", "world"], model="chat-model-v2", prompt_tokens=25, completion_tokens=9)
@@ -1403,7 +1411,7 @@ class LLMServiceTestCase(TestCase):
         return self._user
 
 
-@override_settings(OPENAI_API_KEY="test-key", LLM_API_KEY="test-key", ENABLE_EMBEDDINGS=True)
+@override_settings(STT_API_KEY="test-key", LLM_API_KEY="test-key", ENABLE_EMBEDDINGS=True)
 class RAGTestCase(TestCase):
     def setUp(self):
         from .models import DocumentChunk, DocumentShare
@@ -1760,7 +1768,6 @@ class BulkUploadTestCase(TestCase):
 
 
 @override_settings(
-    OPENAI_API_KEY="test-key",
     LLM_API_KEY="test-key",
     ENABLE_OCR=True,
     OCR_STRATEGY="smart",
@@ -2014,7 +2021,7 @@ class RetryProcessingTestCase(TestCase):
         delay.assert_not_called()
 
 
-@override_settings(OPENAI_API_KEY="", LLM_API_KEY="", ENABLE_OCR=False)
+@override_settings(STT_API_KEY="", LLM_API_KEY="", ENABLE_OCR=False)
 class ProcessDocumentRetryPolicyTestCase(TestCase):
     """process_document_task auto-retries only transient errors."""
 
@@ -2255,7 +2262,7 @@ SEARCH_URL = "/api/v1/library/documents/semantic_search/"
 VOICE_URL = "/api/v1/library/voice-query/"
 
 
-@override_settings(MAX_QUERY_CHARS=20, ENABLE_EMBEDDINGS=True, OPENAI_API_KEY="test-key", LLM_API_KEY="test-key", MAX_SEARCH_RESULTS=20)
+@override_settings(MAX_QUERY_CHARS=20, ENABLE_EMBEDDINGS=True, STT_API_KEY="test-key", LLM_API_KEY="test-key", MAX_SEARCH_RESULTS=20, MAX_VOICE_MB=1)
 class AIRequestValidationTestCase(TestCase):
     """ask_ai, semantic_search and voice-query validate their bodies (400) before any AI call."""
 
@@ -2399,12 +2406,31 @@ class AIRequestValidationTestCase(TestCase):
 
     def test_voice_valid_request_transcribes(self):
         transcript = {"text": "hello", "duration": 1.0, "language": "en"}
-        with mock.patch("library.services.voice_service.trim_silence_vad", side_effect=lambda b: b), \
-                mock.patch("library.services.voice_service.transcribe_audio", return_value=transcript) as transcribe:
+        with mock.patch("library.services.voice_service.transcribe_audio", return_value=transcript) as transcribe:
             r = self.voice(audio=self.audio(), document_id=self.doc.id, current_page=3)
         self.assertEqual(r.status_code, 200, r.data)
         self.assertEqual(r.data["transcript"], "hello")
         transcribe.assert_called_once()
+
+    def test_voice_rejects_oversized_or_non_audio_before_ai_call(self):
+        # Oversized audio (> 1 MB)
+        oversized = SimpleUploadedFile("big.webm", b"x" * (1024 * 1024 + 1), content_type="audio/webm")
+        self.assert_rejected(self.voice(audio=oversized, document_id=self.doc.id), "audio")
+
+        # Non-audio file extension
+        bad_ext = SimpleUploadedFile("paper.pdf", b"%PDF-1.4", content_type="audio/webm")
+        self.assert_rejected(self.voice(audio=bad_ext, document_id=self.doc.id), "audio")
+
+        # Non-audio MIME type
+        bad_mime = SimpleUploadedFile("recording.webm", b"not audio", content_type="application/pdf")
+        self.assert_rejected(self.voice(audio=bad_mime, document_id=self.doc.id), "audio")
+
+        # Codec-parameterized browser MIME types pass validation
+        transcript = {"text": "opus ok", "duration": 1.0, "language": "en"}
+        opus_audio = SimpleUploadedFile("recording.webm", b"fake opus", content_type="audio/webm;codecs=opus")
+        with mock.patch("library.services.voice_service.transcribe_audio", return_value=transcript):
+            r = self.voice(audio=opus_audio, document_id=self.doc.id)
+        self.assertEqual(r.status_code, 200, r.data)
 
 
 class SettingsFailFastTestCase(TestCase):
@@ -2890,7 +2916,7 @@ class AnnotationCommentsTestCase(TestCase):
         self.assertEqual(r.status_code, 404)
 
 
-@override_settings(OPENAI_API_KEY="test-key", LLM_API_KEY="test-key")
+@override_settings(STT_API_KEY="test-key", LLM_API_KEY="test-key")
 class LLMFixtureAndNetworkGuardTestCase(TestCase):
     """Unmocked AI calls fail fast under PaperPalTestRunner; mock_llm/MockLLMMixin handle all wrappers."""
 
@@ -3364,7 +3390,7 @@ class ProcessingStatusTestCase(TestCase):
         self.assertFalse(Document.objects.filter(id=self.pending_doc.id).exists())
 
 
-@override_settings(OPENAI_API_KEY="test-key", LLM_API_KEY="test-key", ENABLE_EMBEDDINGS=True)
+@override_settings(STT_API_KEY="test-key", LLM_API_KEY="test-key", ENABLE_EMBEDDINGS=True)
 class AskAIPermissionsAndFlowTestCase(MockLLMMixin, TestCase):
     """ask_ai role access, missing-embeddings guard, and AIConversationViewSet privacy."""
 
@@ -3467,9 +3493,15 @@ class AskAIPermissionsAndFlowTestCase(MockLLMMixin, TestCase):
         self.assertEqual(owner_c.delete(f"/api/v1/library/ai-conversations/{r_owner.data['id']}/").status_code, 204)
 
 
-@override_settings(OPENAI_API_KEY="test-key", LLM_API_KEY="test-key")
+@override_settings(
+    STT_API_KEY="test-key",
+    STT_BASE_URL="https://api.groq.com/openai/v1",
+    STT_MODEL="whisper-large-v3-turbo",
+    MAX_VOICE_MB=1,
+    LLM_API_KEY="test-key",
+)
 class VoiceQueryViewTestCase(MockLLMMixin, TestCase):
-    """VoiceQueryView permissions, term/prompt caps, VAD fallback, and error isolation."""
+    """VoiceQueryView permissions, Groq Whisper prompt/upload caps, silence guard, 429 and error isolation."""
 
     def setUp(self):
         super().setUp()
@@ -3530,20 +3562,38 @@ class VoiceQueryViewTestCase(MockLLMMixin, TestCase):
             self.assertEqual(r.data["transcript"], "fake transcript")
 
     def test_voice_caps_context_terms_and_whisper_prompt_and_records_usage(self):
-        self.llm.set_transcript("what is Term0?", language="en", duration=2.5)
+        from .services.voice_service import WHISPER_PROMPT_MAX_CHARS
+
+        self.llm.set_transcript(
+            "what is Term0?",
+            language="en",
+            duration=2.5,
+            segments=[{"text": "what is Term0?", "no_speech_prob": 0.04, "avg_logprob": -0.2}],
+        )
         r = self.client_for(self.owner).post(
             VOICE_URL, {"document_id": self.doc.id, "audio": self.audio()}, format="multipart"
         )
         self.assertEqual(r.status_code, 200, r.data)
         self.assertEqual(len(r.data["context_terms"]), 60)  # get_document_terms cap
-        prompt = self.llm.transcribe_calls[0].kwargs["prompt"]
+        call_kwargs = self.llm.transcribe_calls[0].kwargs
+        prompt = call_kwargs["prompt"]
         self.assertIn("Domain-Aware ASR Paper", prompt)
         self.assertIn("Term49", prompt)
         self.assertNotIn("Term50", prompt)  # build_whisper_prompt cap = 50
+        self.assertLessEqual(len(prompt), WHISPER_PROMPT_MAX_CHARS)
+        self.assertEqual(call_kwargs["model"], "whisper-large-v3-turbo")
+        self.assertEqual(call_kwargs["temperature"], 0)
+        self.assertEqual(call_kwargs["response_format"], "verbose_json")
         self.assertEqual(len(self.llm.usages), 1)
         self.assertEqual(
-            (self.llm.usages[0].kind, self.llm.usages[0].purpose, self.llm.usages[0].user_id, self.llm.usages[0].audio_seconds),
-            ("transcribe", "voice_query", self.owner.id, 2.5),
+            (
+                self.llm.usages[0].kind,
+                self.llm.usages[0].provider,
+                self.llm.usages[0].purpose,
+                self.llm.usages[0].user_id,
+                self.llm.usages[0].audio_seconds,
+            ),
+            ("transcribe", "groq", "voice_query", self.owner.id, 2.5),
         )
 
         # Document with no technical terms omits prompt
@@ -3553,15 +3603,94 @@ class VoiceQueryViewTestCase(MockLLMMixin, TestCase):
         self.assertEqual(r_plain.status_code, 200)
         self.assertNotIn("prompt", self.llm.transcribe_calls[1].kwargs)
 
-    def test_voice_vad_fallback_and_generic_error_on_transcription_failure(self):
-        # VAD failure falls back to raw audio bytes and succeeds
-        with mock.patch("library.services.voice_service.trim_silence_vad", side_effect=RuntimeError("vad boom")):
-            r_ok = self.client_for(self.owner).post(
-                VOICE_URL, {"document_id": self.doc.id, "audio": self.audio(b"raw-bytes")}, format="multipart"
-            )
-        self.assertEqual(r_ok.status_code, 200)
+    def test_whisper_prompt_caps_length_safely_under_224_token_budget(self):
+        from .services.voice_service import WHISPER_PROMPT_MAX_CHARS, build_whisper_prompt
 
-        # Transcription failure returns generic 500 without leaking exception text
+        long_title = "A Very Long Research Paper Title " * 15
+        long_terms = [f"TechnicalCompoundConceptNumber{i:02d}" for i in range(50)]
+        prompt = build_whisper_prompt(long_terms, title=long_title)
+        self.assertLessEqual(len(prompt), WHISPER_PROMPT_MAX_CHARS)
+        self.assertTrue(prompt.endswith("."))
+        # Stops cleanly at whole-term boundaries without slicing a term in half
+        self.assertIn("TechnicalCompoundConceptNumber00", prompt)
+        self.assertNotIn("TechnicalCompoundConceptNumber49", prompt)
+        self.assertEqual(build_whisper_prompt([], title="Ignored"), "")
+        self.assertEqual(build_whisper_prompt(["   ", ""], title="Ignored"), "")
+
+    def test_voice_drops_all_silent_hallucinations_and_keeps_real_speech(self):
+        # 1. All segments high no_speech_prob (>= 0.75): hallucinated "Thank you." is dropped
+        self.llm.set_transcript(
+            "Thank you.",
+            language="en",
+            duration=2.0,
+            segments=[{"text": "Thank you.", "no_speech_prob": 0.91, "avg_logprob": -0.35}],
+        )
+        r_silent = self.client_for(self.owner).post(
+            VOICE_URL, {"document_id": self.doc.id, "audio": self.audio()}, format="multipart"
+        )
+        self.assertEqual(r_silent.status_code, 200, r_silent.data)
+        self.assertEqual(r_silent.data["transcript"], "")
+
+        # 2. All segments moderately high no_speech_prob (>= 0.6) with low avg_logprob (<= -1.0): dropped
+        self.llm.set_transcript(
+            "Thanks for watching.",
+            language="en",
+            duration=2.0,
+            segments=[{"text": "Thanks for watching.", "no_speech_prob": 0.65, "avg_logprob": -1.25}],
+        )
+        r_low_conf = self.client_for(self.owner).post(
+            VOICE_URL, {"document_id": self.doc.id, "audio": self.audio()}, format="multipart"
+        )
+        self.assertEqual(r_low_conf.status_code, 200, r_low_conf.data)
+        self.assertEqual(r_low_conf.data["transcript"], "")
+
+        # 3. Punctuation-only hallucination (e.g. " ." from room hum): dropped
+        self.llm.set_transcript(
+            " . ",
+            language="en",
+            duration=2.0,
+            segments=[{"text": " .", "no_speech_prob": 0.0, "avg_logprob": -0.28}],
+        )
+        r_punct = self.client_for(self.owner).post(
+            VOICE_URL, {"document_id": self.doc.id, "audio": self.audio()}, format="multipart"
+        )
+        self.assertEqual(r_punct.status_code, 200, r_punct.data)
+        self.assertEqual(r_punct.data["transcript"], "")
+
+        # 4. Mixed segments (one silent pause + one real speech): kept and stripped
+        self.llm.set_transcript(
+            " What is the baseline? ",
+            language="en",
+            duration=3.0,
+            segments=[
+                {"text": "", "no_speech_prob": 0.95, "avg_logprob": -1.5},
+                {"text": " What is the baseline?", "no_speech_prob": 0.08, "avg_logprob": -0.25},
+            ],
+        )
+        r_mixed = self.client_for(self.owner).post(
+            VOICE_URL, {"document_id": self.doc.id, "audio": self.audio()}, format="multipart"
+        )
+        self.assertEqual(r_mixed.status_code, 200, r_mixed.data)
+        self.assertEqual(r_mixed.data["transcript"], "What is the baseline?")
+
+    def test_voice_rate_limit_returns_429_and_other_failures_return_generic_500(self):
+        import httpx
+        import openai
+
+        req = httpx.Request("POST", "https://api.groq.com/openai/v1/audio/transcriptions")
+        resp = httpx.Response(429, request=req, headers={"retry-after": "15"})
+        self.llm.client.audio.transcriptions.create.side_effect = openai.RateLimitError(
+            "Rate limit reached for whisper-large-v3-turbo", response=resp, body=None,
+        )
+        with self.assertLogs("library.views.voice", level="WARNING"):
+            r_429 = self.client_for(self.owner).post(
+                VOICE_URL, {"document_id": self.doc.id, "audio": self.audio()}, format="multipart"
+            )
+        self.assertEqual(r_429.status_code, 429)
+        self.assertIn("try again", r_429.data["error"].lower())
+        self.assertEqual(r_429.headers.get("Retry-After"), "15")
+
+        # Unexpected transcription failure returns generic 500 without leaking exception text
         self.llm.client.audio.transcriptions.create.side_effect = RuntimeError(SECRET)
         with self.assertLogs("library.views", level="ERROR"):
             r_err = self.client_for(self.owner).post(
@@ -3572,7 +3701,7 @@ class VoiceQueryViewTestCase(MockLLMMixin, TestCase):
 
 
 @override_settings(
-    OPENAI_API_KEY="test-key", LLM_API_KEY="test-key",
+    STT_API_KEY="test-key", LLM_API_KEY="test-key",
     MAX_QUERY_CHARS=20,
     MAX_QUOTE_CHARS=25,
     MAX_CHAT_CONTENT_CHARS=50,
@@ -3660,7 +3789,7 @@ class PayloadSizeLimitsTestCase(MockLLMMixin, TestCase):
 
 
 @override_settings(
-    OPENAI_API_KEY="test-key", LLM_API_KEY="test-key",
+    STT_API_KEY="test-key", LLM_API_KEY="test-key",
     ENABLE_OCR=True,
     OCR_STRATEGY="smart",
     OCR_MIN_CHARS_PER_PAGE=20,
@@ -3805,9 +3934,10 @@ OPENROUTER_SETTINGS = dict(
     LLM_FALLBACK_MODELS=["fb-1", "main-model", "fb-2", "fb-3", "fb-4"],
     LLM_PROVIDER_PREFERENCES={"sort": "price"},
     LLM_REASONING_EFFORT="none",
-    OPENAI_API_KEY="oa-key",
+    STT_API_KEY="groq-key",
+    STT_BASE_URL="https://api.groq.com/openai/v1",
     EMBED_MODEL="embed-model",
-    STT_MODEL="stt-model",
+    STT_MODEL="whisper-large-v3-turbo",
 )
 
 
@@ -3900,18 +4030,23 @@ class OpenRouterRoutingTestCase(MockLLMMixin, TestCase):
         self.assertEqual((stream.result.cost_usd, stream.result.host), (0.001, "Fireworks"))
         self.assertEqual(self.llm.usages[0].cost_usd, 0.001)
 
-    def test_embeddings_use_openrouter_and_voice_still_uses_openai(self):
+    def test_embeddings_use_openrouter_and_voice_uses_groq(self):
         self.mod.embed(["text"], purpose="query_embedding")
         self.llm.get_client_mock.assert_called_with("embed")
         self.assertEqual(self.llm.embed_calls[0].kwargs["extra_body"], {"provider": {"sort": "price"}})
         self.mod.transcribe(mock.MagicMock())
         self.llm.get_client_mock.assert_called_with("transcribe")
-        self.assertEqual([u.provider for u in self.llm.usages], ["openrouter", "openai"])
+        self.assertEqual([u.provider for u in self.llm.usages], ["openrouter", "groq"])
+        kwargs = self.llm.transcribe_calls[0].kwargs
+        self.assertEqual(
+            (kwargs["model"], kwargs["temperature"], kwargs["response_format"]),
+            ("whisper-large-v3-turbo", 0, "verbose_json"),
+        )
 
     def test_credentials_per_kind(self):
         self.assertEqual(self.mod._credentials("chat"), ("or-key", "https://openrouter.ai/api/v1"))
         self.assertEqual(self.mod._credentials("embed"), ("or-key", "https://openrouter.ai/api/v1"))
-        self.assertEqual(self.mod._credentials("transcribe"), ("oa-key", None))
+        self.assertEqual(self.mod._credentials("transcribe"), ("groq-key", "https://api.groq.com/openai/v1"))
         with self.assertRaises(ValueError):
             self.mod._credentials("ocr")
         self.assertTrue(self.mod.is_configured())
@@ -3919,6 +4054,8 @@ class OpenRouterRoutingTestCase(MockLLMMixin, TestCase):
             self.assertFalse(self.mod.is_configured())
             self.assertFalse(self.mod.is_configured("embed"))
             self.assertTrue(self.mod.is_configured("transcribe"))
+        with override_settings(STT_API_KEY=""):
+            self.assertFalse(self.mod.is_configured("transcribe"))
 
 
 class ParseJSONTestCase(TestCase):
@@ -4378,13 +4515,14 @@ class EmbeddingChecksTestCase(TestCase):
         with self.assertRaisesRegex(ImproperlyConfigured, "EMBED_DIMENSIONS is 768"):
             check_embedding_dimensions()
 
-    def test_old_embedding_model_variable_warns(self):
+    def test_old_embedding_model_and_openai_key_variables_warn(self):
         import os
         from .checks import check_removed_embedding_settings
-        with mock.patch.dict(os.environ, {"EMBEDDING_MODEL": "text-embedding-3-small"}):
-            [warning] = check_removed_embedding_settings()
-            self.assertEqual(warning.id, "library.W001")
+        with mock.patch.dict(os.environ, {"EMBEDDING_MODEL": "text-embedding-3-small", "OPENAI_API_KEY": "sk-old"}):
+            ids = {w.id for w in check_removed_embedding_settings()}
+            self.assertEqual(ids, {"library.W001", "library.W002"})
             del os.environ["EMBEDDING_MODEL"]
+            del os.environ["OPENAI_API_KEY"]
             self.assertEqual(check_removed_embedding_settings(), [])
 
 

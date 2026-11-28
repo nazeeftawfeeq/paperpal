@@ -1,6 +1,7 @@
 import io
 import logging
 
+import openai
 from rest_framework import permissions, status
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
@@ -16,19 +17,20 @@ logger = logging.getLogger(__name__)
 
 class VoiceQueryView(APIView):
     """
-    Transcribe voice queries with document context for improved accuracy.
+    Transcribe voice queries with document context for improved accuracy (Groq Whisper).
 
     POST /api/v1/library/voice-query/
 
     Request (multipart/form-data):
-        - audio: Audio file (webm, mp3, wav, m4a, ogg)
+        - audio: Audio file (webm, wav, mp3, m4a, mp4, ogg, flac; max MAX_VOICE_MB)
         - document_id: ID of the document being viewed
         - current_page: ignored (terms are cached per document; the web app still sends it)
 
     Response:
-        - transcript: Transcribed text
+        - transcript: Transcribed text (empty string if the clip was all silence)
         - context_terms: Technical terms used for context
         - duration: Audio duration in seconds
+        - language: Detected language
     """
     parser_classes = [MultiPartParser, FormParser]
     permission_classes = [permissions.IsAuthenticated]
@@ -37,7 +39,6 @@ class VoiceQueryView(APIView):
         from ..services.voice_service import (
             build_whisper_prompt,
             transcribe_audio,
-            trim_silence_vad,
         )
 
         input_serializer = VoiceQuerySerializer(data=request.data)
@@ -70,28 +71,16 @@ class VoiceQueryView(APIView):
         # Cached technical terms for the whole document (extracted at processing time)
         terms = get_document_terms(document)
 
-        # Build Whisper prompt with terms and document title
+        # Build Whisper prompt with terms and document title (capped under 224 tokens)
         # Prefer extracted_title (from PDF content) over title (from filename)
         doc_title = document.extracted_title or document.title
         prompt = build_whisper_prompt(terms, title=doc_title) if terms else None
 
         try:
-            # Read audio bytes
             audio_bytes = audio.read()
-
-            # Apply VAD to trim silence (optional optimization)
-            try:
-                trimmed_audio = trim_silence_vad(audio_bytes)
-                logger.info(f"VAD trimmed audio from {len(audio_bytes)} to {len(trimmed_audio)} bytes")
-            except Exception as vad_error:
-                logger.warning(f"VAD failed, using original audio: {vad_error}")
-                trimmed_audio = audio_bytes
-
-            # Create file-like object for Whisper API
-            audio_file = io.BytesIO(trimmed_audio)
+            audio_file = io.BytesIO(audio_bytes)
             audio_file.name = audio.name or 'recording.webm'
 
-            # Transcribe with OpenAI Whisper
             result = transcribe_audio(audio_file, prompt=prompt, user=request.user)
 
             return Response({
@@ -100,6 +89,18 @@ class VoiceQueryView(APIView):
                 'duration': result.get('duration'),
                 'language': result.get('language')
             })
+
+        except openai.RateLimitError as exc:
+            logger.warning("Voice transcription rate-limited by STT provider")
+            headers = {}
+            retry_after = getattr(getattr(exc, "response", None), "headers", {}).get("retry-after")
+            if retry_after:
+                headers["Retry-After"] = retry_after
+            return Response(
+                {'error': 'Voice transcription is temporarily busy. Please try again in a moment.'},
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+                headers=headers,
+            )
 
         except Exception:
             logger.exception("Voice transcription failed")
