@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { PageMetadata, MessageResponse } from '../../shared/types/messages';
 import { RelatedDocument, ChatWithContentResponse, AIConversation, WebClip, isWebClipProcessing } from '../../shared/types/api';
 import { libraryApi } from '../../shared/api/client';
+import { WEB_URL } from '../../shared/config';
 import { Send, Loader2, AlertCircle, FileText, ChevronDown, ChevronUp, X } from 'lucide-react';
 
 interface Message {
@@ -244,7 +245,7 @@ export default function ChatTab() {
   };
 
   const openDocumentInLibrary = (docId: number) => {
-    chrome.tabs.create({ url: `http://localhost:5173/doc/${docId}` });
+    chrome.tabs.create({ url: `${WEB_URL}/doc/${docId}` });
   };
 
   const formatTimestamp = (timestamp: string) => {

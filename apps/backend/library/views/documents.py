@@ -1,0 +1,789 @@
+import logging
+from pathlib import Path
+
+from django.conf import settings
+from django.db import transaction
+from django.db.models import Q
+from pgvector.django import CosineDistance
+from rest_framework import permissions, status, viewsets
+from rest_framework.decorators import action
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
+from rest_framework.response import Response
+
+from ..models import (
+    Annotation,
+    Document,
+    DocumentNote,
+    DocumentShare,
+    Folder,
+    ProcessingStatus,
+    ReadingState,
+    WebClip,
+    WebClipChunk,
+)
+from ..permissions import (
+    DocumentPermission,
+    ShareRole,
+    effective_role_for_document,
+    role_at_least,
+)
+from ..serializers import (
+    AnnotationSerializer,
+    ClipFromWebSerializer,
+    DocumentNoteSerializer,
+    DocumentSerializer,
+    ExportOptionsSerializer,
+    ReadingStateSerializer,
+    SearchResultSerializer,
+    SemanticSearchSerializer,
+    WebClipSearchResultSerializer,
+    WebClipSerializer,
+    first_error_message,
+)
+from ..services import rag
+from ..sharing import (
+    UnshareConfirmationRequired,
+    inherit_shares_for_document,
+    inherit_shares_for_folder_tree,
+    move_breaks_sharing,
+)
+from ._helpers import (
+    _queue_web_clip_processing,
+    _shared_document_ids_for,
+    _shared_folder_ids_for,
+)
+
+logger = logging.getLogger(__name__)
+
+
+class DocumentViewSet(viewsets.ModelViewSet):
+    serializer_class = DocumentSerializer
+    permission_classes = [permissions.IsAuthenticated, DocumentPermission]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+
+    def get_queryset(self):
+        u = self.request.user
+        view_mode = self.request.query_params.get("view", "home")
+
+        # Owned
+        owned = Q(owner=u)
+
+        # Direct shares only (no more inheritance)
+        direct_ids = _shared_document_ids_for(u)
+        direct_shared = Q(id__in=direct_ids)
+
+        # For detail actions (including custom actions), allow owned OR shared
+        if getattr(self, "action", None) in {
+            "retrieve", "update", "partial_update", "destroy",
+            "annotations", "processing_status", "retry_processing",
+            "cancel_processing", "export", "citation", "reading_state", "note"
+        }:
+            qs = (
+                Document.objects.select_related("owner", "folder")
+                .filter(owned | direct_shared)
+                .distinct()
+            )
+            return qs
+
+        # LIST: Filter based on view mode
+        if view_mode == "shared-with-me":
+            # Only show shared items (exclude owned)
+            qs = (
+                Document.objects.select_related("owner", "folder")
+                .filter(direct_shared)
+                .exclude(owner=u)
+                .distinct()
+                .order_by("-created_at")
+            )
+        elif view_mode == "all":
+            # Show ALL documents: owned + shared-with-me
+            qs = (
+                Document.objects.select_related("owner", "folder")
+                .filter(owned | direct_shared)
+                .distinct()
+                .order_by("-created_at")
+            )
+        else:
+            # Default "home" view - only show owned items
+            qs = (
+                Document.objects.select_related("owner", "folder")
+                .filter(owned)
+                .distinct()
+                .order_by("-created_at")
+            )
+
+        # Only show completed documents in list view
+        if self.action == 'list':
+            qs = qs.filter(processing_status=ProcessingStatus.COMPLETED)
+
+        # For "all" view mode, return all documents without folder filtering
+        if view_mode == "all":
+            return qs
+
+        # Accept ?folder= or ?folder_id=
+        folder = self.request.query_params.get("folder", "__MISSING__")
+        folder_id = self.request.query_params.get("folder_id", "__MISSING__")
+        key = folder if folder != "__MISSING__" else folder_id
+
+        if key == "null":
+            qs = qs.filter(folder__isnull=True)
+        elif key != "__MISSING__":
+            qs = qs.filter(folder_id=key)
+        else:
+            # default to root
+            qs = qs.filter(folder__isnull=True)
+
+        return qs
+
+    def perform_create(self, serializer):
+        document = serializer.save(owner=self.request.user)
+        inherit_shares_for_document(document)
+
+        # Trigger async processing task
+        from ..tasks import process_document_task
+        task = process_document_task.delay(document.id)
+        document.celery_task_id = task.id
+        document.save(update_fields=['celery_task_id'])
+
+    def perform_update(self, serializer):
+        """
+        Check if moving document breaks share visibility.
+        If so, require confirmation and unshare.
+        """
+        instance = self.get_object()  # a separate copy: keeps the old folder_id after saving
+
+        # Only check if user is the owner
+        if instance.owner_id != self.request.user.id:
+            self._save_and_inherit_shares(serializer, instance.folder_id)
+            return
+
+        old_folder_id = instance.folder_id
+        new_folder_id = serializer.validated_data.get('folder')
+
+        # Check if folder is actually changing
+        if new_folder_id is None and old_folder_id is None:
+            # Both None, no change
+            self._save_and_inherit_shares(serializer, instance.folder_id)
+            return
+
+        if new_folder_id and old_folder_id and new_folder_id.id == old_folder_id:
+            # Same folder, no change
+            self._save_and_inherit_shares(serializer, instance.folder_id)
+            return
+
+        # Folder is changing - check if document has shares
+        shares = DocumentShare.objects.filter(document=instance).select_related('user')
+
+        if not shares.exists():
+            # No shares, proceed normally
+            self._save_and_inherit_shares(serializer, instance.folder_id)
+            return
+
+        # Check if this move breaks share visibility
+        should_unshare = move_breaks_sharing(old_folder_id, new_folder_id.id if new_folder_id else None)
+
+        if should_unshare:
+            # Require explicit confirmation
+            confirmed = self.request.query_params.get('confirm_unshare') == 'true'
+
+            if not confirmed:
+                raise UnshareConfirmationRequired(shares)
+
+            # Confirmed - delete shares
+            shares.delete()
+
+        self._save_and_inherit_shares(serializer, instance.folder_id)
+
+    def _save_and_inherit_shares(self, serializer, old_folder_id):
+        document = serializer.save()
+        if document.folder_id and document.folder_id != old_folder_id:
+            # Moved into a folder: people that folder is shared with get access too
+            inherit_shares_for_document(document)
+        return document
+
+    @action(detail=True, methods=['get'])
+    def annotations(self, request, pk=None):
+        document = self.get_object()
+        role = effective_role_for_document(request.user, document)
+        if not role:
+            return Response({"detail": "Not permitted"}, status=status.HTTP_403_FORBIDDEN)
+
+        anns = (
+            Annotation.objects.filter(document=document)
+            .select_related('user', 'resolved_by')
+            .prefetch_related('tags', 'comments__user')
+            .order_by('sort_key', 'created_at')
+        )
+        serializer = AnnotationSerializer(anns, many=True, context={'request': request})
+        return Response(serializer.data)
+
+    @action(
+        detail=True, methods=['get', 'put'], url_path='reading-state',
+        # Every role keeps its own reading state, so a PUT isn't an owner-only edit of the document.
+        permission_classes=[permissions.IsAuthenticated],
+    )
+    def reading_state(self, request, pk=None):
+        """
+        GET: where the user last was in this document (204 when they've never opened it).
+        PUT: save it (the whole state). Private to the user; any role that can read the
+        document has one. The viewer sends it a second after the view stops moving.
+        """
+        document = self.get_object()  # 404 unless owned or shared with the user
+        if not role_at_least(effective_role_for_document(request.user, document), ShareRole.VIEWER):
+            return Response({"detail": "Not permitted"}, status=status.HTTP_403_FORBIDDEN)
+
+        state = ReadingState.objects.filter(user=request.user, document=document).first()
+        if request.method == 'GET':
+            if state is None:
+                return Response(status=status.HTTP_204_NO_CONTENT)
+            return Response(ReadingStateSerializer(state).data)
+
+        serializer = ReadingStateSerializer(state, data=request.data, context={"document": document})
+        if not serializer.is_valid():
+            return Response(
+                {"detail": first_error_message(serializer.errors), "errors": serializer.errors},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        # An upsert, so two tabs saving at once still leave one row.
+        state, _ = ReadingState.objects.update_or_create(
+            user=request.user, document=document, defaults=serializer.validated_data,
+        )
+        return Response(ReadingStateSerializer(state).data)
+
+    @action(
+        detail=True,
+        methods=['get', 'put'],
+        url_path='note',
+        permission_classes=[permissions.IsAuthenticated],
+    )
+    def note(self, request, pk=None):
+        """
+        GET: the user's private notebook for this document (204 before the first save).
+        PUT: save the notebook's Tiptap JSON and server-extracted plain text.
+        Private to `request.user`; any role that can read the document keeps one.
+        """
+        document = self.get_object()  # 404 unless owned or shared with the user
+        if not role_at_least(effective_role_for_document(request.user, document), ShareRole.VIEWER):
+            return Response({"detail": "Not permitted"}, status=status.HTTP_403_FORBIDDEN)
+
+        existing = DocumentNote.objects.filter(user=request.user, document=document).first()
+        if request.method == 'GET':
+            if existing is None:
+                return Response(status=status.HTTP_204_NO_CONTENT)
+            return Response(DocumentNoteSerializer(existing).data)
+
+        serializer = DocumentNoteSerializer(existing, data=request.data)
+        if not serializer.is_valid():
+            return Response(
+                {"detail": first_error_message(serializer.errors), "errors": serializer.errors},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        note, _ = DocumentNote.objects.update_or_create(
+            user=request.user,
+            document=document,
+            defaults={
+                "content": serializer.validated_data["content"],
+                "content_text": serializer.get_extracted_text(),
+            },
+        )
+        return Response(DocumentNoteSerializer(note).data)
+
+    @action(detail=True, methods=['get'])
+    def processing_status(self, request, pk=None):
+        """Get the processing status of a document."""
+        document = self.get_object()
+        return Response({
+            'status': document.processing_status,
+            'progress': document.processing_progress,
+            'error': document.processing_error,
+            'completed': document.processing_status == ProcessingStatus.COMPLETED,
+            'processed_at': document.processed_at
+        })
+
+    @action(detail=True, methods=['post'])
+    def retry_processing(self, request, pk=None):
+        """Retry processing for a failed document."""
+        document = self.get_object()
+
+        # Only allow retry for failed documents
+        if document.processing_status != ProcessingStatus.FAILED:
+            return Response(
+                {'detail': 'Can only retry failed documents'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Make sure the previous task can't run again alongside the new one
+        # (e.g. a Celery retry still scheduled). Revoking a finished task is a no-op.
+        if document.celery_task_id:
+            try:
+                from celery import current_app
+                current_app.control.revoke(document.celery_task_id)
+            except Exception:
+                logger.warning("retry_processing: could not revoke task %s", document.celery_task_id, exc_info=True)
+
+        # Reset processing status
+        document.processing_status = ProcessingStatus.PENDING
+        document.processing_progress = 0
+        document.processing_error = ""
+        document.save(update_fields=['processing_status', 'processing_progress', 'processing_error'])
+
+        # Queue processing task
+        from ..tasks import process_document_task
+        task = process_document_task.delay(document.id)
+        document.celery_task_id = task.id
+        document.save(update_fields=['celery_task_id'])
+
+        return Response({
+            'status': document.processing_status,
+            'progress': document.processing_progress,
+            'message': 'Processing restarted'
+        })
+
+    @action(detail=True, methods=['post'])
+    def cancel_processing(self, request, pk=None):
+        """Cancel active processing and revoke Celery task."""
+        document = self.get_object()
+
+        # Only owner can cancel
+        if document.owner_id != request.user.id:
+            return Response(
+                {'detail': 'Only the owner can cancel processing'},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        # Only allow cancel for pending/active documents
+        if document.processing_status in [ProcessingStatus.COMPLETED, ProcessingStatus.FAILED]:
+            return Response(
+                {'detail': 'Cannot cancel completed or failed documents'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Revoke the Celery task if we have a task ID
+        if document.celery_task_id:
+            from celery import current_app
+            current_app.control.revoke(document.celery_task_id, terminate=True)
+
+        # Delete the document (will also delete file from R2 via signal)
+        document.delete()
+
+        return Response({
+            'message': 'Document processing canceled and deleted'
+        }, status=status.HTTP_200_OK)
+
+    @action(detail=True, methods=['post'])
+    def export(self, request, pk=None):
+        """
+        Export PDF with annotations and watermark.
+
+        Body: `ExportOptionsSerializer` (annotation filters by kind and author,
+        page range, author names, watermark). Annotations are written as real
+        PDF annotations (services/pdf_export.py).
+        """
+        document = self.get_object()
+
+        # Check permissions
+        role = effective_role_for_document(request.user, document)
+        if not role:
+            return Response(
+                {"detail": "Not permitted to export this document"},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        serializer = ExportOptionsSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(
+                {"detail": first_error_message(serializer.errors), "errors": serializer.errors},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        options = serializer.data
+
+        # Trigger async export task
+        from ..tasks import export_pdf_with_annotations_task
+        task = export_pdf_with_annotations_task.delay(
+            document.id,
+            request.user.id,
+            options
+        )
+
+        return Response({
+            'task_id': task.id,
+            'status': 'processing',
+            'message': 'Export started. Poll /api/v1/library/exports/{task_id}/ for status.'
+        }, status=status.HTTP_202_ACCEPTED)
+
+    @action(detail=True, methods=['get'])
+    def citation(self, request, pk=None):
+        """
+        Generate citation for document in specified style.
+
+        Query params:
+            style: Citation style ('apa', 'mla', 'chicago', 'ieee', 'harvard', 'bibtex')
+                   Default: 'apa'
+        """
+        document = self.get_object()
+
+        # Check permissions
+        role = effective_role_for_document(request.user, document)
+        if not role:
+            return Response(
+                {"detail": "Not permitted to view this document"},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        # Get citation style from query params
+        style = request.query_params.get('style', 'apa').lower()
+
+        # Generate citation
+        from ..services.citation_generator import CitationGenerator
+        generator = CitationGenerator(document)
+        citation_text = generator.generate(style)
+
+        return Response({
+            'citation': citation_text,
+            'style': style
+        }, status=status.HTTP_200_OK)
+
+    @action(detail=False, methods=["post"], parser_classes=[MultiPartParser, FormParser])
+    def bulk_upload(self, request):
+        files = request.FILES.getlist("files")
+        paths = request.data.getlist("paths")
+        root_id = request.data.get("root_folder_id")
+
+        if not files:
+            return Response(
+                {"detail": "No files uploaded. Use 'files[]' and 'paths[]' in FormData."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        root_folder = None
+        if root_id and root_id != "null":
+            root_folder = Folder.objects.filter(id=root_id).first()
+            if not root_folder:
+                return Response(
+                    {"detail": "root_folder_id not found."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            # Only the owner can upload to a folder
+            is_owner = (root_folder.owner_id == request.user.id)
+            if not is_owner:
+                return Response(
+                    {"detail": "You don't have permission to upload into this folder."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
+        created = []
+        skipped = []
+
+        MAX_FILES = 500
+        if len(files) > MAX_FILES:
+            return Response(
+                {"detail": f"Too many files. Max allowed is {MAX_FILES}."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        for i, f in enumerate(files):
+            if f.content_type != "application/pdf" and not str(f.name).lower().endswith(".pdf"):
+                skipped.append({"name": f.name, "reason": "Not a PDF"})
+                continue
+
+            rel_path = (paths[i] if i < len(paths) else f.name) or f.name
+            try:
+                parts = Path(rel_path).parts
+                *dirs, filename = parts
+                parent = root_folder
+
+                for d in dirs:
+                    if not d or d in (".", ".."):
+                        continue
+                    parent_obj = Folder.objects.filter(owner=request.user, name=d, parent=parent).first()
+                    if not parent_obj:
+                        parent_obj = Folder.objects.create(owner=request.user, name=d, parent=parent)
+                        inherit_shares_for_folder_tree(parent_obj)
+                    parent = parent_obj
+
+                with transaction.atomic():
+                    doc = Document(owner=request.user, folder=parent, title=Path(filename).stem)
+                    doc.file.save(filename, f)
+                    doc.save()
+                    inherit_shares_for_document(doc)
+
+                # Trigger processing
+                from ..tasks import process_document_task
+                task = process_document_task.delay(doc.id)
+                doc.celery_task_id = task.id
+                doc.save(update_fields=['celery_task_id'])
+
+                created.append({
+                    "id": doc.id,
+                    "title": doc.title,
+                    "folder": parent.id if parent else None,
+                    "index": i,  # position in the request's files list
+                })
+
+            except Exception:
+                logger.exception("bulk_upload: failed to save %r for user %s", f.name, request.user.id)
+                skipped.append({"name": f.name, "reason": "Upload failed"})
+
+        if not created and skipped:
+            return Response(
+                {"detail": "No valid PDFs were uploaded.", "skipped": skipped},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        return Response(
+            {"created": created, "skipped": skipped, "count": len(created)},
+            status=status.HTTP_201_CREATED,
+        )
+
+    @action(detail=False, methods=['post'])
+    def semantic_search(self, request):
+        """
+        Semantic search across documents and web clips using vector similarity.
+
+        Request body:
+        {
+            "query": "search query text",
+            "folder_id": null or integer (optional),
+            "limit": 20 (optional),
+            "include_web_clips": true (optional, default true)
+        }
+
+        Returns:
+        Combined list of documents and web clips with similarity_score and matching_chunks fields.
+        """
+        from ..embedding_utils import generate_embedding
+
+        input_serializer = SemanticSearchSerializer(data=request.data)
+        if not input_serializer.is_valid():
+            return Response(
+                {'detail': first_error_message(input_serializer.errors), 'errors': input_serializer.errors},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        data = input_serializer.validated_data
+        query, folder_id = data['query'], data['folder_id']
+        limit, include_web_clips = data['limit'], data['include_web_clips']
+
+        if not settings.ENABLE_EMBEDDINGS:
+            return Response(
+                {'detail': 'Semantic search is disabled'},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE
+            )
+
+        user = request.user
+
+        # Check the folder filter before paying for the query embedding.
+        if folder_id is not None:
+            folder = Folder.objects.filter(id=folder_id).first()
+            if folder is None:
+                return Response(
+                    {'detail': 'Invalid folder_id'},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            shared_folder_ids = _shared_folder_ids_for(user)
+            if folder.owner_id != user.id and folder_id not in shared_folder_ids:
+                return Response(
+                    {'detail': 'You do not have access to this folder'},
+                    status=status.HTTP_403_FORBIDDEN
+                )
+
+        try:
+            # Step 1: Generate embedding for the query
+            query_embedding = generate_embedding(query, user=user)
+
+            # Step 2: Search documents
+            accessible_chunks = rag.library_chunks(user)
+
+            if folder_id is not None:
+                accessible_chunks = accessible_chunks.filter(document__folder_id=folder_id)
+
+            similar_doc_chunks = (
+                accessible_chunks
+                .annotate(distance=CosineDistance('embedding', query_embedding))
+                .order_by('distance')
+                .select_related('document')[:limit * 3]
+            )
+
+            # Group document chunks by document
+            doc_results = {}
+            for chunk in similar_doc_chunks:
+                doc_id = chunk.document_id
+                similarity = 1 - chunk.distance
+
+                if doc_id not in doc_results:
+                    doc_results[doc_id] = {
+                        'document': chunk.document,
+                        'max_similarity': similarity,
+                        'matching_chunks': [],
+                        'best_page': chunk.page_number,
+                        'type': 'document'
+                    }
+                else:
+                    doc_results[doc_id]['max_similarity'] = max(
+                        doc_results[doc_id]['max_similarity'],
+                        similarity
+                    )
+
+                if len(doc_results[doc_id]['matching_chunks']) < 2:
+                    chunk_text = chunk.text[:300] + '...' if len(chunk.text) > 300 else chunk.text
+                    doc_results[doc_id]['matching_chunks'].append({
+                        'text': chunk_text,
+                        'page_number': chunk.page_number
+                    })
+
+            # Step 3: Search web clips (if enabled)
+            web_clip_results = {}
+            if include_web_clips:
+                accessible_web_clip_chunks = WebClipChunk.objects.filter(web_clip__owner=user)
+
+                similar_web_clip_chunks = accessible_web_clip_chunks.annotate(
+                    distance=CosineDistance('embedding', query_embedding)
+                ).filter(
+                    web_clip__has_embeddings=True
+                ).order_by('distance').select_related('web_clip')[:limit * 3]
+
+                for chunk in similar_web_clip_chunks:
+                    web_clip_id = chunk.web_clip_id
+                    similarity = 1 - chunk.distance
+
+                    if web_clip_id not in web_clip_results:
+                        web_clip_results[web_clip_id] = {
+                            'web_clip': chunk.web_clip,
+                            'max_similarity': similarity,
+                            'matching_chunks': [],
+                            'type': 'web_clip'
+                        }
+                    else:
+                        web_clip_results[web_clip_id]['max_similarity'] = max(
+                            web_clip_results[web_clip_id]['max_similarity'],
+                            similarity
+                        )
+
+                    if len(web_clip_results[web_clip_id]['matching_chunks']) < 2:
+                        chunk_text = chunk.text[:300] + '...' if len(chunk.text) > 300 else chunk.text
+                        web_clip_results[web_clip_id]['matching_chunks'].append({
+                            'text': chunk_text
+                        })
+
+            # Step 4: Combine and sort all results
+            all_results = list(doc_results.values()) + list(web_clip_results.values())
+            sorted_results = sorted(
+                all_results,
+                key=lambda x: x['max_similarity'],
+                reverse=True
+            )[:limit]
+
+            # Step 5: Serialize results
+            documents = []
+            web_clips = []
+
+            for result in sorted_results:
+                if result['type'] == 'document':
+                    doc = result['document']
+                    doc.similarity_score = result['max_similarity']
+                    doc.matching_chunks = result['matching_chunks']
+                    doc.best_page = result['best_page']
+                    documents.append(doc)
+                else:
+                    web_clip = result['web_clip']
+                    web_clips.append({
+                        'web_clip': web_clip,
+                        'similarity_score': result['max_similarity'],
+                        'matching_chunks': result['matching_chunks']
+                    })
+
+            doc_serializer = SearchResultSerializer(
+                documents,
+                many=True,
+                context={'request': request}
+            )
+
+            web_clip_serializer = WebClipSearchResultSerializer(
+                web_clips,
+                many=True,
+                context={'request': request}
+            )
+
+            return Response({
+                'count': len(sorted_results),
+                'documents': doc_serializer.data,
+                'web_clips': web_clip_serializer.data
+            })
+
+        except Exception:
+            logger.exception("Semantic search failed")
+            return Response(
+                {'detail': 'Search failed. Please try again.'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+    @action(detail=False, methods=['post'])
+    def clip_from_web(self, request):
+        """
+        Clip a webpage to the library (for browser extension).
+        Creates a WebClip object with duplicate detection.
+
+        Request body:
+        {
+            "url": "https://example.com/article",
+            "title": "Article Title",
+            "content": "Main text content...",
+            "metadata": {
+                "author": "Author Name",
+                "description": "Article description",
+                "domain": "example.com"
+            }
+        }
+        """
+
+        input_serializer = ClipFromWebSerializer(data=request.data)
+        if not input_serializer.is_valid():
+            return Response(
+                {'detail': first_error_message(input_serializer.errors), 'errors': input_serializer.errors},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        data = input_serializer.validated_data
+        url, title, content = data['url'], data['title'], data['content']
+
+        try:
+            # Check if this URL was already clipped by this user
+            existing_clip = WebClip.objects.filter(owner=request.user, url=url).first()
+
+            if existing_clip:
+                # Update access tracking
+                existing_clip.access_count += 1
+                existing_clip.save(update_fields=['access_count', 'last_accessed'])
+
+                logger.info(f"Returning existing web clip for {url}")
+                serializer = WebClipSerializer(existing_clip, context={'request': request})
+                return Response({
+                    **serializer.data,
+                    'message': 'This page was already clipped!',
+                    'is_duplicate': True
+                }, status=status.HTTP_200_OK)
+
+            # Create new WebClip
+            web_clip = WebClip.objects.create(
+                owner=request.user,
+                url=url,
+                title=title,
+                author=data['author'],
+                domain=data['domain'],
+                extracted_text=content
+            )
+
+            # Summary + embeddings run in the worker; the client polls processing_status.
+            _queue_web_clip_processing(web_clip)
+
+            serializer = WebClipSerializer(web_clip, context={'request': request})
+            return Response({
+                **serializer.data,
+                'message': 'Web clip saved successfully!',
+                'is_duplicate': False
+            }, status=status.HTTP_201_CREATED)
+
+        except Exception:
+            logger.exception("clip_from_web failed")
+            return Response(
+                {'detail': 'Failed to clip page. Please try again.'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )

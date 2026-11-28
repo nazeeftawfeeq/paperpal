@@ -1,7 +1,6 @@
 // API client adapted for Chrome extension (uses chrome.storage instead of localStorage)
 import axios, { AxiosInstance } from 'axios';
-
-const API_BASE = 'http://127.0.0.1:8000/api/v1';
+import { API_BASE } from '../config';
 
 // Create axios instance
 export const api: AxiosInstance = axios.create({
