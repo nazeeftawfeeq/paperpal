@@ -34,6 +34,7 @@ from ..serializers import (
     DocumentNoteSerializer,
     DocumentSerializer,
     ExportOptionsSerializer,
+    ProcessingStatusesSerializer,
     ReadingStateSerializer,
     SearchResultSerializer,
     SemanticSearchSerializer,
@@ -316,6 +317,46 @@ class DocumentViewSet(ThrottledActionsMixin, viewsets.ModelViewSet):
             'error': document.processing_error,
             'completed': document.processing_status == ProcessingStatus.COMPLETED,
             'processed_at': document.processed_at
+        })
+
+    @action(detail=False, methods=['get'])
+    def processing_statuses(self, request):
+        """
+        Many documents' processing state in one request (the upload tray polls this):
+        ``?ids=1,2,3`` (at most 50). Visibility is the same as ``processing_status``: owned or
+        shared with the user. Ids that don't exist or aren't visible are listed in ``missing``.
+        """
+        query = ProcessingStatusesSerializer(data=request.query_params)
+        if not query.is_valid():
+            return Response(
+                {"detail": first_error_message(query.errors), "errors": query.errors},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        ids = query.validated_data["ids"]
+        u = request.user
+        found = {
+            d.id: d
+            for d in Document.objects.filter(id__in=ids)
+            .filter(Q(owner=u) | Q(id__in=_shared_document_ids_for(u)))
+            .only(
+                "id", "title", "extracted_title", "processing_status", "processing_progress",
+                "processing_error", "processing_note", "ai_skipped",
+            )
+        }
+        return Response({
+            "statuses": [
+                {
+                    "id": d.id,
+                    "status": d.processing_status,
+                    "progress": d.processing_progress,
+                    "error": d.processing_error,
+                    "note": d.processing_note,
+                    "ai_skipped": d.ai_skipped,
+                    "title": d.extracted_title or d.title,
+                }
+                for d in (found[i] for i in ids if i in found)
+            ],
+            "missing": [i for i in ids if i not in found],
         })
 
     @action(detail=True, methods=['post'])
