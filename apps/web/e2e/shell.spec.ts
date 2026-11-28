@@ -71,10 +71,14 @@ const aiPanel = (page: Page) => page.getByRole('complementary', { name: 'Ask Pap
 test.describe('the shell, as the owner', () => {
   test.use({ storageState: storageState('owner') })
 
-  test('the top bar keeps Share and a ⋯ menu with the rest', async ({ page }) => {
+  test('the top bar keeps sidebar controls, workspace switcher, Share and ⋯', async ({ page }) => {
     const errors = collectErrors(page)
     await open(page)
     const bar = page.locator('[data-topbar]')
+    await expect(bar).not.toHaveAttribute('data-floating')
+    await expect(bar.getByRole('button', { name: 'Document sidebar' })).toBeVisible()
+    await expect(bar.getByRole('button', { name: 'Search in document' })).toBeVisible()
+    await expect(bar.getByRole('navigation', { name: 'Side panels' })).toBeVisible()
     await expect(bar.getByRole('button', { name: 'Share', exact: true })).toBeVisible()
     for (const gone of ['Cite', 'Export PDF', 'Appearance', 'Commands', 'Chat']) {
       await expect(bar.getByRole('button', { name: gone, exact: true })).toHaveCount(0)
@@ -111,7 +115,7 @@ test.describe('the shell, as the owner', () => {
     expect(scroll).toBe(client)
   })
 
-  test('the right rail opens a panel, closes it on a second click, and goes away in focus mode', async ({ page }) => {
+  test('the top-bar panel switcher opens a panel, closes it on a second click, and goes away in focus mode', async ({ page }) => {
     const errors = collectErrors(page)
     await stubAI(page)
     await open(page)
@@ -238,13 +242,14 @@ test.describe('the shell, as a viewer', () => {
 test.describe('the shell on a phone', () => {
   test.use({ storageState: storageState('owner'), viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
 
-  test('the top bar has AI, search and ⋯, and the panels are a sheet with tabs', async ({ page }) => {
+  test('the top bar has search, workspace panels and ⋯, and the panels are a sheet with tabs', async ({ page }) => {
     const errors = collectErrors(page)
     await stubAI(page)
     await open(page)
     const bar = page.locator('[data-topbar]')
     await expect(rail(page)).toHaveCount(0)
     await expect(bar.getByRole('button', { name: 'Search in document' })).toBeVisible()
+    await expect(bar.getByRole('button', { name: 'Workspace panels' })).toBeVisible()
     await expect(bar.getByRole('button', { name: 'Share', exact: true })).toHaveCount(0)
 
     await bar.getByRole('button', { name: 'More' }).tap()
@@ -252,11 +257,97 @@ test.describe('the shell on a phone', () => {
     await expect(page.getByRole('menuitem', { name: 'Contents' })).toBeVisible()
     await page.keyboard.press('Escape')
 
-    await bar.getByRole('button', { name: 'Ask PaperPal' }).tap()
+    await bar.getByRole('button', { name: 'Workspace panels' }).tap()
     const sheet = page.getByRole('region', { name: 'Side panel' })
     await expect(sheet.getByRole('tab', { name: 'AI' })).toHaveAttribute('aria-selected', 'true')
     await sheet.getByRole('tab', { name: 'Comments' }).tap()
     await expect(sheet.getByRole('tab', { name: 'Comments' })).toHaveAttribute('aria-selected', 'true')
+    expect(errors).toEqual([])
+  })
+})
+
+test.describe('the shell on tablets and split-screen', () => {
+  test.use({ storageState: storageState('owner') })
+
+  test('landscape tablet (1024×768) docks one panel at a time and keeps canvas >= 420 px', async ({ page }) => {
+    const errors = collectErrors(page)
+    await page.setViewportSize({ width: 1024, height: 768 })
+    await stubAI(page)
+    await open(page)
+
+    const bar = page.locator('[data-topbar]')
+    await expect(bar).not.toHaveAttribute('data-floating')
+
+    // Open left sidebar -> docked.
+    await bar.getByRole('button', { name: 'Document sidebar' }).click()
+    const left = page.getByTestId('left-sidebar')
+    await expect(left).toBeVisible()
+    await expect(left).toHaveAttribute('data-layout', 'docked')
+
+    // Opening right panel closes left sidebar (mutually exclusive docking).
+    await rail(page).getByRole('button', { name: 'Ask PaperPal' }).click()
+    const right = page.getByTestId('right-panel')
+    await expect(right).toBeVisible()
+    await expect(right).toHaveAttribute('data-layout', 'docked')
+    await expect(left).toHaveCount(0)
+
+    // Canvas stays >= 420 px wide and there is no horizontal overflow.
+    const canvasBox = await page.getByTestId('pdf-canvas').boundingBox()
+    expect(canvasBox?.width ?? 0).toBeGreaterThanOrEqual(420)
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)
+    expect(overflow).toBe(false)
+
+    // Opening left sidebar again closes the right panel.
+    await bar.getByRole('button', { name: 'Document sidebar' }).click()
+    await expect(left).toBeVisible()
+    await expect(right).toHaveCount(0)
+    expect(errors).toEqual([])
+  })
+
+  test('portrait tablet (820×1180) opens overlay slide-over drawers without squeezing the PDF', async ({ page }) => {
+    const errors = collectErrors(page)
+    await page.setViewportSize({ width: 820, height: 1180 })
+    // Even if desktop preferences remembered open panels, portrait tablet starts with both closed.
+    await page.addInitScript(() => {
+      localStorage.setItem('pp-viewer-rail-open', '1')
+      localStorage.setItem('pp-viewer-panel-open', '1')
+    })
+    await stubAI(page)
+    await open(page)
+
+    const bar = page.locator('[data-topbar]')
+    await expect(bar).not.toHaveAttribute('data-floating')
+    await expect(page.getByTestId('left-sidebar')).toHaveCount(0)
+    await expect(page.getByTestId('right-panel')).toHaveCount(0)
+
+    // Open right panel -> overlay drawer; PDF canvas keeps full viewport width.
+    await rail(page).getByRole('button', { name: 'Ask PaperPal' }).click()
+    const right = page.getByTestId('right-panel')
+    await expect(right).toBeVisible()
+    await expect(right).toHaveAttribute('data-layout', 'drawer')
+    await expect(page.getByTestId('panel-backdrop')).toBeVisible()
+    const canvasBox = await page.getByTestId('pdf-canvas').boundingBox()
+    expect(canvasBox?.width ?? 0).toBeGreaterThanOrEqual(815)
+
+    // Switching to left sidebar closes right drawer and opens left drawer.
+    await bar.getByRole('button', { name: 'Document sidebar' }).click()
+    const left = page.getByTestId('left-sidebar')
+    await expect(left).toBeVisible()
+    await expect(left).toHaveAttribute('data-layout', 'drawer')
+    await expect(right).toHaveCount(0)
+
+    // Clicking the backdrop dismisses the drawer.
+    await page.getByTestId('panel-backdrop').click({ position: { x: 600, y: 400 } })
+    await expect(left).toHaveCount(0)
+
+    // Pressing Escape also dismisses an open drawer.
+    await rail(page).getByRole('button', { name: 'Annotations' }).click()
+    await expect(right).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(right).toHaveCount(0)
+
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)
+    expect(overflow).toBe(false)
     expect(errors).toEqual([])
   })
 })

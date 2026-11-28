@@ -359,7 +359,7 @@ export function BottomBar() {
   const { role } = useViewer();
   const editable = canAnnotate(role);
   return (
-    <div className="tw:relative">
+    <div className="tw:relative tw:max-w-full">
       {editable && (
         // Above the pill (the bar on phones): undo and redo on phones, and the tool's options.
         <div className="tw:pointer-events-none tw:absolute tw:inset-x-0 tw:bottom-full tw:mb-2 tw:flex tw:flex-col tw:items-center tw:gap-2">
@@ -371,7 +371,7 @@ export function BottomBar() {
       )}
       <div
         className={cn(
-          "pp-ui tw:pointer-events-auto tw:flex tw:items-center tw:gap-1 tw:border-border tw:bg-popover/95 tw:text-popover-foreground tw:backdrop-blur",
+          "pp-ui tw:pointer-events-auto tw:flex tw:max-w-full tw:items-center tw:gap-1 tw:border-border tw:bg-popover/95 tw:text-popover-foreground tw:backdrop-blur",
           // phone: a full-width bar; md+: a floating pill
           "tw:w-full tw:justify-between tw:overflow-x-auto tw:border-t tw:px-0.5 tw:pt-px tw:pb-[max(1px,env(safe-area-inset-bottom))]",
           "tw:md:w-auto tw:md:justify-start tw:md:rounded-full tw:md:border tw:md:px-2 tw:md:py-1 tw:md:shadow-lg",

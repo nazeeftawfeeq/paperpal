@@ -1,28 +1,25 @@
 /**
- * The right icon rail (specs/viewer.md §3), the mirror of the left rail: one button per panel
- * (shell/panels.tsx). A click opens that panel, or closes it when it is the one open. Hidden in
- * focus mode, like the left rail, and on phones, where the panels are a bottom sheet with tabs.
+ * Compact segmented panel switcher in the desktop/tablet top bar (specs/viewer.md Phase 7b):
+ * replaces the old permanent 44 px right icon rail. Clicking opens, switches to, or closes
+ * each workspace panel (AI, Notes, Annotations, Comments). Preserves the Comments unread dot
+ * and drag-and-drop onto Notes (visual highlight, 250 ms spring-load hover, drop-to-insert).
  */
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
-import { Button } from "../../../components/ui/button";
 import { Tip } from "../../../components/ui/tooltip";
 import { cn } from "../../../lib/utils";
 import { shortcutText } from "../commands/keys";
-import { useAnnotationRows } from "../annotations/useAnnotationSync";
+import { useOptionalAnnotationRows } from "../annotations/useAnnotationSync";
 import { ANNOTATION_DRAG_MIME, hasDraggedAnnotation, parseDragAnnotation } from "../panels/notes/quote";
 import { useViewer } from "../store";
 import { PANELS } from "./panels";
-import { useIsPhone } from "./RightPanel";
 
-export function RightRail() {
+export function PanelSwitcher() {
   const { panelOpen, tab, openPanel, setPanelOpen, focusMode, addQuoteToNotebook } = useViewer();
-  const { unreadCount } = useAnnotationRows();
-  const phone = useIsPhone();
+  const sync = useOptionalAnnotationRows();
+  const unreadCount = sync?.unreadCount ?? 0;
   const [notesDropHover, setNotesDropHover] = useState(false);
   const hoverTimerRef = useRef<number | null>(null);
-
-  if (phone || focusMode) return null;
 
   const clearHoverTimer = () => {
     if (hoverTimerRef.current !== null) {
@@ -31,8 +28,15 @@ export function RightRail() {
     }
   };
 
+  useEffect(() => () => clearHoverTimer(), []);
+
+  if (focusMode) return null;
+
   return (
-    <nav aria-label="Side panels" className="pp-ui tw:flex tw:h-full tw:w-11 tw:shrink-0 tw:flex-col tw:items-center tw:gap-1 tw:border-l tw:border-border tw:bg-background tw:py-2">
+    <nav
+      aria-label="Side panels"
+      className="tw:inline-flex tw:h-8 tw:shrink-0 tw:items-center tw:gap-0.5 tw:rounded-lg tw:bg-muted/80 tw:p-0.5 tw:ring-1 tw:ring-border/60"
+    >
       {PANELS.map(({ id, label, icon: Icon, keys }) => {
         const active = panelOpen && tab === id;
         const isNotes = id === "notes";
@@ -44,16 +48,17 @@ export function RightRail() {
             ? `${label} (${shortcutText(keys)})`
             : label;
         return (
-          <Tip key={id} label={tipLabel} side="left">
-            <Button
-              variant="ghost"
-              size="icon-sm"
+          <Tip key={id} label={tipLabel} side="bottom">
+            <button
+              type="button"
               aria-label={label}
               aria-pressed={active}
               data-unread-count={isComments ? unreadCount : undefined}
               className={cn(
-                "tw:relative",
-                active && "tw:bg-accent tw:text-primary",
+                "tw:relative tw:flex tw:h-7 tw:w-8 tw:items-center tw:justify-center tw:rounded-md tw:transition-colors tw:[&_svg]:size-4",
+                active
+                  ? "tw:bg-background tw:text-primary tw:shadow-xs"
+                  : "tw:text-muted-foreground tw:hover:bg-background/60 tw:hover:text-foreground",
                 isNotes && notesDropHover && "tw:bg-primary/15 tw:text-primary tw:ring-2 tw:ring-primary",
               )}
               onClick={() => (active ? setPanelOpen(false) : openPanel(id))}
@@ -103,10 +108,10 @@ export function RightRail() {
                 <span
                   data-testid="comments-rail-unread"
                   aria-hidden
-                  className="tw:absolute tw:top-1.5 tw:right-1.5 tw:size-2 tw:rounded-full tw:bg-primary tw:ring-2 tw:ring-background"
+                  className="tw:pointer-events-none tw:absolute tw:top-1 tw:right-1 tw:size-1.5 tw:rounded-full tw:bg-primary tw:ring-2 tw:ring-background"
                 />
               )}
-            </Button>
+            </button>
           </Tip>
         );
       })}

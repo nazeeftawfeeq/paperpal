@@ -13,8 +13,18 @@ import type { User } from "../../contexts/UserContext";
 import type { AnnotationRow, Role } from "./annotations/sync";
 import { DEFAULT_FILTERS, type AnnotationFilters } from "./panels/annotations/model";
 import { annotationQuoteNodeJSON, annotationToQuoteAttrs, type AnnotationQuoteAttrs } from "./panels/notes/quote";
+import {
+  canDockBothPanels,
+  currentViewportWidth,
+  initialOpenPanels,
+  isOverlayTier,
+  PANEL_MAX,
+  PANEL_MIN,
+  useViewport,
+  viewportTierForWidth,
+} from "./shell/layout";
 
-/** The right panel's panels, switched from the right icon rail (shell/panels.tsx lists them). */
+/** The right panel's panels, switched from the top-bar PanelSwitcher (shell/panels.tsx lists them). */
 const PANEL_TABS = ["ai", "notes", "annotations", "comments"] as const;
 export type PanelTab = (typeof PANEL_TABS)[number];
 /** A request handed to the AI tab: either pre-filling a quote chip ("Ask") or submitting right away (Explain/Define/Summarise). */
@@ -25,7 +35,7 @@ export type AskRequest = {
   pageNumber?: number;
   submit?: boolean;
 };
-/** The left rail's tabs: page thumbnails, the PDF's outline, and search hits. */
+/** The left sidebar's tabs: page thumbnails, the PDF's outline, and search hits. */
 export type RailTab = "thumbnails" | "outline" | "search";
 export const THEMES = ["light", "sepia", "dark"] as const;
 export type Theme = (typeof THEMES)[number];
@@ -34,9 +44,6 @@ export type HighlightTool = "highlight" | "ink-highlight";
 /** The eraser's two modes: remove whole annotations, or cut the part of a stroke it passes over. */
 export type EraserMode = "whole" | "part";
 export type Flash = { pageIndex: number; rect?: { x: number; y: number; width: number; height: number } } | null;
-
-export const PHONE_QUERY = "(max-width: 767.98px)";
-const isPhone = () => window.matchMedia(PHONE_QUERY).matches;
 
 interface ViewerState {
   doc: Document;
@@ -114,20 +121,25 @@ function stored<T extends string>(key: string, allowed: readonly T[], fallback: 
   return allowed.includes(value as T) ? (value as T) : fallback;
 }
 
-export const PANEL_MIN = 320;
-export const PANEL_MAX = 720;
-
 export function ViewerProvider({ doc, me, children }: { doc: Document; me: User; children: ReactNode }) {
+  const viewport = useViewport();
   const [theme, setThemeState] = useState<Theme>(() =>
     stored("pp-viewer-theme", THEMES, window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light"),
   );
   const [focusMode, setFocusMode] = useState(false);
   const [barHidden, setBarHidden] = useState(false);
-  // On phones the rail and the panel are sheets over the page, so they start closed there.
-  const [railOpen, setRailOpenState] = useState(() => localStorage.getItem("pp-viewer-rail-open") === "1" && !isPhone());
+  // Resolve initial open panels from stored desktop state without auto-opening overlays or both panels below 1200 px.
+  const [initialPanels] = useState(() =>
+    initialOpenPanels({
+      tier: viewportTierForWidth(currentViewportWidth()),
+      storedRailOpen: localStorage.getItem("pp-viewer-rail-open") === "1",
+      storedPanelOpen: localStorage.getItem("pp-viewer-panel-open") === "1",
+    }),
+  );
+  const [railOpen, setRailOpenState] = useState(initialPanels.railOpen);
   const [railTab, setRailTab] = useState<RailTab>(() => stored("pp-viewer-rail-tab", ["thumbnails", "outline", "search"] as const, "thumbnails"));
   const [searchRequest, setSearchRequest] = useState<{ query?: string } | null>(null);
-  const [panelOpen, setPanelOpenState] = useState(() => localStorage.getItem("pp-viewer-panel-open") === "1" && !isPhone());
+  const [panelOpen, setPanelOpenState] = useState(initialPanels.panelOpen);
   const [tab, setTab] = useState<PanelTab>(() => stored("pp-viewer-tab", PANEL_TABS, "ai"));
   const [panelWidth, setPanelWidthState] = useState(() => {
     const w = Number(localStorage.getItem("pp-viewer-panel-width"));
@@ -148,6 +160,14 @@ export function ViewerProvider({ doc, me, children }: { doc: Document; me: User;
   const [pendingNoteNodes, setPendingNoteNodes] = useState<readonly JSONContent[]>([]);
   const [focusCommentNm, setFocusCommentNm] = useState<string | null>(null);
   const [focusedThreadId, setFocusedThreadId] = useState<string | null>(null);
+
+  // When resizing below wide desktop while both panels are open, collapse the left sidebar so
+  // tablet/split-screen views never dock or overlay two panels at once.
+  useEffect(() => {
+    if (!viewport.canDockBoth && railOpen && panelOpen) {
+      setRailOpenState(false);
+    }
+  }, [viewport.canDockBoth, railOpen, panelOpen]);
 
   // Theme tokens live on :root so dialogs and menus (portals) follow them too. The Bootstrap
   // dialogs the viewer still opens (Share, Cite) follow through data-bs-theme and the --bs-*
@@ -170,10 +190,11 @@ export function ViewerProvider({ doc, me, children }: { doc: Document; me: User;
     setThemeState(t);
   }, []);
   const setRailOpen = useCallback((open: boolean) => {
-    localStorage.setItem("pp-viewer-rail-open", open ? "1" : "0");
+    const tier = viewportTierForWidth(currentViewportWidth());
+    if (!isOverlayTier(tier)) localStorage.setItem("pp-viewer-rail-open", open ? "1" : "0");
     setRailOpenState(open);
-    // Phones show one sheet at a time.
-    if (open && isPhone()) setPanelOpenState(false);
+    // Below wide desktop, only one panel (docked or overlay) is open at a time.
+    if (open && !canDockBothPanels(tier)) setPanelOpenState(false);
   }, []);
   const openRail = useCallback(
     (t: RailTab) => {
@@ -192,9 +213,10 @@ export function ViewerProvider({ doc, me, children }: { doc: Document; me: User;
     [openRail],
   );
   const setPanelOpen = useCallback((open: boolean) => {
-    localStorage.setItem("pp-viewer-panel-open", open ? "1" : "0");
+    const tier = viewportTierForWidth(currentViewportWidth());
+    if (!isOverlayTier(tier)) localStorage.setItem("pp-viewer-panel-open", open ? "1" : "0");
     setPanelOpenState(open);
-    if (open && isPhone()) setRailOpenState(false);
+    if (open && !canDockBothPanels(tier)) setRailOpenState(false);
   }, []);
   const openPanel = useCallback(
     (t: PanelTab) => {

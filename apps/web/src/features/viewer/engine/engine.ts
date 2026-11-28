@@ -32,10 +32,10 @@ export const engine = localEngine({
  */
 export const TEXT_SELECTION_COLOR = "#B4D7FF";
 
-/** The top bar floats over the pages (it hides while you read), so the pages start below it. */
+/** Height of the top bar (48 px); used by StagePaddingSync on phones where the bar floats. */
 export const TOP_BAR_HEIGHT = 48;
-/** Room under the last page for the floating pill (desktop), so it never covers the end. */
-const PILL_ROOM = 72;
+/** Room under the last page for the floating pill (desktop/tablet), so it never covers the end. */
+export const PILL_ROOM = 72;
 
 /**
  * The thumbnail strip in the left rail is a second view (lens) of the same document, with its
@@ -52,10 +52,10 @@ const TEXT_LINE_DEFAULTS = { color: "#FF6B6B", blendMode: "normal" as const };
 
 export const plugins = [
   stagePlugin({
-    padding: { top: TOP_BAR_HEIGHT + 16, right: 24, bottom: PILL_ROOM, left: 24 },
-    // In a narrow box (a phone, or a desktop window with both panels open) the gutter is thin, as
-    // EmbedPDF's own default rule makes it, but the top still clears the bar.
-    responsive: [{ name: "compact", when: { maxWidth: 600 }, settings: { padding: { top: TOP_BAR_HEIGHT + 4, right: 4, bottom: 8, left: 4 } } }],
+    padding: { top: 16, right: 24, bottom: PILL_ROOM, left: 24 },
+    // Narrow stage containers tighten horizontal gutters; StagePaddingSync adjusts top/bottom
+    // for phone vs desktop/tablet.
+    responsive: [{ name: "compact", when: { maxWidth: 600 }, settings: { padding: { top: 16, right: 4, bottom: PILL_ROOM, left: 4 } } }],
   }),
   stagePlugin({
     id: "stage-thumbs",

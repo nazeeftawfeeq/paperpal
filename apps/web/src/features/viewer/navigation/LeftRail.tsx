@@ -1,16 +1,19 @@
 /**
- * The left rail (specs/viewer.md §3): a strip of buttons (thumbnails, contents, search, and the
- * shortcuts sheet) and, when one is picked, its panel beside the pages. Its tab and open state
- * are remembered. Below `md` it is a bottom sheet with the same tabs, opened from the top bar.
+ * The collapsible left document sidebar (specs/viewer.md §3, Phase 7b): no permanent icon rail.
+ * Toggled from the top bar (or Alt+1 / Alt+2 / Ctrl+F).
+ * - Desktop (>= 1200px) & landscape tablet (900–1199px): docked 264 px panel with a compact
+ *   40 px header containing segmented Pages | Contents | Search tabs and a close button.
+ * - Portrait tablet (768–899px): overlay slide-over drawer anchored left below the static top
+ *   bar with a backdrop (never squeezing the PDF).
+ * - Phone (< 768px): 80dvh bottom sheet with the same tabs.
  */
-import { Keyboard, GalleryVerticalEnd, TableOfContents, Search, X, type LucideIcon } from "lucide-react";
+import { GalleryVerticalEnd, Search, TableOfContents, X, type LucideIcon } from "lucide-react";
 
 import { Button } from "../../../components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../../components/ui/tabs";
 import { Tip } from "../../../components/ui/tooltip";
-import { cn } from "../../../lib/utils";
 import { shortcutText } from "../commands/keys";
-import { useIsPhone } from "../shell/RightPanel";
+import { RAIL_PANEL_WIDTH, useViewport } from "../shell/layout";
 import { useViewer, type RailTab } from "../store";
 import { OutlinePanel } from "./OutlinePanel";
 import { SearchPanel } from "./SearchPanel";
@@ -22,16 +25,45 @@ const TABS: { id: RailTab; label: string; short: string; icon: LucideIcon; keys:
   { id: "search", label: "Search", short: "Search", icon: Search, keys: "Mod+F" },
 ];
 
-export const RAIL_PANEL_WIDTH = 264;
-
 function RailContent({ tab }: { tab: RailTab }) {
   if (tab === "thumbnails") return <Thumbnails />;
   if (tab === "outline") return <OutlinePanel />;
   return <SearchPanel />;
 }
 
+function SidebarBody() {
+  const { railTab, openRail, focusSearch, setRailOpen } = useViewer();
+  return (
+    <>
+      <div className="tw:flex tw:h-10 tw:shrink-0 tw:items-center tw:gap-1 tw:border-b tw:border-border tw:px-2">
+        <Tabs
+          value={railTab}
+          onValueChange={(t) => (t === "search" ? focusSearch() : openRail(t as RailTab))}
+          className="tw:min-w-0 tw:flex-1 tw:gap-0"
+        >
+          <TabsList className="tw:h-7 tw:w-full">
+            {TABS.map(({ id, label, short, keys }) => (
+              <Tip key={id} label={`${label} (${shortcutText(keys)})`} side="bottom">
+                <TabsTrigger value={id} className="tw:px-1.5 tw:text-xs">
+                  {short}
+                </TabsTrigger>
+              </Tip>
+            ))}
+          </TabsList>
+        </Tabs>
+        <Tip label="Close sidebar" side="bottom">
+          <Button variant="ghost" size="icon-sm" className="tw:size-7 tw:shrink-0" aria-label="Close sidebar" onClick={() => setRailOpen(false)}>
+            <X />
+          </Button>
+        </Tip>
+      </div>
+      <RailContent tab={railTab} />
+    </>
+  );
+}
+
 function PhoneSheet() {
-  const { railTab, openRail, setRailOpen } = useViewer();
+  const { railTab, openRail, focusSearch, setRailOpen } = useViewer();
   return (
     <>
       <div className="tw:fixed tw:inset-0 tw:z-[1060] tw:bg-black/30 tw:animate-in tw:fade-in-0" onClick={() => setRailOpen(false)} />
@@ -40,7 +72,11 @@ function PhoneSheet() {
         className="pp-ui tw:fixed tw:inset-x-0 tw:bottom-0 tw:z-[1070] tw:flex tw:h-[80dvh] tw:flex-col tw:rounded-t-2xl tw:border-t tw:border-border tw:bg-background tw:shadow-2xl tw:animate-in tw:slide-in-from-bottom"
       >
         <div className="tw:mx-auto tw:mt-2 tw:h-1 tw:w-10 tw:shrink-0 tw:rounded-full tw:bg-muted-foreground/30" aria-hidden />
-        <Tabs value={railTab} onValueChange={(t) => openRail(t as RailTab)} className="tw:min-h-0 tw:flex-1 tw:gap-0">
+        <Tabs
+          value={railTab}
+          onValueChange={(t) => (t === "search" ? focusSearch() : openRail(t as RailTab))}
+          className="tw:min-h-0 tw:flex-1 tw:gap-0"
+        >
           <div className="tw:flex tw:items-center tw:gap-2 tw:border-b tw:border-border tw:px-3 tw:py-2">
             <TabsList className="tw:flex-1">
               {TABS.map(({ id, short, icon: Icon }) => (
@@ -49,7 +85,7 @@ function PhoneSheet() {
                 </TabsTrigger>
               ))}
             </TabsList>
-            <Button variant="ghost" size="icon-sm" aria-label="Close" onClick={() => setRailOpen(false)}>
+            <Button variant="ghost" size="icon-sm" className="pp-sheet-btn" aria-label="Close" onClick={() => setRailOpen(false)}>
               <X />
             </Button>
           </div>
@@ -65,59 +101,44 @@ function PhoneSheet() {
 }
 
 export function LeftRail() {
-  const { railOpen, railTab, openRail, setRailOpen, setShortcutsOpen, focusSearch, focusMode } = useViewer();
-  const phone = useIsPhone();
+  const { railOpen, railTab, setRailOpen, focusMode } = useViewer();
+  const { tier, isPhone } = useViewport();
 
-  if (phone) return railOpen ? <PhoneSheet /> : null;
-  if (focusMode) return null;
+  if (!railOpen || (focusMode && !isPhone)) return null;
+  if (isPhone) return <PhoneSheet />;
 
   const current = TABS.find((t) => t.id === railTab) ?? TABS[0];
-  return (
-    <div className="pp-ui tw:flex tw:h-full tw:shrink-0">
-      <nav aria-label="Document navigation" className="tw:flex tw:w-11 tw:flex-col tw:items-center tw:gap-1 tw:border-r tw:border-border tw:bg-background tw:py-2">
-        {TABS.map(({ id, label, icon: Icon, keys }) => {
-          const active = railOpen && railTab === id;
-          return (
-            <Tip key={id} label={`${label} (${shortcutText(keys)})`} side="right">
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label={label}
-                aria-pressed={active}
-                className={cn(active && "tw:bg-accent tw:text-primary")}
-                onClick={() => {
-                  if (active) setRailOpen(false);
-                  else if (id === "search") focusSearch();
-                  else openRail(id);
-                }}
-              >
-                <Icon />
-              </Button>
-            </Tip>
-          );
-        })}
-        <div className="tw:flex-1" />
-        <Tip label="Keyboard shortcuts (?)" side="right">
-          <Button variant="ghost" size="icon-sm" aria-label="Keyboard shortcuts" onClick={() => setShortcutsOpen(true)}>
-            <Keyboard />
-          </Button>
-        </Tip>
-      </nav>
-      {railOpen && (
+
+  if (tier === "tablet-narrow") {
+    return (
+      <>
+        <div
+          data-testid="panel-backdrop"
+          className="tw:absolute tw:inset-0 tw:z-20 tw:bg-black/25 tw:animate-in tw:fade-in-0"
+          onClick={() => setRailOpen(false)}
+        />
         <aside
           aria-label={current.label}
-          className="tw:flex tw:h-full tw:flex-col tw:border-r tw:border-border tw:bg-background"
+          data-testid="left-sidebar"
+          data-layout="drawer"
+          className="pp-ui tw:absolute tw:inset-y-0 tw:left-0 tw:z-25 tw:flex tw:flex-col tw:border-r tw:border-border tw:bg-background tw:shadow-xl tw:animate-in tw:slide-in-from-left tw:duration-200"
           style={{ width: RAIL_PANEL_WIDTH }}
         >
-          <div className="tw:flex tw:h-10 tw:shrink-0 tw:items-center tw:justify-between tw:border-b tw:border-border tw:pr-1 tw:pl-3">
-            <h2 className="tw:text-sm tw:font-semibold">{current.label}</h2>
-            <Button variant="ghost" size="icon-sm" aria-label={`Close ${current.label.toLowerCase()}`} onClick={() => setRailOpen(false)}>
-              <X />
-            </Button>
-          </div>
-          <RailContent tab={current.id} />
+          <SidebarBody />
         </aside>
-      )}
-    </div>
+      </>
+    );
+  }
+
+  return (
+    <aside
+      aria-label={current.label}
+      data-testid="left-sidebar"
+      data-layout="docked"
+      className="pp-ui tw:flex tw:h-full tw:shrink-0 tw:flex-col tw:border-r tw:border-border tw:bg-background"
+      style={{ width: RAIL_PANEL_WIDTH }}
+    >
+      <SidebarBody />
+    </aside>
   );
 }

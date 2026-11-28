@@ -219,27 +219,44 @@ test.describe('reading, as the owner', () => {
     await expect(page.locator('div[style*="--page-tint"]').first()).toBeAttached()
 
     await page.keyboard.press('Alt+1')
+    await expect(page.getByTestId('left-sidebar')).toBeVisible()
     await page.mouse.move(700, 500)
     await page.keyboard.press('f')
     await expect(bar(page)).toHaveAttribute('data-hidden', 'true')
-    await expect(page.getByRole('navigation', { name: 'Document navigation' })).toHaveCount(0)
-    // The mouse at the top edge brings the bar back, with a way out.
+    await expect(page.getByTestId('left-sidebar')).toHaveCount(0)
+    // The mouse at the top edge brings the floating bar back, with a way out.
     await page.mouse.move(700, 10)
     await expect(bar(page)).not.toHaveAttribute('data-hidden')
     await page.getByRole('button', { name: 'Leave focus mode' }).click()
-    await expect(page.getByRole('navigation', { name: 'Document navigation' })).toBeVisible()
+    await expect(page.getByTestId('left-sidebar')).toBeVisible()
     await page.evaluate(() => localStorage.setItem('pp-viewer-theme', 'light'))
     expect(errors).toEqual([])
   })
 
-  test('the top bar hides while scrolling down and comes back scrolling up', async ({ page }) => {
+  test('the desktop top bar stays static on scroll and toggles the collapsible left sidebar', async ({ page }) => {
+    const errors = collectErrors(page)
     await open(page)
     await page.mouse.move(700, 500)
+    await expect(bar(page)).not.toHaveAttribute('data-floating')
     await expect(bar(page)).not.toHaveAttribute('data-hidden')
     await page.mouse.wheel(0, 600)
-    await expect(bar(page)).toHaveAttribute('data-hidden', 'true')
-    await page.mouse.wheel(0, -200)
+    await page.waitForTimeout(150)
     await expect(bar(page)).not.toHaveAttribute('data-hidden')
+
+    // Left sidebar starts closed with no permanent rail; top-bar toggle opens it with Pages/Contents/Search tabs.
+    await expect(page.getByTestId('left-sidebar')).toHaveCount(0)
+    const toggle = bar(page).getByRole('button', { name: 'Document sidebar' })
+    await toggle.click()
+    const sidebar = page.getByTestId('left-sidebar')
+    await expect(sidebar).toBeVisible()
+    await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+    await sidebar.getByRole('tab', { name: 'Contents' }).click()
+    await expect(sidebar.getByRole('tree', { name: 'Contents' })).toBeVisible()
+    await sidebar.getByRole('tab', { name: 'Search' }).click()
+    await expect(sidebar.getByRole('searchbox', { name: 'Search in document' })).toBeFocused()
+    await sidebar.getByRole('button', { name: 'Close sidebar' }).click()
+    await expect(sidebar).toHaveCount(0)
+    expect(errors).toEqual([])
   })
 })
 
