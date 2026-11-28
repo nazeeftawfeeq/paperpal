@@ -208,7 +208,7 @@ export function TopBar({
       )}
     >
       <Tip label="Back to library" side="bottom">
-        <Button variant="ghost" size="icon-sm" asChild>
+        <Button variant="ghost" size="icon-sm" className="pp-bar-btn" asChild>
           <Link to={back} aria-label="Back to library">
             <ArrowLeft />
           </Link>
@@ -257,7 +257,7 @@ export function TopBar({
       {!phone && (
         <>
           <PanelSwitcher />
-          {!focusMode && <Separator orientation="vertical" className="tw:mx-1 tw:h-5" />}
+          {!focusMode && <Separator orientation="vertical" className="tw:mx-1 tw:data-[orientation=vertical]:h-5" />}
           <Avatars people={people} />
           <Tip label={shareLabel} side="bottom">
             <Button variant="ghost" size="icon-sm" aria-label={shareLabel} onClick={onShare}>
@@ -269,7 +269,7 @@ export function TopBar({
 
       {phone && (
         <>
-          <Button variant="ghost" size="icon-sm" aria-label="Search in document" onClick={() => focusSearch()}>
+          <Button variant="ghost" size="icon-sm" className="pp-bar-btn" aria-label="Search in document" onClick={() => focusSearch()}>
             <Search />
           </Button>
           <Button
@@ -278,7 +278,7 @@ export function TopBar({
             aria-label="Workspace panels"
             aria-pressed={panelOpen}
             data-unread-count={unreadCount}
-            className={cn("tw:relative", panelOpen && "tw:bg-accent tw:text-primary")}
+            className={cn("pp-bar-btn tw:relative", panelOpen && "tw:bg-accent tw:text-primary")}
             onClick={() => setPanelOpen(!panelOpen)}
           >
             <PanelRight />
@@ -300,7 +300,7 @@ export function TopBar({
             <span className="tw:relative tw:inline-flex" data-pinned={(exportsOpen && exports.length > 0) || undefined}>
               <Tip label="More" side="bottom">
                 <DropdownMenuTrigger asChild>
-                  <Button variant="ghost" size="icon-sm" className="tw:data-[state=open]:bg-accent" aria-label="More">
+                  <Button variant="ghost" size="icon-sm" className="pp-bar-btn tw:data-[state=open]:bg-accent" aria-label="More">
                     <Ellipsis />
                   </Button>
                 </DropdownMenuTrigger>
