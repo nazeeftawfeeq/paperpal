@@ -14,8 +14,9 @@ the routing options built in ``_chat_request`` on every request: a ``models`` fa
 (``EMBED_MODEL``) ask for ``EMBED_DIMENSIONS`` and are cut down and L2-normalised to it if a host
 returns more; search queries get the ``EMBED_QUERY_INSTRUCTION`` prefix, documents don't.
 Transcription still uses OpenAI (``OPENAI_API_KEY``) until specs/ai-providers.md Phase D.
-OCR still runs locally through ocrmypdf (tasks.run_ocr_and_overwrite), so there is no ocr()
-wrapper yet.
+OCR runs locally through OCRmyPDF v17 + ``pypdfium2`` without Ghostscript
+(``tasks.run_ocr_and_overwrite``) and reports page counts through ``report_local_ocr_usage``
+so per-user CPU quotas can track it alongside provider calls.
 
 Tests should mock these functions (e.g. ``mock.patch("library.services.llm.chat")``) or the
 client (``library.testing.FakeLLM``) and never reach the network.
@@ -41,6 +42,7 @@ logger = logging.getLogger(__name__)
 CHAT_PROVIDER = "openrouter"
 EMBED_PROVIDER = "openrouter"
 OPENAI_PROVIDER = "openai"  # transcription until Phase D
+LOCAL_PROVIDER = "local"  # local OCRmyPDF v17
 # OpenRouter rejects a ``models`` fallback list longer than this.
 MAX_FALLBACK_MODELS = 3
 
@@ -51,16 +53,17 @@ MAX_FALLBACK_MODELS = 3
 
 @dataclass(frozen=True)
 class Usage:
-    """What one provider call used. Passed to every registered usage hook."""
+    """What one provider call (or local OCR job) used. Passed to every registered usage hook."""
 
-    kind: str  # "chat" | "embed" | "transcribe"
-    purpose: str  # what the call was for, e.g. "summary", "terms", "rag", "query_embedding"
+    kind: str  # "chat" | "embed" | "transcribe" | "ocr"
+    purpose: str  # what the call was for, e.g. "summary", "terms", "rag", "query_embedding", "document_ocr"
     provider: str
     model: str
     input_tokens: int = 0
     output_tokens: int = 0
     audio_seconds: float = 0.0
     items: int = 0  # number of texts embedded
+    pages: int = 0  # number of pages OCR'd
     user_id: Optional[int] = None
     cost_usd: Optional[float] = None  # what the provider charged, when it says (OpenRouter does)
     host: Optional[str] = None  # the upstream host that served an OpenRouter request
@@ -83,9 +86,9 @@ def unregister_usage_hook(hook: UsageHook) -> None:
 
 def _log_usage(usage: Usage) -> None:
     logger.info(
-        "AI usage: kind=%s purpose=%s model=%s host=%s in=%s out=%s audio_s=%s items=%s cost=%s user=%s",
+        "AI usage: kind=%s purpose=%s model=%s host=%s in=%s out=%s audio_s=%s items=%s pages=%s cost=%s user=%s",
         usage.kind, usage.purpose, usage.model, usage.host, usage.input_tokens, usage.output_tokens,
-        usage.audio_seconds, usage.items, usage.cost_usd, usage.user_id,
+        usage.audio_seconds, usage.items, usage.pages, usage.cost_usd, usage.user_id,
     )
 
 
@@ -99,6 +102,25 @@ def _report(usage: Usage) -> None:
             hook(usage)
         except Exception:
             logger.exception("Usage hook %r failed", hook)
+
+
+def report_local_ocr_usage(
+    *,
+    pages: int,
+    engine: str,
+    user: Any = None,
+    purpose: str = "document_ocr",
+) -> None:
+    """Report a completed local OCR job to usage hooks (``provider='local'``, ``cost_usd=0.0``)."""
+    _report(Usage(
+        kind="ocr",
+        purpose=purpose,
+        provider=LOCAL_PROVIDER,
+        model=engine,
+        pages=max(0, int(pages)),
+        user_id=_user_id(user),
+        cost_usd=0.0,
+    ))
 
 
 def _user_id(user: Any) -> Optional[int]:
