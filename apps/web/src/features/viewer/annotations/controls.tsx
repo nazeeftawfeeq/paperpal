@@ -6,6 +6,7 @@ import { Highlighter, LineSquiggle, Strikethrough, Underline, type LucideIcon } 
 import type { AnnotationPatch as EnginePatch } from "@embedpdf/react/annotation";
 
 import { cn } from "../../../lib/utils";
+import { handleRadioGroupKeyDown } from "../shell/a11y";
 import { useColorMeanings } from "./ColorMeanings";
 import type { TextMarkupKind } from "./sync";
 
@@ -42,7 +43,7 @@ export function Swatches({
 }) {
   const { describe } = useColorMeanings();
   return (
-    <div className="tw:flex tw:items-center tw:gap-0.5" role="radiogroup" aria-label={label}>
+    <div className="tw:flex tw:items-center tw:gap-0.5" role="radiogroup" aria-label={label} onKeyDown={handleRadioGroupKeyDown}>
       {colors.map((c) => {
         const on = value.toUpperCase() === c.value;
         const title = describe(c.value) || c.name;

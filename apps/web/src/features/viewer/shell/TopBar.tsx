@@ -202,13 +202,17 @@ export function TopBar({
       className={cn(
         "pp-ui tw:z-30 tw:flex tw:h-12 tw:shrink-0 tw:items-center tw:gap-1 tw:border-b tw:border-border tw:px-2 tw:text-foreground",
         floating
-          ? "tw:absolute tw:inset-x-0 tw:top-0 tw:bg-background/95 tw:pt-[env(safe-area-inset-top)] tw:backdrop-blur tw:transition-transform tw:duration-200 tw:ease-out"
+          ? cn(
+              "tw:absolute tw:inset-x-0 tw:top-0 tw:pt-[env(safe-area-inset-top)] tw:transition-transform tw:duration-200 tw:ease-out",
+              // Solid background on phones avoids a full-width GPU backdrop-blur pass over the live PDF canvas every frame.
+              phone ? "tw:bg-background" : "tw:bg-background/95 tw:backdrop-blur",
+            )
           : "tw:relative tw:bg-background",
         floating && barHidden && "tw:-translate-y-full tw:shadow-none",
       )}
     >
       <Tip label="Back to library" side="bottom">
-        <Button variant="ghost" size="icon-sm" className="pp-bar-btn" asChild>
+        <Button variant="ghost" size="icon-sm" className="pp-top-btn" asChild>
           <Link to={back} aria-label="Back to library">
             <ArrowLeft />
           </Link>
@@ -269,7 +273,7 @@ export function TopBar({
 
       {phone && (
         <>
-          <Button variant="ghost" size="icon-sm" className="pp-bar-btn" aria-label="Search in document" onClick={() => focusSearch()}>
+          <Button variant="ghost" size="icon-sm" className="pp-top-btn" aria-label="Search in document" onClick={() => focusSearch()}>
             <Search />
           </Button>
           <Button
@@ -278,7 +282,7 @@ export function TopBar({
             aria-label="Workspace panels"
             aria-pressed={panelOpen}
             data-unread-count={unreadCount}
-            className={cn("pp-bar-btn tw:relative", panelOpen && "tw:bg-accent tw:text-primary")}
+            className={cn("pp-top-btn tw:relative", panelOpen && "tw:bg-accent tw:text-primary")}
             onClick={() => setPanelOpen(!panelOpen)}
           >
             <PanelRight />
@@ -300,7 +304,7 @@ export function TopBar({
             <span className="tw:relative tw:inline-flex" data-pinned={(exportsOpen && exports.length > 0) || undefined}>
               <Tip label="More" side="bottom">
                 <DropdownMenuTrigger asChild>
-                  <Button variant="ghost" size="icon-sm" className="pp-bar-btn tw:data-[state=open]:bg-accent" aria-label="More">
+                  <Button variant="ghost" size="icon-sm" className="pp-top-btn tw:data-[state=open]:bg-accent" aria-label="More">
                     <Ellipsis />
                   </Button>
                 </DropdownMenuTrigger>

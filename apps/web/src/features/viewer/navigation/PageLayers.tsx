@@ -12,6 +12,16 @@ import { useViewer } from "../store";
  */
 export function PageSkeleton({ lines = 14 }: { lines?: number }) {
   const { status } = usePictureState();
+  if (status === "error") {
+    return (
+      <div
+        role="alert"
+        className="tw:pointer-events-none tw:absolute tw:inset-0 tw:flex tw:items-center tw:justify-center tw:bg-muted/40 tw:p-4 tw:text-center tw:text-xs tw:text-muted-foreground"
+      >
+        This page couldn't be rendered.
+      </div>
+    );
+  }
   if (status !== "loading") return null;
   return <SkeletonLines lines={lines} className="pp-page-skeleton" />;
 }

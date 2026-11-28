@@ -10,11 +10,13 @@ import { Loader2 } from "lucide-react";
 import { DocumentGate, Viewer, type OpenInput } from "@embedpdf/react/runtime";
 import { Stage, useStage } from "@embedpdf/react/stage";
 import { RenderLayer } from "@embedpdf/react/render";
-import { SelectionLayer, SelectionMenu } from "@embedpdf/react/selection";
+import { useInteraction } from "@embedpdf/react/interaction";
+import { SelectionLayer, SelectionMenu, useSelectionState } from "@embedpdf/react/selection";
 import { AnnotationLayer, AnnotationMenu, type AnnotationRenderer } from "@embedpdf/react/annotation";
 import { LinkLayer } from "@embedpdf/react/link";
 import { SearchLayer, useSearch } from "@embedpdf/react/search";
 
+import { Button } from "../../components/ui/button";
 import { Toaster } from "../../components/ui/sonner";
 import { TooltipProvider } from "../../components/ui/tooltip";
 import { getDocument, getReadingState, type Document, type ReadingState } from "../../lib/api";
@@ -31,6 +33,7 @@ import { CommentPinRenderer } from "./annotations/CommentPin";
 import { SelectionToolbar } from "./annotations/SelectionToolbar";
 import { Eraser, EraserTrail } from "./annotations/Eraser";
 import { ColorMeanings } from "./annotations/ColorMeanings";
+import { TOOLS_WITH_OPTIONS } from "./annotations/palette";
 import { ToolSettings } from "./annotations/ToolSettings";
 import { BottomBar } from "./navigation/BottomBar";
 import { FlashLayer } from "./navigation/FlashLayer";
@@ -107,46 +110,76 @@ const annotationRenderers: AnnotationRenderer[] = [
   },
 ];
 
+/**
+ * Multiplies the selection highlight with the page only while a text selection is active or being
+ * dragged, avoiding a permanent blend/isolation layer on every idle visible page (Phase 8).
+ */
+function BlendedSelectionLayer() {
+  const active = useSelectionState((s) => s.hasSelection || s.isSelecting);
+  return (
+    <div
+      aria-hidden
+      style={{
+        position: "absolute",
+        inset: 0,
+        pointerEvents: "none",
+        mixBlendMode: active ? "multiply" : undefined,
+      }}
+    >
+      <SelectionLayer />
+    </div>
+  );
+}
+
 function Pages() {
   const search = useSearch();
-  const { focusMode, barHidden } = useViewer();
+  const interaction = useInteraction();
+  const { focusMode, barHidden, toolOptionsOpen, setToolOptionsOpen } = useViewer();
   const { isPhone } = useViewport();
   // In focus mode the pill shows while the mouse is near the bottom edge.
-  const nearBottom = usePointerNearEdge("bottom", 140);
+  const nearBottom = usePointerNearEdge("bottom", 140, focusMode && !isPhone);
   const floatingBarVisible = (focusMode || isPhone) && !barHidden;
   return (
-    <div data-testid="pdf-canvas" className="tw:relative tw:min-h-0 tw:min-w-0 tw:flex-1 tw:bg-canvas">
-      <Stage
-        // Inline: the Stage sets its own position, which a class can't override.
-        style={{ position: "absolute", inset: 0 }}
-        overlay={
-          <>
-            <SelectionMenu placement="top">
-              <SelectionToolbar />
-            </SelectionMenu>
-            <AnnotationMenu placement="bottom">
-              <AnnotationPopover />
-            </AnnotationMenu>
-          </>
-        }
+    <main aria-label="Document pages" data-testid="pdf-canvas" className="tw:relative tw:min-h-0 tw:min-w-0 tw:flex-1 tw:bg-canvas">
+      <div
+        className="tw:absolute tw:inset-0"
+        onPointerDown={() => {
+          // Dismiss ToolOptions as soon as a pointer/touch gesture begins on the PDF stage
+          // (SelectionToolbar, AnnotationPopover, and BottomBar/ToolOptions stop propagation or sit outside).
+          if (!toolOptionsOpen) return;
+          const activeTool = interaction.getActiveToolId();
+          if (activeTool && TOOLS_WITH_OPTIONS.has(activeTool)) setToolOptionsOpen(false);
+        }}
       >
-        {() => (
-          <>
-            <RenderLayer />
-            <PageTint />
-            <PageSkeleton />
-            <SearchLayer onHitClick={(hit) => search.goToHit(hit)} />
-            {/* Multiplied with the page so selected words stay black (engine.ts TEXT_SELECTION_COLOR). */}
-            <div aria-hidden style={{ position: "absolute", inset: 0, pointerEvents: "none", mixBlendMode: "multiply" }}>
-              <SelectionLayer />
-            </div>
-            <AnnotationLayer renderers={annotationRenderers} />
-            <LinkLayer />
-            <FlashLayer />
-            <EraserTrail />
-          </>
-        )}
-      </Stage>
+        <Stage
+          // Inline: the Stage sets its own position, which a class can't override.
+          style={{ position: "absolute", inset: 0 }}
+          overlay={
+            <>
+              <SelectionMenu placement="top">
+                <SelectionToolbar />
+              </SelectionMenu>
+              <AnnotationMenu placement="bottom">
+                <AnnotationPopover />
+              </AnnotationMenu>
+            </>
+          }
+        >
+          {() => (
+            <>
+              <RenderLayer />
+              <PageTint />
+              <PageSkeleton />
+              <SearchLayer onHitClick={(hit) => search.goToHit(hit)} />
+              <BlendedSelectionLayer />
+              <AnnotationLayer renderers={annotationRenderers} />
+              <LinkLayer />
+              <FlashLayer />
+              <EraserTrail />
+            </>
+          )}
+        </Stage>
+      </div>
       <div
         className={cn(
           "tw:pointer-events-none tw:absolute tw:inset-x-0 tw:z-20 tw:flex tw:justify-center tw:transition-[top] tw:duration-200",
@@ -163,7 +196,7 @@ function Pages() {
       >
         <BottomBar />
       </div>
-    </div>
+    </main>
   );
 }
 
@@ -202,9 +235,14 @@ function Layout({ readingState }: { readingState: Promise<ReadingState | null> }
             error={() => (
               <Centered>
                 <p>This PDF couldn't be opened.</p>
-                <Link to="/library" className="tw:text-primary tw:underline">
-                  Back to the library
-                </Link>
+                <div className="tw:flex tw:items-center tw:gap-3">
+                  <Button size="sm" variant="outline" onClick={() => window.location.reload()}>
+                    Reload
+                  </Button>
+                  <Link to="/library" className="tw:text-primary tw:underline">
+                    Back to the library
+                  </Link>
+                </div>
               </Centered>
             )}
           >
@@ -270,7 +308,8 @@ export default function ViewerPage() {
   const documentId = Number(id);
   const { currentUser, isLoading: userLoading } = useUser();
   const [doc, setDoc] = useState<Document | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ message: string; retryable: boolean } | null>(null);
+  const [retryTick, setRetryTick] = useState(0);
   // Asked for together with the document, so it's there by the time the pages are laid out.
   const readingState = useMemo(() => getReadingState(documentId).catch(() => null), [documentId]);
 
@@ -283,12 +322,16 @@ export default function ViewerPage() {
       .catch((e) => {
         if (!alive) return;
         const status = (e as { response?: { status?: number } })?.response?.status;
-        setError(status === 404 || status === 403 ? "This document doesn't exist or isn't shared with you." : "Couldn't load the document.");
+        const denied = status === 404 || status === 403;
+        setError({
+          message: denied ? "This document doesn't exist or isn't shared with you." : "Couldn't load the document.",
+          retryable: !denied,
+        });
       });
     return () => {
       alive = false;
     };
-  }, [documentId]);
+  }, [documentId, retryTick]);
 
   const initialDocuments = useMemo(() => {
     if (!doc) return null;
@@ -304,17 +347,24 @@ export default function ViewerPage() {
   if (error) {
     return (
       <Centered>
-        <p>{error}</p>
-        <Link to="/library" className="tw:text-primary tw:underline">
-          Back to the library
-        </Link>
+        <p role="alert">{error.message}</p>
+        <div className="tw:flex tw:items-center tw:gap-3">
+          {error.retryable && (
+            <Button size="sm" variant="outline" onClick={() => setRetryTick((n) => n + 1)}>
+              Retry
+            </Button>
+          )}
+          <Link to="/library" className="tw:text-primary tw:underline">
+            Back to the library
+          </Link>
+        </div>
       </Centered>
     );
   }
   if (!doc || !initialDocuments || userLoading || !currentUser) {
     return (
       <Centered>
-        <Loader2 className="tw:size-6 tw:animate-spin" />
+        <Loader2 className="tw:size-6 tw:animate-spin" aria-label="Loading document" />
       </Centered>
     );
   }

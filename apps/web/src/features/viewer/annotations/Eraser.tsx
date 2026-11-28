@@ -18,7 +18,7 @@ import { useEffect, useRef, useSyncExternalStore } from "react";
 import { useAnnotation, type Annotation as EngineAnnotation } from "@embedpdf/react/annotation";
 import { svgCursor, useInteraction } from "@embedpdf/react/interaction";
 import { usePage } from "@embedpdf/react/runtime";
-import { useStageState } from "@embedpdf/react/stage";
+import { useStage } from "@embedpdf/react/stage";
 import { toast } from "sonner";
 
 import { useViewer } from "../store";
@@ -57,18 +57,18 @@ export function Eraser() {
   const interaction = useInteraction();
   const annotation = useAnnotation();
   const sync = useAnnotationRows();
-  const zoom = useStageState((s) => s.zoomLevel);
+  const stage = useStage();
 
   // The tool is registered once; it reads what changes through this ref.
-  const live = useRef({ role, annotation, sync, zoom, eraserMode });
-  live.current = { role, annotation, sync, zoom, eraserMode };
+  const live = useRef({ role, annotation, sync, stage, eraserMode });
+  live.current = { role, annotation, sync, stage, eraserMode };
 
   useEffect(() => {
     let page: PageRef | null = null;
     let path: Pt[] = [];
     const erased = new Set<string>();
     // Page points: at 100% one point is 4/3 CSS pixels.
-    const radius = () => ERASER_RADIUS_PX / ((live.current.zoom || 1) * (4 / 3));
+    const radius = () => ERASER_RADIUS_PX / ((live.current.stage.getZoomLevel() || 1) * (4 / 3));
     const mine = (a: EngineAnnotation) => ERASABLE_SUBTYPES.has(a.subtype) && !!kindOf(a) && live.current.sync.canEdit(a);
 
     /** Remove whole what the stretch from → to touches (in part mode, only text markup). */

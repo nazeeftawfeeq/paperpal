@@ -15,9 +15,10 @@ import { Tip } from "../../../../components/ui/tooltip";
 import { cn } from "../../../../lib/utils";
 import { canReplyComment, type AnnotationRow } from "../../annotations/sync";
 import { useAnnotationRows } from "../../annotations/useAnnotationSync";
+import { domScrollBehavior, handleRadioGroupKeyDown } from "../../shell/a11y";
 import { useViewer } from "../../store";
 import { useJumpToAnnotation } from "../annotations/useJumpToAnnotation";
-import { EmptyState, PanelActions } from "../shared";
+import { EmptyState, PanelActions, PanelErrorState } from "../shared";
 import { CommentThreadCard } from "./CommentThreadCard";
 import { countThreads, filterThreads, type ThreadFilter } from "./model";
 
@@ -63,7 +64,7 @@ export function CommentsPanel() {
     const targetId = focusedThreadId ?? activeAnnotationId;
     if (!targetId || !listRef.current) return;
     const card = listRef.current.querySelector<HTMLElement>(`[data-thread-id="${CSS.escape(targetId)}"]`);
-    card?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    card?.scrollIntoView({ block: "nearest", behavior: domScrollBehavior() });
   }, [focusedThreadId, activeAnnotationId, visible.length]);
 
   const handleJump = useCallback(
@@ -136,6 +137,8 @@ export function CommentsPanel() {
             </div>
           ))}
         </div>
+      ) : sync.loadError ? (
+        <PanelErrorState title="Couldn't load comments" description={sync.loadError} onRetry={sync.retryLoad} />
       ) : counts.total === 0 ? (
         <EmptyState icon={<MessageCircle />} title="No comment threads yet">
           {canReply ? (
@@ -155,6 +158,7 @@ export function CommentsPanel() {
             <div
               role="radiogroup"
               aria-label="Filter threads"
+              onKeyDown={handleRadioGroupKeyDown}
               className="tw:grid tw:grid-cols-3 tw:gap-0.5 tw:rounded-lg tw:bg-muted tw:p-0.5"
             >
               {filters.map((f) => {

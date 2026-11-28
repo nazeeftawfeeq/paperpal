@@ -4,9 +4,10 @@
  * goes where a link would (the link plugin), so it can only move the view or open a web address.
  */
 import { useEffect, useRef } from "react";
-import { ChevronRight, TableOfContents, Loader2 } from "lucide-react";
+import { AlertCircle, ChevronRight, TableOfContents, Loader2 } from "lucide-react";
 import { useOutline, useOutlineState } from "@embedpdf/react/outline";
 
+import { Button } from "../../../components/ui/button";
 import { cn } from "../../../lib/utils";
 import { OVERLAY_QUERY } from "../shell/layout";
 import { useViewer } from "../store";
@@ -31,13 +32,23 @@ export function OutlinePanel() {
 
   if (status === "idle" || status === "loading") {
     return (
-      <div className="tw:flex tw:items-center tw:gap-2 tw:p-4 tw:text-sm tw:text-muted-foreground">
-        <Loader2 className="tw:size-4 tw:animate-spin" /> Reading the contents…
+      <div role="status" className="tw:flex tw:items-center tw:gap-2 tw:p-4 tw:text-sm tw:text-muted-foreground">
+        <Loader2 className="tw:size-4 tw:animate-spin" aria-hidden /> Reading the contents…
       </div>
     );
   }
   if (status === "error" || status === "forbidden") {
-    return <p className="tw:p-4 tw:text-sm tw:text-muted-foreground">The contents couldn't be read.</p>;
+    return (
+      <div role="alert" className="tw:flex tw:flex-col tw:items-center tw:gap-2 tw:px-6 tw:py-10 tw:text-center">
+        <AlertCircle className="tw:size-5 tw:text-destructive" aria-hidden />
+        <p className="tw:text-sm tw:font-medium">The contents couldn't be read.</p>
+        {status === "error" && (
+          <Button size="sm" variant="outline" onClick={() => void outline.ensureLoaded().catch(() => undefined)}>
+            Retry
+          </Button>
+        )}
+      </div>
+    );
   }
   if (!rows.length) {
     return (

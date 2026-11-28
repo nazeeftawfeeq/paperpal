@@ -26,6 +26,7 @@ import { Tip } from "../../../../components/ui/tooltip";
 import { getDocumentNote, saveDocumentNote, saveDocumentNoteOnExit } from "../../../../lib/api";
 import { cn } from "../../../../lib/utils";
 import { useAnnotationRows } from "../../annotations/useAnnotationSync";
+import { stageScrollBehavior } from "../../shell/a11y";
 import { OVERLAY_QUERY } from "../../shell/layout";
 import { useViewer } from "../../store";
 import { useJumpToAnnotation } from "../annotations/useJumpToAnnotation";
@@ -124,7 +125,7 @@ export function NotesPanel() {
           rect,
           align: { x: "center", y: "center" },
           zoom: "keep",
-          behavior: "smooth",
+          behavior: stageScrollBehavior(),
         });
         setFlash({ pageIndex: attrs.pageIndex, rect });
       } else if (attrs.quote?.trim()) {
