@@ -1,7 +1,8 @@
 import { useState } from "react";
+import axios from "axios";
 import { login } from "../../lib/api";
 import { Link, useNavigate } from "react-router-dom";
-import { useUser } from "../../contexts/UserContext";
+import { useUser } from "../../contexts/useUser";
 
 export default function LoginPage() {
   const nav = useNavigate();
@@ -20,8 +21,11 @@ export default function LoginPage() {
       // Fetch user data before navigating
       await refetch();
       nav("/library");
-    } catch (e: any) {
-      setErr(e?.response?.data?.detail || "Login failed");
+    } catch (error: unknown) {
+      const detail = axios.isAxiosError<{ detail?: string }>(error)
+        ? error.response?.data?.detail
+        : undefined;
+      setErr(detail || "Login failed");
     } finally {
       setLoading(false);
     }

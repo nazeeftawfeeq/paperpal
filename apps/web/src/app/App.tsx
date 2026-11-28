@@ -1,7 +1,7 @@
 // src/app/App.tsx
 import { Outlet, Link, useLocation } from "react-router-dom";
 import { UploadProgressProvider } from "../contexts/UploadProgressContext";
-import { useUser } from "../contexts/UserContext";
+import { useUser } from "../contexts/useUser";
 import { useState, useRef, useEffect } from "react";
 import { User, LogOut, Settings, HelpCircle } from "lucide-react";
 

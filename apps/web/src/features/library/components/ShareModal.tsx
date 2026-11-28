@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
+import axios from "axios";
 import { X, UserPlus, Search, Users } from "lucide-react";
 import {
   listFolderShares,
@@ -11,7 +12,7 @@ import {
   getFolder,
   getDocument,
 } from "../../../lib/api";
-import { useUser } from "../../../contexts/UserContext";
+import { useUser } from "../../../contexts/useUser";
 import { useMobile } from "../../../hooks/useMobile";
 
 type Role = "viewer" | "commenter";
@@ -112,15 +113,18 @@ export default function ShareModal({
             : await listDocumentShares(targetId);
 
         setShares(
-          (data as any[]).map((s: any) => ({
+          data.map((s) => ({
             id: s.id,
             user: s.user,
             role: s.role,
             can_reshare: s.can_reshare,
           }))
         );
-      } catch (e: any) {
-        setError(e?.response?.data?.detail || "Failed to load information");
+      } catch (e: unknown) {
+        const detail = axios.isAxiosError<{ detail?: string }>(e)
+          ? e.response?.data?.detail
+          : undefined;
+        setError(detail || "Failed to load information");
       } finally {
         setLoading(false);
       }
@@ -187,8 +191,11 @@ export default function ShareModal({
       setRole("viewer");
       setShowSuggestions(false);
       onSharesChange?.();
-    } catch (e: any) {
-      setError(e?.response?.data?.detail || "Failed to add share");
+    } catch (e: unknown) {
+      const detail = axios.isAxiosError<{ detail?: string }>(e)
+        ? e.response?.data?.detail
+        : undefined;
+      setError(detail || "Failed to add share");
     } finally {
       setLoading(false);
     }

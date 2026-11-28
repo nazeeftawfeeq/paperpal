@@ -1,11 +1,12 @@
 import { useState } from "react";
+import axios from "axios";
 import { register } from "../../lib/api";
 import { Link, useNavigate } from "react-router-dom";
 
 export default function RegisterPage() {
   const nav = useNavigate();
   const [form, set] = useState({ username: "", email: "", password: "" });
-  const [err, setErr] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -13,15 +14,16 @@ export default function RegisterPage() {
     try {
       await register(form);
       nav("/login");
-    } catch (e: any) {
-      setErr(e?.response?.data ?? "Registration failed");
+    } catch (error: unknown) {
+      const data = axios.isAxiosError(error) ? error.response?.data : undefined;
+      setErr(data ?? "Registration failed");
     }
   };
 
   return (
     <div className="container py-5" style={{ maxWidth: 520 }}>
       <h3 className="mb-3">Create account</h3>
-      {err && (
+      {err != null && (
         <div className="alert alert-danger py-2">{JSON.stringify(err)}</div>
       )}
       <form onSubmit={submit} className="vstack gap-3">
