@@ -1,24 +1,8 @@
-import React, { createContext, useContext, useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { me } from "../lib/api";
+import { UserContext, type User } from "./useUser";
 
-export interface User {
-  id: number;
-  username: string;
-  email: string;
-  first_name?: string;
-  last_name?: string;
-  date_joined: string;
-}
-
-interface UserContextType {
-  currentUser: User | null;
-  isLoading: boolean;
-  error: Error | null;
-  refetch: () => Promise<void>;
-  isCurrentUser: (userId: number) => boolean;
-}
-
-const UserContext = createContext<UserContextType | undefined>(undefined);
+export type { User } from "./useUser";
 
 export const UserProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
@@ -74,12 +58,4 @@ export const UserProvider: React.FC<{ children: React.ReactNode }> = ({
       {children}
     </UserContext.Provider>
   );
-};
-
-export const useUser = () => {
-  const context = useContext(UserContext);
-  if (context === undefined) {
-    throw new Error("useUser must be used within a UserProvider");
-  }
-  return context;
 };
