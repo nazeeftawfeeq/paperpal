@@ -27,8 +27,19 @@ test.describe('Auth — unauthenticated, login & demo flows', () => {
     await expect(page.getByRole('button', { name: /continue with github/i })).toBeVisible()
     await expect(page.getByRole('button', { name: /try the demo/i })).toBeVisible()
 
-    // Desktop (>= 900px) shows the right-hand framed viewer preview
+    // Desktop (>= 900px) shows the right-hand framed viewer preview with 3-pill switcher
     await expect(page.getByLabel('PaperPal viewer preview')).toBeVisible()
+    await expect(page.getByRole('tab', { name: 'Ask & Cite' })).toHaveAttribute('aria-selected', 'true')
+    await page.getByRole('tab', { name: 'Annotate' }).click()
+    await expect(page.getByRole('tab', { name: 'Annotate' })).toHaveAttribute('aria-selected', 'true')
+    await page.getByRole('tab', { name: 'Notebook' }).click()
+    await expect(page.getByRole('tab', { name: 'Notebook' })).toHaveAttribute('aria-selected', 'true')
+
+    // Quiet top-right theme toggle flips data-theme cleanly
+    const initialTheme = await page.locator('html').getAttribute('data-theme')
+    await page.getByRole('button', { name: /switch to (light|dark) mode/i }).click()
+    const nextTheme = await page.locator('html').getAttribute('data-theme')
+    expect(nextTheme).not.toBe(initialTheme)
 
     // Deep link preserves ?next=
     await page.goto('/connect-extension')

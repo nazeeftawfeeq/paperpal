@@ -1,9 +1,22 @@
 import { useEffect, useRef, useState } from "react";
 import axios from "axios";
 import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
-import { ExternalLink, Loader2 } from "lucide-react";
-import viewerPreviewDark from "../../assets/viewer-preview-dark.webp";
-import viewerPreviewLight from "../../assets/viewer-preview-light.webp";
+import {
+  ExternalLink,
+  Highlighter,
+  Loader2,
+  Moon,
+  NotebookPen,
+  Sparkles,
+  Sun,
+  type LucideIcon,
+} from "lucide-react";
+import viewerPreviewAskDark from "../../assets/viewer-preview-ask-dark.webp";
+import viewerPreviewAskLight from "../../assets/viewer-preview-ask-light.webp";
+import viewerPreviewAnnotateDark from "../../assets/viewer-preview-annotate-dark.webp";
+import viewerPreviewAnnotateLight from "../../assets/viewer-preview-annotate-light.webp";
+import viewerPreviewNotebookDark from "../../assets/viewer-preview-notebook-dark.webp";
+import viewerPreviewNotebookLight from "../../assets/viewer-preview-notebook-light.webp";
 import { PaperPalLogo } from "../../components/PaperPalLogo";
 import { Button } from "../../components/ui/button";
 import { useTheme } from "../../contexts/ThemeContext";
@@ -18,6 +31,7 @@ import {
   safeNextPath,
   type SocialProviderId,
 } from "../../lib/auth";
+import { cn } from "../../lib/utils";
 
 const GITHUB_REPO_URL =
   (import.meta.env.VITE_GITHUB_REPO_URL || "https://github.com/nazeeftawfeeq/paperpal").trim();
@@ -66,30 +80,193 @@ function GitHubIcon({ className }: { className?: string }) {
   );
 }
 
+type ShowcaseTabId = "ask" | "annotate" | "notebook";
+
+interface ShowcaseSlide {
+  id: ShowcaseTabId;
+  label: string;
+  icon: LucideIcon;
+  caption: string;
+  alt: string;
+  darkSrc: string;
+  lightSrc: string;
+}
+
+const SHOWCASE_SLIDES: readonly ShowcaseSlide[] = [
+  {
+    id: "ask",
+    label: "Ask & Cite",
+    icon: Sparkles,
+    caption: "Ask questions and jump straight to the grounded page citation.",
+    alt: "PaperPal PDF viewer displaying the AlphaFold Nature article with blue and yellow highlights and a grounded AI answer with numbered page citations",
+    darkSrc: viewerPreviewAskDark,
+    lightSrc: viewerPreviewAskLight,
+  },
+  {
+    id: "annotate",
+    label: "Annotate",
+    icon: Highlighter,
+    caption: "Color-coded highlights, underlines, tags, and threaded comments beside the page.",
+    alt: "PaperPal PDF viewer displaying AlphaFold page 2 with yellow, purple, and green marks synchronized with tagged cards in the Annotations panel",
+    darkSrc: viewerPreviewAnnotateDark,
+    lightSrc: viewerPreviewAnnotateLight,
+  },
+  {
+    id: "notebook",
+    label: "Notebook",
+    icon: NotebookPen,
+    caption: "Private rich-text notes with live quote cards linked back to the paper.",
+    alt: "PaperPal PDF viewer displaying AlphaFold Figure 1 protein structures beside a private notebook containing an embedded quote card",
+    darkSrc: viewerPreviewNotebookDark,
+    lightSrc: viewerPreviewNotebookLight,
+  },
+];
+
+const AUTO_ADVANCE_MS = 6500;
+
 /**
- * Framed high-DPI screenshot of the PaperPal PDF viewer showing a seeded CC-BY paper
- * with highlights, an area annotation, and a grounded AI answer with inline citations.
+ * Framed high-DPI showcase of the PaperPal PDF viewer on the CC BY 4.0 AlphaFold Nature article,
+ * with a quiet 3-pill switcher that calmly crossfades between Ask & Cite, Annotate, and Notebook
+ * until the visitor hovers, focuses, or picks a view manually.
  */
 function ViewerShowcase() {
   const { effectiveTheme } = useTheme();
   const isDark = effectiveTheme === "dark";
+  const [activeTab, setActiveTab] = useState<ShowcaseTabId>("ask");
+  const [autoPlay, setAutoPlay] = useState(true);
+  const [hoverPaused, setHoverPaused] = useState(false);
+  const [focusPaused, setFocusPaused] = useState(false);
+  const [tabHidden, setTabHidden] = useState(
+    () => typeof document !== "undefined" && document.hidden,
+  );
+  const [reducedMotion, setReducedMotion] = useState(
+    () =>
+      typeof window !== "undefined" &&
+      Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches),
+  );
+
+  const activeIndex = SHOWCASE_SLIDES.findIndex((slide) => slide.id === activeTab);
+  const current = SHOWCASE_SLIDES[activeIndex === -1 ? 0 : activeIndex];
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const onChange = (e: MediaQueryListEvent) => setReducedMotion(e.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
+  useEffect(() => {
+    const onVisibility = () => setTabHidden(document.hidden);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, []);
+
+  const isCycling = autoPlay && !hoverPaused && !focusPaused && !tabHidden && !reducedMotion;
+
+  useEffect(() => {
+    if (!isCycling) return;
+    const timer = window.setInterval(() => {
+      setActiveTab((prev) => {
+        const idx = SHOWCASE_SLIDES.findIndex((slide) => slide.id === prev);
+        const nextIdx = (idx + 1) % SHOWCASE_SLIDES.length;
+        return SHOWCASE_SLIDES[nextIdx].id;
+      });
+    }, AUTO_ADVANCE_MS);
+    return () => window.clearInterval(timer);
+  }, [isCycling]);
+
+  const selectManually = (id: ShowcaseTabId) => {
+    setAutoPlay(false);
+    setActiveTab(id);
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    const delta = e.key === "ArrowRight" ? 1 : -1;
+    const next = SHOWCASE_SLIDES[(activeIndex + delta + SHOWCASE_SLIDES.length) % SHOWCASE_SLIDES.length];
+    selectManually(next.id);
+  };
 
   return (
-    <figure className="flex w-full max-w-[740px] flex-col gap-3">
-      <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
-        <img
-          src={isDark ? viewerPreviewDark : viewerPreviewLight}
-          alt="PaperPal PDF viewer displaying Chain-of-Thought Prompting with blue and yellow highlights, a figure area annotation, and a grounded AI answer with numbered inline citations"
-          width={1200}
-          height={780}
-          decoding="async"
-          className="block h-auto w-full select-none"
-        />
+    <figure
+      className="flex w-full max-w-[740px] flex-col items-center gap-4"
+      onMouseEnter={() => setHoverPaused(true)}
+      onMouseLeave={() => setHoverPaused(false)}
+      onFocusCapture={() => setFocusPaused(true)}
+      onBlurCapture={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setFocusPaused(false);
+        }
+      }}
+    >
+      <div
+        id={`showcase-panel-${current.id}`}
+        role="tabpanel"
+        aria-labelledby={`showcase-tab-${current.id}`}
+        className="w-full overflow-hidden rounded-xl border border-border/90 bg-card shadow-xl shadow-black/8 ring-1 ring-foreground/[0.03] dark:shadow-2xl dark:shadow-black/50 dark:ring-white/[0.04]"
+      >
+        <div className="relative aspect-[1200/780] w-full bg-card">
+          {SHOWCASE_SLIDES.map((slide) => {
+            const selected = slide.id === activeTab;
+            return (
+              <img
+                key={slide.id}
+                src={isDark ? slide.darkSrc : slide.lightSrc}
+                alt={selected ? slide.alt : ""}
+                aria-hidden={!selected}
+                width={1200}
+                height={780}
+                decoding="async"
+                className={cn(
+                  "absolute inset-0 block h-full w-full select-none object-cover transition-opacity duration-500 ease-out motion-reduce:transition-none",
+                  selected ? "opacity-100" : "pointer-events-none opacity-0",
+                )}
+              />
+            );
+          })}
+        </div>
       </div>
 
-      <figcaption className="text-center text-xs text-muted-foreground">
-        Highlights, private notes, comment threads, and grounded citations — all beside the page.
-      </figcaption>
+      <div className="flex flex-col items-center gap-2.5">
+        <div
+          role="tablist"
+          aria-label="Viewer preview modes"
+          onKeyDown={handleKeyDown}
+          className="inline-flex items-center gap-0.5 rounded-full border border-border/80 bg-card/80 p-1 shadow-xs backdrop-blur-xs"
+        >
+          {SHOWCASE_SLIDES.map((slide) => {
+            const Icon = slide.icon;
+            const selected = slide.id === activeTab;
+            return (
+              <button
+                key={slide.id}
+                id={`showcase-tab-${slide.id}`}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                aria-controls={`showcase-panel-${slide.id}`}
+                tabIndex={selected ? 0 : -1}
+                onClick={() => selectManually(slide.id)}
+                className={cn(
+                  "inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors duration-300 ease-out outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none",
+                  selected
+                    ? "bg-foreground text-background shadow-xs"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <Icon className="size-3.5" aria-hidden="true" />
+                <span>{slide.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <figcaption className="text-center text-xs text-muted-foreground">
+          {current.caption}
+        </figcaption>
+      </div>
     </figure>
   );
 }
@@ -98,6 +275,8 @@ export default function LoginPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { currentUser, isLoading: userLoading, setCurrentUser } = useUser();
+  const { effectiveTheme, toggleTheme } = useTheme();
+  const isDark = effectiveTheme === "dark";
 
   const nextPath = safeNextPath(searchParams.get("next"));
   const urlError = loginErrorMessage(searchParams.get("error"));
@@ -228,7 +407,22 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="h-full w-full overflow-y-auto bg-canvas min-[900px]:bg-background text-foreground">
+    <div className="relative h-full w-full overflow-y-auto bg-canvas min-[900px]:bg-background text-foreground">
+      {/* Quiet light/dark toggle */}
+      <button
+        type="button"
+        onClick={toggleTheme}
+        aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
+        title={isDark ? "Switch to light mode" : "Switch to dark mode"}
+        className="fixed top-4 right-4 z-10 inline-flex size-8 cursor-pointer items-center justify-center rounded-lg border border-border/80 bg-background/80 text-muted-foreground shadow-xs backdrop-blur-xs transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring outline-none"
+      >
+        {isDark ? (
+          <Sun className="size-4" aria-hidden="true" />
+        ) : (
+          <Moon className="size-4" aria-hidden="true" />
+        )}
+      </button>
+
       <div className="grid min-h-full grid-cols-1 min-[900px]:grid-cols-[minmax(380px,44%)_1fr]">
         {/* Left pane (desktop) / Centered card (phone & narrow tablet) */}
         <main className="flex flex-col justify-center px-5 py-8 sm:px-8 min-[900px]:border-r min-[900px]:border-border min-[900px]:bg-background min-[900px]:px-12 min-[900px]:py-10">
@@ -324,21 +518,18 @@ export default function LoginPage() {
               </Button>
 
               <p className="text-center text-xs text-muted-foreground">
-                Explore pre-loaded papers · resets nightly
+                No sign-up needed · pre-loaded papers, resets nightly
               </p>
             </div>
 
             {/* Quiet hairline footer */}
-            <footer className="mt-8 border-t border-border pt-4 text-xs leading-relaxed text-muted-foreground">
-              <p>
-                Uploads are private and processed by third-party AI providers — don&apos;t upload
-                sensitive documents.
-              </p>
+            <footer className="mt-8 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t border-border pt-4 text-xs text-muted-foreground">
+              <span>Private by default</span>
               <a
                 href={GITHUB_REPO_URL}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="mt-2.5 inline-flex items-center gap-1.5 font-medium text-foreground/80 transition-colors hover:text-foreground"
+                className="inline-flex items-center gap-1.5 font-medium text-foreground/80 transition-colors hover:text-foreground"
               >
                 <GitHubIcon className="size-3.5" />
                 <span>View source on GitHub</span>
