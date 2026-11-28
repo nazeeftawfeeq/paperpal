@@ -814,7 +814,14 @@ export function DocumentList(props: DocumentListProps) {
                         data-focused={focused ? "true" : undefined}
                         aria-selected={selected || focused}
                         onClick={(e) => {
-                          if ((e.target as HTMLElement).closest("button, a, [role=checkbox]")) {
+                          if (!e.currentTarget.contains(e.target as Node)) {
+                            return;
+                          }
+                          if (
+                            (e.target as HTMLElement).closest(
+                              "button, a, [role=checkbox], [role=menuitem], [role=menu]",
+                            )
+                          ) {
                             return;
                           }
                           if (e.shiftKey) {
@@ -835,7 +842,14 @@ export function DocumentList(props: DocumentListProps) {
                           }
                         }}
                         onDoubleClick={(e) => {
-                          if ((e.target as HTMLElement).closest("button, a, [role=checkbox]")) {
+                          if (!e.currentTarget.contains(e.target as Node)) {
+                            return;
+                          }
+                          if (
+                            (e.target as HTMLElement).closest(
+                              "button, a, [role=checkbox], [role=menuitem], [role=menu]",
+                            )
+                          ) {
                             return;
                           }
                           props.onOpenRow(row);
@@ -1068,7 +1082,11 @@ export function DocumentList(props: DocumentListProps) {
                                 <Ellipsis className="size-4" aria-hidden />
                               </Button>
                             </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end">
+                            <DropdownMenuContent
+                              align="end"
+                              onClick={(e) => e.stopPropagation()}
+                              onDoubleClick={(e) => e.stopPropagation()}
+                            >
                               {renderMenuItems(row, false)}
                             </DropdownMenuContent>
                           </DropdownMenu>
