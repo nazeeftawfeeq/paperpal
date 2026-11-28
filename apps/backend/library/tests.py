@@ -1759,9 +1759,18 @@ class BulkUploadTestCase(TestCase):
         self.assertNotEqual(r.data["created"][0]["folder"], r.data["created"][1]["folder"])
 
 
-@override_settings(OPENAI_API_KEY="test-key", LLM_API_KEY="test-key", ENABLE_OCR=True, OCR_STRATEGY="smart", OCR_MIN_CHARS_PER_PAGE=10)
+@override_settings(
+    OPENAI_API_KEY="test-key",
+    LLM_API_KEY="test-key",
+    ENABLE_OCR=True,
+    OCR_STRATEGY="smart",
+    OCR_MIN_CHARS_PER_PAGE=10,
+    OCR_ENGINE="tesseract",
+    OCR_JOBS=1,
+    OCR_MAX_PAGES=60,
+)
 class ProcessDocumentOCRTestCase(TestCase):
-    """process_document_task on an image-only PDF runs OCR (mocked) and reads the OCR'd text."""
+    """process_document_task on an image-only PDF runs OCRmyPDF v17 (mocked) without Ghostscript."""
 
     OCR_TEXT = "Recognised text from the scanned page, long enough to pass."
 
@@ -1788,6 +1797,7 @@ class ProcessDocumentOCRTestCase(TestCase):
             self.addCleanup(patcher.stop)
 
     def test_scanned_pdf_is_ocrd_and_old_file_removed(self):
+        import os
         from .services import llm
         from .tasks import process_document_task
         usages = []
@@ -1796,15 +1806,34 @@ class ProcessDocumentOCRTestCase(TestCase):
         process_document_task(self.doc.id)
         self.doc.refresh_from_db()
 
-        # AI usage is attributed to the document's owner
+        # AI and local OCR usage are attributed to the document's owner
         self.assertEqual({(u.purpose, u.user_id) for u in usages},
-                         {("metadata", self.user.id), ("summary", self.user.id)})
+                         {("document_ocr", self.user.id), ("metadata", self.user.id), ("summary", self.user.id)})
+        ocr_usage = next(u for u in usages if u.kind == "ocr")
+        self.assertEqual(
+            (ocr_usage.provider, ocr_usage.model, ocr_usage.pages, ocr_usage.cost_usd),
+            ("local", "tesseract", 1, 0.0),
+        )
 
         self.assertEqual(self.doc.processing_status, "completed")
         self.assertTrue(self.doc.was_ocr_processed)
         self.assertIn("Recognised text", self.doc.full_text)
         self.ocr.assert_called_once()
-        self.assertTrue(self.ocr.call_args.kwargs.get("redo_ocr"))
+        in_path, out_path = self.ocr.call_args.args
+        kw = self.ocr.call_args.kwargs
+        self.assertTrue(kw.get("redo_ocr"))
+        self.assertNotIn("deskew", kw)
+        self.assertNotIn("pages", kw)
+        self.assertEqual(kw.get("output_type"), "pdf")
+        self.assertEqual(kw.get("rasterizer"), "pypdfium")
+        self.assertEqual(kw.get("ocr_engine"), "tesseract")
+        self.assertEqual(kw.get("jobs"), 1)
+        self.assertTrue(kw.get("rotate_pages"))
+        self.assertEqual(kw.get("optimize"), 1)
+        self.assertEqual(kw.get("tesseract_timeout"), 300)
+        self.assertFalse(kw.get("progress_bar"))
+        self.assertFalse(os.path.exists(in_path))
+        self.assertFalse(os.path.exists(out_path))
 
         # Stored under a fresh key with the original filename; the pre-OCR object is gone.
         self.assertNotEqual(self.doc.file.name, self.original_name)
@@ -1814,6 +1843,7 @@ class ProcessDocumentOCRTestCase(TestCase):
         self.doc.file.storage.delete(self.doc.file.name)
 
     def test_falls_back_to_force_ocr(self):
+        import os
         from .tasks import process_document_task
         fake = self.ocr.side_effect
 
@@ -1827,7 +1857,123 @@ class ProcessDocumentOCRTestCase(TestCase):
         self.doc.refresh_from_db()
         self.assertEqual(self.doc.processing_status, "completed")
         self.assertEqual(self.ocr.call_count, 2)
-        self.assertTrue(self.ocr.call_args.kwargs.get("force_ocr"))
+        first_kw = self.ocr.call_args_list[0].kwargs
+        second_kw = self.ocr.call_args_list[1].kwargs
+        self.assertTrue(first_kw.get("redo_ocr"))
+        self.assertNotIn("deskew", first_kw)
+        self.assertTrue(second_kw.get("force_ocr"))
+        self.assertTrue(second_kw.get("deskew"))
+        for kw in (first_kw, second_kw):
+            self.assertEqual(kw.get("output_type"), "pdf")
+            self.assertEqual(kw.get("rasterizer"), "pypdfium")
+            self.assertEqual(kw.get("jobs"), 1)
+        in_path, out_path = self.ocr.call_args_list[1].args
+        self.assertFalse(os.path.exists(in_path))
+        self.assertFalse(os.path.exists(out_path))
+        self.doc.file.storage.delete(self.doc.file.name)
+
+    @override_settings(OCR_MAX_PAGES=2, OCR_JOBS=2)
+    def test_ocr_max_pages_caps_pages_and_preserves_cap_on_fallback(self):
+        from .services import llm
+        from .tasks import process_document_task
+
+        long_doc = Document.objects.create(
+            owner=self.user, title="long_scan",
+            file=SimpleUploadedFile(
+                "long_scan.pdf",
+                _pdf_bytes(pages=["", "", "", "", ""]),
+                content_type="application/pdf",
+            ),
+        )
+        self.addCleanup(lambda: long_doc.file.storage.delete(long_doc.file.name) if long_doc.file else None)
+
+        def redo_fails_then_writes_5_pages(input_path, output_path, **kwargs):
+            if kwargs.get("redo_ocr"):
+                raise RuntimeError("redo failed")
+            with open(output_path, "wb") as out:
+                out.write(_pdf_bytes(pages=[self.OCR_TEXT, self.OCR_TEXT, "", "", ""]))
+
+        self.ocr.side_effect = redo_fails_then_writes_5_pages
+
+        usages = []
+        llm.register_usage_hook(usages.append)
+        self.addCleanup(llm.unregister_usage_hook, usages.append)
+
+        with self.assertLogs("library.tasks", level="WARNING") as logs:
+            process_document_task(long_doc.id)
+
+        long_doc.refresh_from_db()
+        self.assertEqual(long_doc.processing_status, "completed")
+        self.assertTrue(long_doc.was_ocr_processed)
+        self.assertEqual(long_doc.page_count, 5)
+        self.assertEqual(self.ocr.call_count, 2)
+        for call in self.ocr.call_args_list:
+            self.assertEqual(call.kwargs.get("pages"), "1-2")
+            self.assertEqual(call.kwargs.get("jobs"), 2)
+            self.assertEqual(call.kwargs.get("output_type"), "pdf")
+            self.assertEqual(call.kwargs.get("rasterizer"), "pypdfium")
+        self.assertTrue(any("OCR_MAX_PAGES" in line for line in logs.output))
+        ocr_usage = next(u for u in usages if u.kind == "ocr")
+        self.assertEqual((ocr_usage.provider, ocr_usage.pages, ocr_usage.cost_usd), ("local", 2, 0.0))
+
+    def test_temp_files_cleaned_up_when_all_ocr_modes_fail(self):
+        import os
+        from .services import llm
+        from .tasks import run_ocr_and_overwrite
+
+        seen_paths = []
+
+        def always_fail(input_path, output_path, **kwargs):
+            seen_paths.append((input_path, output_path))
+            # Create a partial output file to verify cleanup removes it too.
+            with open(output_path, "wb") as partial:
+                partial.write(b"partial")
+            raise RuntimeError("ocr exploded")
+
+        self.ocr.side_effect = always_fail
+        usages = []
+        llm.register_usage_hook(usages.append)
+        self.addCleanup(llm.unregister_usage_hook, usages.append)
+
+        with self.assertLogs("library.tasks", level="ERROR"), self.assertRaises(RuntimeError):
+            run_ocr_and_overwrite(self.doc, force=False, page_count=1)
+
+        self.assertEqual(len(seen_paths), 2)
+        for in_path, out_path in seen_paths:
+            self.assertFalse(os.path.exists(in_path))
+            self.assertFalse(os.path.exists(out_path))
+        self.assertEqual([u for u in usages if u.kind == "ocr"], [])
+        self.doc.file.storage.delete(self.doc.file.name)
+
+    def test_should_run_ocr_skips_born_digital_and_respects_strategy(self):
+        from .tasks import should_run_ocr, process_document_task
+
+        # Smart strategy: born-digital skipped; sparse/empty/zero-page triggers OCR.
+        self.assertEqual(should_run_ocr("A" * 50, 1)[0], False)
+        self.assertEqual(should_run_ocr("short", 1)[0], True)
+        self.assertEqual(should_run_ocr("   ", 2), (True, "no_text_found"))
+        self.assertEqual(should_run_ocr("text", 0), (True, "no_pages_detected"))
+
+        with override_settings(OCR_STRATEGY="never"):
+            self.assertEqual(should_run_ocr("", 1), (False, "strategy_never"))
+        with override_settings(OCR_STRATEGY="always"):
+            self.assertEqual(should_run_ocr("A" * 500, 1), (True, "strategy_always"))
+
+        # End-to-end skip check for born-digital PDF
+        digital = Document.objects.create(
+            owner=self.user, title="digital",
+            file=SimpleUploadedFile(
+                "digital.pdf",
+                _pdf_bytes("Born digital research paper with plenty of selectable text."),
+                content_type="application/pdf",
+            ),
+        )
+        self.addCleanup(lambda: digital.file.storage.delete(digital.file.name))
+        process_document_task(digital.id)
+        digital.refresh_from_db()
+        self.assertEqual(digital.processing_status, "completed")
+        self.assertFalse(digital.was_ocr_processed)
+        self.ocr.assert_not_called()
         self.doc.file.storage.delete(self.doc.file.name)
 
 

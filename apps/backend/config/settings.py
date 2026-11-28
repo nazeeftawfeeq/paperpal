@@ -381,6 +381,15 @@ OCR_STRATEGY = os.getenv('OCR_STRATEGY', 'smart')
 # Recommended values: 50 (aggressive), 100 (balanced), 200 (conservative)
 OCR_MIN_CHARS_PER_PAGE = int(os.getenv('OCR_MIN_CHARS_PER_PAGE', '100'))
 
+# OCR engine passed to OCRmyPDF v17 (default 'tesseract'; rasterization uses pypdfium2, no Ghostscript)
+OCR_ENGINE = os.getenv('OCR_ENGINE', 'tesseract').strip() or 'tesseract'
+
+# Worker count for OCRmyPDF (default 1 so a single scan doesn't saturate a small VPS)
+OCR_JOBS = max(1, int(os.getenv('OCR_JOBS', '1')))
+
+# Maximum pages to OCR per document (CPU abuse guard; aligns with MAX_PAGES_PER_DOC)
+OCR_MAX_PAGES = max(1, int(os.getenv('OCR_MAX_PAGES', '60')))
+
 # Maximum characters to use for metadata extraction (title, author, year)
 METADATA_CHARS_LIMIT = int(os.getenv('METADATA_CHARS_LIMIT', '3000'))
 
