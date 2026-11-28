@@ -10,7 +10,7 @@ import { DocumentGate, Viewer, type OpenInput } from "@embedpdf/react/runtime";
 import { Stage } from "@embedpdf/react/stage";
 import { RenderLayer } from "@embedpdf/react/render";
 import { SelectionLayer, SelectionMenu } from "@embedpdf/react/selection";
-import { AnnotationLayer, AnnotationMenu } from "@embedpdf/react/annotation";
+import { AnnotationLayer, AnnotationMenu, type AnnotationRenderer } from "@embedpdf/react/annotation";
 import { LinkLayer } from "@embedpdf/react/link";
 import { SearchLayer, useSearch } from "@embedpdf/react/search";
 
@@ -26,6 +26,7 @@ import { engine, plugins } from "./engine/engine";
 import { ViewerProvider, useViewer } from "./store";
 import { AnnotationSync } from "./annotations/useAnnotationSync";
 import { AnnotationPopover } from "./annotations/AnnotationPopover";
+import { CommentPinRenderer } from "./annotations/CommentPin";
 import { SelectionToolbar } from "./annotations/SelectionToolbar";
 import { Eraser, EraserTrail } from "./annotations/Eraser";
 import { ColorMeanings } from "./annotations/ColorMeanings";
@@ -68,6 +69,14 @@ function OpeningPages() {
   );
 }
 
+const annotationRenderers: AnnotationRenderer[] = [
+  {
+    id: "pp-comment-pin",
+    for: (a) => a.subtype === "text" && !a.reply,
+    component: CommentPinRenderer,
+  },
+];
+
 function Pages() {
   const search = useSearch();
   const { focusMode, barHidden } = useViewer();
@@ -99,7 +108,7 @@ function Pages() {
             <div aria-hidden style={{ position: "absolute", inset: 0, pointerEvents: "none", mixBlendMode: "multiply" }}>
               <SelectionLayer />
             </div>
-            <AnnotationLayer />
+            <AnnotationLayer renderers={annotationRenderers} />
             <LinkLayer />
             <FlashLayer />
             <EraserTrail />

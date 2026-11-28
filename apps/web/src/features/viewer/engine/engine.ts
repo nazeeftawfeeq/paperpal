@@ -18,6 +18,7 @@ import { historyPlugin } from "@embedpdf/react/history";
 import { searchPlugin } from "@embedpdf/react/search";
 import { outlinePlugin } from "@embedpdf/react/outline";
 import { AREA_STROKE_WIDTH, FREETEXT_DEFAULT_COLOR, FREETEXT_DEFAULT_SIZE } from "../annotations/sync";
+import { COMMENT_PIN_DEFAULT_COLOR } from "../annotations/commentPinStyle";
 
 export const engine = localEngine({
   // Noto Hebrew/Arabic fallback fonts (~210 KB gzip) only matter for PDFs that use those
@@ -109,8 +110,10 @@ export const plugins = [
         ink: { groupStrokesMs: 0 },
         afterCreate: { select: false, tool: "stay" },
       },
-      // A new note is selected at once so its comment box opens; the tool goes back to Select.
-      { id: "note", defaults: { color: "#FFD54F" }, afterCreate: { select: true, tool: "default" } },
+      // A new comment pin is selected at once so its comment box opens; the tool goes back to Select.
+      // `ghost: false` suppresses EmbedPDF's legacy yellow sticky-note hover ghost; ToolSettings supplies
+      // our modern teardrop pin cursor instead.
+      { id: "note", defaults: { color: COMMENT_PIN_DEFAULT_COLOR }, ghost: false, afterCreate: { select: true, tool: "default" } },
       // Underline, strike-through and squiggly come from the bar over selected text
       // (`createFromSelection`), in the colour picked there.
       { id: "underline", enables: ["text-select"], defaults: TEXT_LINE_DEFAULTS, afterCreate: { select: false, tool: "stay" } },
