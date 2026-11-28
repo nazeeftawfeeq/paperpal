@@ -157,10 +157,16 @@ paperpal/
    celery -A config worker --loglevel=info --pool=solo
    ```
 
-8. **Start Celery beat** (in another terminal). It runs the scheduled jobs, currently the hourly `cleanup_expired_exports` task that deletes expired PDF exports:
+8. **Start Celery beat** (in another terminal). It runs the scheduled jobs: the hourly `cleanup_expired_exports` task that deletes expired PDF exports, and the nightly `reset_demo_account` (see below):
    ```bash
    celery -A config beat --loglevel=info
    ```
+
+9. **Seed the demo account** (optional; "Try the demo" on `/login` signs into it):
+   ```bash
+   python manage.py seed_demo
+   ```
+   It downloads four open-access papers into `demo-papers/` (gitignored), processes them (about $0.01 of AI in all) and adds sample annotations, a notebook page and an AI conversation. Run it again at any time: it only finishes what is missing. `--reset-only` puts the sample content back without AI or downloads (beat does this nightly at `DEMO_RESET_HOUR_UTC`), and `--reprocess` runs the pipeline again. If a publisher refuses the download, save the PDF as `demo-papers/<key>.pdf` by hand (the keys are in `library/demo/content.py`).
 
 ### Web App Setup
 
@@ -330,6 +336,8 @@ Every AI call is written to a `UsageEvent` ledger with its cost. Per-user quotas
 | `QUOTA_VOICE_PER_DAY` | Voice questions per user per day | `15` |
 | `QUOTA_CLIPS_PER_DAY` | New web clips per user per day | `10` |
 | `QUOTA_DEMO_AI_QUESTIONS_PER_DAY` / `QUOTA_DEMO_VOICE_PER_DAY` | The shared demo account's daily pools | `100` / `30` |
+| `DEMO_RESET_HOUR_UTC` | When beat resets what demo visitors changed (`-1` = never) | `3` |
+| `DEMO_PAPERS_DIR` | Where `seed_demo` caches the demo papers | `apps/backend/demo-papers` |
 | `QUOTA_MAX_DOCUMENTS` | Documents per user | `15` |
 | `QUOTA_MAX_STORAGE_MB` | Storage per user | `100` |
 | `QUOTA_OCR_PAGES` | Pages OCR'd per user, ever (worker CPU) | `100` |
@@ -571,3 +579,11 @@ This project is private and not licensed for public use.
 - [OpenRouter](https://openrouter.ai/) & [Groq](https://groq.com/) for AI capabilities
 - [Cloudflare R2](https://www.cloudflare.com/products/r2/) for storage
 - [pgvector](https://github.com/pgvector/pgvector) for vector similarity search
+
+### Demo papers
+The demo account's library holds these open-access papers, unmodified, under their Creative Commons licences (PaperPal adds its own annotations on top):
+
+- Wei et al., "Chain-of-Thought Prompting Elicits Reasoning in Large Language Models", NeurIPS 2022, [arXiv:2201.11903](https://arxiv.org/abs/2201.11903), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+- B. P. Abbott et al. (LIGO Scientific Collaboration and Virgo Collaboration), "Observation of Gravitational Waves from a Binary Black Hole Merger", Phys. Rev. Lett. 116, 061102 (2016), [doi:10.1103/PhysRevLett.116.061102](https://doi.org/10.1103/PhysRevLett.116.061102), [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
+- Jumper et al., "Highly accurate protein structure prediction with AlphaFold", Nature 596, 583–589 (2021), [doi:10.1038/s41586-021-03819-2](https://doi.org/10.1038/s41586-021-03819-2), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+- J. P. A. Ioannidis, "Why Most Published Research Findings Are False", PLoS Medicine 2(8): e124 (2005), [doi:10.1371/journal.pmed.0020124](https://doi.org/10.1371/journal.pmed.0020124), [CC BY](https://creativecommons.org/licenses/by/2.5/).
