@@ -7,7 +7,7 @@ import { Button } from "../components/ui/button";
 import { Toaster } from "../components/ui/sonner";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { useTheme } from "../contexts/ThemeContext";
-import { UploadProgressProvider } from "../contexts/UploadProgressContext";
+import { UploadQueueProvider } from "../contexts/UploadQueueContext";
 import { UsageProvider, useUsage } from "../contexts/UsageContext";
 import { useUser } from "../contexts/useUser";
 import { logout as apiLogout } from "../lib/api";
@@ -107,7 +107,7 @@ export default function App() {
 
   return (
     <UsageProvider>
-      <UploadProgressProvider>
+      <UploadQueueProvider>
         <TooltipProvider delayDuration={300}>
           <div className="flex h-dvh flex-col overflow-hidden bg-background text-foreground">
             <ShellBanners />
@@ -117,7 +117,7 @@ export default function App() {
             <Toaster theme={effectiveTheme === "dark" ? "dark" : "light"} />
           </div>
         </TooltipProvider>
-      </UploadProgressProvider>
+      </UploadQueueProvider>
     </UsageProvider>
   );
 }

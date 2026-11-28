@@ -12,6 +12,7 @@ import { LibraryDialogs, useLibraryDialogState } from "./LibraryDialogs";
 import { LibrarySidebar } from "./LibrarySidebar";
 import { LibraryTopBar } from "./LibraryTopBar";
 import { SemanticSearchResults } from "./SearchBar";
+import { UploadTray } from "./uploads/UploadTray";
 import { VIEW_LABELS } from "./libraryUtils";
 import type { Row } from "./types";
 import { useLibraryData } from "./useLibraryData";
@@ -25,7 +26,6 @@ export default function LibraryPage() {
 
   const [sidebarOpen, setSidebarOpen] = useState(() => !viewport.isOverlay);
   const [inspectorOpen, setInspectorOpen] = useState(false);
-  const [uploadsOpen, setUploadsOpen] = useState(false);
   const [exportsOpen, setExportsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
 
@@ -89,7 +89,7 @@ export default function LibraryPage() {
         onChange={async (e) => {
           const files = Array.from(e.target.files || []);
           e.target.value = "";
-          if (await data.uploadFiles(files)) setUploadsOpen(true);
+          await data.uploadFiles(files);
         }}
       />
       <input
@@ -102,7 +102,7 @@ export default function LibraryPage() {
         onChange={async (e) => {
           const files = Array.from(e.target.files || []);
           e.target.value = "";
-          if (await data.uploadFolderFiles(files)) setUploadsOpen(true);
+          await data.uploadFolderFiles(files);
         }}
       />
 
@@ -134,13 +134,6 @@ export default function LibraryPage() {
           onUploadFilesClick={() => filesInputRef.current?.click()}
           onUploadFolderClick={() => folderInputRef.current?.click()}
           onNewFolderClick={() => dialogs.setCreateFolderOpen(true)}
-          uploading={data.uploading}
-          uploads={data.uploads}
-          uploadsOpen={uploadsOpen}
-          onUploadsOpenChange={setUploadsOpen}
-          onRemoveUpload={data.removeUpload}
-          onRetryUpload={(id) => void data.retryUploadById(id)}
-          onCancelUpload={(id) => void data.cancelUploadById(id)}
           exports={exportsState.exports}
           exportsOpen={exportsOpen}
           onExportsOpenChange={setExportsOpen}
@@ -149,7 +142,7 @@ export default function LibraryPage() {
           onRemoveExport={(id) => void exportsState.remove(id)}
         />
 
-        <main className="min-w-0 flex-1 overflow-hidden bg-background">
+        <main className="relative min-w-0 flex-1 overflow-hidden bg-background">
           {data.showingSemantic ? (
             <SemanticSearchResults
               query={data.submittedSemanticQuery}
@@ -186,6 +179,7 @@ export default function LibraryPage() {
               currentFolderLabel={folderLabel} isPhone={viewport.isPhone}
             />
           )}
+          <UploadTray isPhone={viewport.isPhone} lifted={data.selectedItems.length > 0 && !data.showingSemantic} />
         </main>
 
         <InspectorPanel

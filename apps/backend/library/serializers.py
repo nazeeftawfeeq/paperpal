@@ -961,6 +961,29 @@ class SemanticSearchSerializer(serializers.Serializer):
         return attrs
 
 
+MAX_STATUS_IDS = 50
+
+
+class ProcessingStatusesSerializer(serializers.Serializer):
+    """Query of GET documents/processing_statuses/?ids=1,2,3 (the upload tray's poll)."""
+    ids = serializers.CharField()
+
+    def validate_ids(self, value: str) -> list[int]:
+        parts = [p.strip() for p in value.split(",") if p.strip()]
+        if not parts:
+            raise serializers.ValidationError("Give at least one document id.")
+        ids: list[int] = []
+        for part in parts:
+            if not part.isdigit() or int(part) < 1:
+                raise serializers.ValidationError(f"{part!r} is not a document id.")
+            n = int(part)
+            if n not in ids:
+                ids.append(n)
+        if len(ids) > MAX_STATUS_IDS:
+            raise serializers.ValidationError(f"At most {MAX_STATUS_IDS} ids at a time.")
+        return ids
+
+
 ALLOWED_VOICE_EXTENSIONS = frozenset({
     ".webm", ".wav", ".mp3", ".mp4", ".m4a", ".ogg", ".flac", ".mpeg", ".mpga",
 })

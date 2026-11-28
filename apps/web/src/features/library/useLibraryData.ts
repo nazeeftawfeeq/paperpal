@@ -2,10 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
 
-import { useUploadProgressContext } from "../../contexts/useUploadProgressContext";
+import { useUploadQueue } from "../../contexts/useUploadQueue";
 import { useUsage } from "../../contexts/UsageContext";
 import {
-  bulkUpload,
   cancelDocumentProcessing,
   createFolder,
   deleteDocument,
@@ -22,7 +21,6 @@ import {
   renameFolder,
   retryDocumentProcessing,
   semanticSearch,
-  uploadDocumentToFolder,
   type CombinedSearchResult,
   type Document,
   type Folder,
@@ -47,7 +45,6 @@ import type {
   SortField,
   ViewMode,
 } from "./types";
-import { describeSkippedUploads, uploadErrorMessage } from "./uploadMessages";
 
 type MoveUnshareError = {
   response?: {
@@ -87,7 +84,8 @@ export function useLibraryData() {
   const location = useLocation();
   const currentFolderId = folderId ? Number(folderId) : null;
 
-  const { uploads, addUpload, removeUpload } = useUploadProgressContext();
+  const uploadQueue = useUploadQueue();
+  const { enqueue, enqueueFolder, track, forget, onReady } = uploadQueue;
   const { refreshUsage } = useUsage();
 
   const [viewMode, setViewMode] = useState<ViewMode>(
@@ -129,12 +127,10 @@ export function useLibraryData() {
   const [selectedItems, setSelectedItems] = useState<SelectionItem[]>([]);
   const [lastSelectedIndex, setLastSelectedIndex] = useState<number | null>(null);
 
-  // Busy & confirmation state
-  const [uploading, setUploading] = useState(false);
+  // Confirmation state
   const [confirmPrompt, setConfirmPrompt] = useState<ConfirmPrompt | null>(null);
 
   const loadSeqRef = useRef(0);
-  const seenCompletedUploadsRef = useRef<Set<number>>(new Set());
 
   // Restore viewMode from navigation state
   useEffect(() => {
@@ -292,22 +288,17 @@ export function useLibraryData() {
     setShowingSemantic(false);
   }, [load, loadBreadcrumb]);
 
-  // Auto-refresh once per completed upload belonging to the current folder
-  useEffect(() => {
-    let shouldReload = false;
-    for (const u of uploads) {
-      if (u.status === "completed" && !seenCompletedUploadsRef.current.has(u.id)) {
-        seenCompletedUploadsRef.current.add(u.id);
-        if (u.folderId === currentFolderId || viewMode === "all") {
-          shouldReload = true;
+  // A paper finished processing: show it if it belongs to what is on screen.
+  useEffect(
+    () =>
+      onReady((item) => {
+        void refreshUsage();
+        if (viewMode === "all" || item.folderId === currentFolderId) {
+          void load();
         }
-      }
-    }
-    if (shouldReload) {
-      void load();
-      void refreshUsage();
-    }
-  }, [uploads, currentFolderId, viewMode, load, refreshUsage]);
+      }),
+    [onReady, currentFolderId, viewMode, load, refreshUsage],
+  );
 
   const rows = useMemo(
     () =>
@@ -474,28 +465,7 @@ export function useLibraryData() {
     });
   }, []);
 
-  // Uploads
-  const trackCreatedUploads = useCallback(
-    (
-      created: Array<{ id: number; title: string; folder: number | null; index: number }>,
-      files: File[],
-    ) => {
-      for (const doc of created) {
-        const file = files[doc.index];
-        addUpload({
-          id: doc.id,
-          filename: file?.name ?? doc.title,
-          status: "pending",
-          progress: 0,
-          startedAt: new Date(),
-          fileSize: file?.size ?? 0,
-          folderId: doc.folder,
-        });
-      }
-    },
-    [addUpload],
-  );
-
+  // Uploads: sent and tracked by the upload queue (contexts/UploadQueueContext.tsx); the tray is the feedback.
   const uploadFiles = useCallback(
     async (rawFiles: File[]) => {
       const pdfs = rawFiles.filter(isPdfFile);
@@ -512,51 +482,10 @@ export function useLibraryData() {
         navigate("/library", { state: { viewMode: "home" } });
       }
 
-      setUploading(true);
-      try {
-        if (pdfs.length === 1) {
-          const [file] = pdfs;
-          const uploadedDoc = await uploadDocumentToFolder(
-            file.name.replace(/\.[^.]+$/, ""),
-            file,
-            targetFolderId,
-          );
-          addUpload({
-            id: uploadedDoc.id,
-            filename: file.name,
-            status: "pending",
-            progress: 0,
-            startedAt: new Date(),
-            fileSize: file.size,
-            folderId: targetFolderId,
-          });
-          toast.success(`Uploaded "${file.name}" — processing started`);
-        } else {
-          const { created, skipped } = await bulkUpload(
-            pdfs,
-            pdfs.map((f) => f.name),
-            targetFolderId,
-          );
-          trackCreatedUploads(created, pdfs);
-          if (skipped.length) {
-            toast.warning(describeSkippedUploads(skipped), { duration: 7000 });
-          }
-          if (created.length) {
-            toast.success(
-              `Uploaded ${created.length} ${created.length === 1 ? "paper" : "papers"} — processing started`,
-            );
-          }
-        }
-        void refreshUsage();
-        return true;
-      } catch (err) {
-        toast.error(uploadErrorMessage(err), { duration: 6000 });
-        return false;
-      } finally {
-        setUploading(false);
-      }
+      const { created } = await enqueue(pdfs, targetFolderId);
+      return created > 0;
     },
-    [addUpload, currentFolderId, navigate, refreshUsage, trackCreatedUploads, viewMode],
+    [currentFolderId, enqueue, navigate, viewMode],
   );
 
   const uploadFolderFiles = useCallback(
@@ -576,29 +505,12 @@ export function useLibraryData() {
       const paths = pdfs.map(
         (f: File & { webkitRelativePath?: string }) => f.webkitRelativePath || f.name,
       );
-      setUploading(true);
-      try {
-        const { created, skipped } = await bulkUpload(pdfs, paths, targetFolderId);
-        trackCreatedUploads(created, pdfs);
-        await Promise.all([load(), refreshFolderTree()]);
-        if (skipped.length) {
-          toast.warning(describeSkippedUploads(skipped), { duration: 7000 });
-        }
-        if (created.length) {
-          toast.success(
-            `Uploaded ${created.length} ${created.length === 1 ? "paper" : "papers"} from folder`,
-          );
-        }
-        void refreshUsage();
-        return true;
-      } catch (err) {
-        toast.error(uploadErrorMessage(err), { duration: 6000 });
-        return false;
-      } finally {
-        setUploading(false);
-      }
+      const { created } = await enqueueFolder(pdfs, paths, targetFolderId);
+      // The upload made its subfolders right away; its papers appear as they finish processing.
+      if (created > 0) await Promise.all([load(), refreshFolderTree()]);
+      return created > 0;
     },
-    [currentFolderId, load, navigate, refreshFolderTree, refreshUsage, trackCreatedUploads, viewMode],
+    [currentFolderId, enqueueFolder, load, navigate, refreshFolderTree, viewMode],
   );
 
   // Folder & document CRUD
@@ -651,6 +563,7 @@ export function useLibraryData() {
         onConfirm: async () => {
           try {
             await deleteDocument(doc.id);
+            forget(doc.id);
             setSelectedDoc((s) => (s?.id === doc.id ? null : s));
             setFocusedRow((r) => (r?.kind === "doc" && r.doc.id === doc.id ? null : r));
             setSelectedItems((prev) => prev.filter((x) => !(x.kind === "doc" && x.id === doc.id)));
@@ -663,7 +576,7 @@ export function useLibraryData() {
         },
       });
     },
-    [load, refreshUsage],
+    [forget, load, refreshUsage],
   );
 
   const requestDeleteFolder = useCallback(
@@ -782,7 +695,7 @@ export function useLibraryData() {
               return Boolean(d && !isItemOwner(d));
             });
             await Promise.all([
-              ...ownedDocIds.map((id) => deleteDocument(id)),
+              ...ownedDocIds.map((id) => deleteDocument(id).then(() => forget(id))),
               ...sharedDocIds.map((id) => removeMyShareAccess("document", id)),
               ...selectedFolderIds.map((id) => deleteFolder(id)),
               ...selectedWebClipIds.map((id) => deleteWebClip(id)),
@@ -807,6 +720,7 @@ export function useLibraryData() {
   }, [
     clearSelection,
     docs,
+    forget,
     load,
     refreshFolderTree,
     refreshUsage,
@@ -966,50 +880,51 @@ export function useLibraryData() {
     [clearSelection, load, refreshFolderTree, selectedDocIds, selectedFolderIds],
   );
 
-  // Processing retry / cancel
+  // Processing retry / cancel started outside the tray (inspector, list rows): the queue follows them.
   const trackRetriedDocument = useCallback(
     (doc: Document) => {
-      seenCompletedUploadsRef.current.delete(doc.id);
-      addUpload({
-        id: doc.id,
-        filename: doc.title,
-        status: "pending",
-        progress: 0,
-        startedAt: new Date(),
-        fileSize: doc.size_bytes ?? 0,
+      track(doc.id, {
+        title: doc.extracted_title || doc.title,
+        size: doc.size_bytes ?? 0,
         folderId: doc.folder ?? null,
       });
       void load();
     },
-    [addUpload, load],
+    [load, track],
   );
 
   const retryUploadById = useCallback(
     async (docId: number) => {
+      const queued = uploadQueue.items.find((i) => i.docId === docId);
+      if (queued) {
+        await uploadQueue.retry(queued.key);
+        return;
+      }
       try {
         await retryDocumentProcessing(docId);
-        seenCompletedUploadsRef.current.delete(docId);
-        toast.success("Retrying document processing");
-        void load();
+        const doc = docs.find((d) => d.id === docId) ?? (selectedDoc?.id === docId ? selectedDoc : null);
+        if (doc) trackRetriedDocument(doc);
+        else track(docId, { title: "Paper" });
       } catch (err) {
         toast.error(apiErrorMessage(err, "Couldn't retry processing."));
       }
     },
-    [load],
+    [docs, selectedDoc, track, trackRetriedDocument, uploadQueue],
   );
 
   const cancelUploadById = useCallback(
     async (docId: number) => {
       try {
         await cancelDocumentProcessing(docId);
-        removeUpload(docId);
+        forget(docId);
         toast.success("Processing cancelled");
         void load();
+        void refreshUsage();
       } catch (err) {
         toast.error(apiErrorMessage(err, "Couldn't cancel processing."));
       }
     },
-    [load, removeUpload],
+    [forget, load, refreshUsage],
   );
 
   // Semantic search (inline)
@@ -1130,9 +1045,6 @@ export function useLibraryData() {
     clearSelection,
 
     // Uploads & processing
-    uploads,
-    uploading,
-    removeUpload,
     uploadFiles,
     uploadFolderFiles,
     trackRetriedDocument,

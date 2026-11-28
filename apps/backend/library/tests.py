@@ -3393,6 +3393,67 @@ class ProcessingStatusTestCase(TestCase):
         revoke.assert_called_once_with("celery-pending-1", terminate=True)
         self.assertFalse(Document.objects.filter(id=self.pending_doc.id).exists())
 
+    # processing_statuses: the upload tray's batch poll
+
+    BATCH_URL = "/api/v1/library/documents/processing_statuses/"
+
+    def test_processing_statuses_payload_in_requested_order(self):
+        self.done_doc.extracted_title = "A Real Title"
+        self.done_doc.processing_note = "AI paused."
+        self.done_doc.ai_skipped = True
+        self.done_doc.save()
+        ids = [self.failed_doc.id, self.pending_doc.id, self.done_doc.id]
+        r = self.client_for(self.owner).get(self.BATCH_URL, {"ids": ",".join(map(str, ids))})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual([s["id"] for s in r.data["statuses"]], ids)
+        self.assertEqual(r.data["missing"], [])
+        failed, pending, done = r.data["statuses"]
+        self.assertEqual(failed["status"], "failed")
+        self.assertEqual(failed["error"], "Processing failed.")
+        self.assertEqual(failed["title"], "FailedDoc")  # no extracted title yet: the title
+        self.assertEqual(pending["progress"], 20)
+        self.assertEqual(done["title"], "A Real Title")
+        self.assertEqual(done["note"], "AI paused.")
+        self.assertTrue(done["ai_skipped"])
+        self.assertEqual(
+            set(done), {"id", "status", "progress", "error", "note", "ai_skipped", "title"},
+        )
+
+    def test_processing_statuses_visibility_and_missing_ids(self):
+        ids = f"{self.pending_doc.id},{self.done_doc.id}"
+        self.assertEqual(self.client_for(None).get(self.BATCH_URL, {"ids": ids}).status_code, 401)
+        for user in (self.commenter, self.viewer):
+            r = self.client_for(user).get(self.BATCH_URL, {"ids": ids})
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(len(r.data["statuses"]), 2)
+        # A stranger sees nothing: every id is "missing", not an error.
+        r = self.client_for(self.stranger).get(self.BATCH_URL, {"ids": ids})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.data["statuses"], [])
+        self.assertEqual(r.data["missing"], [self.pending_doc.id, self.done_doc.id])
+        # A deleted document is missing too (the tray drops it).
+        gone = self.failed_doc.id
+        Document.objects.filter(id=gone).delete()  # keeps self.failed_doc.file.name for the cleanup
+        r = self.client_for(self.owner).get(self.BATCH_URL, {"ids": f"{gone},{self.done_doc.id},{gone}"})
+        self.assertEqual([s["id"] for s in r.data["statuses"]], [self.done_doc.id])
+        self.assertEqual(r.data["missing"], [gone])
+
+    def test_processing_statuses_rejects_invalid_and_too_many_ids(self):
+        c = self.client_for(self.owner)
+        for bad in ({}, {"ids": ""}, {"ids": " , "}, {"ids": "1,abc"}, {"ids": "0"}, {"ids": "-3"}, {"ids": "1.5"}):
+            r = c.get(self.BATCH_URL, bad)
+            self.assertEqual(r.status_code, 400, bad)
+            self.assertIn("ids", r.data["errors"])
+            self.assertTrue(r.data["detail"].startswith("ids: "))
+        r = c.get(self.BATCH_URL, {"ids": ",".join(str(i) for i in range(1, 52))})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("At most 50", r.data["detail"])
+        # Exactly 50 (with a repeated id that doesn't count twice) is fine.
+        fifty = ",".join(str(i) for i in range(1, 51)) + ",1"
+        r = c.get(self.BATCH_URL, {"ids": fifty})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(len(r.data["statuses"]) + len(r.data["missing"]), 50)
+
 
 @override_settings(STT_API_KEY="test-key", LLM_API_KEY="test-key", ENABLE_EMBEDDINGS=True)
 class AskAIPermissionsAndFlowTestCase(MockLLMMixin, TestCase):

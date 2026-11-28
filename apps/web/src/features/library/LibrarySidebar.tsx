@@ -17,7 +17,6 @@ import {
   Plus,
   Puzzle,
   Sun,
-  Upload,
   Users,
 } from "lucide-react";
 
@@ -48,8 +47,6 @@ import { displayName, userInitials } from "../../lib/auth";
 import { cn } from "../../lib/utils";
 import { ExportList } from "../export/ExportList";
 import { isActive as isExportActive, type ExportItem } from "../export/useExports";
-import { UploadProgressModal } from "./components/UploadProgressModal";
-import type { UploadItem } from "./types/upload";
 import type { FolderTreeNode, ViewMode } from "./types";
 
 const NAV_VIEWS: ReadonlyArray<{
@@ -79,13 +76,6 @@ export interface LibrarySidebarProps {
   onUploadFilesClick: () => void;
   onUploadFolderClick: () => void;
   onNewFolderClick: () => void;
-  uploading: boolean;
-  uploads: UploadItem[];
-  uploadsOpen: boolean;
-  onUploadsOpenChange: (open: boolean) => void;
-  onRemoveUpload: (id: number) => void;
-  onRetryUpload: (id: number) => void;
-  onCancelUpload: (id: number) => void;
   exports: ExportItem[];
   exportsOpen: boolean;
   onExportsOpenChange: (open: boolean) => void;
@@ -206,9 +196,6 @@ function SidebarBody({
     ? "Uploads and new folders are disabled in the demo account."
     : usage?.uploads.message || "Uploads are currently paused.";
 
-  const activeUploadCount = props.uploads.filter(
-    (u) => u.status !== "completed" && u.status !== "failed",
-  ).length;
   const activeExportCount = props.exports.filter(isExportActive).length;
 
   const handleLogout = async () => {
@@ -232,16 +219,12 @@ function SidebarBody({
     <Button
       type="button"
       variant="default"
-      disabled={props.uploading || isDemo}
+      disabled={isDemo}
       className="h-9 w-full justify-between px-3 text-sm"
     >
       <span className="inline-flex items-center gap-2">
-        {props.uploading ? (
-          <Loader2 className="size-4 animate-spin" aria-hidden />
-        ) : (
-          <Plus className="size-4" aria-hidden />
-        )}
-        <span>{props.uploading ? "Uploading…" : "Add new"}</span>
+        <Plus className="size-4" aria-hidden />
+        <span>Add new</span>
       </span>
       <ChevronDown className="size-3.5 opacity-80" aria-hidden />
     </Button>
@@ -396,37 +379,8 @@ function SidebarBody({
         </div>
       </div>
 
-      {/* Bottom utility strip: Uploads, Exports, Account */}
+      {/* Bottom utility strip: Exports, Account (uploads have their own tray) */}
       <div className="shrink-0 border-t border-border p-2.5 space-y-1">
-        {props.uploads.length > 0 && (
-          <UploadProgressModal
-            uploads={props.uploads}
-            open={props.uploadsOpen}
-            onOpenChange={props.onUploadsOpenChange}
-            onRemove={props.onRemoveUpload}
-            onRetry={props.onRetryUpload}
-            onCancel={props.onCancelUpload}
-            trigger={
-              <button
-                type="button"
-                className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-              >
-                <span className="inline-flex items-center gap-2">
-                  {activeUploadCount > 0 ? (
-                    <Loader2 className="size-3.5 animate-spin text-primary" aria-hidden />
-                  ) : (
-                    <Upload className="size-3.5" aria-hidden />
-                  )}
-                  Uploads
-                </span>
-                <Badge variant="secondary" className="h-4.5 px-1.5 text-[11px] tabular-nums">
-                  {activeUploadCount > 0 ? activeUploadCount : props.uploads.length}
-                </Badge>
-              </button>
-            }
-          />
-        )}
-
         {props.exports.length > 0 &&
           (props.isPhone ? (
             <Sheet open={props.exportsOpen} onOpenChange={props.onExportsOpenChange}>
@@ -590,7 +544,7 @@ export function LibrarySidebar(props: LibrarySidebarProps) {
         >
           <SheetHeader className="sr-only">
             <SheetTitle>Library navigation</SheetTitle>
-            <SheetDescription>Views, folders, uploads, and account settings</SheetDescription>
+            <SheetDescription>Views, folders, exports, and account settings</SheetDescription>
           </SheetHeader>
           <SidebarBody props={props} onNavigateDone={() => props.onOpenChange(false)} />
         </SheetContent>

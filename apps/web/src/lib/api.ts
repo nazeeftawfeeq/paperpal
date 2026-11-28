@@ -465,14 +465,23 @@ export async function getDocument(id: number) {
   return r.data;
 }
 
-export async function getDocumentProcessingStatus(id: number, signal?: AbortSignal) {
-  const r = await api.get<{
-    status: string;
-    progress: number;
-    error: string;
-    completed: boolean;
-    processed_at: string | null;
-  }>(`/library/documents/${id}/processing_status/`, { signal });
+/** One entry of `processingStatuses` (`title` is the extracted title once known, else the title). */
+export interface ProcessingStatusEntry {
+  id: number;
+  status: NonNullable<Document["processing_status"]>;
+  progress: number;
+  error: string;
+  note: string;
+  ai_skipped: boolean;
+  title: string;
+}
+
+/** Many documents' processing state at once (at most 50 ids). `missing`: gone or not visible. */
+export async function getProcessingStatuses(ids: number[], signal?: AbortSignal) {
+  const r = await api.get<{ statuses: ProcessingStatusEntry[]; missing: number[] }>(
+    "/library/documents/processing_statuses/",
+    { params: { ids: ids.join(",") }, signal },
+  );
   return r.data;
 }
 
