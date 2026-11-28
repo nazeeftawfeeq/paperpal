@@ -65,7 +65,7 @@ paperpal/
 | PostgreSQL + pgvector | Database with vector search |
 | OpenRouter (OpenAI-compatible API) | Chat (answers, summaries, metadata, terms) and embeddings (`qwen/qwen3-embedding-8b`, 1024-d) |
 | OpenAI API | Voice transcription (moving to Groq) |
-| ocrmypdf / Tesseract | OCR processing |
+| ocrmypdf v17 + pypdfium2 / Tesseract | Local OCR processing (no Ghostscript required) |
 | Cloudflare R2 | Object storage |
 
 ### Web App (`apps/web`)
@@ -97,7 +97,7 @@ paperpal/
 - **Node.js 20+**
 - **PostgreSQL 15+** with the [pgvector](https://github.com/pgvector/pgvector) extension installed on the server (see the note below)
 - **Redis** (for the Celery task queue)
-- **Tesseract OCR** and **Ghostscript** on your `PATH` (optional, needed by ocrmypdf to OCR scanned PDFs)
+- **Tesseract OCR** (`tesseract-ocr` + `tesseract-ocr-eng`) on your `PATH` (optional, needed by OCRmyPDF v17 to OCR scanned PDFs; Ghostscript is not required because rasterization uses `pypdfium2`)
 - **OpenRouter API key** (chat and semantic search) and **OpenAI API key** (voice)
 
 > [!NOTE]
@@ -256,6 +256,11 @@ The backend requires the following environment variables (see `apps/backend/.env
 | `CORS_ORIGINS` | Comma-separated list of allowed frontend origins | `http://localhost:5173,http://127.0.0.1:5173` |
 | `ALLOWED_HOSTS` | Comma-separated list of allowed hosts (for production) | (empty, uses DEBUG defaults) |
 | `ENABLE_OCR` | Enable OCR processing | `1` |
+| `OCR_STRATEGY` | When to run OCR (`smart`, `always`, `never`) | `smart` |
+| `OCR_MIN_CHARS_PER_PAGE` | Below this chars/page threshold, `smart` triggers OCR | `100` |
+| `OCR_ENGINE` | OCRmyPDF v17 engine (`tesseract` default) | `tesseract` |
+| `OCR_JOBS` | Parallel worker count for OCRmyPDF | `1` |
+| `OCR_MAX_PAGES` | Max pages to OCR per document (pages beyond are kept as-is) | `60` |
 | `ENABLE_EMBEDDINGS` | Enable semantic search embeddings | `1` |
 | `LLM_BASE_URL` | OpenAI-compatible base URL for chat | `https://openrouter.ai/api/v1` |
 | `LLM_CHAT_MODEL` | OpenRouter model for answers, summaries, metadata and terms | `deepseek/deepseek-v4.1-flash` |
@@ -453,7 +458,7 @@ Document processing (text extraction, OCR, metadata, summarization, embeddings) 
 
 ### OCR not working
 
-- Ensure Tesseract and Ghostscript are installed and on your `PATH` (ocrmypdf finds them there)
+- Ensure Tesseract (`tesseract`) is installed and on your `PATH` (OCRmyPDF v17 uses `pypdfium2` for rasterization, so Ghostscript is not required)
 - `TESSERACT_CMD` appears in `.env.example` but is not read by any code yet, so setting it has no effect. On Windows, add the Tesseract install folder (e.g. `C:\Program Files\Tesseract-OCR`) to `PATH` instead
 
 ---

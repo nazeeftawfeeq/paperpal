@@ -128,56 +128,111 @@ def _original_filename(stored_name: str) -> str:
     return rest if sep and len(prefix) == 36 else base
 
 
-def run_ocr_and_overwrite(document: Document, force: bool = False):
+def _pdf_page_count(path: str) -> int:
+    """Return page count of a local PDF file (best-effort; 0 if unreadable)."""
+    try:
+        with open(path, 'rb') as f:
+            return len(pypdf.PdfReader(f).pages)
+    except Exception:
+        try:
+            import pikepdf
+            with pikepdf.open(path) as pdf:
+                return len(pdf.pages)
+        except Exception:
+            return 0
+
+
+def run_ocr_and_overwrite(
+    document: Document,
+    force: bool = False,
+    page_count: Optional[int] = None,
+) -> int:
     """
-    Run OCRmyPDF on the document and replace its stored file with the OCR'd PDF.
+    Run OCRmyPDF v17 (without Ghostscript) on the document and replace its stored file
+    with the searchable OCR'd PDF.
+
+    Uses ``rasterizer="pypdfium"`` and ``output_type="pdf"`` so Ghostscript is never
+    required, caps processing at ``settings.OCR_MAX_PAGES`` pages to guard worker CPU,
+    tries ``redo_ocr`` first and falls back to ``force_ocr`` on failure, and reports
+    local OCR page usage via ``llm.report_local_ocr_usage``.
 
     The new file is saved under a fresh key (doc_upload_to adds a new uuid) with the
     original filename, and the old object is deleted so it isn't orphaned in storage.
 
     Args:
         document: Document to process
-        force: If True, use force_ocr (rasterize). If False, use redo_ocr (preserve quality).
+        force: If True, use force_ocr (rasterize). If False, try redo_ocr first and fall back to force_ocr.
+        page_count: Known page count from pypdf (inspected from the PDF if omitted or 0).
+
+    Returns:
+        int: Number of pages OCR'd.
     """
-    mode = "force_ocr" if force else "redo_ocr"
-    logger.info(f"Document {document.id}: Starting OCR processing (mode={mode})")
-
-    # Copy from storage (local or R2) to a temp file. Open the file afresh: an earlier
-    # `with document.file.open()` (text extraction) leaves the FieldFile closed.
-    with tempfile.NamedTemporaryFile(suffix='.pdf', delete=False) as tmp_in:
-        with document.file.open('rb') as src:
-            tmp_in.write(src.read())
-        tmp_in_path = tmp_in.name
-
-    # Create output path
-    tmp_out_path = tmp_in_path.replace('.pdf', '_ocr.pdf')
+    tmp_in_path: Optional[str] = None
+    tmp_out_path: Optional[str] = None
 
     try:
-        # Run OCRmyPDF with redo_ocr or force_ocr
-        # Note: redo_ocr is incompatible with deskew/clean, so only use those with force_ocr
-        if force:
-            # force_ocr mode: full rasterization with all enhancements
-            ocrmypdf.ocr(
-                tmp_in_path,
-                tmp_out_path,
-                force_ocr=True,
-                skip_text=False,
-                deskew=True,            # Only with force_ocr
-                rotate_pages=True,
-                optimize=1,
-                tesseract_timeout=300,
+        # Copy from storage (local or R2) to a temp file once. Open the file afresh: an
+        # earlier `with document.file.open()` (text extraction) leaves the FieldFile closed.
+        with tempfile.NamedTemporaryFile(suffix='.pdf', delete=False) as tmp_in:
+            tmp_in_path = tmp_in.name
+            with document.file.open('rb') as src:
+                tmp_in.write(src.read())
+
+        tmp_out_path = tmp_in_path.replace('.pdf', '_ocr.pdf')
+
+        total_pages = page_count if (page_count is not None and page_count > 0) else _pdf_page_count(tmp_in_path)
+        max_pages = settings.OCR_MAX_PAGES
+        ocr_pages_arg: Optional[str] = None
+        if total_pages > max_pages:
+            ocr_pages_arg = f"1-{max_pages}"
+            logger.warning(
+                "Document %s has %s pages, exceeding OCR_MAX_PAGES (%s); OCRing only pages %s",
+                document.id, total_pages, max_pages, ocr_pages_arg,
             )
-        else:
-            # redo_ocr mode: preserve quality, minimal processing
-            ocrmypdf.ocr(
-                tmp_in_path,
-                tmp_out_path,
-                redo_ocr=True,
-                skip_text=False,
-                rotate_pages=True,
-                optimize=1,
-                tesseract_timeout=300,
+
+        base_kwargs: Dict[str, Any] = {
+            "skip_text": False,
+            "output_type": "pdf",
+            "rasterizer": "pypdfium",
+            "ocr_engine": settings.OCR_ENGINE,
+            "rotate_pages": True,
+            "optimize": 1,
+            "jobs": settings.OCR_JOBS,
+            "tesseract_timeout": 300,
+            "progress_bar": False,
+        }
+        if ocr_pages_arg:
+            base_kwargs["pages"] = ocr_pages_arg
+
+        modes = ("force_ocr",) if force else ("redo_ocr", "force_ocr")
+        completed_mode: Optional[str] = None
+
+        for idx, mode in enumerate(modes):
+            logger.info(
+                "Document %s: Starting OCR processing (mode=%s, engine=%s, jobs=%s, pages=%s)",
+                document.id, mode, settings.OCR_ENGINE, settings.OCR_JOBS, ocr_pages_arg or "all",
             )
+            mode_kwargs = dict(base_kwargs)
+            if mode == "force_ocr":
+                # force_ocr mode: full rasterization via pypdfium2 with deskew
+                mode_kwargs["force_ocr"] = True
+                mode_kwargs["deskew"] = True
+            else:
+                # redo_ocr mode: preserve quality; redo_ocr is incompatible with deskew/clean
+                mode_kwargs["redo_ocr"] = True
+
+            try:
+                ocrmypdf.ocr(tmp_in_path, tmp_out_path, **mode_kwargs)
+                completed_mode = mode
+                break
+            except Exception as e:
+                logger.error("Document %s: OCR failed (mode=%s): %s", document.id, mode, e)
+                if os.path.exists(tmp_out_path):
+                    os.remove(tmp_out_path)
+                if idx + 1 < len(modes):
+                    logger.info("Document %s: Retrying with %s", document.id, modes[idx + 1])
+                    continue
+                raise
 
         # Store the OCR'd PDF, then remove the original object
         old_name = document.file.name
@@ -187,29 +242,23 @@ def run_ocr_and_overwrite(document: Document, force: bool = False):
             try:
                 document.file.storage.delete(old_name)
             except Exception:
-                logger.warning(f"Document {document.id}: could not delete pre-OCR file {old_name}", exc_info=True)
+                logger.warning("Document %s: could not delete pre-OCR file %s", document.id, old_name, exc_info=True)
 
-        logger.info(f"Document {document.id}: OCR completed (mode={mode})")
-
-    except Exception as e:
-        logger.error(f"Document {document.id}: OCR failed (mode={mode}): {e}")
-
-        # If redo_ocr failed and we haven't tried force_ocr yet, retry with force
-        if not force:
-            logger.info(f"Document {document.id}: Retrying with force_ocr")
-            # Clean up temp files first
-            if os.path.exists(tmp_in_path):
-                os.remove(tmp_in_path)
-            if os.path.exists(tmp_out_path):
-                os.remove(tmp_out_path)
-            # Retry with force
-            return run_ocr_and_overwrite(document, force=True)
-        raise
+        if total_pages <= 0:
+            total_pages = _pdf_page_count(tmp_out_path)
+        pages_ocrd = min(total_pages, max_pages) if total_pages > 0 else 0
+        llm.report_local_ocr_usage(
+            pages=pages_ocrd,
+            engine=settings.OCR_ENGINE,
+            user=document.owner_id,
+        )
+        logger.info("Document %s: OCR completed (mode=%s, pages_ocrd=%s)", document.id, completed_mode, pages_ocrd)
+        return pages_ocrd
     finally:
-        # Cleanup temp files
-        if os.path.exists(tmp_in_path):
+        # Cleanup temp files reliably on both success and failure
+        if tmp_in_path and os.path.exists(tmp_in_path):
             os.remove(tmp_in_path)
-        if os.path.exists(tmp_out_path):
+        if tmp_out_path and os.path.exists(tmp_out_path):
             os.remove(tmp_out_path)
 
 
@@ -453,7 +502,7 @@ def process_document_task(self, document_id: int):
             update_status(document, ProcessingStatus.RUNNING_OCR, 40)
 
             if settings.ENABLE_OCR:
-                run_ocr_and_overwrite(document, force=False)  # Try redo_ocr first
+                run_ocr_and_overwrite(document, force=False, page_count=page_count)  # Try redo_ocr first
                 extracted_text, page_count, page_texts = extract_text_with_page_count(document)
                 document.was_ocr_processed = True
                 document.page_count = page_count  # Update after OCR
