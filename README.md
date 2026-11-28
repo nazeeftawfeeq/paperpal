@@ -63,8 +63,8 @@ paperpal/
 | Django REST Framework | API layer |
 | Celery + Redis | Async task processing |
 | PostgreSQL + pgvector | Database with vector search |
-| OpenRouter (OpenAI-compatible API) | Chat: answers, summaries, metadata, terms |
-| OpenAI API | Embeddings and voice transcription (moving to OpenRouter and Groq) |
+| OpenRouter (OpenAI-compatible API) | Chat (answers, summaries, metadata, terms) and embeddings (`qwen/qwen3-embedding-8b`, 1024-d) |
+| OpenAI API | Voice transcription (moving to Groq) |
 | ocrmypdf / Tesseract | OCR processing |
 | Cloudflare R2 | Object storage |
 
@@ -98,15 +98,15 @@ paperpal/
 - **PostgreSQL 15+** with the [pgvector](https://github.com/pgvector/pgvector) extension installed on the server (see the note below)
 - **Redis** (for the Celery task queue)
 - **Tesseract OCR** and **Ghostscript** on your `PATH` (optional, needed by ocrmypdf to OCR scanned PDFs)
-- **OpenRouter API key** (chat features) and **OpenAI API key** (embeddings and voice)
+- **OpenRouter API key** (chat and semantic search) and **OpenAI API key** (voice)
 
 > [!NOTE]
 > You don't need to run `CREATE EXTENSION vector` yourself. Migration `library/0012` runs `CREATE EXTENSION IF NOT EXISTS vector`, so the pgvector package must be installed on the Postgres server and the database role used by Django must be allowed to create extensions (Neon's owner role is). There is no SQLite fallback: `DATABASE_URL` must point at Postgres.
 
 > [!IMPORTANT]
 > Two API keys are needed for the AI features:
-> - **OpenRouter** (`LLM_API_KEY`): AI chat with documents, auto-summarization, metadata and term extraction
-> - **OpenAI** (`OPENAI_API_KEY`): semantic search (embeddings) and voice questions
+> - **OpenRouter** (`LLM_API_KEY`): AI chat with documents, auto-summarization, metadata and term extraction, and semantic search (embeddings)
+> - **OpenAI** (`OPENAI_API_KEY`): voice questions
 >
 > Without them, the app will run but these features are skipped or fail.
 
@@ -232,8 +232,8 @@ The backend requires the following environment variables (see `apps/backend/.env
 | `SECRET_KEY` | Django secret key. Required unless `DEBUG=True` (then a fixed dev key is used); the app refuses to start without it, or with the dev key, when `DEBUG` is off (generate with: `python -c "from django.core.management.utils import get_random_secret_key; print(get_random_secret_key())"`) |
 | `DATABASE_URL` | PostgreSQL (with pgvector) connection URL with credentials. Always required |
 | `REDIS_URL` | Redis connection for Celery (default: `redis://localhost:6379/0`) |
-| `LLM_API_KEY` | OpenRouter API key for chat, summaries, metadata and terms |
-| `OPENAI_API_KEY` | OpenAI API key for embeddings (search, RAG) and voice questions |
+| `LLM_API_KEY` | OpenRouter API key for chat, summaries, metadata, terms and embeddings (search, RAG) |
+| `OPENAI_API_KEY` | OpenAI API key for voice questions |
 
 #### Storage Configuration (Cloudflare R2)
 
@@ -262,6 +262,10 @@ The backend requires the following environment variables (see `apps/backend/.env
 | `LLM_FALLBACK_MODELS` | Comma-separated models tried in order when the main one fails (at most 3) | `deepseek/deepseek-v4-flash,qwen/qwen3.8-flash` |
 | `LLM_PROVIDER_PREFERENCES` | OpenRouter provider routing (JSON) sent with every chat request | `{"sort": "price"}` (cheapest host) |
 | `LLM_REASONING_EFFORT` | Reasoning effort for thinking models (`none`, `low`, ...; empty = model default) | `none` |
+| `EMBED_MODEL` | OpenRouter embedding model (run `manage.py reembed` after changing it) | `qwen/qwen3-embedding-8b` |
+| `EMBED_DIMENSIONS` | Embedding size; must match the database columns (the app refuses to start otherwise) | `1024` |
+| `EMBED_QUERY_INSTRUCTION` | Instruction put before search queries (empty = none) | `Given a question about a research paper, retrieve the passage of the paper that answers it` |
+| `EMBED_BATCH_SIZE` | Texts per embeddings request | `32` |
 | `STT_MODEL` | Speech-to-text model for voice questions | `whisper-1` |
 | `METADATA_CHARS_LIMIT` | Characters of a PDF's text sent for metadata extraction | `3000` |
 | `SUMMARY_CHARS_LIMIT` | Characters of a PDF's text sent for summarisation | `30000` |
@@ -378,6 +382,14 @@ python manage.py eval_models                    # default candidates
 python manage.py eval_models --models a/x,b/y --questions 3
 ```
 
+**Re-embed** (spends real money, about $0.01 per million tokens, roughly $0.0001 per paper): rebuilds the embeddings of processed documents and web clips that have none, for instance after migration `0029` dropped the old 1536-d OpenAI vectors or after a change of `EMBED_MODEL`. Only the embeddings are redone (no OCR, summary or metadata).
+```bash
+cd apps/backend
+python manage.py reembed --dry-run   # what would be embedded, with a token estimate, no AI calls
+python manage.py reembed             # documents and clips without embeddings
+python manage.py reembed --all --user-id 3
+```
+
 **Web App:**
 ```bash
 cd apps/web
@@ -434,7 +446,7 @@ Document processing (text extraction, OCR, metadata, summarization, embeddings) 
 
 ### AI features returning errors
 
-- Verify `LLM_API_KEY` (OpenRouter: chat, summaries, metadata) and `OPENAI_API_KEY` (embeddings, voice) are set in `apps/backend/.env`
+- Verify `LLM_API_KEY` (OpenRouter: chat, summaries, metadata, embeddings) and `OPENAI_API_KEY` (voice) are set in `apps/backend/.env`
 - Check that both accounts have credit left
 - Every AI call logs an `AI usage:` line with its model, host, tokens and cost
 - Review the Celery worker logs for detailed error messages

@@ -1,6 +1,7 @@
 import os
 from celery import Celery
 from celery.schedules import crontab
+from celery.signals import worker_init
 
 # Set the default Django settings module for the 'celery' program.
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.settings')
@@ -23,6 +24,17 @@ app.conf.beat_schedule = {
         'schedule': crontab(minute=0),  # Run every hour at :00
     },
 }
+
+
+@worker_init.connect
+def check_embedding_dimensions(**_kwargs):
+    """Refuse to start a worker whose EMBED_DIMENSIONS can't be stored (runserver runs the same check)."""
+    from django.core.exceptions import ImproperlyConfigured
+    from library.checks import embedding_dimension_errors
+
+    errors = embedding_dimension_errors()
+    if errors:
+        raise ImproperlyConfigured(f"{errors[0].msg} {errors[0].hint}")
 
 
 @app.task(bind=True, ignore_result=True)

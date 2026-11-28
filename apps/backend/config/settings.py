@@ -326,7 +326,24 @@ if not isinstance(LLM_PROVIDER_PREFERENCES, dict):
 # allows, so short tasks don't spend their max_tokens thinking). Empty = the model's default.
 LLM_REASONING_EFFORT = os.getenv('LLM_REASONING_EFFORT', 'none').strip()
 
-# Embeddings and voice still call OpenAI until specs/ai-providers.md Phases B and D.
+# Embeddings (semantic search and RAG retrieval) also run on OpenRouter, with the same
+# LLM_BASE_URL / LLM_API_KEY and LLM_PROVIDER_PREFERENCES as chat.
+EMBED_MODEL = os.getenv('EMBED_MODEL', 'qwen/qwen3-embedding-8b')
+# Vector size stored in DocumentChunk/WebClipChunk.embedding (library.models.EMBEDDING_DIMENSIONS).
+# Changing it needs a migration; the library.E001 system check refuses to start on a mismatch.
+EMBED_DIMENSIONS = int(os.getenv('EMBED_DIMENSIONS', '1024'))
+# Task instruction put before search queries (Qwen3-Embedding is instruction-aware; documents are
+# embedded without one). Empty = queries are embedded as they are, for models without instructions.
+# Chosen by rank on the eval papers' 24 questions (specs/ai-providers.md Phase B): MRR@10 0.706,
+# against 0.684 for Qwen's generic web-search one, 0.660 for none, 0.608 for "Given a question, ...".
+EMBED_QUERY_INSTRUCTION = os.getenv(
+    'EMBED_QUERY_INSTRUCTION',
+    'Given a question about a research paper, retrieve the passage of the paper that answers it',
+).strip()
+# Texts per embeddings request. Hosts rate-limit large requests (Nebius answered 429 to 64 chunks).
+EMBED_BATCH_SIZE = max(1, int(os.getenv('EMBED_BATCH_SIZE', '32')))
+
+# Voice still calls OpenAI until specs/ai-providers.md Phase D.
 OPENAI_API_KEY = os.getenv('OPENAI_API_KEY', '')
 STT_MODEL = os.getenv('STT_MODEL', 'whisper-1')  # voice questions
 
@@ -373,9 +390,8 @@ SUMMARY_CHARS_LIMIT = int(os.getenv('SUMMARY_CHARS_LIMIT', '30000'))
 # Maximum characters to use for technical term extraction (voice prompts, RAG)
 TERMS_CHARS_LIMIT = int(os.getenv('TERMS_CHARS_LIMIT', '8000'))
 
-# Embedding configuration for semantic search
+# Embedding configuration for semantic search (the model is EMBED_MODEL, above)
 ENABLE_EMBEDDINGS = os.getenv('ENABLE_EMBEDDINGS', '1') == '1'
-EMBEDDING_MODEL = os.getenv('EMBEDDING_MODEL', 'text-embedding-3-small')
 
 # Text chunking parameters for embedding generation
 CHUNK_SIZE = int(os.getenv('CHUNK_SIZE', '500'))  # tokens per chunk

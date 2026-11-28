@@ -596,12 +596,13 @@ class DocumentViewSet(viewsets.ModelViewSet):
             if folder_id is not None:
                 accessible_chunks = accessible_chunks.filter(document__folder_id=folder_id)
 
-            similar_doc_chunks = (
-                accessible_chunks
-                .annotate(distance=CosineDistance('embedding', query_embedding))
-                .order_by('distance')
-                .select_related('document')[:limit * 3]
-            )
+            with rag.vector_search():
+                similar_doc_chunks = list(
+                    accessible_chunks
+                    .annotate(distance=CosineDistance('embedding', query_embedding))
+                    .order_by('distance')
+                    .select_related('document')[:limit * 3]
+                )
 
             # Group document chunks by document
             doc_results = {}
@@ -635,11 +636,12 @@ class DocumentViewSet(viewsets.ModelViewSet):
             if include_web_clips:
                 accessible_web_clip_chunks = WebClipChunk.objects.filter(web_clip__owner=user)
 
-                similar_web_clip_chunks = accessible_web_clip_chunks.annotate(
-                    distance=CosineDistance('embedding', query_embedding)
-                ).filter(
-                    web_clip__has_embeddings=True
-                ).order_by('distance').select_related('web_clip')[:limit * 3]
+                with rag.vector_search():
+                    similar_web_clip_chunks = list(accessible_web_clip_chunks.annotate(
+                        distance=CosineDistance('embedding', query_embedding)
+                    ).filter(
+                        web_clip__has_embeddings=True
+                    ).order_by('distance').select_related('web_clip')[:limit * 3])
 
                 for chunk in similar_web_clip_chunks:
                     web_clip_id = chunk.web_clip_id

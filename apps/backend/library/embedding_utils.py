@@ -1,10 +1,15 @@
 """
 Utilities for text chunking and embedding generation for semantic search.
+
+Chunk sizes are counted with tiktoken's cl100k_base encoding (OpenAI's), which only
+approximates the embedding model's own tokenizer (Qwen3); that is close enough for sizing
+500-token chunks well inside the model's 32k-token input limit.
 """
 import logging
 import time
 from typing import List, Tuple
 import tiktoken
+from django.conf import settings
 
 from .services import llm
 
@@ -151,85 +156,66 @@ def chunk_text_with_pages(
     return chunks_with_pages
 
 
-def generate_embedding(text: str, *, purpose: str = "query_embedding", user=None) -> List[float]:
+# Attempts per embeddings request, with 1 s, 2 s, ... waits between them. Hosts answer 429 to bursts.
+EMBED_MAX_ATTEMPTS = 3
+
+
+def _embed_with_retries(texts: List[str], *, purpose: str, user, input_type: str) -> List[List[float]]:
+    """One ``llm.embed`` request, tried up to ``EMBED_MAX_ATTEMPTS`` times with exponential backoff."""
+    for attempt in range(EMBED_MAX_ATTEMPTS):
+        try:
+            return llm.embed(texts, purpose=purpose, user=user, input_type=input_type)
+        except Exception as e:
+            if attempt == EMBED_MAX_ATTEMPTS - 1:
+                logger.error(f"Embedding request ({len(texts)} texts) failed after {EMBED_MAX_ATTEMPTS} attempts: {e}")
+                raise
+            wait_time = 2 ** attempt
+            logger.warning(f"Embedding attempt {attempt + 1} failed: {e}. Retrying in {wait_time}s...")
+            time.sleep(wait_time)
+    raise AssertionError("unreachable")
+
+
+def generate_embedding(
+    text: str, *, purpose: str = "query_embedding", user=None, input_type: str = "query"
+) -> List[float]:
     """
-    Generate an embedding vector for the given text using OpenAI API.
-
-    Args:
-        text: The text to generate an embedding for
-
-    Returns:
-        List of floats representing the embedding vector (1536 dimensions)
+    Embed one text, by default as a search query (``llm.query_input`` adds the model's
+    query instruction). Returns a unit vector of ``settings.EMBED_DIMENSIONS`` floats.
 
     Raises:
-        Exception: If embedding generation fails after retries
+        ValueError: for empty text.
+        Exception: the provider's error if every attempt fails.
     """
     if not text or not text.strip():
         raise ValueError("Cannot generate embedding for empty text")
-
-    # Retry logic with exponential backoff
-    max_retries = 3
-    for attempt in range(max_retries):
-        try:
-            embedding = llm.embed([text.strip()], purpose=purpose, user=user)[0]
-            logger.debug(f"Generated embedding with {len(embedding)} dimensions")
-            return embedding
-
-        except Exception as e:
-            if attempt == max_retries - 1:
-                logger.error(f"Failed to generate embedding after {max_retries} attempts: {e}")
-                raise
-
-            wait_time = 2 ** attempt
-            logger.warning(f"Embedding generation attempt {attempt + 1} failed: {e}. Retrying in {wait_time}s...")
-            time.sleep(wait_time)
+    return _embed_with_retries([text.strip()], purpose=purpose, user=user, input_type=input_type)[0]
 
 
-def generate_embeddings_batch(texts: List[str], *, purpose: str = "document_embeddings", user=None) -> List[List[float]]:
+def generate_embeddings_batch(
+    texts: List[str], *, purpose: str = "document_embeddings", user=None, input_type: str = "document"
+) -> List[List[float]]:
     """
-    Generate embeddings for multiple texts in a single API call.
-    More efficient than calling generate_embedding() multiple times.
+    Embed many texts (by default document chunks, with no instruction), in requests of
+    ``settings.EMBED_BATCH_SIZE`` texts, each retried on its own, so a failure late in a long
+    document doesn't pay for the earlier batches again.
 
-    OpenAI allows up to 2048 inputs per request for text-embedding-3-small.
-
-    Args:
-        texts: List of texts to generate embeddings for
-
-    Returns:
-        List of embedding vectors, one for each input text
+    Empty texts are dropped, so pass only non-empty ones to keep the result aligned with the input.
 
     Raises:
-        Exception: If batch embedding generation fails after retries
+        ValueError: if no text is left.
+        Exception: the provider's error if every attempt at one batch fails.
     """
     if not texts:
         return []
 
-    # Filter out empty texts
     valid_texts = [t.strip() for t in texts if t and t.strip()]
     if not valid_texts:
         raise ValueError("Cannot generate embeddings for empty texts")
 
-    # OpenAI limit is 2048 inputs per request, but we'll use 100 as a safe batch size
-    batch_size = 100
-    if len(valid_texts) > batch_size:
-        logger.warning(
-            f"Batch size ({len(valid_texts)}) exceeds recommended limit ({batch_size}). "
-            f"Consider splitting into multiple batches."
-        )
-
-    # Retry logic with exponential backoff
-    max_retries = 3
-    for attempt in range(max_retries):
-        try:
-            embeddings = llm.embed(valid_texts, purpose=purpose, user=user)
-            logger.info(f"Generated {len(embeddings)} embeddings in batch")
-            return embeddings
-
-        except Exception as e:
-            if attempt == max_retries - 1:
-                logger.error(f"Failed to generate batch embeddings after {max_retries} attempts: {e}")
-                raise
-
-            wait_time = 2 ** attempt
-            logger.warning(f"Batch embedding attempt {attempt + 1} failed: {e}. Retrying in {wait_time}s...")
-            time.sleep(wait_time)
+    batch_size = settings.EMBED_BATCH_SIZE
+    embeddings: List[List[float]] = []
+    for start in range(0, len(valid_texts), batch_size):
+        batch = valid_texts[start:start + batch_size]
+        embeddings.extend(_embed_with_retries(batch, purpose=purpose, user=user, input_type=input_type))
+    logger.info(f"Generated {len(embeddings)} embeddings in {-(-len(valid_texts) // batch_size)} request(s)")
+    return embeddings

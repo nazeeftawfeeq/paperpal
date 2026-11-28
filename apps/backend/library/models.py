@@ -9,10 +9,20 @@ from django.db.models.signals import post_delete
 from django.dispatch import receiver
 import uuid
 import re
-from pgvector.django import VectorField
+from pgvector.django import HnswIndex, VectorField
 from django.utils import timezone
 
 User = get_user_model()
+
+# Size of every stored embedding (DocumentChunk, WebClipChunk). It must equal
+# settings.EMBED_DIMENSIONS (system check library.E001); changing it needs a migration that
+# also drops the old vectors, which a different size or model can't be compared with.
+EMBEDDING_DIMENSIONS = 1024
+
+
+def embedding_index(name: str) -> HnswIndex:
+    """An HNSW index for cosine-distance search on a model's ``embedding`` (pgvector defaults)."""
+    return HnswIndex(name=name, fields=["embedding"], m=16, ef_construction=64, opclasses=["vector_cosine_ops"])
 
 
 class Folder(models.Model):
@@ -263,7 +273,7 @@ class DocumentChunk(models.Model):
     chunk_index = models.IntegerField(help_text="Order of chunk in document (0-based)")
     page_number = models.IntegerField(default=0, help_text="Page number where chunk starts (0-based)")
     text = models.TextField(help_text="Actual chunk text")
-    embedding = VectorField(dimensions=1536, help_text="OpenAI text-embedding-3-small vector")
+    embedding = VectorField(dimensions=EMBEDDING_DIMENSIONS, help_text="settings.EMBED_MODEL vector (unit length)")
     token_count = models.IntegerField(help_text="Number of tokens in this chunk")
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -271,6 +281,7 @@ class DocumentChunk(models.Model):
         ordering = ["document", "chunk_index"]
         indexes = [
             models.Index(fields=["document", "chunk_index"]),
+            embedding_index("doc_chunk_embedding_hnsw"),
         ]
         unique_together = ("document", "chunk_index")
 
@@ -745,7 +756,7 @@ class WebClipChunk(models.Model):
     )
     chunk_index = models.IntegerField(help_text="Order of chunk in content (0-based)")
     text = models.TextField(help_text="Actual chunk text")
-    embedding = VectorField(dimensions=1536, help_text="OpenAI text-embedding-3-small vector")
+    embedding = VectorField(dimensions=EMBEDDING_DIMENSIONS, help_text="settings.EMBED_MODEL vector (unit length)")
     token_count = models.IntegerField(help_text="Number of tokens in this chunk")
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -753,6 +764,7 @@ class WebClipChunk(models.Model):
         ordering = ["web_clip", "chunk_index"]
         indexes = [
             models.Index(fields=["web_clip", "chunk_index"]),
+            embedding_index("webclip_chunk_embedding_hnsw"),
         ]
         unique_together = ("web_clip", "chunk_index")
 
