@@ -5,7 +5,7 @@ from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from rest_framework.test import APIClient
 from rest_framework import status
-from .models import Document, Annotation, DocumentShare, ReadingState, Tag, ColorLabel
+from .models import EMBEDDING_DIMENSIONS, Document, Annotation, DocumentShare, ReadingState, Tag, ColorLabel
 
 User = get_user_model()
 
@@ -1202,7 +1202,7 @@ class ProcessWebClipTaskTestCase(TestCase):
             (LLM_CLIENT, {"return_value": self.client_mock}),
             ("library.embedding_utils.chunk_text", {"return_value": [("chunk one", 2), ("chunk two", 2)]}),
             ("library.embedding_utils.generate_embeddings_batch",
-             {"side_effect": lambda texts, **kwargs: [[0.1] * 1536 for _ in texts]}),
+             {"side_effect": lambda texts, **kwargs: [_vec(0.1) for _ in texts]}),
         ]:
             patcher = mock.patch(target, **kwargs)
             setattr(self, target.rsplit(".", 1)[1], patcher.start())
@@ -1308,7 +1308,7 @@ class DocumentTermsTestCase(TestCase):
         self.assertEqual(get_document_terms(Document(technical_terms=None)), [])
 
 
-@override_settings(OPENAI_API_KEY="test-key", LLM_API_KEY="test-key", LLM_CHAT_MODEL="chat-model", EMBEDDING_MODEL="embed-model", STT_MODEL="stt-model")
+@override_settings(OPENAI_API_KEY="test-key", LLM_API_KEY="test-key", LLM_CHAT_MODEL="chat-model", EMBED_MODEL="embed-model", STT_MODEL="stt-model")
 class LLMServiceTestCase(TestCase):
     """library.services.llm wraps the provider client and reports usage to hooks."""
 
@@ -1334,12 +1334,13 @@ class LLMServiceTestCase(TestCase):
             ("chat", "rag", 30, 12, self.user().id),
         )
 
+    @override_settings(EMBED_DIMENSIONS=2)
     def test_embed_keeps_input_order_and_reports_usage(self):
         response = mock.MagicMock()
-        response.data = [mock.MagicMock(index=1, embedding=[2.0]), mock.MagicMock(index=0, embedding=[1.0])]
+        response.data = [mock.MagicMock(index=1, embedding=[0.0, 2.0]), mock.MagicMock(index=0, embedding=[1.0, 0.0])]
         response.usage.prompt_tokens = 7
         self.client.embeddings.create.return_value = response
-        self.assertEqual(self.llm.embed(["a", "b"], purpose="query_embedding"), [[1.0], [2.0]])
+        self.assertEqual(self.llm.embed(["a", "b"], purpose="query_embedding"), [[1.0, 0.0], [0.0, 1.0]])
         self.assertEqual(self.client.embeddings.create.call_args.kwargs["model"], "embed-model")
         [usage] = self.usages
         self.assertEqual((usage.kind, usage.input_tokens, usage.items), ("embed", 7, 2))
@@ -2773,7 +2774,7 @@ class LLMFixtureAndNetworkGuardTestCase(TestCase):
 
             vecs = llm.embed(["one", "two"], purpose="embed_test")
             self.assertEqual(len(vecs), 2)
-            self.assertEqual(len(vecs[0]), 1536)
+            self.assertEqual(len(vecs[0]), EMBEDDING_DIMENSIONS)
 
             tr = llm.transcribe(mock.MagicMock(), purpose="voice_query")
             self.assertEqual((tr.text, tr.duration), ("spoken", 2.25))
@@ -3659,7 +3660,7 @@ OPENROUTER_SETTINGS = dict(
     LLM_PROVIDER_PREFERENCES={"sort": "price"},
     LLM_REASONING_EFFORT="none",
     OPENAI_API_KEY="oa-key",
-    EMBEDDING_MODEL="embed-model",
+    EMBED_MODEL="embed-model",
     STT_MODEL="stt-model",
 )
 
@@ -3753,24 +3754,25 @@ class OpenRouterRoutingTestCase(MockLLMMixin, TestCase):
         self.assertEqual((stream.result.cost_usd, stream.result.host), (0.001, "Fireworks"))
         self.assertEqual(self.llm.usages[0].cost_usd, 0.001)
 
-    def test_embeddings_and_voice_still_use_openai(self):
+    def test_embeddings_use_openrouter_and_voice_still_uses_openai(self):
         self.mod.embed(["text"], purpose="query_embedding")
         self.llm.get_client_mock.assert_called_with("embed")
+        self.assertEqual(self.llm.embed_calls[0].kwargs["extra_body"], {"provider": {"sort": "price"}})
         self.mod.transcribe(mock.MagicMock())
         self.llm.get_client_mock.assert_called_with("transcribe")
-        self.assertEqual([u.provider for u in self.llm.usages], ["openai", "openai"])
-        self.assertNotIn("extra_body", self.llm.embed_calls[0].kwargs)
+        self.assertEqual([u.provider for u in self.llm.usages], ["openrouter", "openai"])
 
     def test_credentials_per_kind(self):
         self.assertEqual(self.mod._credentials("chat"), ("or-key", "https://openrouter.ai/api/v1"))
-        self.assertEqual(self.mod._credentials("embed"), ("oa-key", None))
+        self.assertEqual(self.mod._credentials("embed"), ("or-key", "https://openrouter.ai/api/v1"))
         self.assertEqual(self.mod._credentials("transcribe"), ("oa-key", None))
         with self.assertRaises(ValueError):
             self.mod._credentials("ocr")
         self.assertTrue(self.mod.is_configured())
         with override_settings(LLM_API_KEY=""):
             self.assertFalse(self.mod.is_configured())
-            self.assertTrue(self.mod.is_configured("embed"))
+            self.assertFalse(self.mod.is_configured("embed"))
+            self.assertTrue(self.mod.is_configured("transcribe"))
 
 
 class ParseJSONTestCase(TestCase):
@@ -4065,3 +4067,330 @@ class MandatoryReasoningTestCase(MockLLMMixin, TestCase):
         with self.assertRaises(openai.BadRequestError):
             self.mod.chat([{"role": "user", "content": "hi"}], purpose="rag")
         self.assertEqual(len(self.llm.chat_calls), 1)
+
+
+# ---------------------------------------------------------------------------
+# Embeddings on OpenRouter (specs/ai-providers.md Phase B)
+# ---------------------------------------------------------------------------
+
+EMBED_SETTINGS = dict(
+    OPENROUTER_SETTINGS,
+    EMBED_MODEL="qwen/qwen3-embedding-8b",
+    EMBED_DIMENSIONS=4,
+    EMBED_QUERY_INSTRUCTION="Find the passage",
+    EMBED_BATCH_SIZE=2,
+)
+
+
+@override_settings(**EMBED_SETTINGS)
+class EmbeddingsTestCase(MockLLMMixin, TestCase):
+    """llm.embed() asks OpenRouter for EMBED_DIMENSIONS, prefixes queries, and fits what comes back."""
+
+    llm_defaults = {"embedding": [1.0, 0.0, 0.0, 0.0]}
+
+    def setUp(self):
+        super().setUp()
+        from .services import llm
+        self.mod = llm
+
+    def test_document_request(self):
+        self.mod.embed(["chunk one", "chunk two"], purpose="document_embeddings")
+        kwargs = self.llm.embed_calls[0].kwargs
+        self.assertEqual(kwargs["model"], "qwen/qwen3-embedding-8b")
+        self.assertEqual(kwargs["input"], ["chunk one", "chunk two"])  # documents get no instruction
+        self.assertEqual((kwargs["dimensions"], kwargs["encoding_format"]), (4, "float"))
+        self.assertEqual(kwargs["extra_body"], {"provider": {"sort": "price"}})
+        self.llm.get_client_mock.assert_called_with("embed")
+
+    def test_queries_get_the_instruction(self):
+        self.mod.embed(["what is attention?"], purpose="query_embedding", input_type="query")
+        self.assertEqual(
+            self.llm.embed_calls[0].kwargs["input"], ["Instruct: Find the passage\nQuery:what is attention?"]
+        )
+
+    @override_settings(EMBED_QUERY_INSTRUCTION="")
+    def test_empty_instruction_embeds_the_query_as_is(self):
+        self.mod.embed(["what is attention?"], purpose="query_embedding", input_type="query")
+        self.assertEqual(self.llm.embed_calls[0].kwargs["input"], ["what is attention?"])
+
+    def test_unknown_input_type_is_rejected(self):
+        with self.assertRaises(ValueError):
+            self.mod.embed(["x"], purpose="query_embedding", input_type="passage")
+        self.assertEqual(self.llm.embed_calls, [])
+
+    def test_empty_input_makes_no_request(self):
+        self.assertEqual(self.mod.embed([], purpose="document_embeddings"), [])
+        self.assertEqual(self.llm.embed_calls, [])
+
+    def test_longer_vectors_are_truncated_and_normalised(self):
+        # A host that ignores `dimensions` returns the full vector: keep the first 4 values at unit length.
+        self.llm.set_embeddings(default_vector=[3.0, 4.0, 12.0, 0.0, 99.0, -99.0])
+        with self.assertLogs("library.services.llm", level="INFO") as logs:
+            [vector] = self.mod.embed(["x"], purpose="document_embeddings")
+        for got, want in zip(vector, [3 / 13, 4 / 13, 12 / 13, 0.0]):
+            self.assertAlmostEqual(got, want)
+        self.assertTrue(any("truncating to 4" in line for line in logs.output))
+
+    def test_right_size_vectors_are_normalised(self):
+        self.llm.set_embeddings(default_vector=[0.0, 0.0, 0.0, 2.0])
+        self.assertEqual(self.mod.embed(["x"], purpose="document_embeddings"), [[0.0, 0.0, 0.0, 1.0]])
+
+    def test_short_vectors_raise_but_usage_is_still_reported(self):
+        self.llm.set_embeddings(default_vector=[1.0, 0.0])
+        with self.assertRaises(self.mod.EmbeddingError):
+            self.mod.embed(["x"], purpose="document_embeddings")
+        self.assertEqual([u.kind for u in self.llm.usages], ["embed"])
+
+    def test_missing_vectors_raise(self):
+        response = mock.MagicMock()
+        response.data = [mock.MagicMock(index=0, embedding=[1.0, 0.0, 0.0, 0.0])]
+        self.llm.client.embeddings.create.side_effect = None
+        self.llm.client.embeddings.create.return_value = response
+        with self.assertRaisesRegex(self.mod.EmbeddingError, "asked for 2 embeddings, got 1"):
+            self.mod.embed(["a", "b"], purpose="document_embeddings")
+
+    def test_zero_vector_raises(self):
+        with self.assertRaises(self.mod.EmbeddingError):
+            self.mod.fit_dimensions([0.0, 0.0, 0.0, 0.0], 4)
+
+    def test_usage_records_cost_host_and_items(self):
+        self.llm.set_embeddings(prompt_tokens=11, cost=1.1e-07, host="Nebius")
+        self.mod.embed(["a", "b"], purpose="document_embeddings", user=7)
+        [usage] = self.llm.usages
+        self.assertEqual(
+            (usage.kind, usage.provider, usage.model, usage.input_tokens, usage.items, usage.cost_usd, usage.host,
+             usage.user_id),
+            ("embed", "openrouter", "qwen/qwen3-embedding-8b", 11, 2, 1.1e-07, "Nebius", 7),
+        )
+
+    @override_settings(LLM_BASE_URL="https://api.openai.com/v1")
+    def test_other_base_urls_get_no_provider_routing(self):
+        self.mod.embed(["x"], purpose="document_embeddings")
+        self.assertNotIn("extra_body", self.llm.embed_calls[0].kwargs)
+        self.assertEqual(self.llm.embed_calls[0].kwargs["dimensions"], 4)
+
+
+@override_settings(**EMBED_SETTINGS)
+class EmbeddingBatchTestCase(MockLLMMixin, TestCase):
+    """embedding_utils splits documents into EMBED_BATCH_SIZE requests and retries each on its own."""
+
+    llm_defaults = {"embedding": [1.0, 0.0, 0.0, 0.0]}
+
+    def test_documents_are_sent_in_batches(self):
+        from .embedding_utils import generate_embeddings_batch
+        vectors = generate_embeddings_batch(["a", "b", "c", "d", "e"])
+        self.assertEqual(len(vectors), 5)
+        self.assertEqual([call.kwargs["input"] for call in self.llm.embed_calls], [["a", "b"], ["c", "d"], ["e"]])
+        self.assertEqual({u.purpose for u in self.llm.usages}, {"document_embeddings"})
+
+    def test_a_failed_batch_is_retried_without_redoing_earlier_ones(self):
+        from .embedding_utils import generate_embeddings_batch
+        ok = self.llm.client.embeddings.create.side_effect
+        outcomes = iter([None, RuntimeError("429 rate limited"), None, None])
+
+        def flaky(*args, **kwargs):
+            error = next(outcomes)
+            if error:
+                raise error
+            return ok(*args, **kwargs)
+
+        self.llm.client.embeddings.create.side_effect = flaky
+        with mock.patch("library.embedding_utils.time.sleep") as sleep:
+            vectors = generate_embeddings_batch(["a", "b", "c", "d", "e"])
+        self.assertEqual(len(vectors), 5)
+        self.assertEqual(
+            [call.kwargs["input"] for call in self.llm.embed_calls], [["a", "b"], ["c", "d"], ["c", "d"], ["e"]]
+        )
+        sleep.assert_called_once_with(1)
+
+    def test_query_embedding_uses_the_instruction(self):
+        from .embedding_utils import generate_embedding
+        self.assertEqual(generate_embedding("  attention?  "), [1.0, 0.0, 0.0, 0.0])
+        self.assertEqual(self.llm.embed_calls[0].kwargs["input"], ["Instruct: Find the passage\nQuery:attention?"])
+        self.assertEqual(self.llm.usages[0].purpose, "query_embedding")
+
+
+class EmbeddingChecksTestCase(TestCase):
+    """System check library.E001 (EMBED_DIMENSIONS vs the vector columns) and W001 (old EMBEDDING_MODEL)."""
+
+    def test_default_settings_match_the_columns(self):
+        from .checks import embedding_dimension_errors
+        self.assertEqual(embedding_dimension_errors(), [])
+
+    @override_settings(EMBED_DIMENSIONS=768)
+    def test_mismatch_is_an_error(self):
+        from django.core import checks
+        errors = [e for e in checks.run_checks() if e.id == "library.E001"]
+        self.assertEqual(len(errors), 2)  # DocumentChunk and WebClipChunk
+        self.assertIn("EMBED_DIMENSIONS is 768", errors[0].msg)
+        self.assertIn(f"EMBED_DIMENSIONS={EMBEDDING_DIMENSIONS}", errors[0].hint)
+
+    @override_settings(EMBED_DIMENSIONS=768)
+    def test_celery_worker_refuses_to_start_on_a_mismatch(self):
+        from django.core.exceptions import ImproperlyConfigured
+        from config.celery import check_embedding_dimensions
+        with self.assertRaisesRegex(ImproperlyConfigured, "EMBED_DIMENSIONS is 768"):
+            check_embedding_dimensions()
+
+    def test_old_embedding_model_variable_warns(self):
+        import os
+        from .checks import check_removed_embedding_settings
+        with mock.patch.dict(os.environ, {"EMBEDDING_MODEL": "text-embedding-3-small"}):
+            [warning] = check_removed_embedding_settings()
+            self.assertEqual(warning.id, "library.W001")
+            del os.environ["EMBEDDING_MODEL"]
+            self.assertEqual(check_removed_embedding_settings(), [])
+
+
+class VectorSearchTestCase(TestCase):
+    """
+    The chunk tables' HNSW index must not starve filtered searches: rag.vector_search() turns on
+    pgvector's iterative scan, so a search filtered to a few rows still gets its LIMIT.
+    """
+
+    def setUp(self):
+        from .models import DocumentChunk
+        owner = User.objects.create_user(username="hnsw_owner", password="pw")
+        self.doc = Document.objects.create(
+            owner=owner, title="HNSW doc", has_embeddings=True,
+            file=SimpleUploadedFile("hnsw.pdf", b"%PDF fake", content_type="application/pdf"),
+        )
+        self.addCleanup(lambda: self.doc.file.storage.delete(self.doc.file.name))
+        # 30 chunks close to the query, then 5 far-away ones that the filter below selects. Each has a
+        # direction of its own (duplicate vectors make a poor HNSW graph).
+        def vec(head, i):
+            v = _vec(*head)
+            v[2 + i] = 0.1
+            return v
+
+        rows = [(i, vec((1.0, 0.0), i), 1) for i in range(30)]
+        rows += [(30 + i, vec((0.01 * i, 1.0), 30 + i), 7) for i in range(5)]  # chunk 34 is the closest
+        DocumentChunk.objects.bulk_create([
+            DocumentChunk(document=self.doc, chunk_index=i, page_number=0, text=f"chunk {i}", embedding=v, token_count=t)
+            for i, v, t in rows
+        ])
+        # Rebuild the index from this test's rows only: the kept test database's index also holds the
+        # rolled-back rows of earlier tests, which would make the scan below depend on test order.
+        from django.db import connection
+        with connection.cursor() as cursor:
+            cursor.execute("REINDEX INDEX doc_chunk_embedding_hnsw")
+        self.query = _vec(1.0, 0.0)
+
+    def force_hnsw_plan(self):
+        from django.db import connection
+        with connection.cursor() as cursor:
+            # Make the planner use the HNSW index (not a scan + sort), and keep its candidate list short.
+            cursor.execute("SET LOCAL enable_seqscan = off")
+            cursor.execute("SET LOCAL enable_sort = off")
+            cursor.execute("SET LOCAL hnsw.ef_search = 10")
+
+    def far_chunks(self):
+        from .models import DocumentChunk
+        return DocumentChunk.objects.filter(token_count=7)
+
+    def test_iterative_scan_is_set_inside_the_block(self):
+        from django.db import connection
+        from .services import rag
+        with rag.vector_search():
+            with connection.cursor() as cursor:
+                cursor.execute("SHOW hnsw.iterative_scan")
+                self.assertEqual(cursor.fetchone()[0], "strict_order")
+
+    def test_filtered_search_gets_its_limit_through_the_hnsw_index(self):
+        from pgvector.django import CosineDistance
+        from .services import rag
+        self.force_hnsw_plan()
+        plain = list(
+            self.far_chunks().annotate(distance=CosineDistance("embedding", self.query)).order_by("distance")[:5]
+        )
+        # Without iterative scans the index hands over its 10 nearest rows, none of which pass the filter.
+        self.assertLess(len(plain), 5)
+
+        found = rag.retrieve_chunks(self.query, self.far_chunks(), limit=5)
+        self.assertEqual([c.text for c in found], [f"chunk {30 + i}" for i in range(4, -1, -1)])
+
+    def test_semantic_search_endpoint_uses_it(self):
+        from .services import rag
+        self.force_hnsw_plan()
+        client = APIClient()
+        client.force_authenticate(self.doc.owner)
+        with override_settings(ENABLE_EMBEDDINGS=True), \
+                mock.patch("library.embedding_utils.generate_embedding", return_value=_vec(0.0, 1.0)), \
+                mock.patch.object(rag, "vector_search", wraps=rag.vector_search) as spy:
+            r = client.post("/api/v1/library/documents/semantic_search/", {"query": "far"}, format="json")
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertEqual([d["id"] for d in r.data["documents"]], [self.doc.id])
+        self.assertTrue(spy.called)
+
+
+@override_settings(LLM_API_KEY="test-key", ENABLE_EMBEDDINGS=True, CHUNK_SIZE=500, CHUNK_OVERLAP=50)
+class ReembedCommandTestCase(MockLLMMixin, TestCase):
+    """manage.py reembed rebuilds chunks for processed documents and web clips that have none."""
+
+    def setUp(self):
+        super().setUp()
+        from .models import ProcessingStatus, WebClip
+        self.user = User.objects.create_user(username="reembed_user", password="pw")
+        self.doc = Document.objects.create(
+            owner=self.user, title="reembed-paper", processing_status=ProcessingStatus.COMPLETED,
+            file=SimpleUploadedFile("reembed.pdf", _pdf_bytes(pages=["First page text.", "Second page text."]),
+                                    content_type="application/pdf"),
+        )
+        self.addCleanup(lambda: self.doc.file.storage.delete(self.doc.file.name))
+        self.pending = Document.objects.create(
+            owner=self.user, title="still processing", processing_status=ProcessingStatus.PENDING,
+            file=SimpleUploadedFile("pending.pdf", b"%PDF fake", content_type="application/pdf"),
+        )
+        self.addCleanup(lambda: self.pending.file.storage.delete(self.pending.file.name))
+        self.clip = WebClip.objects.create(
+            owner=self.user, url="https://example.org/a", title="Clip", extracted_text="Some clipped article text.",
+        )
+
+    def run_command(self, *args):
+        from io import StringIO
+        from django.core.management import call_command
+        out, err = StringIO(), StringIO()
+        call_command("reembed", *args, stdout=out, stderr=err)
+        return out.getvalue(), err.getvalue()
+
+    def test_dry_run_counts_without_ai_calls(self):
+        out, _ = self.run_command("--dry-run")
+        self.llm.assert_not_called()
+        self.assertIn("1 document(s) and 1 web clip(s)", out)
+        self.assertIn(f"document {self.doc.id}: 2 chunk(s)", out)
+        self.assertFalse(self.doc.chunks.exists())
+
+    def test_embeds_missing_documents_and_clips(self):
+        out, _ = self.run_command()
+        self.doc.refresh_from_db()
+        self.clip.refresh_from_db()
+        self.assertTrue(self.doc.has_embeddings)
+        self.assertEqual(list(self.doc.chunks.values_list("page_number", flat=True)), [0, 1])
+        self.assertTrue(self.clip.has_embeddings)
+        self.assertEqual(self.clip.chunks.count(), 1)
+        self.assertFalse(self.pending.chunks.exists())
+        self.assertEqual(
+            sorted(u.purpose for u in self.llm.usages), ["document_embeddings", "web_clip_embeddings"]
+        )
+        self.assertIn("2 item(s), 3 chunk(s)", out)
+
+        # Already embedded: a second run does nothing unless --all.
+        self.llm.usages.clear()
+        out, _ = self.run_command()
+        self.assertIn("0 document(s) and 0 web clip(s)", out)
+        self.run_command("--all")
+        self.assertEqual(len(self.llm.usages), 2)
+
+    def test_failures_are_reported_and_the_rest_continue(self):
+        self.llm.client.embeddings.create.side_effect = RuntimeError("provider down")
+        with mock.patch("library.embedding_utils.time.sleep"):
+            out, err = self.run_command()
+        self.assertIn(f"document {self.doc.id}: failed", err)
+        self.assertIn(f"web clip {self.clip.id}: failed", err)
+        self.assertIn("2 failed", out)
+
+    @override_settings(LLM_API_KEY="")
+    def test_needs_an_api_key(self):
+        from django.core.management.base import CommandError
+        with self.assertRaisesRegex(CommandError, "LLM_API_KEY"):
+            self.run_command()

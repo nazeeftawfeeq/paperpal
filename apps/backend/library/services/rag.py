@@ -14,17 +14,22 @@ Flow: ``retrieve_chunks()`` -> ``build_document_messages()`` / ``build_page_mess
 from __future__ import annotations
 
 import functools
+import logging
 import operator
 import re
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Iterable, Optional, Sequence
 
 from django.contrib.postgres.search import SearchQuery, SearchRank, SearchVector
+from django.db import DEFAULT_DB_ALIAS, connections, transaction
 from django.db.models import Case, IntegerField, Q, QuerySet, Value, When
 from pgvector.django import CosineDistance
 
 from ..models import DocumentChunk, DocumentShare
 from . import llm
+
+logger = logging.getLogger(__name__)
 
 # How much of the posted page text goes into the page-chat prompt.
 PAGE_CONTEXT_CHARS = 5000
@@ -189,6 +194,49 @@ def _lexical_search_query(query: str, quote: str) -> Optional[SearchQuery]:
     return functools.reduce(operator.or_, parts)
 
 
+# pgvector 0.8 added iterative index scans (``hnsw.iterative_scan``).
+ITERATIVE_SCAN_MIN_VERSION = (0, 8, 0)
+
+
+def _version(text: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in re.findall(r"\d+", text or "")[:3])
+
+
+@functools.lru_cache(maxsize=None)
+def _iterative_scan_supported(using: str) -> bool:
+    with connections[using].cursor() as cursor:
+        cursor.execute("SELECT extversion FROM pg_extension WHERE extname = 'vector'")
+        row = cursor.fetchone()
+    supported = bool(row) and _version(row[0]) >= ITERATIVE_SCAN_MIN_VERSION
+    if not supported:
+        logger.warning(
+            "pgvector %s has no iterative HNSW scans; filtered vector searches may return fewer rows",
+            row[0] if row else "(not installed)",
+        )
+    return supported
+
+
+@contextmanager
+def vector_search(using: str = DEFAULT_DB_ALIAS):
+    """
+    Run the vector searches inside this block with HNSW iterative scans (``strict_order``).
+
+    The chunk tables have one HNSW index over every user's chunks, and searches here are
+    filtered (one document, or the documents a user can see). An HNSW scan returns only its
+    ``hnsw.ef_search`` (40) nearest rows before the filter, so without this a user with a few
+    documents in a big table could get fewer results than asked for, or none. With it the
+    scan keeps going until the query has its ``LIMIT`` rows, in exact distance order.
+    ``SET LOCAL`` lasts for this transaction only, which also suits connection poolers.
+    Evaluate the querysets inside the block.
+    """
+    with transaction.atomic(using=using):
+        if _iterative_scan_supported(using):
+            with connections[using].cursor() as cursor:
+                cursor.execute("SET LOCAL hnsw.iterative_scan = strict_order")
+        yield
+
+
+@vector_search()
 def retrieve_chunks(query_embedding: Sequence[float], chunks: QuerySet, *, limit: int = 5) -> list[RetrievedChunk]:
     """The ``limit`` chunks from ``chunks`` closest to ``query_embedding``, best first."""
     rows = (
@@ -199,6 +247,7 @@ def retrieve_chunks(query_embedding: Sequence[float], chunks: QuerySet, *, limit
     return [_row_to_chunk(row) for row in rows]
 
 
+@vector_search()
 def hybrid_retrieve_chunks(
     query_embedding: Sequence[float],
     chunks: QuerySet,
