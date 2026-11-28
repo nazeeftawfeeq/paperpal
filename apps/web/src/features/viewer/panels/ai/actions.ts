@@ -13,6 +13,36 @@ export interface AIActionPayload {
 
 const MAX_SHORT_TERM_WORDS = 6;
 const MAX_SHORT_TERM_CHARS = 60;
+const MAX_SUGGESTED_QUESTIONS = 4;
+
+/** Universal fallback starter questions when a paper has no AI-generated ones yet. */
+export const DEFAULT_SUGGESTED_QUESTIONS: readonly string[] = [
+  "Summarise this paper",
+  "What method does it use?",
+  "What are the key findings?",
+  "What are the main limitations?",
+];
+
+/**
+ * Starter questions shown in an empty AI conversation: uses the paper's generated
+ * `suggested_questions` when available (deduped, non-empty, up to 4), falling back
+ * to universal research prompts rather than guessing from raw ASR terms.
+ */
+export function buildSuggestedQuestions(suggested: readonly string[] | null | undefined): string[] {
+  const seen = new Set<string>();
+  const cleaned: string[] = [];
+  for (const raw of suggested ?? []) {
+    if (typeof raw !== "string") continue;
+    const q = raw.replace(/\s+/g, " ").trim();
+    if (!q) continue;
+    const key = q.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    cleaned.push(q);
+    if (cleaned.length >= MAX_SUGGESTED_QUESTIONS) break;
+  }
+  return cleaned.length > 0 ? cleaned : [...DEFAULT_SUGGESTED_QUESTIONS];
+}
 
 function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

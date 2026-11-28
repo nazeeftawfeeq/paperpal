@@ -81,6 +81,8 @@ class DemoPaper:
     # The notebook page: ("heading" | "paragraph", text), ("quote", index into marks),
     # ("bullets", (item, ...)).
     note: tuple[tuple, ...] = ()
+    # Starter questions shown when the AI tab is empty.
+    suggested_questions: tuple[str, ...] = ()
 
 
 CHAIN_OF_THOUGHT = DemoPaper(
@@ -166,6 +168,12 @@ CHAIN_OF_THOUGHT = DemoPaper(
             "Open question: how much do the wording and order of the examples matter?",
         )),
     ),
+    suggested_questions=(
+        "How does chain-of-thought prompting work?",
+        "At what model scale do the gains emerge?",
+        "Which reasoning benchmarks improved the most?",
+        "What are the main limitations of this approach?",
+    ),
 )
 
 GRAVITATIONAL_WAVES = DemoPaper(
@@ -200,6 +208,12 @@ GRAVITATIONAL_WAVES = DemoPaper(
             resolved=True,
         ),
     ),
+    suggested_questions=(
+        "How did LIGO detect the GW150914 signal?",
+        "What were the masses and distance of the two black holes?",
+        "How did the team rule out noise and false alarms?",
+        "What does this detection confirm about general relativity?",
+    ),
 )
 
 ALPHAFOLD = DemoPaper(
@@ -231,6 +245,12 @@ ALPHAFOLD = DemoPaper(
             "underline", 2, "the width of a carbon atom is approximately 1.4 Å", PURPLE,
             comment="A sense of scale: the median error is smaller than the width of a carbon atom.",
         ),
+    ),
+    suggested_questions=(
+        "How does the Evoformer architecture predict 3D structure?",
+        "How accurate was AlphaFold on CASP14 compared to prior methods?",
+        "What role do multiple sequence alignments play?",
+        "What are AlphaFold's main limitations?",
     ),
 )
 
@@ -269,6 +289,12 @@ FALSE_FINDINGS = DemoPaper(
             RED, comment="Counter-intuitive: more teams chasing a question makes each finding less reliable.",
             tags=("corollaries", "discuss"),
         ),
+    ),
+    suggested_questions=(
+        "Why does Ioannidis argue most research findings are false?",
+        "How do study size and bias affect positive predictive value?",
+        "What are the six corollaries presented in the paper?",
+        "What changes does the paper recommend to improve reliability?",
     ),
 )
 

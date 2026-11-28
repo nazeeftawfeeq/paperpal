@@ -8,9 +8,9 @@ import {
   Folder as FolderIcon,
   Globe,
   Loader2,
-  Quote,
   RotateCw,
   Share2,
+  TextQuote,
   Trash2,
   Users,
   X,
@@ -322,7 +322,7 @@ function InspectorBody(props: InspectorPanelProps) {
               size="sm"
               onClick={() => props.onCite(activeDoc)}
             >
-              <Quote className="size-3.5" aria-hidden />
+              <TextQuote className="size-3.5" aria-hidden />
               Cite
             </Button>
           </div>

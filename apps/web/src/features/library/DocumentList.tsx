@@ -14,9 +14,9 @@ import {
   Info,
   Loader2,
   Pencil,
-  Quote,
   RotateCw,
   Share2,
+  TextQuote,
   Trash2,
   Upload,
   X,
@@ -287,7 +287,7 @@ export function DocumentList(props: DocumentListProps) {
         </Item>
         <Sep />
         <Item onSelect={() => props.onCite(doc)}>
-          <Quote aria-hidden />
+          <TextQuote aria-hidden />
           Cite
         </Item>
         <Item onSelect={() => props.onExport(doc)}>
@@ -850,7 +850,7 @@ export function DocumentList(props: DocumentListProps) {
                                   onClick={() => props.onCite(row.doc)}
                                   className="size-7 text-muted-foreground hover:text-foreground"
                                 >
-                                  <Quote className="size-3.5" aria-hidden />
+                                  <TextQuote className="size-3.5" aria-hidden />
                                 </Button>
                               </Tip>
                               <Tip

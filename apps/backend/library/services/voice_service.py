@@ -16,16 +16,13 @@ from django.conf import settings
 logger = logging.getLogger(__name__)
 
 
-TERMS_SYSTEM_PROMPT = """Extract technical terms from academic text for speech recognition.
+TERMS_SYSTEM_PROMPT = """Extract terms from academic text for speech recognition and concept lookup.
 
-Return a JSON object {"terms": [...]} whose "terms" array holds strings:
-- Author names (e.g., "Jan Niehues", "Supriti Sinhamahapatra")
-- Dataset/model names (e.g., "SLIDESPEECH", "SALMONN", "BERT")
-- Acronyms (e.g., "ASR", "NLP", "WER")
-- Technical terms (e.g., "transformer", "self-attention", "fine-tuning")
-- Organization names (e.g., "Karlsruhe Institute of Technology")
+Return a JSON object {"terms": [...], "names": [...]} where:
+- "terms" holds domain-specific technical terms, methods, architectures, dataset/model names, and acronyms (e.g., "transformer", "self-attention", "fine-tuning", "SLIDESPEECH", "SALMONN", "BERT", "ASR", "NLP", "WER"). Do NOT put people or organization names in "terms".
+- "names" holds author names and organization/institution names (e.g., "Jan Niehues", "Supriti Sinhamahapatra", "Karlsruhe Institute of Technology").
 
-Do NOT include:
+Do NOT include in either list:
 - Common words (the, this, however)
 - Section headers (Abstract, Introduction, Methods)
 - Generic phrases (this paper, our approach)
@@ -36,6 +33,14 @@ Return ONLY the JSON object, no explanation."""
 TERMS_PARAMS = {"temperature": 0.0, "max_tokens": 1000}
 
 
+class TermList(list):
+    """A list[str] of ASR terms that optionally remembers the concept-only subset."""
+
+    def __init__(self, items, *, concepts: Optional[list[str]] = None):
+        super().__init__(items)
+        self.concepts = concepts
+
+
 def terms_messages(text: str) -> list[dict]:
     """Messages for term extraction (input bounded by TERMS_CHARS_LIMIT, ~2k tokens)."""
     return [
@@ -44,29 +49,59 @@ def terms_messages(text: str) -> list[dict]:
     ]
 
 
-def clean_terms(data, max_terms: int = 50) -> list[str]:
-    """
-    The terms in a parsed reply: ``{"terms": [...]}``, any object holding one list, or a bare
-    list. Deduplicated case-insensitively, keeping the first spelling. Raises ``ValueError``
-    when the reply holds no list.
-    """
-    if isinstance(data, dict):
-        lists = [v for v in data.values() if isinstance(v, list)]
-        data = data.get("terms") if isinstance(data.get("terms"), list) else (lists[0] if len(lists) == 1 else None)
-    if not isinstance(data, list):
-        raise ValueError("terms reply holds no list")
-
-    seen_lower = set()
-    terms = []
-    for term in data:
-        if not isinstance(term, str):
+def _dedupe_strings(items, limit: int) -> list[str]:
+    seen_lower: set[str] = set()
+    cleaned: list[str] = []
+    for raw in items:
+        if not isinstance(raw, str):
             continue
-        term = term.strip()
+        term = " ".join(raw.split()).strip()
         if len(term) < 2 or term.lower() in seen_lower:
             continue
         seen_lower.add(term.lower())
-        terms.append(term)
-    return terms[:max_terms]
+        cleaned.append(term)
+        if len(cleaned) >= limit:
+            break
+    return cleaned
+
+
+def clean_terms_structured(data, max_terms: int = 50) -> tuple[list[str], Optional[list[str]]]:
+    """
+    Parse a terms reply into ``(all_terms, concepts_or_none)``.
+
+    Supports:
+    - ``{"terms": [...], "names": [...]}`` (new structured shape: concepts stay separate from
+      author/organization names, while ``all_terms`` keeps concepts first followed by names for ASR);
+    - ``{"terms": [...]}``, any object holding one list, or a bare list (legacy shapes:
+      ``concepts`` is ``None``).
+    Raises ``ValueError`` when the reply holds no list.
+    """
+    if isinstance(data, dict):
+        raw_terms = data.get("terms")
+        raw_names = data.get("names")
+        if isinstance(raw_terms, list) and isinstance(raw_names, list):
+            concepts = _dedupe_strings(raw_terms, max_terms)
+            combined = _dedupe_strings([*concepts, *raw_names], max_terms)
+            return combined, concepts
+        lists = [v for v in data.values() if isinstance(v, list)]
+        flat = raw_terms if isinstance(raw_terms, list) else (lists[0] if len(lists) == 1 else None)
+    else:
+        flat = data
+
+    if not isinstance(flat, list):
+        raise ValueError("terms reply holds no list")
+
+    return _dedupe_strings(flat, max_terms), None
+
+
+def clean_terms(data, max_terms: int = 50) -> list[str]:
+    """
+    The terms in a parsed reply: ``{"terms": [...], "names": [...]}``, ``{"terms": [...]}``,
+    any object holding one list, or a bare list. Deduplicated case-insensitively, keeping the
+    first spelling. Raises ``ValueError`` when the reply holds no list.
+    """
+    combined, _ = clean_terms_structured(data, max_terms)
+    return combined
 
 
 def extract_terms_with_llm(text: str, max_terms: int = 50, user=None) -> list[str]:
@@ -83,7 +118,8 @@ def extract_terms_with_llm(text: str, max_terms: int = 50, user=None) -> list[st
         max_terms: Maximum number of terms to return
 
     Returns:
-        List of unique technical terms, author names, and acronyms
+        List of unique technical terms, author names, and acronyms (a ``TermList`` carrying
+        ``.concepts`` when the model separated concepts from author/org names).
     """
     if not text or not text.strip():
         return []
@@ -92,9 +128,9 @@ def extract_terms_with_llm(text: str, max_terms: int = 50, user=None) -> list[st
         from . import llm
 
         data, _ = llm.chat_json(terms_messages(text), purpose="terms", user=user, **TERMS_PARAMS)
-        terms = clean_terms(data, max_terms)
+        terms, concepts = clean_terms_structured(data, max_terms)
         logger.info(f"LLM extracted {len(terms)} terms from {min(len(text), settings.TERMS_CHARS_LIMIT)} chars")
-        return terms
+        return TermList(terms, concepts=concepts)
     except Exception as e:
         logger.error(f"LLM term extraction failed, using regex fallback: {e}")
         return extract_terms_regex(text)[:max_terms]
