@@ -3,6 +3,8 @@ from django.db.models import Q
 from rest_framework import permissions
 from django.contrib.auth.models import AbstractBaseUser
 
+from accounts.demo import is_demo_user
+
 from .models import (
     Document,
     Folder,
@@ -64,22 +66,31 @@ def effective_role_for_document(user: AbstractBaseUser, document: Document) -> O
 class DocumentPermission(permissions.BasePermission):
     """
     SAFE (GET/HEAD/OPTIONS): viewer+
-    POST (create doc): authenticated user (becomes owner)
-    PATCH/PUT/DELETE: owner only
+    POST (create doc): authenticated non-demo user (becomes owner)
+    PATCH/PUT/DELETE: owner only (demo cannot delete)
     """
 
+    DEMO_BLOCKED_ACTIONS = frozenset(
+        {"create", "bulk_upload", "clip_from_web", "destroy", "cancel_processing"}
+    )
+
     def has_permission(self, request, view) -> bool:
-        if request.method in permissions.SAFE_METHODS:
-            return request.user.is_authenticated  # queryset will restrict
-        if request.method == "POST":
-            return request.user.is_authenticated
-        # For object-scoped methods, defer to has_object_permission
-        return request.user.is_authenticated
+        if not request.user.is_authenticated:
+            return False
+        if is_demo_user(request.user):
+            action = getattr(view, "action", None)
+            if request.method == "DELETE" or action in self.DEMO_BLOCKED_ACTIONS:
+                self.message = "The demo account cannot upload or delete documents."
+                return False
+        return True
 
     def has_object_permission(self, request, view, obj: Document) -> bool:
         if request.method in permissions.SAFE_METHODS:
             role = effective_role_for_document(request.user, obj)
             return role_at_least(role, ShareRole.VIEWER)
+        if request.method == "DELETE" and is_demo_user(request.user):
+            self.message = "The demo account cannot delete documents."
+            return False
         if request.method in ("PATCH", "PUT", "DELETE"):
             # Only owner can modify/delete
             return obj.owner_id == request.user.id
@@ -93,20 +104,25 @@ class DocumentPermission(permissions.BasePermission):
 class FolderPermission(permissions.BasePermission):
     """
     SAFE: viewer+
-    POST (create folder): authenticated (becomes owner)
-    PATCH/PUT/DELETE/MOVE: owner only
+    POST (create folder): authenticated non-demo user (becomes owner)
+    PATCH/PUT/DELETE/MOVE: owner only (demo cannot create or delete)
     """
+
     def has_permission(self, request, view) -> bool:
-        if request.method in permissions.SAFE_METHODS:
-            return request.user.is_authenticated
-        if request.method == "POST":
-            return request.user.is_authenticated
-        return request.user.is_authenticated
+        if not request.user.is_authenticated:
+            return False
+        if is_demo_user(request.user) and request.method in ("POST", "DELETE"):
+            self.message = "The demo account cannot create or delete folders."
+            return False
+        return True
 
     def has_object_permission(self, request, view, obj: Folder) -> bool:
         if request.method in permissions.SAFE_METHODS:
             role = effective_role_for_folder(request.user, obj)
             return role_at_least(role, ShareRole.VIEWER)
+        if request.method == "DELETE" and is_demo_user(request.user):
+            self.message = "The demo account cannot delete folders."
+            return False
         if request.method in ("PATCH", "PUT", "DELETE"):
             # Only owner can modify/delete
             return obj.owner_id == request.user.id

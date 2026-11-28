@@ -16,9 +16,22 @@ Including another URLconf
 """
 from django.conf import settings
 from django.conf.urls.static import static
+from django.contrib import admin
 from django.urls import path, include
 
+from accounts.admin import throttled_admin_login
+
 urlpatterns = [
+    path("_allauth/", include("allauth.headless.urls")),
+    path("accounts/", include("allauth.urls")),
     path("api/v1/accounts/", include("accounts.urls")),
     path("api/v1/library/", include("library.urls")),
-] + static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+]
+
+if settings.ADMIN_URL:
+    urlpatterns += [
+        path(f"{settings.ADMIN_URL}login/", throttled_admin_login, name="throttled_admin_login"),
+        path(settings.ADMIN_URL, admin.site.urls),
+    ]
+
+urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

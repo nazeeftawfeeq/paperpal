@@ -6,6 +6,8 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.demo import DisallowDemoWrite
+
 from ..models import Document, DocumentShare, Folder, FolderShare
 from ..permissions import effective_role_for_document, effective_role_for_folder
 from ..serializers import (
@@ -31,7 +33,7 @@ from ._helpers import (
 
 class FolderShareViewSet(viewsets.ModelViewSet):
     serializer_class = FolderShareSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, DisallowDemoWrite]
 
     def get_queryset(self):
         u = self.request.user
@@ -223,7 +225,7 @@ class FolderShareViewSet(viewsets.ModelViewSet):
 
 class DocumentShareViewSet(viewsets.ModelViewSet):
     serializer_class = DocumentShareSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated, DisallowDemoWrite]
 
     def get_queryset(self):
         u = self.request.user
