@@ -329,7 +329,7 @@ def generate_embeddings_for_document(document: Document, full_text: str, page_te
         return 0
 
     if not llm.is_configured("embed"):
-        logger.warning(f"Document {document.id}: OPENAI_API_KEY not set, skipping embeddings")
+        logger.warning(f"Document {document.id}: LLM_API_KEY not set, skipping embeddings")
         return 0
 
     if not full_text or not full_text.strip():
@@ -865,7 +865,29 @@ def cleanup_expired_exports():
     }
 
 
-WEB_CLIP_EMBED_BATCH = 100
+def embed_web_clip(clip: WebClip) -> int:
+    """
+    Chunk and embed a web clip's text into WebClipChunks, replacing any it had.
+    Returns the number of chunks. Raises the provider's error if embedding fails.
+    """
+    from .embedding_utils import chunk_text, generate_embeddings_batch
+
+    content = (clip.extracted_text or "").strip()
+    chunks = [(text.strip(), tokens) for text, tokens in chunk_text(content) if text and text.strip()]
+    embeddings = generate_embeddings_batch(
+        [text for text, _ in chunks], purpose="web_clip_embeddings", user=clip.owner_id
+    ) if chunks else []
+    chunk_objects = [
+        WebClipChunk(web_clip=clip, chunk_index=index, text=text, embedding=embedding, token_count=tokens)
+        for index, ((text, tokens), embedding) in enumerate(zip(chunks, embeddings))
+    ]
+    with transaction.atomic():
+        WebClipChunk.objects.filter(web_clip=clip).delete()
+        WebClipChunk.objects.bulk_create(chunk_objects)
+        clip.has_embeddings = bool(chunk_objects)
+        clip.save(update_fields=['has_embeddings'])
+    logger.info(f"Web clip {clip.id}: created {len(chunk_objects)} chunks")
+    return len(chunk_objects)
 
 
 @shared_task(bind=True, max_retries=3)
@@ -877,8 +899,6 @@ def process_web_clip_task(self, web_clip_id: int):
     request returns without waiting on the LLM. Safe to retry: a summary that
     already exists is kept and chunks are rebuilt from scratch.
     """
-    from .embedding_utils import chunk_text, generate_embeddings_batch
-
     try:
         clip = WebClip.objects.get(id=web_clip_id)
     except WebClip.DoesNotExist:
@@ -906,29 +926,7 @@ def process_web_clip_task(self, web_clip_id: int):
         if content and settings.ENABLE_EMBEDDINGS:
             clip.processing_status = ProcessingStatus.GENERATING_EMBEDDINGS
             clip.save(update_fields=['processing_status'])
-
-            chunks = [(text.strip(), tokens) for text, tokens in chunk_text(content) if text and text.strip()]
-            chunk_objects = []
-            for start in range(0, len(chunks), WEB_CLIP_EMBED_BATCH):
-                batch = chunks[start:start + WEB_CLIP_EMBED_BATCH]
-                embeddings = generate_embeddings_batch(
-                    [text for text, _ in batch], purpose="web_clip_embeddings", user=clip.owner_id
-                )
-                for offset, ((text, tokens), embedding) in enumerate(zip(batch, embeddings)):
-                    chunk_objects.append(WebClipChunk(
-                        web_clip=clip,
-                        chunk_index=start + offset,
-                        text=text,
-                        embedding=embedding,
-                        token_count=tokens,
-                    ))
-
-            with transaction.atomic():
-                WebClipChunk.objects.filter(web_clip=clip).delete()
-                WebClipChunk.objects.bulk_create(chunk_objects)
-                clip.has_embeddings = bool(chunk_objects)
-                clip.save(update_fields=['has_embeddings'])
-            logger.info(f"Web clip {web_clip_id}: created {len(chunk_objects)} chunks")
+            embed_web_clip(clip)
 
         clip.processing_status = ProcessingStatus.COMPLETED
         clip.save(update_fields=['processing_status'])

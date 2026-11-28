@@ -8,10 +8,12 @@ Every call site goes through these wrappers instead of building its own client, 
   (specs/ai-cost-limits.md);
 - switching providers (specs/ai-providers.md) is a change to this file and settings only.
 
-Providers: chat goes to OpenRouter (``LLM_BASE_URL`` / ``LLM_API_KEY``), with the routing
-options built in ``_chat_request`` sent on every request: a ``models`` fallback list, the
-``LLM_PROVIDER_PREFERENCES`` provider routing and ``LLM_REASONING_EFFORT``. Embeddings and
-transcription still use OpenAI (``OPENAI_API_KEY``) until specs/ai-providers.md Phases B and D.
+Providers: chat and embeddings go to OpenRouter (``LLM_BASE_URL`` / ``LLM_API_KEY``). Chat sends
+the routing options built in ``_chat_request`` on every request: a ``models`` fallback list, the
+``LLM_PROVIDER_PREFERENCES`` provider routing and ``LLM_REASONING_EFFORT``. Embeddings
+(``EMBED_MODEL``) ask for ``EMBED_DIMENSIONS`` and are cut down and L2-normalised to it if a host
+returns more; search queries get the ``EMBED_QUERY_INSTRUCTION`` prefix, documents don't.
+Transcription still uses OpenAI (``OPENAI_API_KEY``) until specs/ai-providers.md Phase D.
 OCR still runs locally through ocrmypdf (tasks.run_ocr_and_overwrite), so there is no ocr()
 wrapper yet.
 
@@ -24,6 +26,7 @@ from __future__ import annotations
 import functools
 import json
 import logging
+import math
 import re
 from dataclasses import dataclass
 from typing import Any, Callable, Iterator, Optional
@@ -36,7 +39,8 @@ logger = logging.getLogger(__name__)
 
 # Which provider serves each kind of call (reported in Usage.provider).
 CHAT_PROVIDER = "openrouter"
-OPENAI_PROVIDER = "openai"  # embeddings until Phase B, transcription until Phase D
+EMBED_PROVIDER = "openrouter"
+OPENAI_PROVIDER = "openai"  # transcription until Phase D
 # OpenRouter rejects a ``models`` fallback list longer than this.
 MAX_FALLBACK_MODELS = 3
 
@@ -121,9 +125,9 @@ def _text(value: Any) -> Optional[str]:
 
 def _credentials(kind: str) -> tuple[str, Optional[str]]:
     """``(api_key, base_url)`` for a kind of call: "chat", "embed" or "transcribe"."""
-    if kind == "chat":
+    if kind in ("chat", "embed"):
         return settings.LLM_API_KEY, (settings.LLM_BASE_URL or None)
-    if kind in ("embed", "transcribe"):
+    if kind == "transcribe":
         return settings.OPENAI_API_KEY, None
     raise ValueError(f"Unknown AI call kind: {kind!r}")
 
@@ -469,23 +473,96 @@ def chat_stream(
 
 
 # ---------------------------------------------------------------------------
-# Embeddings and transcription (OpenAI until Phases B and D)
+# Embeddings (OpenRouter)
 # ---------------------------------------------------------------------------
 
-def embed(texts: list[str], *, purpose: str, user: Any = None) -> list[list[float]]:
-    """Embed ``texts`` (non-empty strings) in one request. Returns vectors in input order."""
+# "document": text to be found (chunks); "query": what a reader searches with.
+EMBED_INPUT_TYPES = ("document", "query")
+# Qwen3-Embedding's query format, as its model card writes it: the task, then the query.
+QUERY_TEMPLATE = "Instruct: {instruction}\nQuery:{query}"
+
+
+class EmbeddingError(ValueError):
+    """The provider's reply can't be stored: wrong number of vectors, or too few dimensions."""
+
+
+def query_input(text: str) -> str:
+    """``text`` as a search query is embedded: after ``EMBED_QUERY_INSTRUCTION``, when one is set."""
+    instruction = settings.EMBED_QUERY_INSTRUCTION
+    return QUERY_TEMPLATE.format(instruction=instruction, query=text) if instruction else text
+
+
+def fit_dimensions(vector: list[float], dimensions: int) -> list[float]:
+    """
+    ``vector`` cut to its first ``dimensions`` values and L2-normalised.
+
+    For a host that ignores the ``dimensions`` parameter. Qwen3-Embedding is trained with
+    Matryoshka representation learning, so a prefix of its vector is itself a good embedding
+    (a truncated 4096-d vector and the 1024-d one a host returns had cosine 0.998). A vector of
+    the right size is normalised too, so every stored vector has unit length.
+    Raises ``EmbeddingError`` for a shorter or all-zero vector.
+    """
+    if len(vector) < dimensions:
+        raise EmbeddingError(f"embedding has {len(vector)} dimensions, expected at least {dimensions}")
+    head = [float(x) for x in vector[:dimensions]]
+    norm = math.sqrt(math.fsum(x * x for x in head))
+    if not norm or not math.isfinite(norm):
+        raise EmbeddingError("embedding has no usable values")
+    return [x / norm for x in head]
+
+
+def embed(
+    texts: list[str],
+    *,
+    purpose: str,
+    user: Any = None,
+    input_type: str = "document",
+) -> list[list[float]]:
+    """
+    Embed ``texts`` (non-empty strings) in one request. Returns ``EMBED_DIMENSIONS``-long unit
+    vectors in input order.
+
+    ``input_type="query"`` embeds search queries (each gets ``query_input``'s instruction);
+    ``"document"`` embeds text to be found, as it is. Callers split large lists into batches
+    (``embedding_utils.generate_embeddings_batch``). Raises the provider's exception, or
+    ``EmbeddingError`` for a reply that can't be stored.
+    """
+    if input_type not in EMBED_INPUT_TYPES:
+        raise ValueError(f"Unknown embedding input type: {input_type!r}")
     if not texts:
         return []
-    model = settings.EMBEDDING_MODEL
-    response = get_client("embed").embeddings.create(model=model, input=texts, encoding_format="float")
-    vectors = [item.embedding for item in sorted(response.data, key=lambda item: item.index)]
+    model = settings.EMBED_MODEL
+    dimensions = settings.EMBED_DIMENSIONS
+    inputs = [query_input(text) for text in texts] if input_type == "query" else list(texts)
+    params: dict[str, Any] = {
+        "model": model, "input": inputs, "encoding_format": "float", "dimensions": dimensions,
+    }
+    if _is_openrouter() and settings.LLM_PROVIDER_PREFERENCES:
+        params["extra_body"] = {"provider": dict(settings.LLM_PROVIDER_PREFERENCES)}
+    response = get_client("embed").embeddings.create(**params)
     usage = getattr(response, "usage", None)
+    host = _text(getattr(response, "provider", None))
+    # Reported before the reply is checked: a reply that can't be stored was still paid for.
     _report(Usage(
-        kind="embed", purpose=purpose, provider=OPENAI_PROVIDER, model=model,
-        input_tokens=getattr(usage, "prompt_tokens", 0) or 0, items=len(texts),
-        user_id=_user_id(user),
+        kind="embed", purpose=purpose, provider=EMBED_PROVIDER, model=model,
+        input_tokens=getattr(usage, "prompt_tokens", 0) or 0, items=len(inputs),
+        user_id=_user_id(user), cost_usd=_number(getattr(usage, "cost", None)), host=host,
     ))
-    return vectors
+
+    items = sorted(response.data or [], key=lambda item: item.index)
+    if len(items) != len(inputs):
+        raise EmbeddingError(f"asked for {len(inputs)} embeddings, got {len(items)} (host={host})")
+    sizes = {len(item.embedding) for item in items}
+    if max(sizes) > dimensions:
+        logger.info(
+            "Embeddings from host=%s came back with %s dimensions; truncating to %s", host, sorted(sizes), dimensions,
+        )
+    return [fit_dimensions(item.embedding, dimensions) for item in items]
+
+
+# ---------------------------------------------------------------------------
+# Transcription (OpenAI until Phase D)
+# ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
