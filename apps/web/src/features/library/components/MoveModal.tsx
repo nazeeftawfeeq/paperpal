@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listFolders, createFolder } from "../../../lib/api";
 import {
   Folder as FolderIcon,
@@ -24,6 +24,26 @@ type Node = {
   loaded?: boolean;
 };
 
+type ExpandedKey = number | "root";
+
+function updateNode(node: Node, targetId: number, fn: (n: Node) => Node): Node {
+  if (node.id === targetId) return fn(node);
+  if (!node.children?.length) return node;
+  return {
+    ...node,
+    children: node.children.map((c) => updateNode(c, targetId, fn)),
+  };
+}
+
+function findNodeInTree(id: number | null, node: Node): Node | null {
+  if (node.id === id) return node;
+  for (const c of node.children ?? []) {
+    const got = findNodeInTree(id, c);
+    if (got) return got;
+  }
+  return null;
+}
+
 export default function MoveModal({
   open,
   currentFolderId,
@@ -38,7 +58,10 @@ export default function MoveModal({
     loaded: false,
     children: [],
   });
-  const [expanded, setExpanded] = useState<Set<number | "root">>(
+  const rootRef = useRef<Node>(root);
+  rootRef.current = root;
+
+  const [expanded, setExpanded] = useState<Set<ExpandedKey>>(
     new Set(["root"])
   );
   const [selected, setSelected] = useState<number | null>(
@@ -51,22 +74,14 @@ export default function MoveModal({
   );
   const inputRef = useRef<HTMLInputElement | null>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    // autofocus search
-    setTimeout(() => inputRef.current?.focus(), 0);
-    // load all folders recursively on open
-    loadChildren(null, true);
-    setSelected(currentFolderId ?? null);
-  }, [open, currentFolderId]);
-
-  const loadChildren = async (parentId: number | null, recursive = false) => {
+  const loadChildren = useCallback(async (parentId: number | null, recursive = false) => {
     // avoid duplicate fetch if already loaded
-    const key = parentId === null ? "root" : parentId;
+    const key: ExpandedKey = parentId === null ? "root" : parentId;
+    const currentRoot = rootRef.current;
     const isLoaded =
       parentId === null
-        ? root.loaded && (root.children?.length ?? 0) >= 0
-        : !!findNode(parentId)?.loaded;
+        ? currentRoot.loaded && (currentRoot.children?.length ?? 0) >= 0
+        : !!findNodeInTree(parentId, currentRoot)?.loaded;
 
     if (isLoaded && !recursive) return;
 
@@ -91,7 +106,7 @@ export default function MoveModal({
       );
     }
 
-    setExpanded((e) => new Set(e).add(key as any));
+    setExpanded((e) => new Set(e).add(key));
 
     // Recursively load children of all folders
     if (recursive) {
@@ -99,40 +114,30 @@ export default function MoveModal({
         await loadChildren(node.id, true);
       }
     }
-  };
+  }, []);
 
-  const updateNode = (
-    node: Node,
-    targetId: number,
-    fn: (n: Node) => Node
-  ): Node => {
-    if (node.id === targetId) return fn(node);
-    if (!node.children?.length) return node;
-    return {
-      ...node,
-      children: node.children.map((c) => updateNode(c, targetId, fn)),
-    };
-  };
+  useEffect(() => {
+    if (!open) return;
+    // autofocus search
+    setTimeout(() => inputRef.current?.focus(), 0);
+    // load all folders recursively on open
+    loadChildren(null, true);
+    setSelected(currentFolderId ?? null);
+  }, [open, currentFolderId, loadChildren]);
 
-  const findNode = (id: number | null, node: Node = root): Node | null => {
-    if (node.id === id) return node;
-    for (const c of node.children ?? []) {
-      const got = findNode(id, c);
-      if (got) return got;
-    }
-    return null;
-  };
+  const findNode = (id: number | null, node: Node = root): Node | null =>
+    findNodeInTree(id, node);
 
   const toggle = async (id: number | null) => {
-    const key = id === null ? "root" : id;
+    const key: ExpandedKey = id === null ? "root" : id;
     const next = new Set(expanded);
-    if (expanded.has(key as any)) {
-      next.delete(key as any);
+    if (expanded.has(key)) {
+      next.delete(key);
       setExpanded(next);
       return;
     }
     // expanding
-    setExpanded(next.add(key as any));
+    setExpanded(next.add(key));
     await loadChildren(id);
   };
 
@@ -145,9 +150,8 @@ export default function MoveModal({
     // focus the newly created
     setSelected(folder.id);
     // expand parent for visibility
-    setExpanded((e) =>
-      new Set(e).add((parentId === null ? "root" : parentId) as any)
-    );
+    const key: ExpandedKey = parentId === null ? "root" : parentId;
+    setExpanded((e) => new Set(e).add(key));
   };
 
   const filteredTree = useMemo(() => {
@@ -174,8 +178,8 @@ export default function MoveModal({
 
   const renderNode = (n: Node, depth = 0) => {
     const isRoot = n.id === null;
-    const key = isRoot ? "root" : n.id!;
-    const isExpanded = expanded.has(key as any);
+    const key: ExpandedKey = isRoot ? "root" : n.id!;
+    const isExpanded = expanded.has(key);
     const hasChildren = (n.children?.length ?? 0) > 0;
     const isSelected = selected === n.id;
     const isHovered = hoveredNode === (isRoot ? null : n.id);

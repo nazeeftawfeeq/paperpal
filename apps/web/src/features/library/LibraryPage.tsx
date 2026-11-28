@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Document, Folder, CombinedSearchResult, WebClip } from "../../lib/api";
 import {
   listDocumentsByFolder,
@@ -28,7 +28,7 @@ import MoveModal from "./components/MoveModal";
 import ShareModal from "./components/ShareModal";
 import { UploadProgressModal } from "./components/UploadProgressModal";
 import SearchResultsModal from "./components/SearchResultsModal";
-import { useUploadProgressContext } from "../../contexts/UploadProgressContext";
+import { useUploadProgressContext } from "../../contexts/useUploadProgressContext";
 import { CitationsModal } from "../citations/CitationsModal";
 import { ExportDialog } from "../export/ExportDialog";
 import { ExportList } from "../export/ExportList";
@@ -417,6 +417,44 @@ export default function LibraryPage() {
     return () => document.removeEventListener("click", handleGlobalClick, true);
   }, [selectionMode]);
 
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      // For webclips view, only fetch webclips (no folders/docs)
+      if (viewMode === "webclips") {
+        const clips = await listWebClips();
+        setWebclips(clips);
+        setDocs([]);
+        setFolders([]);
+        setSel(null);
+        setSelWebclip(null);
+      } else if (viewMode === "all") {
+        // Fetch everything - docs, folders, and webclips
+        const [d, f, clips] = await Promise.all([
+          listDocumentsByFolder(currentFolderId ?? null, viewMode),
+          listFolders(currentFolderId ?? null, viewMode),
+          listWebClips(),
+        ]);
+        setDocs(d);
+        setFolders(f);
+        setWebclips(clips);
+        if (!d.length) setSel(null);
+      } else {
+        // home or shared-with-me: just docs and folders
+        const [d, f] = await Promise.all([
+          listDocumentsByFolder(currentFolderId ?? null, viewMode),
+          listFolders(currentFolderId ?? null, viewMode),
+        ]);
+        setDocs(d);
+        setFolders(f);
+        setWebclips([]);
+        if (!d.length) setSel(null);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [currentFolderId, viewMode]);
+
   // Auto-refresh when uploads complete
   useEffect(() => {
     const completedUploads = uploads.filter((u) => u.status === "completed");
@@ -429,7 +467,7 @@ export default function LibraryPage() {
         load();
       }
     }
-  }, [uploads, currentFolderId]);
+  }, [uploads, currentFolderId, load]);
 
   // Load on (folderId, viewMode)
   useEffect(() => {
@@ -1392,44 +1430,6 @@ export default function LibraryPage() {
 
   const getOwnerAvatarName = (item: Folder | Document) =>
     item.owner || item.share_info?.shared_by || "User";
-
-  async function load() {
-    setLoading(true);
-    try {
-      // For webclips view, only fetch webclips (no folders/docs)
-      if (viewMode === "webclips") {
-        const clips = await listWebClips();
-        setWebclips(clips);
-        setDocs([]);
-        setFolders([]);
-        setSel(null);
-        setSelWebclip(null);
-      } else if (viewMode === "all") {
-        // Fetch everything - docs, folders, and webclips
-        const [d, f, clips] = await Promise.all([
-          listDocumentsByFolder(currentFolderId ?? null, viewMode),
-          listFolders(currentFolderId ?? null, viewMode),
-          listWebClips(),
-        ]);
-        setDocs(d);
-        setFolders(f);
-        setWebclips(clips);
-        if (!d.length) setSel(null);
-      } else {
-        // home or shared-with-me: just docs and folders
-        const [d, f] = await Promise.all([
-          listDocumentsByFolder(currentFolderId ?? null, viewMode),
-          listFolders(currentFolderId ?? null, viewMode),
-        ]);
-        setDocs(d);
-        setFolders(f);
-        setWebclips([]);
-        if (!d.length) setSel(null);
-      }
-    } finally {
-      setLoading(false);
-    }
-  }
 
   // Column sorting handlers
   const handleSort = (field: SortField) => {

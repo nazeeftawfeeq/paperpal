@@ -21,7 +21,7 @@ import { Toaster } from "../../components/ui/sonner";
 import { TooltipProvider } from "../../components/ui/tooltip";
 import { getDocument, getReadingState, type Document, type ReadingState } from "../../lib/api";
 import { cn } from "../../lib/utils";
-import { useUser } from "../../contexts/UserContext";
+import { useUser } from "../../contexts/useUser";
 import ShareModal from "../library/components/ShareModal";
 import { ExportDialog } from "../export/ExportDialog";
 import { useExports } from "../export/useExports";

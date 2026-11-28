@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from "react";
+import axios from "axios";
 import { getDocumentProcessingStatus } from "../../../lib/api";
 import type { UploadItem } from "../types/upload";
 
@@ -105,9 +106,13 @@ export function useUploadProgress() {
                 status.progress,
                 status.error
               );
-            } catch (error: any) {
+            } catch (error: unknown) {
               // Don't log errors if request was aborted
-              if (error.name !== 'CanceledError' && error.name !== 'AbortError') {
+              const isAborted =
+                axios.isCancel(error) ||
+                (error instanceof Error &&
+                  (error.name === "CanceledError" || error.name === "AbortError"));
+              if (!isAborted) {
                 console.error(`Failed to fetch status for document ${upload.id}:`, error);
               }
             }
@@ -147,10 +152,11 @@ export function useUploadProgress() {
 
   // Cleanup on unmount
   useEffect(() => {
+    const timeouts = completedTimeouts.current;
     return () => {
       // Clear all timeouts
-      completedTimeouts.current.forEach((timeout) => clearTimeout(timeout));
-      completedTimeouts.current.clear();
+      timeouts.forEach((timeout) => clearTimeout(timeout));
+      timeouts.clear();
     };
   }, []);
 
