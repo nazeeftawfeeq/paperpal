@@ -79,13 +79,13 @@ export default function LibraryPage() {
   const folderLabel = data.crumbs[data.crumbs.length - 1]?.name || VIEW_LABELS[data.viewMode];
 
   return (
-    <div className="tw:flex tw:h-full tw:flex-col tw:overflow-hidden tw:bg-background tw:text-foreground">
+    <div className="flex h-full flex-col overflow-hidden bg-background text-foreground">
       <input
         ref={filesInputRef}
         type="file"
         accept="application/pdf,.pdf"
         multiple
-        className="tw:hidden"
+        className="hidden"
         onChange={async (e) => {
           const files = Array.from(e.target.files || []);
           e.target.value = "";
@@ -98,7 +98,7 @@ export default function LibraryPage() {
         multiple
         // @ts-expect-error webkitdirectory is a non-standard directory picker attribute
         webkitdirectory=""
-        className="tw:hidden"
+        className="hidden"
         onChange={async (e) => {
           const files = Array.from(e.target.files || []);
           e.target.value = "";
@@ -117,7 +117,7 @@ export default function LibraryPage() {
         searchInputRef={searchInputRef}
       />
 
-      <div className="tw:flex tw:min-h-0 tw:flex-1 tw:overflow-hidden">
+      <div className="flex min-h-0 flex-1 overflow-hidden">
         <LibrarySidebar
           open={sidebarOpen}
           isOverlay={viewport.isOverlay}
@@ -149,7 +149,7 @@ export default function LibraryPage() {
           onRemoveExport={(id) => void exportsState.remove(id)}
         />
 
-        <main className="tw:min-w-0 tw:flex-1 tw:overflow-hidden tw:bg-background">
+        <main className="min-w-0 flex-1 overflow-hidden bg-background">
           {data.showingSemantic ? (
             <SemanticSearchResults
               query={data.submittedSemanticQuery}

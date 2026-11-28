@@ -48,7 +48,7 @@ export function UploadProgressModal({
   const summary = summarize(uploads);
 
   const list = (
-    <div className="tw:max-h-[60dvh] tw:overflow-y-auto tw:sm:max-h-96">
+    <div className="max-h-[60dvh] overflow-y-auto sm:max-h-96">
       {uploads.map((upload) => (
         <UploadProgressItem
           key={upload.id}
@@ -65,10 +65,10 @@ export function UploadProgressModal({
     return (
       <Sheet open={open && uploads.length > 0} onOpenChange={onOpenChange}>
         <SheetTrigger asChild>{trigger}</SheetTrigger>
-        <SheetContent side="bottom" className="tw:gap-0 tw:overflow-hidden tw:p-0">
-          <SheetHeader className="tw:border-b tw:border-border tw:px-4 tw:py-3">
-            <SheetTitle className="tw:text-sm">Uploads</SheetTitle>
-            <SheetDescription className="tw:text-xs tw:tabular-nums">{summary}</SheetDescription>
+        <SheetContent side="bottom" className="gap-0 overflow-hidden p-0">
+          <SheetHeader className="border-b border-border px-4 py-3">
+            <SheetTitle className="text-sm">Uploads</SheetTitle>
+            <SheetDescription className="text-xs tabular-nums">{summary}</SheetDescription>
           </SheetHeader>
           {list}
         </SheetContent>
@@ -79,10 +79,10 @@ export function UploadProgressModal({
   return (
     <Popover open={open && uploads.length > 0} onOpenChange={onOpenChange}>
       <PopoverTrigger asChild>{trigger}</PopoverTrigger>
-      <PopoverContent align="end" sideOffset={8} className="tw:w-96 tw:overflow-hidden tw:p-0">
-        <div className="tw:flex tw:items-baseline tw:justify-between tw:gap-2 tw:border-b tw:border-border tw:bg-muted/40 tw:px-3.5 tw:py-2.5">
-          <span className="tw:text-sm tw:font-semibold tw:text-foreground">Uploads</span>
-          <span className="tw:text-xs tw:tabular-nums tw:text-muted-foreground">{summary}</span>
+      <PopoverContent align="end" sideOffset={8} className="w-96 overflow-hidden p-0">
+        <div className="flex items-baseline justify-between gap-2 border-b border-border bg-muted/40 px-3.5 py-2.5">
+          <span className="text-sm font-semibold text-foreground">Uploads</span>
+          <span className="text-xs tabular-nums text-muted-foreground">{summary}</span>
         </div>
         {list}
       </PopoverContent>

@@ -270,36 +270,36 @@ export default function ConnectExtensionPage() {
   const name = displayName(currentUser);
 
   return (
-    <div className="pp-ui tw:h-full tw:w-full tw:overflow-y-auto tw:bg-canvas tw:text-foreground">
-      <div className="tw:mx-auto tw:flex tw:min-h-full tw:w-full tw:max-w-[500px] tw:flex-col tw:justify-center tw:px-5 tw:py-8">
+    <div className="h-full w-full overflow-y-auto bg-canvas text-foreground">
+      <div className="mx-auto flex min-h-full w-full max-w-[500px] flex-col justify-center px-5 py-8">
         {/* Top mark + Back link */}
-        <div className="tw:mb-5 tw:flex tw:items-center tw:justify-between">
+        <div className="mb-5 flex items-center justify-between">
           <Link
             to="/library"
-            className="tw:inline-flex tw:items-center tw:gap-1.5 tw:text-xs tw:font-medium tw:text-muted-foreground tw:transition-colors tw:hover:text-foreground"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
           >
-            <ArrowLeft className="tw:size-3.5" aria-hidden="true" />
+            <ArrowLeft className="size-3.5" aria-hidden="true" />
             <span>Back to library</span>
           </Link>
-          <div className="tw:flex tw:items-center tw:gap-1.5">
-            <span className="tw:inline-flex tw:size-6 tw:items-center tw:justify-center tw:rounded-md tw:bg-primary/10 tw:text-primary">
-              <BookOpen className="tw:size-3.5" aria-hidden="true" />
+          <div className="flex items-center gap-1.5">
+            <span className="inline-flex size-6 items-center justify-center rounded-md bg-primary/10 text-primary">
+              <BookOpen className="size-3.5" aria-hidden="true" />
             </span>
-            <span className="tw:text-xs tw:font-semibold tw:tracking-tight">PaperPal</span>
+            <span className="text-xs font-semibold tracking-tight">PaperPal</span>
           </div>
         </div>
 
         {/* Main card */}
-        <main className="tw:rounded-xl tw:border tw:border-border tw:bg-card tw:p-6 tw:shadow-xs tw:sm:p-7">
-          <div className="tw:flex tw:items-start tw:gap-3">
-            <span className="tw:mt-0.5 tw:inline-flex tw:size-9 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-lg tw:border tw:border-border tw:bg-muted tw:text-foreground">
-              <Puzzle className="tw:size-4" aria-hidden="true" />
+        <main className="rounded-xl border border-border bg-card p-6 shadow-xs sm:p-7">
+          <div className="flex items-start gap-3">
+            <span className="mt-0.5 inline-flex size-9 shrink-0 items-center justify-center rounded-lg border border-border bg-muted text-foreground">
+              <Puzzle className="size-4" aria-hidden="true" />
             </span>
             <div>
-              <h1 className="tw:text-lg tw:font-semibold tw:tracking-tight tw:text-foreground">
+              <h1 className="text-lg font-semibold tracking-tight text-foreground">
                 Connect Chrome extension
               </h1>
-              <p className="tw:mt-1 tw:text-sm tw:leading-relaxed tw:text-muted-foreground">
+              <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
                 Clip web pages, search your library, and ask questions about articles from Chrome.
               </p>
             </div>
@@ -307,26 +307,26 @@ export default function ConnectExtensionPage() {
 
           {/* Signed-in identity */}
           {currentUser && (
-            <div className="tw:mt-5 tw:flex tw:items-center tw:gap-3 tw:rounded-lg tw:border tw:border-border tw:bg-muted/45 tw:px-3.5 tw:py-2.5">
+            <div className="mt-5 flex items-center gap-3 rounded-lg border border-border bg-muted/45 px-3.5 py-2.5">
               <div
-                className="tw:flex tw:size-8 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-full tw:bg-primary/12 tw:text-xs tw:font-semibold tw:text-primary"
+                className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary/12 text-xs font-semibold text-primary"
                 aria-hidden="true"
               >
                 {userInitials(name)}
               </div>
-              <div className="tw:min-w-0 tw:flex-1">
-                <div className="tw:flex tw:items-center tw:gap-2">
-                  <span className="tw:truncate tw:text-sm tw:font-medium tw:text-foreground">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2">
+                  <span className="truncate text-sm font-medium text-foreground">
                     {name}
                   </span>
                   {isDemo && (
-                    <span className="tw:rounded tw:border tw:border-border tw:bg-background tw:px-1.5 tw:py-0.5 tw:text-[11px] tw:font-medium tw:text-muted-foreground">
+                    <span className="rounded border border-border bg-background px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
                       Demo
                     </span>
                   )}
                 </div>
                 {currentUser.email && (
-                  <p className="tw:truncate tw:text-xs tw:text-muted-foreground">
+                  <p className="truncate text-xs text-muted-foreground">
                     {currentUser.email}
                   </p>
                 )}
@@ -336,12 +336,12 @@ export default function ConnectExtensionPage() {
 
           {/* Demo account restriction */}
           {isDemo ? (
-            <div className="tw:mt-5 tw:space-y-4">
+            <div className="mt-5 space-y-4">
               <div
                 role="alert"
-                className="tw:flex tw:items-start tw:gap-2.5 tw:rounded-lg tw:border tw:border-border tw:bg-muted/40 tw:px-3.5 tw:py-3 tw:text-sm tw:leading-relaxed tw:text-muted-foreground"
+                className="flex items-start gap-2.5 rounded-lg border border-border bg-muted/40 px-3.5 py-3 text-sm leading-relaxed text-muted-foreground"
               >
-                <AlertCircle className="tw:mt-0.5 tw:size-4 tw:shrink-0 tw:text-foreground/70" />
+                <AlertCircle className="mt-0.5 size-4 shrink-0 text-foreground/70" />
                 <p>
                   The shared demo account can&apos;t connect the browser extension. Sign in with
                   Google or GitHub to clip pages into your own library.
@@ -350,10 +350,10 @@ export default function ConnectExtensionPage() {
               <Button
                 type="button"
                 variant="default"
-                className="tw:h-10 tw:w-full"
+                className="h-10 w-full"
                 onClick={handleSignOutForOAuth}
               >
-                <LogOut className="tw:size-4" aria-hidden="true" />
+                <LogOut className="size-4" aria-hidden="true" />
                 <span>Sign out and use Google or GitHub</span>
               </Button>
             </div>
@@ -365,26 +365,26 @@ export default function ConnectExtensionPage() {
                   role={statusMessage.kind === "error" ? "alert" : "status"}
                   className={
                     statusMessage.kind === "success"
-                      ? "tw:mt-5 tw:flex tw:items-start tw:gap-2.5 tw:rounded-lg tw:border tw:border-primary/25 tw:bg-primary/5 tw:px-3.5 tw:py-2.5 tw:text-sm tw:text-foreground"
+                      ? "mt-5 flex items-start gap-2.5 rounded-lg border border-primary/25 bg-primary/5 px-3.5 py-2.5 text-sm text-foreground"
                       : statusMessage.kind === "error"
-                        ? "tw:mt-5 tw:flex tw:items-start tw:gap-2.5 tw:rounded-lg tw:border tw:border-destructive/30 tw:bg-destructive/5 tw:px-3.5 tw:py-2.5 tw:text-sm tw:text-destructive"
-                        : "tw:mt-5 tw:flex tw:items-start tw:gap-2.5 tw:rounded-lg tw:border tw:border-border tw:bg-muted/50 tw:px-3.5 tw:py-2.5 tw:text-sm tw:text-foreground"
+                        ? "mt-5 flex items-start gap-2.5 rounded-lg border border-destructive/30 bg-destructive/5 px-3.5 py-2.5 text-sm text-destructive"
+                        : "mt-5 flex items-start gap-2.5 rounded-lg border border-border bg-muted/50 px-3.5 py-2.5 text-sm text-foreground"
                   }
                 >
                   {statusMessage.kind === "success" ? (
-                    <CheckCircle2 className="tw:mt-0.5 tw:size-4 tw:shrink-0 tw:text-primary" />
+                    <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-primary" />
                   ) : (
-                    <AlertCircle className="tw:mt-0.5 tw:size-4 tw:shrink-0" />
+                    <AlertCircle className="mt-0.5 size-4 shrink-0" />
                   )}
-                  <span className="tw:leading-snug">{statusMessage.text}</span>
+                  <span className="leading-snug">{statusMessage.text}</span>
                 </div>
               )}
 
               {/* One-time manual fallback token (only when extension wasn't directly reachable) */}
               {manualToken && (
-                <div className="tw:mt-4 tw:rounded-lg tw:border tw:border-border tw:bg-muted/40 tw:p-3">
-                  <div className="tw:flex tw:items-center tw:justify-between tw:gap-2">
-                    <span className="tw:text-xs tw:font-medium tw:text-muted-foreground">
+                <div className="mt-4 rounded-lg border border-border bg-muted/40 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-muted-foreground">
                       One-time extension token
                     </span>
                     <Button
@@ -392,48 +392,48 @@ export default function ConnectExtensionPage() {
                       variant="outline"
                       size="sm"
                       onClick={handleCopyToken}
-                      className="pp-compact tw:h-7 tw:px-2.5 tw:text-xs"
+                      className="h-7 px-2.5 text-xs"
                     >
                       {copied ? (
-                        <Check className="tw:size-3.5 tw:text-primary" />
+                        <Check className="size-3.5 text-primary" />
                       ) : (
-                        <Copy className="tw:size-3.5" />
+                        <Copy className="size-3.5" />
                       )}
                       <span>{copied ? "Copied" : "Copy"}</span>
                     </Button>
                   </div>
-                  <code className="tw:mt-2 tw:block tw:break-all tw:rounded tw:bg-background tw:px-2.5 tw:py-2 tw:font-mono tw:text-xs tw:text-foreground tw:border tw:border-border/80">
+                  <code className="mt-2 block break-all rounded bg-background px-2.5 py-2 font-mono text-xs text-foreground border border-border/80">
                     {manualToken}
                   </code>
                 </div>
               )}
 
               {/* Primary connect action */}
-              <div className="tw:mt-5 tw:flex tw:flex-col tw:gap-2.5">
+              <div className="mt-5 flex flex-col gap-2.5">
                 <Button
                   type="button"
                   variant="default"
                   size="lg"
                   disabled={connecting || revokingId !== null}
                   onClick={handleConnect}
-                  className="tw:h-10 tw:w-full"
+                  className="h-10 w-full"
                 >
                   {connecting ? (
-                    <Loader2 className="tw:size-4 tw:animate-spin" aria-hidden="true" />
+                    <Loader2 className="size-4 animate-spin" aria-hidden="true" />
                   ) : (
-                    <KeyRound className="tw:size-4" aria-hidden="true" />
+                    <KeyRound className="size-4" aria-hidden="true" />
                   )}
                   <span>{connecting ? "Connecting…" : "Connect extension"}</span>
                 </Button>
               </div>
 
               {/* Active connections list */}
-              <section className="tw:mt-6 tw:border-t tw:border-border tw:pt-5">
-                <div className="tw:flex tw:items-center tw:justify-between tw:gap-2">
-                  <h2 className="tw:text-xs tw:font-semibold tw:uppercase tw:tracking-wider tw:text-muted-foreground">
+              <section className="mt-6 border-t border-border pt-5">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                     Active connections{" "}
                     {!loadingTokens && (
-                      <span className="tw:tabular-nums">({tokens.length})</span>
+                      <span className="tabular-nums">({tokens.length})</span>
                     )}
                   </h2>
                   {tokens.length > 0 && (
@@ -443,10 +443,10 @@ export default function ConnectExtensionPage() {
                       size="sm"
                       disabled={revokingId !== null || connecting}
                       onClick={handleRevokeAll}
-                      className="pp-compact tw:h-7 tw:px-2 tw:text-xs tw:text-destructive tw:hover:bg-destructive/10 tw:hover:text-destructive"
+                      className="h-7 px-2 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
                     >
                       {revokingId === "all" && (
-                        <Loader2 className="tw:size-3 tw:animate-spin" aria-hidden="true" />
+                        <Loader2 className="size-3 animate-spin" aria-hidden="true" />
                       )}
                       <span>Disconnect all</span>
                     </Button>
@@ -454,40 +454,40 @@ export default function ConnectExtensionPage() {
                 </div>
 
                 {loadingTokens ? (
-                  <div className="tw:mt-3 tw:flex tw:items-center tw:gap-2 tw:text-xs tw:text-muted-foreground">
-                    <Loader2 className="tw:size-3.5 tw:animate-spin" aria-hidden="true" />
+                  <div className="mt-3 flex items-center gap-2 text-xs text-muted-foreground">
+                    <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
                     <span>Loading connections…</span>
                   </div>
                 ) : loadError ? (
-                  <div className="tw:mt-3 tw:flex tw:items-center tw:justify-between tw:gap-2 tw:rounded-lg tw:border tw:border-border tw:bg-muted/40 tw:px-3 tw:py-2.5 tw:text-xs tw:text-muted-foreground">
+                  <div className="mt-3 flex items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2.5 text-xs text-muted-foreground">
                     <span>{loadError}</span>
                     <Button
                       type="button"
                       variant="outline"
                       size="sm"
                       onClick={loadTokens}
-                      className="pp-compact tw:h-7 tw:px-2 tw:text-xs"
+                      className="h-7 px-2 text-xs"
                     >
-                      <RefreshCw className="tw:size-3" />
+                      <RefreshCw className="size-3" />
                       <span>Retry</span>
                     </Button>
                   </div>
                 ) : tokens.length === 0 ? (
-                  <p className="tw:mt-2.5 tw:text-xs tw:leading-relaxed tw:text-muted-foreground">
+                  <p className="mt-2.5 text-xs leading-relaxed text-muted-foreground">
                     No active extension connections yet.
                   </p>
                 ) : (
-                  <ul className="tw:mt-3 tw:divide-y tw:divide-border tw:rounded-lg tw:border tw:border-border">
+                  <ul className="mt-3 divide-y divide-border rounded-lg border border-border">
                     {tokens.map((t) => (
                       <li
                         key={t.id}
-                        className="tw:flex tw:items-center tw:justify-between tw:gap-3 tw:px-3 tw:py-2.5"
+                        className="flex items-center justify-between gap-3 px-3 py-2.5"
                       >
-                        <div className="tw:min-w-0">
-                          <div className="tw:font-mono tw:text-xs tw:font-medium tw:text-foreground">
+                        <div className="min-w-0">
+                          <div className="font-mono text-xs font-medium text-foreground">
                             {t.token_prefix}…
                           </div>
-                          <div className="tw:mt-0.5 tw:text-[11px] tw:text-muted-foreground tw:tabular-nums">
+                          <div className="mt-0.5 text-[11px] text-muted-foreground tabular-nums">
                             Created {formatRelative(t.created_at)} ·{" "}
                             {t.last_used_at
                               ? `Last used ${formatRelative(t.last_used_at)}`
@@ -501,12 +501,12 @@ export default function ConnectExtensionPage() {
                           disabled={revokingId !== null || connecting}
                           onClick={() => handleRevokeOne(t.id)}
                           aria-label={`Revoke connection ${t.token_prefix}`}
-                          className="pp-compact tw:h-7 tw:shrink-0 tw:px-2 tw:text-xs tw:text-muted-foreground tw:hover:bg-destructive/10 tw:hover:text-destructive"
+                          className="h-7 shrink-0 px-2 text-xs text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                         >
                           {revokingId === t.id ? (
-                            <Loader2 className="tw:size-3.5 tw:animate-spin" aria-hidden="true" />
+                            <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
                           ) : (
-                            <Trash2 className="tw:size-3.5" aria-hidden="true" />
+                            <Trash2 className="size-3.5" aria-hidden="true" />
                           )}
                           <span>Revoke</span>
                         </Button>

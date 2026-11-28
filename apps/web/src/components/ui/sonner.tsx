@@ -1,11 +1,10 @@
 import type * as React from "react";
 import { Toaster as Sonner, type ToasterProps } from "sonner";
 
-/** Toasts for the new UI. `theme` follows the viewer's light/dark setting. */
+/** Global toasts wired to ThemeProvider's light/dark theme. */
 function Toaster(props: ToasterProps) {
   return (
     <Sonner
-      className="pp-ui"
       position="bottom-right"
       style={
         {

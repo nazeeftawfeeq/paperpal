@@ -76,11 +76,11 @@ function useShortcuts(commands: ViewerCommand[], setPaletteOpen: (open: boolean)
 
 function Keys({ spec }: { spec: string }) {
   return (
-    <span className="tw:inline-flex tw:items-center tw:gap-0.5 tw:align-middle">
+    <span className="inline-flex items-center gap-0.5 align-middle">
       {keyLabels(spec).map((k, i) => (
         <kbd
           key={i}
-          className="tw:inline-flex tw:h-5 tw:min-w-5 tw:items-center tw:justify-center tw:rounded tw:border tw:border-border tw:bg-muted tw:px-1 tw:font-sans tw:text-[11px] tw:leading-none tw:font-medium tw:text-muted-foreground"
+          className="inline-flex h-5 min-w-5 items-center justify-center rounded border border-border bg-muted px-1 font-sans text-[11px] leading-none font-medium text-muted-foreground"
         >
           {k}
         </kbd>
@@ -141,7 +141,7 @@ function Palette({ commands }: { commands: ViewerCommand[] }) {
                     onSelect={() => run(c.run)}
                   >
                     {Icon && <Icon />}
-                    <span className="tw:truncate">{c.label}</span>
+                    <span className="truncate">{c.label}</span>
                     {c.keys?.[0] && (
                       <CommandShortcut>
                         <Keys spec={c.keys[0]} />
@@ -175,28 +175,28 @@ function ShortcutsSheet({ commands }: { commands: ViewerCommand[] }) {
   const { shortcutsOpen, setShortcutsOpen } = useViewer();
   return (
     <Dialog open={shortcutsOpen} onOpenChange={setShortcutsOpen}>
-      <DialogContent className="tw:sm:max-w-3xl">
+      <DialogContent className="sm:max-w-3xl">
         <DialogHeader>
           <DialogTitle>Keyboard shortcuts</DialogTitle>
           <DialogDescription>
             Press <Keys spec="Mod+K" /> for every command, or <Keys spec="?" /> to see this again.
           </DialogDescription>
         </DialogHeader>
-        <div className="tw:columns-1 tw:gap-8 tw:sm:columns-2">
+        <div className="columns-1 gap-8 sm:columns-2">
           {COMMAND_GROUPS.map((group) => {
             const rows = commands.filter((c) => c.group === group && c.keys?.length);
             if (!rows.length) return null;
             return (
-              <section key={group} className="tw:mb-5 tw:break-inside-avoid">
-                <h3 className="tw:mb-1.5 tw:text-xs tw:font-semibold tw:tracking-wide tw:text-muted-foreground tw:uppercase">{group}</h3>
-                <dl className="tw:grid tw:grid-cols-[1fr_auto] tw:gap-x-4 tw:gap-y-1.5 tw:text-sm">
+              <section key={group} className="mb-5 break-inside-avoid">
+                <h3 className="mb-1.5 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{group}</h3>
+                <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1.5 text-sm">
                   {rows.map((c) => (
                     <Fragment key={c.id}>
-                      <dt className="tw:font-normal">{c.label}</dt>
-                      <dd className="tw:m-0 tw:flex tw:flex-wrap tw:items-center tw:justify-end tw:gap-1.5">
+                      <dt className="font-normal">{c.label}</dt>
+                      <dd className="m-0 flex flex-wrap items-center justify-end gap-1.5">
                         {c.keys!.slice(0, 2).map((k, i) => (
                           <Fragment key={k}>
-                            {i > 0 && <span className="tw:text-xs tw:text-muted-foreground">or</span>}
+                            {i > 0 && <span className="text-xs text-muted-foreground">or</span>}
                             <Keys spec={k} />
                           </Fragment>
                         ))}

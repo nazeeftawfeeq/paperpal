@@ -34,14 +34,14 @@ export function CommentPinRenderer({ annotation, hovered, selected }: Annotation
       data-comment-pin={annotation.nm ?? ""}
       data-resolved={resolved ? "true" : "false"}
       className={cn(
-        "tw:relative tw:flex tw:size-full tw:items-center tw:justify-center tw:transition-transform tw:duration-150",
-        (hovered || selected) && "tw:scale-110",
-        resolved && "tw:opacity-70",
+        "relative flex size-full items-center justify-center transition-transform duration-150",
+        (hovered || selected) && "scale-110",
+        resolved && "opacity-70",
       )}
     >
       <svg
         viewBox="0 0 28 28"
-        className="tw:size-full tw:overflow-visible"
+        className="size-full overflow-visible"
         style={{
           filter: selected
             ? "drop-shadow(0 0 0 1.5px var(--ring)) drop-shadow(0 2px 4px rgba(0,0,0,0.28))"

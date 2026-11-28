@@ -73,7 +73,7 @@ function ThemeSwatch({ theme }: { theme: Theme }) {
   return (
     <span
       aria-hidden
-      className="tw:flex tw:size-4 tw:items-center tw:justify-center tw:rounded-full tw:text-[8px] tw:leading-none tw:font-semibold tw:ring-1 tw:ring-black/15"
+      className="flex size-4 items-center justify-center rounded-full text-[8px] leading-none font-semibold ring-1 ring-black/15"
       style={{ background: paper, color: ink }}
     >
       A
@@ -95,11 +95,11 @@ function Avatars({ people }: { people: Collaborator[] }) {
   if (people.length < 2) return null;
   const shown = people.slice(0, 4);
   return (
-    <div className="tw:mr-1 tw:hidden tw:items-center tw:-space-x-1.5 tw:lg:flex" aria-label={`${people.length} people have access`}>
+    <div className="mr-1 hidden items-center -space-x-1.5 lg:flex" aria-label={`${people.length} people have access`}>
       {shown.map(({ user, role }) => (
         <Tip key={`${user.id}-${user.username}`} label={`${user.first_name || user.username} · ${role}`}>
           <span
-            className="tw:flex tw:size-7 tw:items-center tw:justify-center tw:rounded-full tw:text-[10px] tw:font-semibold tw:text-white tw:ring-2 tw:ring-background"
+            className="flex size-7 items-center justify-center rounded-full text-[10px] font-semibold text-white ring-2 ring-background"
             style={{ background: AVATAR_COLORS[(user.id || user.username.length) % AVATAR_COLORS.length] }}
           >
             {initials(user)}
@@ -107,7 +107,7 @@ function Avatars({ people }: { people: Collaborator[] }) {
         </Tip>
       ))}
       {people.length > shown.length && (
-        <span className="tw:flex tw:size-7 tw:items-center tw:justify-center tw:rounded-full tw:bg-muted tw:text-[10px] tw:font-semibold tw:ring-2 tw:ring-background">
+        <span className="flex size-7 items-center justify-center rounded-full bg-muted text-[10px] font-semibold ring-2 ring-background">
           +{people.length - shown.length}
         </span>
       )}
@@ -200,15 +200,15 @@ export function TopBar({
       data-floating={floating || undefined}
       data-hidden={(floating && barHidden) || undefined}
       className={cn(
-        "pp-ui tw:z-30 tw:flex tw:h-12 tw:shrink-0 tw:items-center tw:gap-1 tw:border-b tw:border-border tw:px-2 tw:text-foreground",
+        " z-30 flex h-12 shrink-0 items-center gap-1 border-b border-border px-2 text-foreground",
         floating
           ? cn(
-              "tw:absolute tw:inset-x-0 tw:top-0 tw:pt-[env(safe-area-inset-top)] tw:transition-transform tw:duration-200 tw:ease-out",
+              "absolute inset-x-0 top-0 pt-[env(safe-area-inset-top)] transition-transform duration-200 ease-out",
               // Solid background on phones avoids a full-width GPU backdrop-blur pass over the live PDF canvas every frame.
-              phone ? "tw:bg-background" : "tw:bg-background/95 tw:backdrop-blur",
+              phone ? "bg-background" : "bg-background/95 backdrop-blur",
             )
-          : "tw:relative tw:bg-background",
-        floating && barHidden && "tw:-translate-y-full tw:shadow-none",
+          : "relative bg-background",
+        floating && barHidden && "-translate-y-full shadow-none",
       )}
     >
       <Tip label="Back to library" side="bottom">
@@ -227,7 +227,7 @@ export function TopBar({
               size="icon-sm"
               aria-label="Document sidebar"
               aria-pressed={railOpen}
-              className={cn(railOpen && "tw:bg-accent tw:text-primary")}
+              className={cn(railOpen && "bg-accent text-primary")}
               onClick={() => setRailOpen(!railOpen)}
             >
               <PanelLeft />
@@ -239,7 +239,7 @@ export function TopBar({
               size="icon-sm"
               aria-label="Search in document"
               aria-pressed={searchOpen}
-              className={cn(searchOpen && "tw:bg-accent tw:text-primary")}
+              className={cn(searchOpen && "bg-accent text-primary")}
               onClick={() => (searchOpen ? setRailOpen(false) : focusSearch())}
             >
               <Search />
@@ -248,20 +248,20 @@ export function TopBar({
         </>
       )}
 
-      <h1 className="tw:min-w-0 tw:flex-1 tw:truncate tw:px-1 tw:text-sm tw:font-semibold" title={title}>
+      <h1 className="min-w-0 flex-1 truncate px-1 text-sm font-semibold" title={title}>
         {title}
       </h1>
 
       {focusMode && (
         <Button variant="secondary" size="sm" onClick={() => setFocusMode(false)}>
-          <Minimize2 /> <span className="tw:hidden tw:sm:inline">Leave focus mode</span>
+          <Minimize2 /> <span className="hidden sm:inline">Leave focus mode</span>
         </Button>
       )}
 
       {!phone && (
         <>
           <PanelSwitcher />
-          {!focusMode && <Separator orientation="vertical" className="tw:mx-1 tw:data-[orientation=vertical]:h-5" />}
+          {!focusMode && <Separator orientation="vertical" className="mx-1 data-[orientation=vertical]:h-5" />}
           <Avatars people={people} />
           <Tip label={shareLabel} side="bottom">
             <Button variant="ghost" size="icon-sm" aria-label={shareLabel} onClick={onShare}>
@@ -282,7 +282,7 @@ export function TopBar({
             aria-label="Workspace panels"
             aria-pressed={panelOpen}
             data-unread-count={unreadCount}
-            className={cn("pp-top-btn tw:relative", panelOpen && "tw:bg-accent tw:text-primary")}
+            className={cn("pp-top-btn relative", panelOpen && "bg-accent text-primary")}
             onClick={() => setPanelOpen(!panelOpen)}
           >
             <PanelRight />
@@ -290,7 +290,7 @@ export function TopBar({
               <span
                 data-testid="phone-panels-unread"
                 aria-hidden
-                className="tw:pointer-events-none tw:absolute tw:top-1.5 tw:right-1.5 tw:size-2 tw:rounded-full tw:bg-primary tw:ring-2 tw:ring-background"
+                className="pointer-events-none absolute top-1.5 right-1.5 size-2 rounded-full bg-primary ring-2 ring-background"
               />
             )}
           </Button>
@@ -301,10 +301,10 @@ export function TopBar({
         <DropdownMenu>
           <PopoverAnchor asChild>
             {/* data-pinned keeps the bar out while the export list is open (AutoHideBar). */}
-            <span className="tw:relative tw:inline-flex" data-pinned={(exportsOpen && exports.length > 0) || undefined}>
+            <span className="relative inline-flex" data-pinned={(exportsOpen && exports.length > 0) || undefined}>
               <Tip label="More" side="bottom">
                 <DropdownMenuTrigger asChild>
-                  <Button variant="ghost" size="icon-sm" className="pp-top-btn tw:data-[state=open]:bg-accent" aria-label="More">
+                  <Button variant="ghost" size="icon-sm" className="pp-top-btn data-[state=open]:bg-accent" aria-label="More">
                     <Ellipsis />
                   </Button>
                 </DropdownMenuTrigger>
@@ -312,14 +312,14 @@ export function TopBar({
               {running > 0 && (
                 <span
                   aria-label={`${running} export${running > 1 ? "s" : ""} in progress`}
-                  className="tw:pointer-events-none tw:absolute tw:top-0.5 tw:right-0.5 tw:flex tw:size-3.5 tw:items-center tw:justify-center tw:rounded-full tw:bg-primary tw:text-[9px] tw:font-semibold tw:text-primary-foreground tw:ring-2 tw:ring-background"
+                  className="pointer-events-none absolute top-0.5 right-0.5 flex size-3.5 items-center justify-center rounded-full bg-primary text-[9px] font-semibold text-primary-foreground ring-2 ring-background"
                 >
                   {running}
                 </span>
               )}
             </span>
           </PopoverAnchor>
-          <DropdownMenuContent align="end" className="tw:w-64">
+          <DropdownMenuContent align="end" className="w-64">
             {phone && (
               <>
                 <DropdownMenuItem onSelect={onShare}>
@@ -356,7 +356,7 @@ export function TopBar({
               <DropdownMenuSubTrigger>
                 <SunMoon /> Theme
               </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent className="tw:w-40">
+              <DropdownMenuSubContent className="w-40">
                 <DropdownMenuRadioGroup value={theme} onValueChange={(t) => setTheme(t as Theme)}>
                   {THEMES.map((t) => (
                     <DropdownMenuRadioItem key={t} value={t}>
@@ -390,13 +390,13 @@ export function TopBar({
         </DropdownMenu>
         <PopoverContent
           align="end"
-          className="tw:w-80 tw:p-2"
+          className="w-80 p-2"
           aria-label="Exports"
           // It opens as the export dialog closes, which hands the focus back elsewhere: only a
           // click outside or Escape closes it.
           onFocusOutside={(e) => e.preventDefault()}
         >
-          <div className="tw:px-2 tw:pb-1 tw:text-xs tw:font-medium tw:text-muted-foreground">Exports</div>
+          <div className="px-2 pb-1 text-xs font-medium text-muted-foreground">Exports</div>
           <ExportList exports={exports} {...exportActions} />
         </PopoverContent>
       </Popover>

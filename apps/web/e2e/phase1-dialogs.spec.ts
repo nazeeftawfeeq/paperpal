@@ -30,7 +30,6 @@ test.describe('Phase 1 — Global theme, toasts, and migrated dialogs (owner)', 
     await page.getByRole('button', { name: 'Account menu' }).click()
     await page.getByRole('button', { name: 'Dark mode' }).click()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
-    await expect(page.locator('html')).toHaveAttribute('data-bs-theme', 'dark')
 
     // Viewer inherits global Dark mode
     await openReading(page)

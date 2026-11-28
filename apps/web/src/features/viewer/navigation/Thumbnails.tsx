@@ -25,21 +25,21 @@ function ThumbChrome({ page, current, onPick }: { page: PageContextValue; curren
         aria-current={current ? "page" : undefined}
         data-page-index={page.pageIndex}
         className={cn(
-          "tw:absolute tw:inset-x-0 tw:top-0 tw:rounded-[3px] tw:outline-offset-2 tw:transition-shadow",
-          current ? "tw:ring-[3px] tw:ring-primary" : "tw:ring-1 tw:ring-black/10 tw:hover:ring-2 tw:hover:ring-primary/50",
+          "absolute inset-x-0 top-0 rounded-[3px] outline-offset-2 transition-shadow",
+          current ? "ring-[3px] ring-primary" : "ring-1 ring-black/10 hover:ring-2 hover:ring-primary/50",
         )}
         style={{ bottom: page.frame.bottom }}
         onClick={() => onPick(page.pageIndex)}
       />
       {hits > 0 && (
-        <span className="tw:pointer-events-none tw:absolute tw:top-1 tw:right-1 tw:rounded-full tw:bg-[#FF9632] tw:px-1.5 tw:text-[10px] tw:leading-4 tw:font-semibold tw:text-black/80 tw:shadow-sm">
+        <span className="pointer-events-none absolute top-1 right-1 rounded-full bg-[#FF9632] px-1.5 text-[10px] leading-4 font-semibold text-black/80 shadow-sm">
           {hits}
         </span>
       )}
       <span
         className={cn(
-          "tw:pointer-events-none tw:absolute tw:inset-x-0 tw:bottom-0 tw:flex tw:items-end tw:justify-center tw:text-xs tw:tabular-nums",
-          current ? "tw:font-semibold tw:text-primary" : "tw:text-muted-foreground",
+          "pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-center text-xs tabular-nums",
+          current ? "font-semibold text-primary" : "text-muted-foreground",
         )}
         style={{ height: page.frame.bottom }}
       >
@@ -70,14 +70,14 @@ export function Thumbnails() {
   }, [thumbs, rotation, pageCount]);
 
   return (
-    <div className="tw:relative tw:min-h-0 tw:flex-1" data-testid="thumbnails">
+    <div className="relative min-h-0 flex-1" data-testid="thumbnails">
       {pages.length === 0 ? (
         <div
           role="status"
           aria-label="Loading page thumbnails"
-          className="tw:flex tw:h-full tw:items-center tw:justify-center tw:gap-2 tw:p-4 tw:text-xs tw:text-muted-foreground"
+          className="flex h-full items-center justify-center gap-2 p-4 text-xs text-muted-foreground"
         >
-          <Loader2 className="tw:size-4 tw:animate-spin" aria-hidden /> Loading pages…
+          <Loader2 className="size-4 animate-spin" aria-hidden /> Loading pages…
         </div>
       ) : (
         <Stage

@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import axios from "axios";
 import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
-import { ArrowUp, BookOpen, ExternalLink, Loader2 } from "lucide-react";
+import { BookOpen, ExternalLink, Loader2 } from "lucide-react";
+import viewerPreviewDark from "../../assets/viewer-preview-dark.webp";
+import viewerPreviewLight from "../../assets/viewer-preview-light.webp";
 import { Button } from "../../components/ui/button";
+import { useTheme } from "../../contexts/ThemeContext";
 import { useUser } from "../../contexts/useUser";
 import {
   demoLogin,
@@ -63,125 +66,30 @@ function GitHubIcon({ className }: { className?: string }) {
 }
 
 /**
- * Hairline-bordered architectural preview of the PaperPal PDF viewer (placeholder to be replaced
- * with a real high-DPI viewer screenshot in ui-revamp.md Phase 3).
+ * Framed high-DPI screenshot of the PaperPal PDF viewer showing a seeded CC-BY paper
+ * with highlights, an area annotation, and a grounded AI answer with inline citations.
  */
-function ViewerShowcasePlaceholder() {
+function ViewerShowcase() {
+  const { effectiveTheme } = useTheme();
+  const isDark = effectiveTheme === "dark";
+
   return (
-    <div
-      className="tw:flex tw:w-full tw:max-w-[680px] tw:flex-col tw:gap-3"
-      aria-hidden="true"
-    >
-      <div className="tw:overflow-hidden tw:rounded-xl tw:border tw:border-border tw:bg-background tw:shadow-sm">
-        {/* Static 40px top bar matching the renovated viewer */}
-        <div className="tw:flex tw:h-10 tw:items-center tw:justify-between tw:border-b tw:border-border tw:bg-background tw:px-3.5">
-          <div className="tw:flex tw:items-center tw:gap-2 tw:min-w-0">
-            <span className="tw:size-2 tw:rounded-full tw:bg-border" />
-            <span className="tw:truncate tw:text-xs tw:font-medium tw:text-foreground">
-              Attention Is All You Need
-            </span>
-            <span className="tw:text-[11px] tw:text-muted-foreground tw:tabular-nums">
-              p. 2 / 15
-            </span>
-          </div>
-          <div className="tw:flex tw:items-center tw:gap-1 tw:rounded-md tw:bg-muted tw:p-0.5 tw:text-[11px]">
-            <span className="tw:rounded tw:bg-background tw:px-2 tw:py-0.5 tw:font-medium tw:text-foreground tw:shadow-2xs">
-              AI
-            </span>
-            <span className="tw:px-2 tw:py-0.5 tw:text-muted-foreground">Notes</span>
-            <span className="tw:px-2 tw:py-0.5 tw:text-muted-foreground">Log</span>
-          </div>
-        </div>
-
-        {/* Workspace split: PDF page on --canvas + docked AI panel */}
-        <div className="tw:grid tw:grid-cols-[1.18fr_0.82fr] tw:bg-canvas">
-          {/* Paper canvas */}
-          <div className="tw:p-5 tw:border-r tw:border-border">
-            <div className="tw:rounded-md tw:border tw:border-border/80 tw:bg-card tw:p-5 tw:shadow-2xs">
-              <p className="tw:font-serif tw:text-[15px] tw:font-medium tw:leading-snug tw:text-foreground">
-                Attention Is All You Need
-              </p>
-              <p className="tw:mt-1 tw:text-[10.5px] tw:text-muted-foreground">
-                Ashish Vaswani, Noam Shazeer, Niki Parmar, Jakob Uszkoreit et al. · 2017
-              </p>
-
-              <div className="tw:mt-4 tw:space-y-2.5 tw:text-[11px] tw:leading-[1.6] tw:text-foreground/85">
-                <p className="tw:text-[10px] tw:font-semibold tw:uppercase tw:tracking-wider tw:text-muted-foreground">
-                  1 Introduction
-                </p>
-                <p>
-                  Recurrent neural networks, long short-term memory and gated recurrent neural
-                  networks in particular, have been firmly established as state of the art
-                  approaches in sequence modeling.
-                </p>
-                <p>
-                  <mark className="tw:rounded-[2px] tw:bg-ann-yellow/55 tw:px-0.5 tw:text-foreground">
-                    Attention mechanisms have become an integral part of compelling sequence
-                    modeling, allowing modeling of dependencies without regard to their distance
-                    in the input or output sequences.
-                  </mark>
-                </p>
-                <p className="tw:text-foreground/70">
-                  In this work we propose the Transformer, a model architecture eschewing
-                  recurrence and instead relying entirely on an attention mechanism to draw
-                  global dependencies between input and output.
-                </p>
-              </div>
-            </div>
-          </div>
-
-          {/* Docked AI panel */}
-          <div className="tw:flex tw:flex-col tw:justify-between tw:bg-background tw:p-4">
-            <div className="tw:space-y-3">
-              <div className="tw:ml-4 tw:rounded-lg tw:bg-muted tw:px-3 tw:py-2 tw:text-[11px] tw:leading-relaxed tw:text-foreground">
-                Why does the Transformer drop recurrence completely?
-              </div>
-
-              <div className="tw:space-y-2 tw:text-[11px] tw:leading-relaxed tw:text-foreground/90">
-                <p>
-                  Recurrent models process tokens sequentially, which prevents parallelization
-                  across training examples and makes learning long-range dependencies harder
-                  <span className="tw:ml-1 tw:inline-flex tw:items-center tw:rounded tw:bg-primary/12 tw:px-1 tw:py-0.5 tw:text-[10px] tw:font-medium tw:text-primary tw:tabular-nums">
-                    1
-                  </span>
-                  .
-                </p>
-                <p>
-                  Self-attention connects any two positions in constant path length, letting the
-                  model capture global dependencies in parallel
-                  <span className="tw:ml-1 tw:inline-flex tw:items-center tw:rounded tw:bg-primary/12 tw:px-1 tw:py-0.5 tw:text-[10px] tw:font-medium tw:text-primary tw:tabular-nums">
-                    2
-                  </span>
-                  .
-                </p>
-              </div>
-
-              <div className="tw:rounded-md tw:border tw:border-border tw:bg-muted/40 tw:px-2.5 tw:py-2">
-                <div className="tw:flex tw:items-center tw:justify-between tw:text-[10px] tw:text-muted-foreground">
-                  <span className="tw:font-medium tw:text-foreground">[1] Excerpt</span>
-                  <span className="tw:tabular-nums">Page 2</span>
-                </div>
-                <p className="tw:mt-1 tw:line-clamp-2 tw:text-[10.5px] tw:leading-snug tw:text-muted-foreground">
-                  “...allowing modeling of dependencies without regard to their distance in the
-                  input or output sequences.”
-                </p>
-              </div>
-            </div>
-
-            <div className="tw:mt-4 tw:flex tw:items-center tw:justify-between tw:rounded-md tw:border tw:border-border tw:bg-background tw:px-2.5 tw:py-1.5 tw:text-[11px] tw:text-muted-foreground">
-              <span>Ask about this paper…</span>
-              <span className="tw:inline-flex tw:size-4 tw:items-center tw:justify-center tw:rounded tw:bg-primary/15 tw:text-primary">
-                <ArrowUp className="tw:size-2.5" />
-              </span>
-            </div>
-          </div>
-        </div>
+    <figure className="flex w-full max-w-[740px] flex-col gap-3">
+      <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
+        <img
+          src={isDark ? viewerPreviewDark : viewerPreviewLight}
+          alt="PaperPal PDF viewer displaying Chain-of-Thought Prompting with blue and yellow highlights, a figure area annotation, and a grounded AI answer with numbered inline citations"
+          width={1200}
+          height={780}
+          decoding="async"
+          className="block h-auto w-full select-none"
+        />
       </div>
 
-      <p className="tw:text-center tw:text-xs tw:text-muted-foreground">
+      <figcaption className="text-center text-xs text-muted-foreground">
         Highlights, private notes, comment threads, and grounded citations — all beside the page.
-      </p>
-    </div>
+      </figcaption>
+    </figure>
   );
 }
 
@@ -319,27 +227,27 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="pp-ui tw:h-full tw:w-full tw:overflow-y-auto tw:bg-canvas tw:min-[900px]:bg-background tw:text-foreground">
-      <div className="tw:grid tw:min-h-full tw:grid-cols-1 tw:min-[900px]:grid-cols-[minmax(380px,44%)_1fr]">
+    <div className="h-full w-full overflow-y-auto bg-canvas min-[900px]:bg-background text-foreground">
+      <div className="grid min-h-full grid-cols-1 min-[900px]:grid-cols-[minmax(380px,44%)_1fr]">
         {/* Left pane (desktop) / Centered card (phone & narrow tablet) */}
-        <main className="tw:flex tw:flex-col tw:justify-center tw:px-5 tw:py-8 tw:sm:px-8 tw:min-[900px]:border-r tw:min-[900px]:border-border tw:min-[900px]:bg-background tw:min-[900px]:px-12 tw:min-[900px]:py-10">
-          <div className="tw:mx-auto tw:flex tw:w-full tw:max-w-[400px] tw:flex-col tw:rounded-xl tw:border tw:border-border tw:bg-card tw:p-6 tw:shadow-xs tw:sm:p-8 tw:min-[900px]:max-w-[380px] tw:min-[900px]:rounded-none tw:min-[900px]:border-0 tw:min-[900px]:bg-transparent tw:min-[900px]:p-0 tw:min-[900px]:shadow-none">
+        <main className="flex flex-col justify-center px-5 py-8 sm:px-8 min-[900px]:border-r min-[900px]:border-border min-[900px]:bg-background min-[900px]:px-12 min-[900px]:py-10">
+          <div className="mx-auto flex w-full max-w-[400px] flex-col rounded-xl border border-border bg-card p-6 shadow-xs sm:p-8 min-[900px]:max-w-[380px] min-[900px]:rounded-none min-[900px]:border-0 min-[900px]:bg-transparent min-[900px]:p-0 min-[900px]:shadow-none">
             {/* Minimal PaperPal mark */}
-            <div className="tw:flex tw:items-center tw:gap-2">
-              <span className="tw:inline-flex tw:size-7 tw:items-center tw:justify-center tw:rounded-md tw:bg-primary/10 tw:text-primary">
-                <BookOpen className="tw:size-4" aria-hidden="true" />
+            <div className="flex items-center gap-2">
+              <span className="inline-flex size-7 items-center justify-center rounded-md bg-primary/10 text-primary">
+                <BookOpen className="size-4" aria-hidden="true" />
               </span>
-              <span className="tw:text-sm tw:font-semibold tw:tracking-tight tw:text-foreground">
+              <span className="text-sm font-semibold tracking-tight text-foreground">
                 PaperPal
               </span>
             </div>
 
             {/* Editorial headline + 1-sentence pitch */}
-            <div className="tw:mt-7">
-              <h1 className="tw:font-serif tw:text-[2rem] tw:font-normal tw:leading-[1.14] tw:tracking-[-0.02em] tw:text-foreground tw:sm:text-[2.25rem]">
+            <div className="mt-7">
+              <h1 className="font-serif text-[2rem] font-normal leading-[1.14] tracking-[-0.02em] text-foreground sm:text-[2.25rem]">
                 A quieter place to read research.
               </h1>
-              <p className="tw:mt-2.5 tw:text-[0.9375rem] tw:leading-relaxed tw:text-muted-foreground">
+              <p className="mt-2.5 text-[0.9375rem] leading-relaxed text-muted-foreground">
                 Read, annotate, and question your research papers.
               </p>
             </div>
@@ -348,26 +256,26 @@ export default function LoginPage() {
             {error && (
               <div
                 role="alert"
-                className="tw:mt-5 tw:rounded-lg tw:border tw:border-destructive/30 tw:bg-destructive/5 tw:px-3.5 tw:py-2.5 tw:text-sm tw:leading-snug tw:text-destructive"
+                className="mt-5 rounded-lg border border-destructive/30 bg-destructive/5 px-3.5 py-2.5 text-sm leading-snug text-destructive"
               >
                 {error}
               </div>
             )}
 
             {/* Stacked auth actions */}
-            <div className="tw:mt-6 tw:flex tw:flex-col tw:gap-2.5">
+            <div className="mt-6 flex flex-col gap-2.5">
               <Button
                 type="button"
                 variant="default"
                 size="lg"
                 disabled={busy !== null}
                 onClick={() => handleSocialLogin("google", "Google")}
-                className="tw:h-11 tw:w-full tw:justify-center tw:text-sm tw:font-medium"
+                className="h-11 w-full justify-center text-sm font-medium"
               >
                 {busy === "google" ? (
-                  <Loader2 className="tw:size-4 tw:animate-spin" aria-hidden="true" />
+                  <Loader2 className="size-4 animate-spin" aria-hidden="true" />
                 ) : (
-                  <GoogleIcon className="tw:size-4" />
+                  <GoogleIcon className="size-4" />
                 )}
                 <span>Continue with Google</span>
               </Button>
@@ -378,27 +286,27 @@ export default function LoginPage() {
                 size="lg"
                 disabled={busy !== null}
                 onClick={() => handleSocialLogin("github", "GitHub")}
-                className="tw:h-11 tw:w-full tw:justify-center tw:text-sm tw:font-medium"
+                className="h-11 w-full justify-center text-sm font-medium"
               >
                 {busy === "github" ? (
-                  <Loader2 className="tw:size-4 tw:animate-spin" aria-hidden="true" />
+                  <Loader2 className="size-4 animate-spin" aria-hidden="true" />
                 ) : (
-                  <GitHubIcon className="tw:size-4" />
+                  <GitHubIcon className="size-4" />
                 )}
                 <span>Continue with GitHub</span>
               </Button>
 
               {/* Hairline divider */}
-              <div className="tw:my-2 tw:flex tw:items-center tw:gap-3" role="separator">
-                <div className="tw:h-px tw:flex-1 tw:bg-border" />
-                <span className="tw:text-xs tw:text-muted-foreground">or</span>
-                <div className="tw:h-px tw:flex-1 tw:bg-border" />
+              <div className="my-2 flex items-center gap-3" role="separator">
+                <div className="h-px flex-1 bg-border" />
+                <span className="text-xs text-muted-foreground">or</span>
+                <div className="h-px flex-1 bg-border" />
               </div>
 
               {TURNSTILE_SITE_KEY && (
                 <div
                   ref={turnstileRef}
-                  className="tw:flex tw:justify-center tw:pb-1"
+                  className="flex justify-center pb-1"
                 />
               )}
 
@@ -408,21 +316,21 @@ export default function LoginPage() {
                 size="lg"
                 disabled={busy !== null}
                 onClick={handleDemoLogin}
-                className="tw:h-11 tw:w-full tw:justify-center tw:border tw:border-border/70 tw:text-sm tw:font-medium"
+                className="h-11 w-full justify-center border border-border/70 text-sm font-medium"
               >
                 {busy === "demo" && (
-                  <Loader2 className="tw:size-4 tw:animate-spin" aria-hidden="true" />
+                  <Loader2 className="size-4 animate-spin" aria-hidden="true" />
                 )}
                 <span>{busy === "demo" ? "Starting demo…" : "Try the demo"}</span>
               </Button>
 
-              <p className="tw:text-center tw:text-xs tw:text-muted-foreground">
+              <p className="text-center text-xs text-muted-foreground">
                 Explore pre-loaded papers · resets nightly
               </p>
             </div>
 
             {/* Quiet hairline footer */}
-            <footer className="tw:mt-8 tw:border-t tw:border-border tw:pt-4 tw:text-xs tw:leading-relaxed tw:text-muted-foreground">
+            <footer className="mt-8 border-t border-border pt-4 text-xs leading-relaxed text-muted-foreground">
               <p>
                 Uploads are private and processed by third-party AI providers — don&apos;t upload
                 sensitive documents.
@@ -431,11 +339,11 @@ export default function LoginPage() {
                 href={GITHUB_REPO_URL}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="tw:mt-2.5 tw:inline-flex tw:items-center tw:gap-1.5 tw:font-medium tw:text-foreground/80 tw:transition-colors tw:hover:text-foreground"
+                className="mt-2.5 inline-flex items-center gap-1.5 font-medium text-foreground/80 transition-colors hover:text-foreground"
               >
-                <GitHubIcon className="tw:size-3.5" />
+                <GitHubIcon className="size-3.5" />
                 <span>View source on GitHub</span>
-                <ExternalLink className="tw:size-3 tw:text-muted-foreground" aria-hidden="true" />
+                <ExternalLink className="size-3 text-muted-foreground" aria-hidden="true" />
               </a>
             </footer>
           </div>
@@ -444,9 +352,9 @@ export default function LoginPage() {
         {/* Right pane: framed viewer showcase on desktop (>= 900px) */}
         <aside
           aria-label="PaperPal viewer preview"
-          className="tw:hidden tw:min-[900px]:flex tw:items-center tw:justify-center tw:bg-canvas tw:p-8 tw:lg:p-12"
+          className="hidden min-[900px]:flex items-center justify-center bg-canvas p-8 lg:p-12"
         >
-          <ViewerShowcasePlaceholder />
+          <ViewerShowcase />
         </aside>
       </div>
     </div>

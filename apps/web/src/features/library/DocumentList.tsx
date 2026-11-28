@@ -123,12 +123,12 @@ function SortIcon({
   direction: SortDirection;
 }) {
   if (field !== activeField) {
-    return <ArrowUpDown className="tw:size-3 tw:opacity-35" aria-hidden />;
+    return <ArrowUpDown className="size-3 opacity-35" aria-hidden />;
   }
   return direction === "asc" ? (
-    <ArrowUp className="tw:size-3 tw:text-primary" aria-hidden />
+    <ArrowUp className="size-3 text-primary" aria-hidden />
   ) : (
-    <ArrowDown className="tw:size-3 tw:text-primary" aria-hidden />
+    <ArrowDown className="size-3 text-primary" aria-hidden />
   );
 }
 
@@ -342,7 +342,7 @@ export function DocumentList(props: DocumentListProps) {
 
   return (
     <div
-      className="tw:relative tw:flex tw:h-full tw:min-w-0 tw:flex-col tw:overflow-hidden"
+      className="relative flex h-full min-w-0 flex-col overflow-hidden"
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
@@ -351,21 +351,21 @@ export function DocumentList(props: DocumentListProps) {
       {draggingOver && (
         <div
           aria-live="polite"
-          className="tw:pointer-events-none tw:absolute tw:inset-2 tw:z-30 tw:flex tw:flex-col tw:items-center tw:justify-center tw:gap-2 tw:rounded-xl tw:border-2 tw:border-dashed tw:border-primary tw:bg-background/90 tw:backdrop-blur-xs"
+          className="pointer-events-none absolute inset-2 z-30 flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-primary bg-background/90 backdrop-blur-xs"
         >
-          <Upload className="tw:size-7 tw:text-primary" aria-hidden />
-          <p className="tw:text-sm tw:font-medium tw:text-foreground">
+          <Upload className="size-7 text-primary" aria-hidden />
+          <p className="text-sm font-medium text-foreground">
             Drop PDFs to upload into {props.currentFolderLabel}
           </p>
         </div>
       )}
 
       {/* Filter pills + item count */}
-      <div className="tw:flex tw:shrink-0 tw:items-center tw:justify-between tw:gap-2 tw:border-b tw:border-border tw:px-3 tw:py-2 tw:sm:px-4">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-2 sm:px-4">
         <div
           role="group"
           aria-label="Filter items"
-          className="tw:flex tw:min-w-0 tw:flex-1 tw:items-center tw:gap-0.5 tw:overflow-x-auto tw:sm:gap-1"
+          className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto sm:gap-1"
         >
           {pills.map((pill) => {
             const active = props.filterType === pill.id;
@@ -376,10 +376,10 @@ export function DocumentList(props: DocumentListProps) {
                 aria-pressed={active}
                 onClick={() => props.onFilterTypeChange(pill.id)}
                 className={cn(
-                  "pp-compact tw:shrink-0 tw:rounded-full tw:px-2 tw:py-1 tw:text-xs tw:font-medium tw:transition-colors tw:sm:px-2.5",
+                  " shrink-0 rounded-full px-2 py-1 text-xs font-medium transition-colors sm:px-2.5",
                   active
-                    ? "tw:bg-foreground tw:text-background"
-                    : "tw:text-muted-foreground tw:hover:bg-accent tw:hover:text-foreground",
+                    ? "bg-foreground text-background"
+                    : "text-muted-foreground hover:bg-accent hover:text-foreground",
                 )}
               >
                 {pill.label}
@@ -388,8 +388,8 @@ export function DocumentList(props: DocumentListProps) {
           })}
         </div>
 
-        <div className="tw:flex tw:shrink-0 tw:items-center tw:gap-2">
-          <span className="tw:hidden tw:text-xs tw:tabular-nums tw:text-muted-foreground tw:sm:inline">
+        <div className="flex shrink-0 items-center gap-2">
+          <span className="hidden text-xs tabular-nums text-muted-foreground sm:inline">
             {props.loading
               ? ""
               : `${props.rows.length} ${props.rows.length === 1 ? "item" : "items"}`}
@@ -403,9 +403,9 @@ export function DocumentList(props: DocumentListProps) {
                 variant="ghost"
                 size="sm"
                 aria-label="Sort items"
-                className="pp-compact tw:h-7 tw:px-2 tw:text-xs tw:text-muted-foreground tw:sm:hidden"
+                className="h-7 px-2 text-xs text-muted-foreground sm:hidden"
               >
-                <ArrowUpDown className="tw:size-3.5" aria-hidden />
+                <ArrowUpDown className="size-3.5" aria-hidden />
                 Sort
               </Button>
             </DropdownMenuTrigger>
@@ -431,7 +431,7 @@ export function DocumentList(props: DocumentListProps) {
 
       {/* Scrollable hairline-divided list */}
       <div
-        className="tw:min-h-0 tw:flex-1 tw:overflow-y-auto"
+        className="min-h-0 flex-1 overflow-y-auto"
         onClick={(e) => {
           if (e.target === e.currentTarget) {
             props.onFocusRow(null);
@@ -440,21 +440,21 @@ export function DocumentList(props: DocumentListProps) {
         }}
       >
         {props.loading ? (
-          <div className="tw:divide-y tw:divide-border" aria-busy aria-label="Loading library">
+          <div className="divide-y divide-border" aria-busy aria-label="Loading library">
             {[0, 1, 2, 3, 4, 5].map((i) => (
-              <div key={i} className="tw:flex tw:items-center tw:gap-3 tw:px-4 tw:py-3">
-                <Skeleton className="tw:size-4 tw:rounded" />
-                <Skeleton className="tw:size-4 tw:rounded" />
-                <Skeleton className="tw:h-4 tw:w-2/5" />
-                <Skeleton className="tw:ml-auto tw:hidden tw:h-3.5 tw:w-28 tw:sm:block" />
-                <Skeleton className="tw:hidden tw:h-3.5 tw:w-12 tw:md:block" />
+              <div key={i} className="flex items-center gap-3 px-4 py-3">
+                <Skeleton className="size-4 rounded" />
+                <Skeleton className="size-4 rounded" />
+                <Skeleton className="h-4 w-2/5" />
+                <Skeleton className="ml-auto hidden h-3.5 w-28 sm:block" />
+                <Skeleton className="hidden h-3.5 w-12 md:block" />
               </div>
             ))}
           </div>
         ) : props.loadError ? (
-          <div className="tw:mx-auto tw:max-w-sm tw:px-4 tw:py-16 tw:text-center">
-            <AlertCircle className="tw:mx-auto tw:size-6 tw:text-destructive" aria-hidden />
-            <p role="alert" className="tw:mt-2 tw:text-sm tw:text-foreground">
+          <div className="mx-auto max-w-sm px-4 py-16 text-center">
+            <AlertCircle className="mx-auto size-6 text-destructive" aria-hidden />
+            <p role="alert" className="mt-2 text-sm text-foreground">
               {props.loadError}
             </p>
             <Button
@@ -462,18 +462,18 @@ export function DocumentList(props: DocumentListProps) {
               variant="outline"
               size="sm"
               onClick={props.onRetryLoad}
-              className="tw:mt-3"
+              className="mt-3"
             >
-              <RotateCw className="tw:size-3.5" aria-hidden />
+              <RotateCw className="size-3.5" aria-hidden />
               Retry
             </Button>
           </div>
         ) : props.rows.length === 0 ? (
-          <div className="tw:mx-auto tw:max-w-sm tw:px-4 tw:py-16 tw:text-center">
+          <div className="mx-auto max-w-sm px-4 py-16 text-center">
             {props.filterQuery.trim() || props.filterType !== "all" ? (
               <>
-                <p className="tw:text-sm tw:font-medium tw:text-foreground">No matching items</p>
-                <p className="tw:mt-1 tw:text-xs tw:text-muted-foreground">
+                <p className="text-sm font-medium text-foreground">No matching items</p>
+                <p className="mt-1 text-xs text-muted-foreground">
                   Try clearing your filter or switching to Semantic search.
                 </p>
                 <Button
@@ -484,31 +484,31 @@ export function DocumentList(props: DocumentListProps) {
                     props.onClearFilterQuery();
                     props.onFilterTypeChange("all");
                   }}
-                  className="tw:mt-4"
+                  className="mt-4"
                 >
                   Clear filters
                 </Button>
               </>
             ) : props.viewMode === "shared-with-me" ? (
               <>
-                <p className="tw:text-sm tw:font-medium tw:text-foreground">
+                <p className="text-sm font-medium text-foreground">
                   Nothing shared with you yet
                 </p>
-                <p className="tw:mt-1 tw:text-xs tw:text-muted-foreground">
+                <p className="mt-1 text-xs text-muted-foreground">
                   Papers and folders others share with your account will appear here.
                 </p>
               </>
             ) : props.viewMode === "webclips" ? (
               <>
-                <p className="tw:text-sm tw:font-medium tw:text-foreground">No web clips yet</p>
-                <p className="tw:mt-1 tw:text-xs tw:text-muted-foreground">
+                <p className="text-sm font-medium text-foreground">No web clips yet</p>
+                <p className="mt-1 text-xs text-muted-foreground">
                   Use the PaperPal Chrome extension to clip articles into your library.
                 </p>
               </>
             ) : (
               <>
-                <p className="tw:text-sm tw:font-medium tw:text-foreground">This folder is empty</p>
-                <p className="tw:mt-1 tw:text-xs tw:text-muted-foreground">
+                <p className="text-sm font-medium text-foreground">This folder is empty</p>
+                <p className="mt-1 text-xs text-muted-foreground">
                   {isDemo
                     ? "No items in this view."
                     : "Drop PDFs here or upload papers to start reading and annotating."}
@@ -518,9 +518,9 @@ export function DocumentList(props: DocumentListProps) {
                     type="button"
                     size="sm"
                     onClick={props.onUploadClick}
-                    className="tw:mt-4"
+                    className="mt-4"
                   >
-                    <Upload className="tw:size-3.5" aria-hidden />
+                    <Upload className="size-3.5" aria-hidden />
                     Upload PDFs
                   </Button>
                 )}
@@ -528,13 +528,13 @@ export function DocumentList(props: DocumentListProps) {
             )}
           </div>
         ) : (
-          <div role="table" aria-label="Library items" className="tw:min-w-0">
+          <div role="table" aria-label="Library items" className="min-w-0">
             {/* Sticky column header (hidden on phones) */}
             <div
               role="row"
-              className="tw:sticky tw:top-0 tw:z-10 tw:hidden tw:items-center tw:gap-3 tw:border-b tw:border-border tw:bg-background/95 tw:px-4 tw:py-2 tw:text-[11px] tw:font-medium tw:tracking-wider tw:text-muted-foreground tw:uppercase tw:backdrop-blur-xs tw:sm:grid tw:sm:grid-cols-[20px_minmax(0,1fr)_minmax(0,150px)_116px] tw:md:grid-cols-[20px_minmax(0,1fr)_minmax(0,170px)_60px_124px] tw:xl:grid-cols-[20px_minmax(0,1fr)_minmax(0,200px)_64px_92px_124px]"
+              className="sticky top-0 z-10 hidden items-center gap-3 border-b border-border bg-background/95 px-4 py-2 text-[11px] font-medium tracking-wider text-muted-foreground uppercase backdrop-blur-xs sm:grid sm:grid-cols-[20px_minmax(0,1fr)_minmax(0,150px)_116px] md:grid-cols-[20px_minmax(0,1fr)_minmax(0,170px)_60px_124px] xl:grid-cols-[20px_minmax(0,1fr)_minmax(0,200px)_64px_92px_124px]"
             >
-              <div role="columnheader" className="tw:flex tw:items-center tw:justify-center">
+              <div role="columnheader" className="flex items-center justify-center">
                 <Checkbox
                   aria-label="Select all items"
                   checked={allSelected ? true : someSelected ? "indeterminate" : false}
@@ -545,7 +545,7 @@ export function DocumentList(props: DocumentListProps) {
                 type="button"
                 role="columnheader"
                 onClick={() => props.onToggleSort("title")}
-                className="pp-compact tw:inline-flex tw:items-center tw:gap-1 tw:text-left tw:uppercase tw:hover:text-foreground"
+                className="inline-flex items-center gap-1 text-left uppercase hover:text-foreground"
               >
                 Title
                 <SortIcon
@@ -560,7 +560,7 @@ export function DocumentList(props: DocumentListProps) {
                 onClick={() =>
                   props.onToggleSort(props.viewMode === "webclips" ? "domain" : "author")
                 }
-                className="pp-compact tw:inline-flex tw:items-center tw:gap-1 tw:text-left tw:uppercase tw:hover:text-foreground"
+                className="inline-flex items-center gap-1 text-left uppercase hover:text-foreground"
               >
                 {props.viewMode === "webclips" ? "Source" : "Author"}
                 <SortIcon
@@ -573,7 +573,7 @@ export function DocumentList(props: DocumentListProps) {
                 type="button"
                 role="columnheader"
                 onClick={() => props.onToggleSort("year")}
-                className="pp-compact tw:hidden tw:items-center tw:gap-1 tw:text-left tw:uppercase tw:hover:text-foreground tw:md:inline-flex"
+                className="hidden items-center gap-1 text-left uppercase hover:text-foreground md:inline-flex"
               >
                 Year
                 <SortIcon
@@ -586,7 +586,7 @@ export function DocumentList(props: DocumentListProps) {
                 type="button"
                 role="columnheader"
                 onClick={() => props.onToggleSort("date_added")}
-                className="pp-compact tw:hidden tw:items-center tw:gap-1 tw:text-left tw:uppercase tw:hover:text-foreground tw:xl:inline-flex"
+                className="hidden items-center gap-1 text-left uppercase hover:text-foreground xl:inline-flex"
               >
                 Added
                 <SortIcon
@@ -595,13 +595,13 @@ export function DocumentList(props: DocumentListProps) {
                   direction={props.sortDirection}
                 />
               </button>
-              <div role="columnheader" className="tw:text-right">
-                <span className="tw:sr-only">Actions</span>
+              <div role="columnheader" className="text-right">
+                <span className="sr-only">Actions</span>
               </div>
             </div>
 
             {/* Rows */}
-            <div role="rowgroup" className="tw:divide-y tw:divide-border">
+            <div role="rowgroup" className="divide-y divide-border">
               {props.rows.map((row, idx) => {
                 const key = rowKey(row);
                 const id =
@@ -686,22 +686,22 @@ export function DocumentList(props: DocumentListProps) {
                           props.onOpenRow(row);
                         }}
                         className={cn(
-                          "tw:group tw:flex tw:cursor-pointer tw:items-center tw:gap-3 tw:px-3 tw:py-2.5 tw:transition-colors tw:sm:grid tw:sm:grid-cols-[20px_minmax(0,1fr)_minmax(0,150px)_116px] tw:sm:px-4 tw:md:grid-cols-[20px_minmax(0,1fr)_minmax(0,170px)_60px_124px] tw:xl:grid-cols-[20px_minmax(0,1fr)_minmax(0,200px)_64px_92px_124px]",
+                          "group flex cursor-pointer items-center gap-3 px-3 py-2.5 transition-colors sm:grid sm:grid-cols-[20px_minmax(0,1fr)_minmax(0,150px)_116px] sm:px-4 md:grid-cols-[20px_minmax(0,1fr)_minmax(0,170px)_60px_124px] xl:grid-cols-[20px_minmax(0,1fr)_minmax(0,200px)_64px_92px_124px]",
                           selected
-                            ? "tw:bg-primary/[0.08]"
+                            ? "bg-primary/[0.08]"
                             : focused
-                              ? "tw:bg-accent/70"
-                              : "tw:hover:bg-accent/45",
+                              ? "bg-accent/70"
+                              : "hover:bg-accent/45",
                         )}
                       >
                         {/* Checkbox */}
                         <div
                           role="cell"
                           className={cn(
-                            "tw:flex tw:shrink-0 tw:items-center tw:justify-center tw:transition-opacity",
+                            "flex shrink-0 items-center justify-center transition-opacity",
                             selected || props.selectedItems.length > 0
-                              ? "tw:opacity-100"
-                              : "tw:opacity-70 tw:sm:opacity-0 tw:sm:group-hover:opacity-100 tw:sm:group-focus-within:opacity-100",
+                              ? "opacity-100"
+                              : "opacity-70 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100",
                           )}
                         >
                           <Checkbox
@@ -712,35 +712,35 @@ export function DocumentList(props: DocumentListProps) {
                         </div>
 
                         {/* Title + status/shared pills + mobile metadata */}
-                        <div role="cell" className="tw:flex tw:min-w-0 tw:flex-1 tw:items-center tw:gap-2.5">
-                          <span className="tw:shrink-0">
+                        <div role="cell" className="flex min-w-0 flex-1 items-center gap-2.5">
+                          <span className="shrink-0">
                             {row.kind === "folder" ? (
                               <FolderIcon
-                                className="tw:size-4 tw:text-amber-600/85 tw:dark:text-amber-400/85"
+                                className="size-4 text-amber-600/85 dark:text-amber-400/85"
                                 aria-hidden
                               />
                             ) : row.kind === "doc" ? (
-                              <FileText className="tw:size-4 tw:text-muted-foreground" aria-hidden />
+                              <FileText className="size-4 text-muted-foreground" aria-hidden />
                             ) : (
-                              <Globe className="tw:size-4 tw:text-muted-foreground" aria-hidden />
+                              <Globe className="size-4 text-muted-foreground" aria-hidden />
                             )}
                           </span>
 
-                          <div className="tw:min-w-0 tw:flex-1">
-                            <div className="tw:flex tw:items-center tw:gap-2">
-                              <span className="tw:truncate tw:text-sm tw:font-medium tw:text-foreground">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2">
+                              <span className="truncate text-sm font-medium text-foreground">
                                 {title}
                               </span>
 
                               {shared && (
-                                <Badge variant="secondary" className="tw:h-4.5 tw:px-1.5 tw:text-[10px]">
+                                <Badge variant="secondary" className="h-4.5 px-1.5 text-[10px]">
                                   Shared
                                 </Badge>
                               )}
 
                               {isProcessing && row.kind === "doc" && (
-                                <span className="tw:inline-flex tw:shrink-0 tw:items-center tw:gap-1 tw:rounded-full tw:border tw:border-primary/25 tw:bg-primary/10 tw:px-2 tw:py-0.5 tw:text-[11px] tw:font-medium tw:text-primary">
-                                  <Loader2 className="tw:size-3 tw:animate-spin" aria-hidden />
+                                <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-primary/25 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
+                                  <Loader2 className="size-3 animate-spin" aria-hidden />
                                   {processingStatusLabel(row.doc.processing_status)}
                                   {!isDemo && isItemOwner(row.doc) && (
                                     <button
@@ -750,17 +750,17 @@ export function DocumentList(props: DocumentListProps) {
                                         e.stopPropagation();
                                         props.onCancelProcessing(row.doc.id);
                                       }}
-                                      className="pp-compact-icon tw:ml-0.5 tw:rounded-full tw:hover:bg-primary/20"
+                                      className="ml-0.5 rounded-full hover:bg-primary/20"
                                     >
-                                      <X className="tw:size-2.5" aria-hidden />
+                                      <X className="size-2.5" aria-hidden />
                                     </button>
                                   )}
                                 </span>
                               )}
 
                               {isFailed && row.kind === "doc" && (
-                                <span className="tw:inline-flex tw:shrink-0 tw:items-center tw:gap-1 tw:rounded-full tw:border tw:border-destructive/30 tw:bg-destructive/10 tw:px-2 tw:py-0.5 tw:text-[11px] tw:font-medium tw:text-destructive">
-                                  <AlertCircle className="tw:size-3" aria-hidden />
+                                <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-destructive/30 bg-destructive/10 px-2 py-0.5 text-[11px] font-medium text-destructive">
+                                  <AlertCircle className="size-3" aria-hidden />
                                   Failed
                                   {isItemOwner(row.doc) && (
                                     <button
@@ -770,7 +770,7 @@ export function DocumentList(props: DocumentListProps) {
                                         e.stopPropagation();
                                         props.onRetryProcessing(row.doc.id);
                                       }}
-                                      className="pp-compact tw:ml-1 tw:underline tw:hover:no-underline"
+                                      className="ml-1 underline hover:no-underline"
                                     >
                                       Retry
                                     </button>
@@ -780,16 +780,16 @@ export function DocumentList(props: DocumentListProps) {
                             </div>
 
                             {/* Compact metadata subtitle on phones */}
-                            <div className="tw:mt-0.5 tw:flex tw:items-center tw:gap-1.5 tw:truncate tw:text-xs tw:text-muted-foreground tw:sm:hidden">
+                            <div className="mt-0.5 flex items-center gap-1.5 truncate text-xs text-muted-foreground sm:hidden">
                               {secondaryCol !== "—" ? (
-                                <span className="tw:truncate">{secondaryCol}</span>
+                                <span className="truncate">{secondaryCol}</span>
                               ) : (
-                                <span className="tw:tabular-nums">{formatRelativeDate(createdIso)}</span>
+                                <span className="tabular-nums">{formatRelativeDate(createdIso)}</span>
                               )}
                               {row.kind === "doc" && row.doc.publication_year && (
                                 <>
                                   <span aria-hidden>·</span>
-                                  <span className="tw:shrink-0 tw:tabular-nums">
+                                  <span className="shrink-0 tabular-nums">
                                     {row.doc.publication_year}
                                   </span>
                                 </>
@@ -801,7 +801,7 @@ export function DocumentList(props: DocumentListProps) {
                         {/* Author / Source / Item count */}
                         <div
                           role="cell"
-                          className="tw:hidden tw:truncate tw:text-xs tw:text-muted-foreground tw:sm:block"
+                          className="hidden truncate text-xs text-muted-foreground sm:block"
                         >
                           {secondaryCol}
                         </div>
@@ -809,7 +809,7 @@ export function DocumentList(props: DocumentListProps) {
                         {/* Year */}
                         <div
                           role="cell"
-                          className="tw:hidden tw:text-xs tw:tabular-nums tw:text-muted-foreground tw:md:block"
+                          className="hidden text-xs tabular-nums text-muted-foreground md:block"
                         >
                           {yearCol}
                         </div>
@@ -817,7 +817,7 @@ export function DocumentList(props: DocumentListProps) {
                         {/* Date added */}
                         <div
                           role="cell"
-                          className="tw:hidden tw:truncate tw:text-xs tw:tabular-nums tw:text-muted-foreground tw:xl:block"
+                          className="hidden truncate text-xs tabular-nums text-muted-foreground xl:block"
                         >
                           {formatRelativeDate(createdIso)}
                         </div>
@@ -825,10 +825,10 @@ export function DocumentList(props: DocumentListProps) {
                         {/* Hover/focus inline quick actions + row menu */}
                         <div
                           role="cell"
-                          className="tw:flex tw:shrink-0 tw:items-center tw:justify-end tw:gap-0.5"
+                          className="flex shrink-0 items-center justify-end gap-0.5"
                         >
                           {row.kind === "doc" && (
-                            <div className="tw:hidden tw:items-center tw:gap-0.5 tw:opacity-0 tw:transition-opacity tw:group-hover:opacity-100 tw:group-focus-within:opacity-100 tw:sm:flex">
+                            <div className="hidden items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 sm:flex">
                               <Tip label="Open PDF">
                                 <Button
                                   type="button"
@@ -836,9 +836,9 @@ export function DocumentList(props: DocumentListProps) {
                                   size="icon-sm"
                                   aria-label={`Open ${title}`}
                                   onClick={() => props.onOpenRow(row)}
-                                  className="pp-compact-icon tw:size-7 tw:text-muted-foreground tw:hover:text-foreground"
+                                  className="size-7 text-muted-foreground hover:text-foreground"
                                 >
-                                  <FileText className="tw:size-3.5" aria-hidden />
+                                  <FileText className="size-3.5" aria-hidden />
                                 </Button>
                               </Tip>
                               <Tip label="Cite">
@@ -848,9 +848,9 @@ export function DocumentList(props: DocumentListProps) {
                                   size="icon-sm"
                                   aria-label={`Cite ${title}`}
                                   onClick={() => props.onCite(row.doc)}
-                                  className="pp-compact-icon tw:size-7 tw:text-muted-foreground tw:hover:text-foreground"
+                                  className="size-7 text-muted-foreground hover:text-foreground"
                                 >
-                                  <Quote className="tw:size-3.5" aria-hidden />
+                                  <Quote className="size-3.5" aria-hidden />
                                 </Button>
                               </Tip>
                               <Tip
@@ -876,16 +876,16 @@ export function DocumentList(props: DocumentListProps) {
                                       readOnly: !isItemOwner(row.doc),
                                     })
                                   }
-                                  className="pp-compact-icon tw:size-7 tw:text-muted-foreground tw:hover:text-foreground"
+                                  className="size-7 text-muted-foreground hover:text-foreground"
                                 >
-                                  <Share2 className="tw:size-3.5" aria-hidden />
+                                  <Share2 className="size-3.5" aria-hidden />
                                 </Button>
                               </Tip>
                             </div>
                           )}
 
                           {row.kind === "webclip" && (
-                            <div className="tw:hidden tw:items-center tw:gap-0.5 tw:opacity-0 tw:transition-opacity tw:group-hover:opacity-100 tw:group-focus-within:opacity-100 tw:sm:flex">
+                            <div className="hidden items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 sm:flex">
                               <Tip label="Open URL">
                                 <Button
                                   type="button"
@@ -893,9 +893,9 @@ export function DocumentList(props: DocumentListProps) {
                                   size="icon-sm"
                                   aria-label={`Open ${title}`}
                                   onClick={() => props.onOpenRow(row)}
-                                  className="pp-compact-icon tw:size-7 tw:text-muted-foreground tw:hover:text-foreground"
+                                  className="size-7 text-muted-foreground hover:text-foreground"
                                 >
-                                  <ExternalLink className="tw:size-3.5" aria-hidden />
+                                  <ExternalLink className="size-3.5" aria-hidden />
                                 </Button>
                               </Tip>
                             </div>
@@ -908,9 +908,9 @@ export function DocumentList(props: DocumentListProps) {
                                 variant="ghost"
                                 size="icon-sm"
                                 aria-label={`More actions for ${title}`}
-                                className="pp-compact-icon tw:size-7 tw:text-muted-foreground tw:hover:text-foreground"
+                                className="size-7 text-muted-foreground hover:text-foreground"
                               >
-                                <Ellipsis className="tw:size-4" aria-hidden />
+                                <Ellipsis className="size-4" aria-hidden />
                               </Button>
                             </DropdownMenuTrigger>
                             <DropdownMenuContent align="end">
@@ -935,22 +935,22 @@ export function DocumentList(props: DocumentListProps) {
           role="toolbar"
           aria-label="Bulk actions"
           data-testid="bulk-action-bar"
-          className="tw:pointer-events-none tw:absolute tw:inset-x-0 tw:bottom-4 tw:z-20 tw:flex tw:justify-center tw:px-4"
+          className="pointer-events-none absolute inset-x-0 bottom-4 z-20 flex justify-center px-4"
         >
-          <div className="tw:pointer-events-auto tw:flex tw:items-center tw:gap-2 tw:rounded-full tw:border tw:border-border tw:bg-popover tw:px-3.5 tw:py-1.5 tw:text-sm tw:shadow-lg">
-            <span className="tw:text-xs tw:font-medium tw:tabular-nums tw:text-foreground">
+          <div className="pointer-events-auto flex items-center gap-2 rounded-full border border-border bg-popover px-3.5 py-1.5 text-sm shadow-lg">
+            <span className="text-xs font-medium tabular-nums text-foreground">
               {props.selectedItems.length} selected
             </span>
-            <span className="tw:h-3.5 tw:w-px tw:bg-border" aria-hidden />
+            <span className="h-3.5 w-px bg-border" aria-hidden />
             {canBulkMove && (
               <Button
                 type="button"
                 variant="ghost"
                 size="sm"
                 onClick={props.onBulkMove}
-                className="pp-compact tw:h-7 tw:px-2.5 tw:text-xs"
+                className="h-7 px-2.5 text-xs"
               >
-                <FolderInput className="tw:size-3.5" aria-hidden />
+                <FolderInput className="size-3.5" aria-hidden />
                 Move
               </Button>
             )}
@@ -960,9 +960,9 @@ export function DocumentList(props: DocumentListProps) {
               size="sm"
               disabled={isDemo}
               onClick={props.onBulkDelete}
-              className="pp-compact tw:h-7 tw:px-2.5 tw:text-xs tw:text-destructive tw:hover:bg-destructive/10 tw:hover:text-destructive"
+              className="h-7 px-2.5 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
             >
-              <Trash2 className="tw:size-3.5" aria-hidden />
+              <Trash2 className="size-3.5" aria-hidden />
               {props.viewMode === "shared-with-me" ? "Remove" : "Delete"}
             </Button>
             <Button
@@ -971,9 +971,9 @@ export function DocumentList(props: DocumentListProps) {
               size="icon-sm"
               aria-label="Clear selection"
               onClick={props.onClearSelection}
-              className="pp-compact-icon tw:size-7 tw:text-muted-foreground tw:hover:text-foreground"
+              className="size-7 text-muted-foreground hover:text-foreground"
             >
-              <X className="tw:size-3.5" aria-hidden />
+              <X className="size-3.5" aria-hidden />
             </Button>
           </div>
         </div>

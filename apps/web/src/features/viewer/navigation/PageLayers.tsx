@@ -16,7 +16,7 @@ export function PageSkeleton({ lines = 14 }: { lines?: number }) {
     return (
       <div
         role="alert"
-        className="tw:pointer-events-none tw:absolute tw:inset-0 tw:flex tw:items-center tw:justify-center tw:bg-muted/40 tw:p-4 tw:text-center tw:text-xs tw:text-muted-foreground"
+        className="pointer-events-none absolute inset-0 flex items-center justify-center bg-muted/40 p-4 text-center text-xs text-muted-foreground"
       >
         This page couldn't be rendered.
       </div>
@@ -29,10 +29,10 @@ export function PageSkeleton({ lines = 14 }: { lines?: number }) {
 /** A title and lines of text in grey, filling the box it's in (a page, or a page-shaped card). */
 export function SkeletonLines({ lines = 14, className }: { lines?: number; className?: string }) {
   return (
-    <div aria-hidden className={cn("tw:pointer-events-none tw:absolute tw:inset-0 tw:flex tw:flex-col tw:gap-[3%] tw:px-[10%] tw:py-[10%]", className)}>
-      <div className="tw:mb-[3%] tw:h-[2.4%] tw:w-1/2 tw:rounded-sm tw:bg-black/10" />
+    <div aria-hidden className={cn("pointer-events-none absolute inset-0 flex flex-col gap-[3%] px-[10%] py-[10%]", className)}>
+      <div className="mb-[3%] h-[2.4%] w-1/2 rounded-sm bg-black/10" />
       {Array.from({ length: lines }, (_, i) => (
-        <div key={i} className="tw:h-[1.4%] tw:rounded-sm tw:bg-black/[0.07]" style={{ width: `${[100, 96, 100, 88, 100, 93, 70][i % 7]}%` }} />
+        <div key={i} className="h-[1.4%] rounded-sm bg-black/[0.07]" style={{ width: `${[100, 96, 100, 88, 100, 93, 70][i % 7]}%` }} />
       ))}
     </div>
   );
@@ -45,5 +45,5 @@ export function SkeletonLines({ lines = 14, className }: { lines?: number; class
 export function PageTint() {
   const { theme } = useViewer();
   if (theme !== "sepia") return null;
-  return <div aria-hidden className="tw:pointer-events-none tw:absolute tw:inset-0" style={{ background: "var(--page-tint)", mixBlendMode: "multiply" }} />;
+  return <div aria-hidden className="pointer-events-none absolute inset-0" style={{ background: "var(--page-tint)", mixBlendMode: "multiply" }} />;
 }

@@ -212,13 +212,13 @@ export function CitationsModal({
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="tw:sm:max-w-xl">
+      <DialogContent className="sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>Cite</DialogTitle>
-          <DialogDescription className="tw:flex tw:items-baseline tw:gap-1.5 tw:truncate">
-            <span className="tw:truncate tw:text-foreground/80">{title}</span>
+          <DialogDescription className="flex items-baseline gap-1.5 truncate">
+            <span className="truncate text-foreground/80">{title}</span>
             {currentDoc.publication_year && (
-              <span className="tw:shrink-0 tw:tabular-nums">· {currentDoc.publication_year}</span>
+              <span className="shrink-0 tabular-nums">· {currentDoc.publication_year}</span>
             )}
           </DialogDescription>
         </DialogHeader>
@@ -227,15 +227,15 @@ export function CitationsModal({
         <Tabs
           value={selectedStyle}
           onValueChange={(val) => setSelectedStyle(val as CitationStyle)}
-          className="tw:gap-3"
+          className="gap-3"
         >
-          <div className="tw:overflow-x-auto tw:-mx-1 tw:px-1">
-            <TabsList className="tw:h-auto tw:min-h-9 tw:w-full tw:min-w-max">
+          <div className="overflow-x-auto -mx-1 px-1">
+            <TabsList className="h-auto min-h-9 w-full min-w-max">
               {CITATION_STYLES.map((style) => (
                 <TabsTrigger
                   key={style.value}
                   value={style.value}
-                  className="pp-compact tw:px-2.5 tw:text-xs"
+                  className="px-2.5 text-xs"
                 >
                   {style.label}
                 </TabsTrigger>
@@ -246,28 +246,28 @@ export function CitationsModal({
           {/* Citation preview box */}
           <div
             className={cn(
-              "tw:min-h-28 tw:rounded-lg tw:border tw:p-3.5",
+              "min-h-28 rounded-lg border p-3.5",
               error
-                ? "tw:border-destructive/40 tw:bg-destructive/5 tw:text-destructive"
-                : "tw:border-border tw:bg-muted/40 tw:text-foreground",
+                ? "border-destructive/40 bg-destructive/5 text-destructive"
+                : "border-border bg-muted/40 text-foreground",
             )}
           >
             {loading && !activeCitation ? (
-              <div className="tw:space-y-2" aria-busy aria-label="Generating citation">
-                <Skeleton className="tw:h-3.5 tw:w-11/12" />
-                <Skeleton className="tw:h-3.5 tw:w-4/5" />
-                <Skeleton className="tw:h-3.5 tw:w-3/5" />
+              <div className="space-y-2" aria-busy aria-label="Generating citation">
+                <Skeleton className="h-3.5 w-11/12" />
+                <Skeleton className="h-3.5 w-4/5" />
+                <Skeleton className="h-3.5 w-3/5" />
               </div>
             ) : error ? (
-              <p role="alert" className="tw:text-sm">
+              <p role="alert" className="text-sm">
                 {error}
               </p>
             ) : selectedStyle === "bibtex" ? (
-              <pre className="tw:m-0 tw:overflow-x-auto tw:font-mono tw:text-xs tw:leading-relaxed tw:whitespace-pre-wrap tw:break-words tw:select-all">
+              <pre className="m-0 overflow-x-auto font-mono text-xs leading-relaxed whitespace-pre-wrap break-words select-all">
                 {activeCitation}
               </pre>
             ) : (
-              <p className="tw:text-sm tw:leading-relaxed tw:whitespace-pre-wrap tw:break-words tw:select-all">
+              <p className="text-sm leading-relaxed whitespace-pre-wrap break-words select-all">
                 {activeCitation}
               </p>
             )}
@@ -276,21 +276,21 @@ export function CitationsModal({
 
         {/* Owner-only collapsible metadata editor */}
         {canEdit && (
-          <div className="tw:border-t tw:border-border tw:pt-3">
+          <div className="border-t border-border pt-3">
             <button
               type="button"
               onClick={() => setEditOpen((v) => !v)}
               aria-expanded={editOpen}
-              className="pp-compact tw:flex tw:w-full tw:items-center tw:justify-between tw:rounded-md tw:px-1 tw:py-1 tw:text-xs tw:font-medium tw:text-muted-foreground tw:transition-colors tw:hover:text-foreground"
+              className="flex w-full items-center justify-between rounded-md px-1 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
             >
-              <span className="tw:inline-flex tw:items-center tw:gap-1.5">
-                <Pencil className="tw:size-3.5" aria-hidden />
+              <span className="inline-flex items-center gap-1.5">
+                <Pencil className="size-3.5" aria-hidden />
                 Edit metadata
               </span>
               {editOpen ? (
-                <ChevronUp className="tw:size-4" aria-hidden />
+                <ChevronUp className="size-4" aria-hidden />
               ) : (
-                <ChevronDown className="tw:size-4" aria-hidden />
+                <ChevronDown className="size-4" aria-hidden />
               )}
             </button>
 
@@ -298,19 +298,19 @@ export function CitationsModal({
               <form
                 id={formId}
                 onSubmit={(e) => void handleSaveMetadata(e)}
-                className="tw:mt-3 tw:grid tw:gap-3"
+                className="mt-3 grid gap-3"
               >
                 {metaError && (
                   <p
                     role="alert"
-                    className="tw:rounded-md tw:border tw:border-destructive/30 tw:bg-destructive/5 tw:px-3 tw:py-2 tw:text-xs tw:text-destructive"
+                    className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
                   >
                     {metaError}
                   </p>
                 )}
 
-                <div className="tw:grid tw:gap-1">
-                  <label htmlFor={`${formId}-title`} className="tw:text-xs tw:font-medium tw:text-muted-foreground">
+                <div className="grid gap-1">
+                  <label htmlFor={`${formId}-title`} className="text-xs font-medium text-muted-foreground">
                     Title
                   </label>
                   <Input
@@ -323,8 +323,8 @@ export function CitationsModal({
                   />
                 </div>
 
-                <div className="tw:grid tw:gap-1">
-                  <label htmlFor={`${formId}-author`} className="tw:text-xs tw:font-medium tw:text-muted-foreground">
+                <div className="grid gap-1">
+                  <label htmlFor={`${formId}-author`} className="text-xs font-medium text-muted-foreground">
                     Authors
                   </label>
                   <Input
@@ -337,9 +337,9 @@ export function CitationsModal({
                   />
                 </div>
 
-                <div className="tw:grid tw:grid-cols-1 tw:gap-3 tw:sm:grid-cols-2">
-                  <div className="tw:grid tw:gap-1">
-                    <label htmlFor={`${formId}-year`} className="tw:text-xs tw:font-medium tw:text-muted-foreground">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="grid gap-1">
+                    <label htmlFor={`${formId}-year`} className="text-xs font-medium text-muted-foreground">
                       Year
                     </label>
                     <Input
@@ -349,12 +349,12 @@ export function CitationsModal({
                       onChange={(e) => updateField("publication_year", e.target.value)}
                       placeholder="2024"
                       maxLength={4}
-                      className="tw:tabular-nums"
+                      className="tabular-nums"
                       disabled={savingMeta}
                     />
                   </div>
-                  <div className="tw:grid tw:gap-1">
-                    <label htmlFor={`${formId}-doi`} className="tw:text-xs tw:font-medium tw:text-muted-foreground">
+                  <div className="grid gap-1">
+                    <label htmlFor={`${formId}-doi`} className="text-xs font-medium text-muted-foreground">
                       DOI
                     </label>
                     <Input
@@ -368,9 +368,9 @@ export function CitationsModal({
                   </div>
                 </div>
 
-                <div className="tw:grid tw:grid-cols-1 tw:gap-3 tw:sm:grid-cols-2">
-                  <div className="tw:grid tw:gap-1">
-                    <label htmlFor={`${formId}-journal`} className="tw:text-xs tw:font-medium tw:text-muted-foreground">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="grid gap-1">
+                    <label htmlFor={`${formId}-journal`} className="text-xs font-medium text-muted-foreground">
                       Journal / Venue
                     </label>
                     <Input
@@ -382,8 +382,8 @@ export function CitationsModal({
                       disabled={savingMeta}
                     />
                   </div>
-                  <div className="tw:grid tw:gap-1">
-                    <label htmlFor={`${formId}-publisher`} className="tw:text-xs tw:font-medium tw:text-muted-foreground">
+                  <div className="grid gap-1">
+                    <label htmlFor={`${formId}-publisher`} className="text-xs font-medium text-muted-foreground">
                       Publisher
                     </label>
                     <Input
@@ -397,9 +397,9 @@ export function CitationsModal({
                   </div>
                 </div>
 
-                <div className="tw:grid tw:grid-cols-3 tw:gap-2.5">
-                  <div className="tw:grid tw:gap-1">
-                    <label htmlFor={`${formId}-volume`} className="tw:text-xs tw:font-medium tw:text-muted-foreground">
+                <div className="grid grid-cols-3 gap-2.5">
+                  <div className="grid gap-1">
+                    <label htmlFor={`${formId}-volume`} className="text-xs font-medium text-muted-foreground">
                       Volume
                     </label>
                     <Input
@@ -410,8 +410,8 @@ export function CitationsModal({
                       disabled={savingMeta}
                     />
                   </div>
-                  <div className="tw:grid tw:gap-1">
-                    <label htmlFor={`${formId}-issue`} className="tw:text-xs tw:font-medium tw:text-muted-foreground">
+                  <div className="grid gap-1">
+                    <label htmlFor={`${formId}-issue`} className="text-xs font-medium text-muted-foreground">
                       Issue
                     </label>
                     <Input
@@ -422,8 +422,8 @@ export function CitationsModal({
                       disabled={savingMeta}
                     />
                   </div>
-                  <div className="tw:grid tw:gap-1">
-                    <label htmlFor={`${formId}-pages`} className="tw:text-xs tw:font-medium tw:text-muted-foreground">
+                  <div className="grid gap-1">
+                    <label htmlFor={`${formId}-pages`} className="text-xs font-medium text-muted-foreground">
                       Pages
                     </label>
                     <Input
@@ -437,8 +437,8 @@ export function CitationsModal({
                   </div>
                 </div>
 
-                <div className="tw:grid tw:gap-1">
-                  <label htmlFor={`${formId}-url`} className="tw:text-xs tw:font-medium tw:text-muted-foreground">
+                <div className="grid gap-1">
+                  <label htmlFor={`${formId}-url`} className="text-xs font-medium text-muted-foreground">
                     URL
                   </label>
                   <Input
@@ -452,7 +452,7 @@ export function CitationsModal({
                   />
                 </div>
 
-                <div className="tw:flex tw:items-center tw:justify-end tw:gap-2 tw:pt-1">
+                <div className="flex items-center justify-end gap-2 pt-1">
                   <Button
                     type="button"
                     variant="ghost"
@@ -467,7 +467,7 @@ export function CitationsModal({
                     Cancel
                   </Button>
                   <Button type="submit" size="sm" disabled={savingMeta}>
-                    {savingMeta && <Loader2 className="tw:size-3.5 tw:animate-spin" aria-hidden />}
+                    {savingMeta && <Loader2 className="size-3.5 animate-spin" aria-hidden />}
                     {savingMeta ? "Saving…" : "Save metadata"}
                   </Button>
                 </div>
@@ -484,7 +484,7 @@ export function CitationsModal({
               onClick={handleDownloadBib}
               disabled={loading || !!error || !activeCitation}
             >
-              <Download className="tw:size-4" aria-hidden />
+              <Download className="size-4" aria-hidden />
               Download .bib
             </Button>
           )}
@@ -495,12 +495,12 @@ export function CitationsModal({
           >
             {copied ? (
               <>
-                <Check className="tw:size-4" aria-hidden />
+                <Check className="size-4" aria-hidden />
                 Copied
               </>
             ) : (
               <>
-                <Copy className="tw:size-4" aria-hidden />
+                <Copy className="size-4" aria-hidden />
                 Copy citation
               </>
             )}

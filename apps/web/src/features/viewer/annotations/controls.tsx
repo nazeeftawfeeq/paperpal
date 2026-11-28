@@ -43,7 +43,7 @@ export function Swatches({
 }) {
   const { describe } = useColorMeanings();
   return (
-    <div className="tw:flex tw:items-center tw:gap-0.5" role="radiogroup" aria-label={label} onKeyDown={handleRadioGroupKeyDown}>
+    <div className="flex items-center gap-0.5" role="radiogroup" aria-label={label} onKeyDown={handleRadioGroupKeyDown}>
       {colors.map((c) => {
         const on = value.toUpperCase() === c.value;
         const title = describe(c.value) || c.name;
@@ -56,16 +56,16 @@ export function Swatches({
             aria-label={c.name}
             title={title}
             className={cn(
-              "tw:flex tw:items-center tw:justify-center tw:rounded-full tw:hover:bg-accent",
-              size === "md" ? "tw:size-8" : "tw:size-7",
+              "flex items-center justify-center rounded-full hover:bg-accent",
+              size === "md" ? "size-8" : "size-7",
             )}
             onClick={() => onPick(c.value)}
           >
             <span
               className={cn(
-                "tw:block tw:rounded-full tw:ring-1 tw:ring-black/15 tw:transition-transform",
-                size === "md" ? "tw:size-5" : "tw:size-[18px]",
-                on && "tw:scale-110 tw:ring-2 tw:ring-ring tw:ring-offset-2 tw:ring-offset-popover",
+                "block rounded-full ring-1 ring-black/15 transition-transform",
+                size === "md" ? "size-5" : "size-[18px]",
+                on && "scale-110 ring-2 ring-ring ring-offset-2 ring-offset-popover",
               )}
               style={{ background: c.value }}
             />

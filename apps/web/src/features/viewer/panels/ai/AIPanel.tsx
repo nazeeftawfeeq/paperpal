@@ -99,8 +99,8 @@ function EmptyConversation({ onAsk, disabled }: { onAsk: (question: string) => v
   const ready = !doc.processing_status || doc.processing_status === "completed";
   if (ready && doc.ai_skipped) {
     return (
-      <div className="tw:flex tw:h-full tw:flex-col tw:justify-end tw:gap-4 tw:pb-2">
-        <p className="tw:rounded-xl tw:bg-muted tw:px-3 tw:py-2 tw:text-xs tw:leading-relaxed tw:text-muted-foreground">
+      <div className="flex h-full flex-col justify-end gap-4 pb-2">
+        <p className="rounded-xl bg-muted px-3 py-2 text-xs leading-relaxed text-muted-foreground">
           PaperPal's AI was paused when this paper was processed, so it can't answer questions about it yet.
           {doc.my_role === "owner" ? " Retry processing from your library once AI is back." : ""}
         </p>
@@ -108,34 +108,34 @@ function EmptyConversation({ onAsk, disabled }: { onAsk: (question: string) => v
     );
   }
   return (
-    <div className="tw:flex tw:h-full tw:flex-col tw:justify-end tw:gap-4 tw:pb-2">
-      <div className="tw:space-y-1.5 tw:px-1">
-        <div className="tw:flex tw:items-center tw:gap-2">
+    <div className="flex h-full flex-col justify-end gap-4 pb-2">
+      <div className="space-y-1.5 px-1">
+        <div className="flex items-center gap-2">
           <PaperPalMark />
-          <h3 className="tw:text-sm tw:font-semibold">Ask PaperPal about this paper</h3>
+          <h3 className="text-sm font-semibold">Ask PaperPal about this paper</h3>
         </div>
-        <p className="tw:text-xs tw:leading-relaxed tw:text-muted-foreground">
+        <p className="text-xs leading-relaxed text-muted-foreground">
           Answers come from the paper itself, with numbered links to the passages they use. Select text and choose <b>Ask</b>, <b>Explain</b> or <b>Define</b> to ask about a passage.
         </p>
       </div>
       {ready ? (
-        <ul aria-label="Suggested questions" className="tw:flex tw:flex-col tw:gap-1.5">
+        <ul aria-label="Suggested questions" className="flex flex-col gap-1.5">
           {suggestions.map((q) => (
             <li key={q}>
               <button
                 type="button"
                 disabled={disabled}
                 onClick={() => onAsk(q)}
-                className="tw:flex tw:w-full tw:items-center tw:gap-2 tw:rounded-xl tw:border tw:border-border tw:bg-card tw:px-3 tw:py-2 tw:text-left tw:text-sm tw:transition-colors tw:hover:border-primary/40 tw:hover:bg-accent tw:disabled:opacity-50"
+                className="flex w-full items-center gap-2 rounded-xl border border-border bg-card px-3 py-2 text-left text-sm transition-colors hover:border-primary/40 hover:bg-accent disabled:opacity-50"
               >
-                <Sparkles className="tw:size-3.5 tw:shrink-0 tw:text-primary" aria-hidden />
+                <Sparkles className="size-3.5 shrink-0 text-primary" aria-hidden />
                 {q}
               </button>
             </li>
           ))}
         </ul>
       ) : (
-        <p className="tw:rounded-xl tw:bg-muted tw:px-3 tw:py-2 tw:text-xs tw:text-muted-foreground">
+        <p className="rounded-xl bg-muted px-3 py-2 text-xs text-muted-foreground">
           PaperPal can answer once this paper has finished processing.
         </p>
       )}
@@ -361,7 +361,7 @@ export function AIPanel() {
   const empty = conversations.length === 0;
 
   return (
-    <div className="tw:flex tw:h-full tw:min-h-0 tw:flex-col">
+    <div className="flex h-full min-h-0 flex-col">
       <PanelActions>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -377,10 +377,10 @@ export function AIPanel() {
         </DropdownMenu>
       </PanelActions>
 
-      <div className="tw:min-h-0 tw:flex-1 tw:space-y-6 tw:overflow-y-auto tw:px-4 tw:pt-4 tw:pb-2" aria-live="polite">
+      <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-4 pt-4 pb-2" aria-live="polite">
         {loading && empty && (
-          <div role="status" aria-label="Loading conversation" className="tw:flex tw:justify-center tw:py-10 tw:text-muted-foreground">
-            <Loader2 className="tw:size-6 tw:animate-spin" aria-hidden />
+          <div role="status" aria-label="Loading conversation" className="flex justify-center py-10 text-muted-foreground">
+            <Loader2 className="size-6 animate-spin" aria-hidden />
           </div>
         )}
         {!loading && empty && loadError && (
@@ -405,9 +405,9 @@ export function AIPanel() {
           );
         })}
         {error && !(empty && loadError) && (
-          <div role="alert" className="tw:flex tw:items-start tw:gap-2 tw:rounded-lg tw:border tw:border-destructive/30 tw:bg-destructive/10 tw:p-3 tw:text-sm tw:text-destructive">
-            <AlertCircle className="tw:mt-0.5 tw:size-4 tw:shrink-0" aria-hidden />
-            <span className="tw:flex-1">{error}</span>
+          <div role="alert" className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
+            <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden />
+            <span className="flex-1">{error}</span>
           </div>
         )}
         <div ref={endRef} />
@@ -417,9 +417,9 @@ export function AIPanel() {
         <div
           role="status"
           data-testid="ai-paused"
-          className="tw:mx-3 tw:mt-2 tw:flex tw:items-start tw:gap-2 tw:rounded-xl tw:border tw:border-border tw:bg-muted tw:px-3 tw:py-2 tw:text-xs tw:leading-relaxed tw:text-muted-foreground"
+          className="mx-3 mt-2 flex items-start gap-2 rounded-xl border border-border bg-muted px-3 py-2 text-xs leading-relaxed text-muted-foreground"
         >
-          <CirclePause className="tw:mt-0.5 tw:size-3.5 tw:shrink-0" aria-hidden />
+          <CirclePause className="mt-0.5 size-3.5 shrink-0" aria-hidden />
           <span>{askBlocked}</span>
         </div>
       )}

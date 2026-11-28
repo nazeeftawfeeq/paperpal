@@ -35,7 +35,7 @@ export function PanelSwitcher() {
   return (
     <nav
       aria-label="Side panels"
-      className="tw:inline-flex tw:h-8 tw:shrink-0 tw:items-center tw:gap-0.5 tw:rounded-lg tw:bg-muted/80 tw:p-0.5 tw:ring-1 tw:ring-border/60"
+      className="inline-flex h-8 shrink-0 items-center gap-0.5 rounded-lg bg-muted/80 p-0.5 ring-1 ring-border/60"
     >
       {PANELS.map(({ id, label, icon: Icon, keys }) => {
         const active = panelOpen && tab === id;
@@ -55,11 +55,11 @@ export function PanelSwitcher() {
               aria-pressed={active}
               data-unread-count={isComments ? unreadCount : undefined}
               className={cn(
-                "tw:relative tw:flex tw:h-7 tw:w-8 tw:items-center tw:justify-center tw:rounded-md tw:transition-colors tw:[&_svg]:size-4",
+                "relative flex h-7 w-8 items-center justify-center rounded-md transition-colors [&_svg]:size-4",
                 active
-                  ? "tw:bg-background tw:text-primary tw:shadow-xs"
-                  : "tw:text-muted-foreground tw:hover:bg-background/60 tw:hover:text-foreground",
-                isNotes && notesDropHover && "tw:bg-primary/15 tw:text-primary tw:ring-2 tw:ring-primary",
+                  ? "bg-background text-primary shadow-xs"
+                  : "text-muted-foreground hover:bg-background/60 hover:text-foreground",
+                isNotes && notesDropHover && "bg-primary/15 text-primary ring-2 ring-primary",
               )}
               onClick={() => (active ? setPanelOpen(false) : openPanel(id))}
               onDragOver={
@@ -108,7 +108,7 @@ export function PanelSwitcher() {
                 <span
                   data-testid="comments-rail-unread"
                   aria-hidden
-                  className="tw:pointer-events-none tw:absolute tw:top-1 tw:right-1 tw:size-1.5 tw:rounded-full tw:bg-primary tw:ring-2 tw:ring-background"
+                  className="pointer-events-none absolute top-1 right-1 size-1.5 rounded-full bg-primary ring-2 ring-background"
                 />
               )}
             </button>

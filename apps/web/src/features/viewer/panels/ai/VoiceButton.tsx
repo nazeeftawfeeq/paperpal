@@ -285,10 +285,10 @@ export function VoiceButton({
         role="status"
         aria-live="polite"
         data-testid="voice-recording"
-        className="tw:flex tw:items-center tw:gap-1 tw:rounded-full tw:bg-destructive/10 tw:py-0.5 tw:pr-1 tw:pl-2.5"
+        className="flex items-center gap-1 rounded-full bg-destructive/10 py-0.5 pr-1 pl-2.5"
       >
-        <span className="tw:size-2 tw:animate-pulse tw:rounded-full tw:bg-destructive" aria-hidden />
-        <span className="tw:min-w-8 tw:text-xs tw:font-medium tw:tabular-nums tw:text-destructive">
+        <span className="size-2 animate-pulse rounded-full bg-destructive" aria-hidden />
+        <span className="min-w-8 text-xs font-medium tabular-nums text-destructive">
           {formatVoiceDuration(duration)}
         </span>
         <Tip label="Cancel recording">
@@ -297,10 +297,10 @@ export function VoiceButton({
             variant="ghost"
             size="icon-sm"
             aria-label="Cancel recording"
-            className="pp-compact-icon tw:size-6 tw:rounded-full tw:text-muted-foreground tw:hover:text-foreground"
+            className="size-6 rounded-full text-muted-foreground hover:text-foreground"
             onClick={() => stopRecording(true)}
           >
-            <X className="tw:size-3.5" />
+            <X className="size-3.5" />
           </Button>
         </Tip>
         <Tip label="Stop and transcribe">
@@ -309,10 +309,10 @@ export function VoiceButton({
             variant="destructive"
             size="icon-sm"
             aria-label="Stop recording"
-            className="pp-compact-icon tw:size-6 tw:rounded-full"
+            className="size-6 rounded-full"
             onClick={() => stopRecording(false)}
           >
-            <Square className="tw:size-2.5 tw:fill-current" />
+            <Square className="size-2.5 fill-current" />
           </Button>
         </Tip>
       </div>
@@ -332,14 +332,14 @@ export function VoiceButton({
         size="icon-sm"
         aria-label={label}
         aria-disabled={unavailable || undefined}
-        className={cn("tw:rounded-full tw:text-muted-foreground", unavailable && "tw:opacity-50")}
+        className={cn("rounded-full text-muted-foreground", unavailable && "opacity-50")}
         onClick={() => {
           if (disabledReason) toast.info(disabledReason);
           else void startRecording();
         }}
         disabled={disabled || isProcessing}
       >
-        {isProcessing ? <Loader2 className="tw:animate-spin" /> : <Mic />}
+        {isProcessing ? <Loader2 className="animate-spin" /> : <Mic />}
       </Button>
     </Tip>
   );

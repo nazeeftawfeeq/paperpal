@@ -22,23 +22,23 @@ export function ExportList({
   onCancel: (id: string) => void;
   onRemove: (id: string) => void;
 }) {
-  if (!exports.length) return <p className="tw:p-2 tw:text-sm tw:text-muted-foreground">No exports yet.</p>;
+  if (!exports.length) return <p className="p-2 text-sm text-muted-foreground">No exports yet.</p>;
   return (
-    <ul className="tw:max-h-80 tw:space-y-1 tw:overflow-y-auto">
+    <ul className="max-h-80 space-y-1 overflow-y-auto">
       {exports.map((e) => (
-        <li key={e.id} className="tw:flex tw:items-center tw:gap-2 tw:rounded-md tw:p-2 tw:hover:bg-accent/50">
-          <span className="tw:shrink-0">
+        <li key={e.id} className="flex items-center gap-2 rounded-md p-2 hover:bg-accent/50">
+          <span className="shrink-0">
             {e.status === "completed" ? (
-              <CheckCircle2 className="tw:size-4 tw:text-green-600" />
+              <CheckCircle2 className="size-4 text-green-600" />
             ) : e.status === "failed" ? (
-              <XCircle className="tw:size-4 tw:text-destructive" />
+              <XCircle className="size-4 text-destructive" />
             ) : (
-              <Loader2 className="tw:size-4 tw:animate-spin tw:text-primary" />
+              <Loader2 className="size-4 animate-spin text-primary" />
             )}
           </span>
-          <div className="tw:min-w-0 tw:flex-1">
-            <div className="tw:truncate tw:text-sm tw:font-medium">{e.documentTitle}</div>
-            <div className="tw:text-xs tw:text-muted-foreground">
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-sm font-medium">{e.documentTitle}</div>
+            <div className="text-xs text-muted-foreground">
               {e.status === "completed"
                 ? `${size(e.file_size)}${e.annotation_count != null ? ` · ${e.annotation_count} annotations` : ""}`
                 : e.status === "failed"
@@ -48,8 +48,8 @@ export function ExportList({
               {formatDistanceToNow(new Date(e.startedAt), { addSuffix: true })}
             </div>
             {isActive(e) && (
-              <div className="tw:mt-1 tw:h-1 tw:overflow-hidden tw:rounded-full tw:bg-muted">
-                <div className="tw:h-full tw:bg-primary tw:transition-all" style={{ width: `${Math.max(5, e.progress)}%` }} />
+              <div className="mt-1 h-1 overflow-hidden rounded-full bg-muted">
+                <div className="h-full bg-primary transition-all" style={{ width: `${Math.max(5, e.progress)}%` }} />
               </div>
             )}
           </div>

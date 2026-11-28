@@ -100,29 +100,29 @@ export function AnnotationPopover() {
     <div
       role="dialog"
       aria-label={KIND_LABEL[kind]}
-      className="pp-ui tw:w-80 tw:max-w-[calc(100vw-1rem)] tw:space-y-2.5 tw:rounded-xl tw:border tw:border-border tw:bg-popover tw:p-3 tw:text-popover-foreground tw:shadow-xl"
+      className="w-80 max-w-[calc(100vw-1rem)] space-y-2.5 rounded-xl border border-border bg-popover p-3 text-popover-foreground shadow-xl"
       onPointerDown={(e) => e.stopPropagation()}
       onKeyDown={(e) => e.stopPropagation()}
     >
-      <div className="tw:flex tw:items-center tw:justify-between tw:gap-2 tw:text-xs tw:text-muted-foreground">
-        <span className="tw:min-w-0 tw:truncate">
-          <span className="tw:font-medium tw:text-foreground">{KIND_LABEL[kind]}</span>
+      <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+        <span className="min-w-0 truncate">
+          <span className="font-medium text-foreground">{KIND_LABEL[kind]}</span>
           {row && <> · {authorName(row.user)} · {formatDistanceToNow(new Date(row.updated_at), { addSuffix: true })}</>}
           {!row && a.author && <> · {a.author}</>}
         </span>
-        <div className="tw:-my-1 tw:flex tw:shrink-0 tw:items-center">
+        <div className="-my-1 flex shrink-0 items-center">
           {row && (
             <Tip label={row.comments.length > 0 ? `View ${row.comments.length} ${row.comments.length === 1 ? "reply" : "replies"}` : "Discuss in Comments"}>
               <Button
                 variant="ghost"
                 size="icon-sm"
                 aria-label="Open comment thread"
-                className="tw:relative tw:text-muted-foreground"
+                className="relative text-muted-foreground"
                 onClick={() => openCommentThread(row.client_id)}
               >
                 <MessageCircle />
                 {sync.unreadThreadIds.has(row.id) && (
-                  <span aria-hidden className="tw:absolute tw:top-1 tw:right-1 tw:size-1.5 tw:rounded-full tw:bg-primary" />
+                  <span aria-hidden className="absolute top-1 right-1 size-1.5 rounded-full bg-primary" />
                 )}
               </Button>
             </Tip>
@@ -135,7 +135,7 @@ export function AnnotationPopover() {
                 draggable
                 onDragStart={(e) => startAnnotationDrag(e, row)}
                 aria-label="Add to notebook"
-                className="tw:text-muted-foreground"
+                className="text-muted-foreground"
                 onClick={() => addToNotebook(row)}
               >
                 <NotebookPen />
@@ -144,14 +144,14 @@ export function AnnotationPopover() {
           )}
           {quote && (
             <Tip label="Ask PaperPal about this passage">
-              <Button variant="ghost" size="icon-sm" aria-label="Ask PaperPal about this passage" className="tw:text-muted-foreground" onClick={() => askAI(quote.slice(0, MAX_QUOTE_CHARS), row ? row.page_index + 1 : undefined)}>
+              <Button variant="ghost" size="icon-sm" aria-label="Ask PaperPal about this passage" className="text-muted-foreground" onClick={() => askAI(quote.slice(0, MAX_QUOTE_CHARS), row ? row.page_index + 1 : undefined)}>
                 <Sparkles />
               </Button>
             </Tip>
           )}
           {deletable && (
             <Tip label="Delete (Del)">
-              <Button variant="ghost" size="icon-sm" aria-label="Delete annotation" className="tw:text-muted-foreground tw:hover:text-destructive" onClick={() => void sync.remove(a)}>
+              <Button variant="ghost" size="icon-sm" aria-label="Delete annotation" className="text-muted-foreground hover:text-destructive" onClick={() => void sync.remove(a)}>
                 <Trash2 />
               </Button>
             </Tip>
@@ -160,7 +160,7 @@ export function AnnotationPopover() {
       </div>
 
       {editable && isTextMarkup(kind) && (
-        <div className="tw:flex tw:gap-0.5 tw:rounded-lg tw:bg-muted tw:p-0.5" role="radiogroup" aria-label="Style" onKeyDown={handleRadioGroupKeyDown}>
+        <div className="flex gap-0.5 rounded-lg bg-muted p-0.5" role="radiogroup" aria-label="Style" onKeyDown={handleRadioGroupKeyDown}>
           {MARKUP_STYLES.map(({ kind: k, label, Icon }) => (
             <Tip key={k} label={label}>
               <button
@@ -169,8 +169,8 @@ export function AnnotationPopover() {
                 aria-checked={kind === k}
                 aria-label={label}
                 className={cn(
-                  "tw:flex tw:h-7 tw:flex-1 tw:items-center tw:justify-center tw:rounded-md tw:text-muted-foreground tw:hover:text-foreground tw:[&_svg]:size-4",
-                  kind === k && "tw:bg-background tw:text-foreground tw:shadow-sm",
+                  "flex h-7 flex-1 items-center justify-center rounded-md text-muted-foreground hover:text-foreground [&_svg]:size-4",
+                  kind === k && "bg-background text-foreground shadow-sm",
                 )}
                 onClick={() => kind !== k && void annotation.update(a.ref, markupPatch(k))}
               >
@@ -182,7 +182,7 @@ export function AnnotationPopover() {
       )}
 
       {editable ? (
-        <div className="tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-x-2 tw:gap-y-1">
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
           <Swatches
             label={freetext ? "Text colour" : "Colour"}
             size="sm"
@@ -193,24 +193,24 @@ export function AnnotationPopover() {
           {meaning && (
             <button
               type="button"
-              className="tw:flex tw:items-center tw:gap-1 tw:rounded-md tw:px-1.5 tw:py-0.5 tw:text-xs tw:text-muted-foreground tw:hover:bg-accent tw:hover:text-foreground"
+              className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
               title="Rename the colour meanings"
               onClick={openEditor}
             >
-              {meaning} <Pencil className="tw:size-3" />
+              {meaning} <Pencil className="size-3" />
             </button>
           )}
         </div>
       ) : (
         meaning && (
-          <p className="tw:flex tw:items-center tw:gap-1.5 tw:text-xs tw:text-muted-foreground">
-            <span aria-hidden className="tw:size-2.5 tw:rounded-full" style={{ background: current }} /> {meaning}
+          <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <span aria-hidden className="size-2.5 rounded-full" style={{ background: current }} /> {meaning}
           </p>
         )
       )}
 
       {editable && freetext && (
-        <div className="tw:flex tw:items-center tw:gap-1" role="radiogroup" aria-label="Text size" onKeyDown={handleRadioGroupKeyDown}>
+        <div className="flex items-center gap-1" role="radiogroup" aria-label="Text size" onKeyDown={handleRadioGroupKeyDown}>
           {FONT_SIZES.map((size) => (
             <button
               key={size}
@@ -219,20 +219,20 @@ export function AnnotationPopover() {
               aria-checked={fontSize === size}
               aria-label={`${size} pt`}
               className={cn(
-                "tw:flex tw:h-7 tw:min-w-9 tw:items-center tw:justify-center tw:rounded-md tw:px-1.5 tw:text-xs tw:tabular-nums tw:hover:bg-accent",
-                fontSize === size && "tw:bg-accent tw:font-semibold tw:ring-1 tw:ring-ring",
+                "flex h-7 min-w-9 items-center justify-center rounded-md px-1.5 text-xs tabular-nums hover:bg-accent",
+                fontSize === size && "bg-accent font-semibold ring-1 ring-ring",
               )}
               onClick={() => void annotation.update(a.ref, { fontSize: size })}
             >
               {size}
             </button>
           ))}
-          <span className="tw:ml-auto tw:text-xs tw:text-muted-foreground">Double-click to edit</span>
+          <span className="ml-auto text-xs text-muted-foreground">Double-click to edit</span>
         </div>
       )}
 
       {freetext ? null : editable ? (
-        <div className="tw:space-y-2">
+        <div className="space-y-2">
           <Textarea
             ref={commentRef}
             autoFocus={shouldAutoFocusComment}
@@ -240,7 +240,7 @@ export function AnnotationPopover() {
             maxLength={10000}
             aria-label="Comment"
             placeholder="Add a comment…"
-            className="tw:max-h-48 tw:min-h-20 tw:resize-y"
+            className="max-h-48 min-h-20 resize-y"
             onChange={(e) => setDraft(e.target.value)}
             onBlur={() => void saveComment()}
             onKeyDown={(e) => {
@@ -252,16 +252,16 @@ export function AnnotationPopover() {
             }}
           />
           {dirty && (
-            <div className="tw:flex tw:justify-end tw:gap-2">
+            <div className="flex justify-end gap-2">
               <Button size="sm" variant="ghost" onClick={() => setDraft(a.contents ?? "")}>Cancel</Button>
               <Button size="sm" onClick={() => void saveComment()}>Save</Button>
             </div>
           )}
         </div>
       ) : a.contents ? (
-        <p className="tw:max-h-48 tw:overflow-y-auto tw:text-sm tw:whitespace-pre-wrap">{a.contents}</p>
+        <p className="max-h-48 overflow-y-auto text-sm whitespace-pre-wrap">{a.contents}</p>
       ) : (
-        <p className="tw:text-sm tw:text-muted-foreground">No comment.</p>
+        <p className="text-sm text-muted-foreground">No comment.</p>
       )}
 
       {row && (editable ? <TagEditor tags={row.tags} onChange={(tags) => sync.setTags(a, tags)} /> : <TagList tags={row.tags} />)}

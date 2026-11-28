@@ -25,8 +25,8 @@ import type { AIConversationData } from "./types";
 /** The small PaperPal mark in front of an answer. */
 export function PaperPalMark() {
   return (
-    <span className="tw:flex tw:size-5 tw:items-center tw:justify-center tw:rounded-full tw:bg-primary/12 tw:text-primary" aria-hidden>
-      <Sparkles className="tw:size-3" />
+    <span className="flex size-5 items-center justify-center rounded-full bg-primary/12 text-primary" aria-hidden>
+      <Sparkles className="size-3" />
     </span>
   );
 }
@@ -41,19 +41,19 @@ function CitationChip({ source }: { source: Source }) {
           data-citation={source.index}
           aria-label={`Source ${source.index}, page ${source.page}`}
           onClick={() => void showSource(source)}
-          className="pp-citation tw:mx-px tw:inline-flex tw:h-[1.15rem] tw:min-w-[1.15rem] tw:translate-y-[-0.1em] tw:items-center tw:justify-center tw:rounded-full tw:bg-primary/12 tw:px-1 tw:align-middle tw:text-[10.5px] tw:leading-none tw:font-semibold tw:text-primary tw:tabular-nums tw:transition-colors tw:hover:bg-primary tw:hover:text-primary-foreground tw:focus-visible:bg-primary tw:focus-visible:text-primary-foreground"
+          className="pp-citation mx-px inline-flex h-[1.15rem] min-w-[1.15rem] translate-y-[-0.1em] items-center justify-center rounded-full bg-primary/12 px-1 align-middle text-[10.5px] leading-none font-semibold text-primary tabular-nums transition-colors hover:bg-primary hover:text-primary-foreground focus-visible:bg-primary focus-visible:text-primary-foreground"
         >
           {source.index}
         </button>
       </HoverCardTrigger>
-      <HoverCardContent side="top" className="tw:w-80 tw:space-y-1.5" data-testid="citation-card">
-        <div className="tw:flex tw:items-center tw:justify-between tw:text-xs tw:font-medium tw:text-muted-foreground">
+      <HoverCardContent side="top" className="w-80 space-y-1.5" data-testid="citation-card">
+        <div className="flex items-center justify-between text-xs font-medium text-muted-foreground">
           <span>
             Source {source.index} · Page {source.page}
           </span>
-          <span className="tw:text-primary">Click to show →</span>
+          <span className="text-primary">Click to show →</span>
         </div>
-        <p className="tw:text-sm tw:leading-relaxed" style={{ display: "-webkit-box", WebkitLineClamp: 8, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
+        <p className="text-sm leading-relaxed" style={{ display: "-webkit-box", WebkitLineClamp: 8, WebkitBoxOrient: "vertical", overflow: "hidden" }}>
           “{source.text}”
         </p>
       </HoverCardContent>
@@ -64,9 +64,9 @@ function CitationChip({ source }: { source: Source }) {
 /** "Reading the paper…": a few shimmering lines where the answer will be. */
 export function Thinking() {
   return (
-    <div role="status" aria-label="Reading the paper…" className="tw:space-y-2 tw:pt-1">
+    <div role="status" aria-label="Reading the paper…" className="space-y-2 pt-1">
       {["92%", "78%", "56%"].map((w) => (
-        <div key={w} className="pp-shimmer tw:h-3 tw:rounded-full" style={{ width: w }} />
+        <div key={w} className="pp-shimmer h-3 rounded-full" style={{ width: w }} />
       ))}
     </div>
   );
@@ -117,12 +117,12 @@ export function AIMessage({
   };
 
   return (
-    <article className="tw:space-y-3" aria-label="Question and answer">
+    <article className="space-y-3" aria-label="Question and answer">
       <UserBubble quote={c.cited_text || undefined}>{c.user_question}</UserBubble>
-      <div className="tw:group/answer">
-        <div className="tw:mb-1.5 tw:flex tw:items-center tw:gap-1.5 tw:text-xs tw:text-muted-foreground">
+      <div className="group/answer">
+        <div className="mb-1.5 flex items-center gap-1.5 text-xs text-muted-foreground">
           <PaperPalMark />
-          <span className="tw:font-medium tw:text-foreground/80">PaperPal</span>
+          <span className="font-medium text-foreground/80">PaperPal</span>
           {streaming ? (
             <span data-testid="ai-streaming-status">· Writing…</span>
           ) : stopped ? (
@@ -138,7 +138,7 @@ export function AIMessage({
             <div
               data-testid="ai-answer"
               data-streaming={streaming ? "true" : undefined}
-              className="tw:text-sm tw:leading-relaxed tw:text-foreground"
+              className="text-sm leading-relaxed text-foreground"
             >
               <MarkdownView
                 text={c.ai_response}
@@ -156,8 +156,8 @@ export function AIMessage({
             {!streaming &&
               !inline &&
               (sources.length ? (
-                <div className="tw:mt-2 tw:flex tw:flex-wrap tw:items-center tw:gap-1 tw:text-xs tw:text-muted-foreground" data-testid="answer-sources">
-                  <span className="tw:mr-0.5">Sources</span>
+                <div className="mt-2 flex flex-wrap items-center gap-1 text-xs text-muted-foreground" data-testid="answer-sources">
+                  <span className="mr-0.5">Sources</span>
                   {sources.map((s) => (
                     <CitationChip key={s.index} source={s} />
                   ))}
@@ -168,13 +168,13 @@ export function AIMessage({
             {!streaming && (
               <div
                 className={cn(
-                  "tw:mt-1 tw:-ml-1.5 tw:flex tw:gap-0.5 tw:transition-opacity tw:duration-150",
+                  "mt-1 -ml-1.5 flex gap-0.5 transition-opacity duration-150",
                   !latest &&
-                    "tw:opacity-0 tw:group-hover/answer:opacity-100 tw:group-focus-within/answer:opacity-100 tw:[@media(hover:none)]:opacity-100",
+                    "opacity-0 group-hover/answer:opacity-100 group-focus-within/answer:opacity-100 [@media(hover:none)]:opacity-100",
                 )}
               >
                 <Tip label={copied ? "Copied" : "Copy as Markdown"}>
-                  <Button variant="ghost" size="icon-sm" className="tw:size-7 tw:text-muted-foreground" aria-label="Copy answer" onClick={() => void copy()}>
+                  <Button variant="ghost" size="icon-sm" className="size-7 text-muted-foreground" aria-label="Copy answer" onClick={() => void copy()}>
                     {copied ? <Check /> : <Copy />}
                   </Button>
                 </Tip>
@@ -182,7 +182,7 @@ export function AIMessage({
                   <Button
                     variant="ghost"
                     size="icon-sm"
-                    className="tw:size-7 tw:text-muted-foreground"
+                    className="size-7 text-muted-foreground"
                     aria-label="Save to notebook"
                     onClick={saveToNotebook}
                   >
@@ -193,7 +193,7 @@ export function AIMessage({
                   <Button
                     variant="ghost"
                     size="icon-sm"
-                    className="tw:size-7 tw:text-muted-foreground"
+                    className="size-7 text-muted-foreground"
                     aria-label="Retry"
                     disabled={retryDisabled}
                     onClick={onRetry}

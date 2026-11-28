@@ -9,9 +9,9 @@ export function RequireAuth() {
 
   if (isLoading) {
     return (
-      <div className="pp-ui tw:flex tw:h-full tw:w-full tw:items-center tw:justify-center tw:bg-background tw:text-muted-foreground">
-        <div className="tw:flex tw:items-center tw:gap-2 tw:text-sm">
-          <Loader2 className="tw:size-4 tw:animate-spin" aria-hidden="true" />
+      <div className="flex h-full w-full items-center justify-center bg-background text-muted-foreground">
+        <div className="flex items-center gap-2 text-sm">
+          <Loader2 className="size-4 animate-spin" aria-hidden="true" />
           <span>Checking session…</span>
         </div>
       </div>

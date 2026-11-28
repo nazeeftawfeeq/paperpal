@@ -56,10 +56,10 @@ const sorted = (tags: readonly string[]) => [...tags].sort((p, q) => p.toLowerCa
 export function TagList({ tags, className }: { tags: readonly string[]; className?: string }) {
   if (!tags.length) return null;
   return (
-    <ul aria-label="Tags" className={cn("tw:flex tw:flex-wrap tw:gap-1", className)}>
+    <ul aria-label="Tags"className={cn("flex flex-wrap gap-1", className)}>
       {tags.map((t) => (
-        <li key={t} className="tw:flex tw:h-6 tw:items-center tw:gap-1 tw:rounded-full tw:bg-muted tw:px-2 tw:text-xs">
-          <Tag className="tw:size-3 tw:text-muted-foreground" /> {t}
+        <li key={t} className="flex h-6 items-center gap-1 rounded-full bg-muted px-2 text-xs">
+          <Tag className="size-3 text-muted-foreground" /> {t}
         </li>
       ))}
     </ul>
@@ -117,20 +117,20 @@ export function TagEditor({ tags: saved, onChange }: { tags: readonly string[]; 
   const remove = (name: string) => change(tags.filter((t) => t !== name));
 
   return (
-    <div className="tw:space-y-1.5">
-      <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-1 tw:rounded-md tw:border tw:border-input tw:px-1.5 tw:py-1 tw:focus-within:ring-2 tw:focus-within:ring-ring">
-        <Tag aria-hidden className="tw:mx-0.5 tw:size-3.5 tw:text-muted-foreground" />
-        <ul aria-label="Tags" className="tw:contents">
+    <div className="space-y-1.5">
+      <div className="flex flex-wrap items-center gap-1 rounded-md border border-input px-1.5 py-1 focus-within:ring-2 focus-within:ring-ring">
+        <Tag aria-hidden className="mx-0.5 size-3.5 text-muted-foreground" />
+        <ul aria-label="Tags" className="contents">
           {tags.map((t) => (
-            <li key={t} className="tw:flex tw:h-6 tw:items-center tw:gap-0.5 tw:rounded-full tw:bg-muted tw:pr-0.5 tw:pl-2 tw:text-xs">
+            <li key={t} className="flex h-6 items-center gap-0.5 rounded-full bg-muted pr-0.5 pl-2 text-xs">
               {t}
               <button
                 type="button"
                 aria-label={`Remove tag ${t}`}
-                className="tw:flex tw:size-5 tw:items-center tw:justify-center tw:rounded-full tw:text-muted-foreground tw:hover:bg-background tw:hover:text-foreground"
+                className="flex size-5 items-center justify-center rounded-full text-muted-foreground hover:bg-background hover:text-foreground"
                 onClick={() => remove(t)}
               >
-                <X className="tw:size-3" />
+                <X className="size-3" />
               </button>
             </li>
           ))}
@@ -143,7 +143,7 @@ export function TagEditor({ tags: saved, onChange }: { tags: readonly string[]; 
             value={text}
             maxLength={MAX_CHARS}
             placeholder={tags.length ? "" : "Add tags…"}
-            className="tw:h-6 tw:min-w-20 tw:flex-1 tw:bg-transparent tw:text-xs tw:outline-none tw:focus-visible:outline-none"
+            className="h-6 min-w-20 flex-1 bg-transparent text-xs outline-none focus-visible:outline-none"
             onChange={(e) => {
               // A comma ends a tag, as Enter does (pasting "a, b" adds both).
               const parts = e.target.value.split(",");
@@ -172,12 +172,12 @@ export function TagEditor({ tags: saved, onChange }: { tags: readonly string[]; 
         )}
       </div>
       {focused && suggestions.length > 0 && (
-        <ul id={listId} aria-label="Your tags" className="tw:flex tw:flex-wrap tw:gap-1">
+        <ul id={listId} aria-label="Your tags" className="flex flex-wrap gap-1">
           {suggestions.map((t) => (
             <li key={t}>
               <button
                 type="button"
-                className="tw:h-6 tw:rounded-full tw:border tw:border-dashed tw:border-border tw:px-2 tw:text-xs tw:text-muted-foreground tw:hover:border-solid tw:hover:text-foreground"
+                className="h-6 rounded-full border border-dashed border-border px-2 text-xs text-muted-foreground hover:border-solid hover:text-foreground"
                 // Keep the box focused, so the list stays open for another pick.
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => add(t)}

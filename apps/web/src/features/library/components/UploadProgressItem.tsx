@@ -49,17 +49,17 @@ export function UploadProgressItem({
   const statusText = getStatusText(upload.status);
 
   return (
-    <div className="tw:flex tw:items-start tw:gap-2.5 tw:border-b tw:border-border tw:px-3.5 tw:py-2.5 last:tw:border-b-0">
+    <div className="flex items-start gap-2.5 border-b border-border px-3.5 py-2.5 last:border-b-0">
       <div
         aria-hidden
-        className="tw:mt-0.5 tw:flex tw:size-8 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-md tw:bg-muted tw:text-muted-foreground"
+        className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground"
       >
-        <FileText className="tw:size-4" />
+        <FileText className="size-4" />
       </div>
 
-      <div className="tw:min-w-0 tw:flex-1">
-        <div className="tw:flex tw:items-center tw:justify-between tw:gap-2">
-          <span className="tw:truncate tw:text-sm tw:font-medium tw:text-foreground">
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center justify-between gap-2">
+          <span className="truncate text-sm font-medium text-foreground">
             {upload.filename}
           </span>
           <Button
@@ -69,17 +69,17 @@ export function UploadProgressItem({
             onClick={() => (isActive ? onCancel(upload.id) : onRemove(upload.id))}
             aria-label={isActive ? `Cancel ${upload.filename}` : `Dismiss ${upload.filename}`}
             title={isActive ? "Cancel" : "Remove"}
-            className="pp-compact-icon tw:size-6 tw:shrink-0 tw:text-muted-foreground tw:hover:text-foreground"
+            className="size-6 shrink-0 text-muted-foreground hover:text-foreground"
           >
-            <X className="tw:size-3.5" aria-hidden />
+            <X className="size-3.5" aria-hidden />
           </Button>
         </div>
 
-        <div className="tw:mt-0.5 tw:flex tw:items-center tw:justify-between tw:gap-2 tw:text-xs">
-          <span className={cn(isFailed ? "tw:text-destructive" : "tw:text-muted-foreground")}>
+        <div className="mt-0.5 flex items-center justify-between gap-2 text-xs">
+          <span className={cn(isFailed ? "text-destructive" : "text-muted-foreground")}>
             {isActive ? `${statusText}…` : statusText}
           </span>
-          <span className="tw:tabular-nums tw:text-muted-foreground">{upload.progress}%</span>
+          <span className="tabular-nums text-muted-foreground">{upload.progress}%</span>
         </div>
 
         <div
@@ -87,19 +87,19 @@ export function UploadProgressItem({
           aria-valuenow={upload.progress}
           aria-valuemin={0}
           aria-valuemax={100}
-          className="tw:mt-1.5 tw:h-1 tw:w-full tw:overflow-hidden tw:rounded-full tw:bg-muted"
+          className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-muted"
         >
           <div
             style={{ width: `${upload.progress}%` }}
             className={cn(
-              "tw:h-full tw:rounded-full tw:transition-[width] tw:duration-300 tw:ease-out",
-              isFailed ? "tw:bg-destructive" : "tw:bg-primary",
+              "h-full rounded-full transition-[width] duration-300 ease-out",
+              isFailed ? "bg-destructive" : "bg-primary",
             )}
           />
         </div>
 
-        <div className="tw:mt-1.5 tw:flex tw:items-center tw:justify-between tw:gap-2 tw:text-[11px] tw:text-muted-foreground">
-          <span className="tw:truncate tw:tabular-nums">
+        <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+          <span className="truncate tabular-nums">
             {formatFileSize(upload.fileSize)} · {formatDistanceToNow(upload.startedAt, { addSuffix: true })}
           </span>
           {isFailed && (
@@ -108,9 +108,9 @@ export function UploadProgressItem({
               variant="ghost"
               size="sm"
               onClick={() => onRetry(upload.id)}
-              className="pp-compact tw:h-6 tw:px-2 tw:text-xs tw:text-primary"
+              className="h-6 px-2 text-xs text-primary"
             >
-              <RotateCw className="tw:size-3" aria-hidden />
+              <RotateCw className="size-3" aria-hidden />
               Retry
             </Button>
           )}

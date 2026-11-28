@@ -61,11 +61,11 @@ export interface LibraryCommandPaletteProps {
 
 function Keys({ spec }: { spec: string }) {
   return (
-    <span className="tw:inline-flex tw:items-center tw:gap-0.5">
+    <span className="inline-flex items-center gap-0.5">
       {keyLabels(spec).map((k, i) => (
         <kbd
           key={i}
-          className="tw:inline-flex tw:h-5 tw:min-w-5 tw:items-center tw:justify-center tw:rounded tw:border tw:border-border tw:bg-muted tw:px-1 tw:font-sans tw:text-[11px] tw:leading-none tw:font-medium tw:text-muted-foreground"
+          className="inline-flex h-5 min-w-5 items-center justify-center rounded border border-border bg-muted px-1 font-sans text-[11px] leading-none font-medium text-muted-foreground"
         >
           {k}
         </kbd>
@@ -223,9 +223,9 @@ export function LibraryCommandPalette({
                 onSelect={() => run(() => onOpenFolder(folder.id))}
               >
                 <FolderIcon />
-                <span className="tw:truncate">{folder.name}</span>
+                <span className="truncate">{folder.name}</span>
                 {folder.path && folder.path !== folder.name && (
-                  <span className="tw:ml-auto tw:truncate tw:text-xs tw:text-muted-foreground">
+                  <span className="ml-auto truncate text-xs text-muted-foreground">
                     {folder.path}
                   </span>
                 )}

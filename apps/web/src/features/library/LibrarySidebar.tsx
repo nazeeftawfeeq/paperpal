@@ -122,10 +122,10 @@ function FolderTreeItem({
       <div
         style={{ paddingLeft: `${depth * 14 + 6}px` }}
         className={cn(
-          "tw:group tw:flex tw:items-center tw:gap-1 tw:rounded-md tw:pr-2 tw:text-sm tw:transition-colors",
+          "group flex items-center gap-1 rounded-md pr-2 text-sm transition-colors",
           isActive
-            ? "tw:bg-primary/10 tw:font-medium tw:text-primary"
-            : "tw:text-foreground/80 tw:hover:bg-accent tw:hover:text-foreground",
+            ? "bg-primary/10 font-medium text-primary"
+            : "text-foreground/80 hover:bg-accent hover:text-foreground",
         )}
       >
         <button
@@ -133,15 +133,15 @@ function FolderTreeItem({
           disabled={!hasChildren}
           onClick={() => onToggleExpand(folder.id, node.loaded)}
           aria-label={isExpanded ? `Collapse ${folder.name}` : `Expand ${folder.name}`}
-          className="pp-compact-icon tw:inline-flex tw:size-5 tw:shrink-0 tw:items-center tw:justify-center tw:rounded tw:text-muted-foreground tw:hover:text-foreground tw:disabled:opacity-0"
+          className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground disabled:opacity-0"
         >
           {isLoading ? (
-            <Loader2 className="tw:size-3 tw:animate-spin" aria-hidden />
+            <Loader2 className="size-3 animate-spin" aria-hidden />
           ) : hasChildren ? (
             isExpanded ? (
-              <ChevronDown className="tw:size-3.5" aria-hidden />
+              <ChevronDown className="size-3.5" aria-hidden />
             ) : (
-              <ChevronRight className="tw:size-3.5" aria-hidden />
+              <ChevronRight className="size-3.5" aria-hidden />
             )
           ) : null}
         </button>
@@ -149,18 +149,18 @@ function FolderTreeItem({
         <button
           type="button"
           onClick={() => onSelectFolder(folder.id)}
-          className="pp-compact tw:flex tw:min-w-0 tw:flex-1 tw:items-center tw:gap-2 tw:py-1.5 tw:text-left"
+          className="flex min-w-0 flex-1 items-center gap-2 py-1.5 text-left"
         >
           <FolderIcon
             className={cn(
-              "tw:size-3.5 tw:shrink-0",
-              isActive ? "tw:text-primary" : "tw:text-muted-foreground",
+              "size-3.5 shrink-0",
+              isActive ? "text-primary" : "text-muted-foreground",
             )}
             aria-hidden
           />
-          <span className="tw:min-w-0 tw:flex-1 tw:truncate">{folder.name}</span>
+          <span className="min-w-0 flex-1 truncate">{folder.name}</span>
           {folder.documents_count > 0 && (
-            <span className="tw:text-[11px] tw:tabular-nums tw:text-muted-foreground">
+            <span className="text-[11px] tabular-nums text-muted-foreground">
               {folder.documents_count}
             </span>
           )}
@@ -233,51 +233,51 @@ function SidebarBody({
       type="button"
       variant="default"
       disabled={props.uploading || isDemo}
-      className="tw:h-9 tw:w-full tw:justify-between tw:px-3 tw:text-sm"
+      className="h-9 w-full justify-between px-3 text-sm"
     >
-      <span className="tw:inline-flex tw:items-center tw:gap-2">
+      <span className="inline-flex items-center gap-2">
         {props.uploading ? (
-          <Loader2 className="tw:size-4 tw:animate-spin" aria-hidden />
+          <Loader2 className="size-4 animate-spin" aria-hidden />
         ) : (
-          <Plus className="tw:size-4" aria-hidden />
+          <Plus className="size-4" aria-hidden />
         )}
         <span>{props.uploading ? "Uploading…" : "Add new"}</span>
       </span>
-      <ChevronDown className="tw:size-3.5 tw:opacity-80" aria-hidden />
+      <ChevronDown className="size-3.5 opacity-80" aria-hidden />
     </Button>
   );
 
   const exportsTrigger = (
     <button
       type="button"
-      className="pp-compact tw:flex tw:w-full tw:items-center tw:justify-between tw:gap-2 tw:rounded-md tw:px-2.5 tw:py-1.5 tw:text-xs tw:font-medium tw:text-muted-foreground tw:transition-colors tw:hover:bg-accent tw:hover:text-foreground"
+      className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
     >
-      <span className="tw:inline-flex tw:items-center tw:gap-2">
+      <span className="inline-flex items-center gap-2">
         {activeExportCount > 0 ? (
-          <Loader2 className="tw:size-3.5 tw:animate-spin tw:text-primary" aria-hidden />
+          <Loader2 className="size-3.5 animate-spin text-primary" aria-hidden />
         ) : (
-          <Download className="tw:size-3.5" aria-hidden />
+          <Download className="size-3.5" aria-hidden />
         )}
         Exports
       </span>
-      <Badge variant="secondary" className="tw:h-4.5 tw:px-1.5 tw:text-[11px] tw:tabular-nums">
+      <Badge variant="secondary" className="h-4.5 px-1.5 text-[11px] tabular-nums">
         {props.exports.length}
       </Badge>
     </button>
   );
 
   return (
-    <div className="tw:flex tw:h-full tw:flex-col tw:bg-background tw:text-foreground">
+    <div className="flex h-full flex-col bg-background text-foreground">
       {/* Primary "+ Add new" / Upload dropdown */}
-      <div className="tw:p-3">
+      <div className="p-3">
         {isDemo ? (
           <Tip label={uploadBlockReason}>
-            <span className="tw:block tw:w-full">{uploadTriggerButton}</span>
+            <span className="block w-full">{uploadTriggerButton}</span>
           </Tip>
         ) : (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>{uploadTriggerButton}</DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="tw:w-52">
+            <DropdownMenuContent align="start" className="w-52">
               <DropdownMenuItem
                 disabled={uploadsBlocked}
                 onSelect={() => {
@@ -314,8 +314,8 @@ function SidebarBody({
       </div>
 
       {/* Scrollable navigation: Views + Folder tree */}
-      <div className="tw:min-h-0 tw:flex-1 tw:overflow-y-auto tw:px-2.5 tw:pb-3">
-        <nav aria-label="Library views" className="tw:space-y-0.5">
+      <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-3">
+        <nav aria-label="Library views" className="space-y-0.5">
           {NAV_VIEWS.map(({ id, label, icon: Icon }) => {
             const active = props.viewMode === id && props.currentFolderId === null;
             return (
@@ -328,29 +328,29 @@ function SidebarBody({
                   onNavigateDone?.();
                 }}
                 className={cn(
-                  "pp-compact tw:flex tw:w-full tw:items-center tw:gap-2.5 tw:rounded-md tw:px-2.5 tw:py-1.5 tw:text-left tw:text-sm tw:transition-colors",
+                  " flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-sm transition-colors",
                   active
-                    ? "tw:bg-primary/10 tw:font-medium tw:text-primary"
-                    : "tw:text-foreground/80 tw:hover:bg-accent tw:hover:text-foreground",
+                    ? "bg-primary/10 font-medium text-primary"
+                    : "text-foreground/80 hover:bg-accent hover:text-foreground",
                 )}
               >
                 <Icon
                   className={cn(
-                    "tw:size-4 tw:shrink-0",
-                    active ? "tw:text-primary" : "tw:text-muted-foreground",
+                    "size-4 shrink-0",
+                    active ? "text-primary" : "text-muted-foreground",
                   )}
                   aria-hidden
                 />
-                <span className="tw:truncate">{label}</span>
+                <span className="truncate">{label}</span>
               </button>
             );
           })}
         </nav>
 
         {/* Collapsible Folders tree */}
-        <div className="tw:mt-5">
-          <div className="tw:flex tw:items-center tw:justify-between tw:px-2.5 tw:pb-1">
-            <span className="tw:text-[11px] tw:font-semibold tw:tracking-wider tw:text-muted-foreground tw:uppercase">
+        <div className="mt-5">
+          <div className="flex items-center justify-between px-2.5 pb-1">
+            <span className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
               Folders
             </span>
             {!isDemo && (
@@ -362,20 +362,20 @@ function SidebarBody({
                     onNavigateDone?.();
                     props.onNewFolderClick();
                   }}
-                  className="pp-compact-icon tw:inline-flex tw:size-5 tw:items-center tw:justify-center tw:rounded tw:text-muted-foreground tw:transition-colors tw:hover:bg-accent tw:hover:text-foreground"
+                  className="inline-flex size-5 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
                 >
-                  <Plus className="tw:size-3.5" aria-hidden />
+                  <Plus className="size-3.5" aria-hidden />
                 </button>
               </Tip>
             )}
           </div>
 
           {props.folderTree.length === 0 ? (
-            <p className="tw:px-2.5 tw:py-1.5 tw:text-xs tw:text-muted-foreground">
+            <p className="px-2.5 py-1.5 text-xs text-muted-foreground">
               No folders yet
             </p>
           ) : (
-            <div role="tree" aria-label="Folders" className="tw:space-y-0.5">
+            <div role="tree" aria-label="Folders" className="space-y-0.5">
               {props.folderTree.map((node) => (
                 <FolderTreeItem
                   key={node.folder.id}
@@ -397,7 +397,7 @@ function SidebarBody({
       </div>
 
       {/* Bottom utility strip: Uploads, Exports, Account */}
-      <div className="tw:shrink-0 tw:border-t tw:border-border tw:p-2.5 tw:space-y-1">
+      <div className="shrink-0 border-t border-border p-2.5 space-y-1">
         {props.uploads.length > 0 && (
           <UploadProgressModal
             uploads={props.uploads}
@@ -409,17 +409,17 @@ function SidebarBody({
             trigger={
               <button
                 type="button"
-                className="pp-compact tw:flex tw:w-full tw:items-center tw:justify-between tw:gap-2 tw:rounded-md tw:px-2.5 tw:py-1.5 tw:text-xs tw:font-medium tw:text-muted-foreground tw:transition-colors tw:hover:bg-accent tw:hover:text-foreground"
+                className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
               >
-                <span className="tw:inline-flex tw:items-center tw:gap-2">
+                <span className="inline-flex items-center gap-2">
                   {activeUploadCount > 0 ? (
-                    <Loader2 className="tw:size-3.5 tw:animate-spin tw:text-primary" aria-hidden />
+                    <Loader2 className="size-3.5 animate-spin text-primary" aria-hidden />
                   ) : (
-                    <Upload className="tw:size-3.5" aria-hidden />
+                    <Upload className="size-3.5" aria-hidden />
                   )}
                   Uploads
                 </span>
-                <Badge variant="secondary" className="tw:h-4.5 tw:px-1.5 tw:text-[11px] tw:tabular-nums">
+                <Badge variant="secondary" className="h-4.5 px-1.5 text-[11px] tabular-nums">
                   {activeUploadCount > 0 ? activeUploadCount : props.uploads.length}
                 </Badge>
               </button>
@@ -431,14 +431,14 @@ function SidebarBody({
           (props.isPhone ? (
             <Sheet open={props.exportsOpen} onOpenChange={props.onExportsOpenChange}>
               <div onClick={() => props.onExportsOpenChange(true)}>{exportsTrigger}</div>
-              <SheetContent side="bottom" className="tw:gap-0 tw:p-0">
-                <SheetHeader className="tw:border-b tw:border-border tw:px-4 tw:py-3">
-                  <SheetTitle className="tw:text-sm">Exports</SheetTitle>
-                  <SheetDescription className="tw:text-xs">
+              <SheetContent side="bottom" className="gap-0 p-0">
+                <SheetHeader className="border-b border-border px-4 py-3">
+                  <SheetTitle className="text-sm">Exports</SheetTitle>
+                  <SheetDescription className="text-xs">
                     Annotated PDFs ready to download
                   </SheetDescription>
                 </SheetHeader>
-                <div className="tw:p-2">
+                <div className="p-2">
                   <ExportList
                     exports={props.exports}
                     onDownload={props.onDownloadExport}
@@ -451,8 +451,8 @@ function SidebarBody({
           ) : (
             <Popover open={props.exportsOpen} onOpenChange={props.onExportsOpenChange}>
               <PopoverTrigger asChild>{exportsTrigger}</PopoverTrigger>
-              <PopoverContent align="start" side="right" sideOffset={8} className="tw:w-80 tw:p-2">
-                <div className="tw:mb-1 tw:px-2 tw:pt-1 tw:text-xs tw:font-semibold tw:text-foreground">
+              <PopoverContent align="start" side="right" sideOffset={8} className="w-80 p-2">
+                <div className="mb-1 px-2 pt-1 text-xs font-semibold text-foreground">
                   Exports
                 </div>
                 <ExportList
@@ -473,35 +473,35 @@ function SidebarBody({
                 type="button"
                 aria-label="Account menu"
                 aria-expanded={userMenuOpen}
-                className="pp-compact tw:flex tw:w-full tw:items-center tw:gap-2.5 tw:rounded-md tw:px-2 tw:py-1.5 tw:text-left tw:transition-colors tw:hover:bg-accent"
+                className="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-accent"
               >
                 <span
                   aria-hidden
-                  className="tw:flex tw:size-7 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-full tw:bg-primary/12 tw:text-xs tw:font-semibold tw:text-primary"
+                  className="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary/12 text-xs font-semibold text-primary"
                 >
                   {userInitials(name)}
                 </span>
-                <span className="tw:min-w-0 tw:flex-1">
-                  <span className="tw:block tw:truncate tw:text-xs tw:font-medium tw:text-foreground">
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-xs font-medium text-foreground">
                     {name}
                   </span>
-                  <span className="tw:block tw:truncate tw:text-[11px] tw:text-muted-foreground">
+                  <span className="block truncate text-[11px] text-muted-foreground">
                     {isDemo ? "Demo account" : currentUser.email || currentUser.username}
                   </span>
                 </span>
-                <ChevronDown className="tw:size-3.5 tw:shrink-0 tw:text-muted-foreground" aria-hidden />
+                <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
               </button>
             </PopoverTrigger>
-            <PopoverContent align="start" side="top" sideOffset={8} className="tw:w-64 tw:p-1.5">
-              <div className="tw:px-2.5 tw:py-2">
-                <div className="tw:text-[11px] tw:text-muted-foreground">
+            <PopoverContent align="start" side="top" sideOffset={8} className="w-64 p-1.5">
+              <div className="px-2.5 py-2">
+                <div className="text-[11px] text-muted-foreground">
                   {isDemo ? "Signed in as (demo)" : "Signed in as"}
                 </div>
-                <div className="tw:truncate tw:text-sm tw:font-medium tw:text-foreground">
+                <div className="truncate text-sm font-medium text-foreground">
                   {name}
                 </div>
                 {currentUser.email && (
-                  <div className="tw:truncate tw:text-xs tw:text-muted-foreground">
+                  <div className="truncate text-xs text-muted-foreground">
                     {currentUser.email}
                   </div>
                 )}
@@ -509,20 +509,20 @@ function SidebarBody({
 
               {showQuotas && (
                 <>
-                  <Separator className="tw:my-1" />
-                  <div className="tw:space-y-1 tw:px-2.5 tw:py-1.5 tw:text-xs">
+                  <Separator className="my-1" />
+                  <div className="space-y-1 px-2.5 py-1.5 text-xs">
                     {docsQuota && docsQuota.limit !== null && (
-                      <div className="tw:flex tw:items-center tw:justify-between tw:text-muted-foreground">
+                      <div className="flex items-center justify-between text-muted-foreground">
                         <span>Documents</span>
-                        <span className="tw:font-medium tw:tabular-nums tw:text-foreground">
+                        <span className="font-medium tabular-nums text-foreground">
                           {docsQuota.used} / {docsQuota.limit}
                         </span>
                       </div>
                     )}
                     {aiQuota && aiQuota.limit !== null && aiQuota.remaining !== null && (
-                      <div className="tw:flex tw:items-center tw:justify-between tw:text-muted-foreground">
+                      <div className="flex items-center justify-between text-muted-foreground">
                         <span>{usage?.shared_pool ? "Demo AI left" : "AI questions left"}</span>
-                        <span className="tw:font-medium tw:tabular-nums tw:text-foreground">
+                        <span className="font-medium tabular-nums text-foreground">
                           {aiQuota.remaining} / {aiQuota.limit}
                         </span>
                       </div>
@@ -531,18 +531,18 @@ function SidebarBody({
                 </>
               )}
 
-              <Separator className="tw:my-1" />
+              <Separator className="my-1" />
 
-              <div className="tw:space-y-0.5">
+              <div className="space-y-0.5">
                 <button
                   type="button"
                   onClick={toggleTheme}
-                  className="pp-compact tw:flex tw:w-full tw:items-center tw:gap-2.5 tw:rounded-md tw:px-2.5 tw:py-1.5 tw:text-left tw:text-sm tw:text-foreground tw:transition-colors tw:hover:bg-accent"
+                  className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-sm text-foreground transition-colors hover:bg-accent"
                 >
                   {theme === "dark" ? (
-                    <Sun className="tw:size-4 tw:text-muted-foreground" aria-hidden />
+                    <Sun className="size-4 text-muted-foreground" aria-hidden />
                   ) : (
-                    <Moon className="tw:size-4 tw:text-muted-foreground" aria-hidden />
+                    <Moon className="size-4 text-muted-foreground" aria-hidden />
                   )}
                   <span>{theme === "dark" ? "Light mode" : "Dark mode"}</span>
                 </button>
@@ -553,22 +553,22 @@ function SidebarBody({
                     setUserMenuOpen(false);
                     onNavigateDone?.();
                   }}
-                  className="tw:flex tw:w-full tw:items-center tw:gap-2.5 tw:rounded-md tw:px-2.5 tw:py-1.5 tw:text-sm tw:text-foreground tw:transition-colors tw:hover:bg-accent"
+                  className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm text-foreground transition-colors hover:bg-accent"
                 >
-                  <Puzzle className="tw:size-4 tw:text-muted-foreground" aria-hidden />
+                  <Puzzle className="size-4 text-muted-foreground" aria-hidden />
                   <span>Connect extension</span>
                 </Link>
               </div>
 
-              <Separator className="tw:my-1" />
+              <Separator className="my-1" />
 
               <button
                 type="button"
                 disabled={loggingOut}
                 onClick={() => void handleLogout()}
-                className="pp-compact tw:flex tw:w-full tw:items-center tw:gap-2.5 tw:rounded-md tw:px-2.5 tw:py-1.5 tw:text-left tw:text-sm tw:text-destructive tw:transition-colors tw:hover:bg-destructive/10"
+                className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-sm text-destructive transition-colors hover:bg-destructive/10"
               >
-                <LogOut className="tw:size-4" aria-hidden />
+                <LogOut className="size-4" aria-hidden />
                 <span>{loggingOut ? "Logging out…" : "Log out"}</span>
               </button>
             </PopoverContent>
@@ -585,10 +585,10 @@ export function LibrarySidebar(props: LibrarySidebarProps) {
       <Sheet open={props.open} onOpenChange={props.onOpenChange}>
         <SheetContent
           side="left"
-          className="tw:w-[272px] tw:gap-0 tw:p-0 tw:sm:max-w-[272px]"
+          className="w-[272px] gap-0 p-0 sm:max-w-[272px]"
           showCloseButton={false}
         >
-          <SheetHeader className="tw:sr-only">
+          <SheetHeader className="sr-only">
             <SheetTitle>Library navigation</SheetTitle>
             <SheetDescription>Views, folders, uploads, and account settings</SheetDescription>
           </SheetHeader>
@@ -603,7 +603,7 @@ export function LibrarySidebar(props: LibrarySidebarProps) {
   return (
     <aside
       aria-label="Library sidebar"
-      className="tw:h-full tw:w-60 tw:shrink-0 tw:border-r tw:border-border tw:bg-background"
+      className="h-full w-60 shrink-0 border-r border-border bg-background"
     >
       <SidebarBody props={props} />
     </aside>

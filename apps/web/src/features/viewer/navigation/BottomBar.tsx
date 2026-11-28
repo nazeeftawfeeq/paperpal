@@ -55,7 +55,7 @@ function PageInput() {
 
   return (
     <form
-      className="tw:flex tw:shrink-0 tw:items-center tw:gap-0.5 tw:px-0.5 tw:text-sm tw:whitespace-nowrap tw:tabular-nums tw:md:gap-1 tw:md:px-1"
+      className="flex shrink-0 items-center gap-0.5 px-0.5 text-sm whitespace-nowrap tabular-nums md:gap-1 md:px-1"
       onSubmit={(e) => {
         e.preventDefault();
         const n = Number(value);
@@ -67,7 +67,7 @@ function PageInput() {
       <input
         aria-label="Page number"
         inputMode="numeric"
-        className="pp-page-input tw:h-11 tw:w-7 tw:rounded-md tw:text-center tw:outline-none tw:hover:bg-accent tw:focus:bg-accent tw:focus-visible:ring-2 tw:focus-visible:ring-ring tw:md:h-7 tw:md:w-10"
+        className="pp-page-input h-11 w-7 rounded-md text-center outline-none hover:bg-accent focus:bg-accent focus-visible:ring-2 focus-visible:ring-ring md:h-7 md:w-10"
         value={value}
         onFocus={(e) => {
           setEditing(true);
@@ -76,7 +76,7 @@ function PageInput() {
         onBlur={() => setEditing(false)}
         onChange={(e) => setValue(e.target.value.replace(/\D/g, ""))}
       />
-      <span className="tw:text-muted-foreground">/&nbsp;{pageCount}</span>
+      <span className="text-muted-foreground">/&nbsp;{pageCount}</span>
     </form>
   );
 }
@@ -99,12 +99,12 @@ function ZoomControls() {
     })),
   ];
   const row =
-    "tw:flex tw:w-full tw:items-center tw:gap-2 tw:rounded-md tw:px-2 tw:py-1.5 tw:text-left tw:text-sm tw:hover:bg-accent tw:[&_svg]:size-4 tw:[&_svg]:text-muted-foreground";
+    "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent [&_svg]:size-4 [&_svg]:text-muted-foreground";
   return (
-    <div className="tw:flex tw:shrink-0 tw:items-center">
+    <div className="flex shrink-0 items-center">
       <Tip label={`Zoom out (${keys("Mod+-")})`}>
         {/* Phones pinch to zoom, so the buttons only show from md up. */}
-        <Button variant="ghost" size="icon-sm" aria-label="Zoom out" className="tw:hidden tw:md:inline-flex" onClick={() => stage.zoomOut()}>
+        <Button variant="ghost" size="icon-sm" aria-label="Zoom out" className="hidden md:inline-flex" onClick={() => stage.zoomOut()}>
           <Minus />
         </Button>
       </Tip>
@@ -113,13 +113,13 @@ function ZoomControls() {
           <button
             type="button"
             aria-label="Zoom and rotation"
-            className="pp-bar-zoom tw:flex tw:h-9 tw:items-center tw:justify-center tw:gap-0.5 tw:rounded-md tw:px-1.5 tw:text-sm tw:tabular-nums tw:hover:bg-accent tw:md:h-8 tw:md:min-w-14 tw:md:px-1"
+            className="pp-bar-zoom flex h-9 items-center justify-center gap-0.5 rounded-md px-1.5 text-sm tabular-nums hover:bg-accent md:h-8 md:min-w-14 md:px-1"
           >
             {Math.round(zoom * 100)}%
-            <ChevronDown className="tw:size-3 tw:text-muted-foreground" />
+            <ChevronDown className="size-3 text-muted-foreground" />
           </button>
         </PopoverTrigger>
-        <PopoverContent side="top" className="tw:w-52 tw:p-1">
+        <PopoverContent side="top" className="w-52 p-1">
           {presets.map(({ label, run, on, keys: k }) => (
             <button
               key={label}
@@ -131,29 +131,29 @@ function ZoomControls() {
                 setPresetsOpen(false);
               }}
             >
-              <span className="tw:flex tw:size-4 tw:items-center">{on && <Check />}</span>
-              <span className="tw:flex-1">{label}</span>
-              {k && <span className="tw:text-xs tw:text-muted-foreground">{keys(k)}</span>}
+              <span className="flex size-4 items-center">{on && <Check />}</span>
+              <span className="flex-1">{label}</span>
+              {k && <span className="text-xs text-muted-foreground">{keys(k)}</span>}
             </button>
           ))}
-          <Separator className="tw:my-1" />
+          <Separator className="my-1" />
           <button type="button" className={row} onClick={() => stage.rotateViewBy(-90)}>
-            <RotateCcw /> <span className="tw:flex-1">Rotate left</span>
-            <span className="tw:text-xs tw:text-muted-foreground">{keys("Shift+R")}</span>
+            <RotateCcw /> <span className="flex-1">Rotate left</span>
+            <span className="text-xs text-muted-foreground">{keys("Shift+R")}</span>
           </button>
           <button type="button" className={row} onClick={() => stage.rotateViewBy(90)}>
-            <RotateCw /> <span className="tw:flex-1">Rotate right</span>
-            <span className="tw:text-xs tw:text-muted-foreground">R</span>
+            <RotateCw /> <span className="flex-1">Rotate right</span>
+            <span className="text-xs text-muted-foreground">R</span>
           </button>
           {rotation !== 0 && (
-            <p className="tw:px-2 tw:pt-1 tw:pb-0.5 tw:text-xs tw:text-muted-foreground">
+            <p className="px-2 pt-1 pb-0.5 text-xs text-muted-foreground">
               Turned {rotation}°. Only your view turns; the PDF doesn't change.
             </p>
           )}
         </PopoverContent>
       </Popover>
       <Tip label={`Zoom in (${keys("Mod+=")})`}>
-        <Button variant="ghost" size="icon-sm" aria-label="Zoom in" className="tw:hidden tw:md:inline-flex" onClick={() => stage.zoomIn()}>
+        <Button variant="ghost" size="icon-sm" aria-label="Zoom in" className="hidden md:inline-flex" onClick={() => stage.zoomIn()}>
           <Plus />
         </Button>
       </Tip>
@@ -163,7 +163,7 @@ function ZoomControls() {
           variant="ghost"
           size="icon-sm"
           aria-label={fittingWidth ? "Fit page" : "Fit width"}
-          className="tw:hidden tw:md:inline-flex"
+          className="hidden md:inline-flex"
           onClick={() => (fittingWidth ? stage.fitPage() : stage.fitWidth())}
         >
           {fittingWidth ? <Maximize /> : <MoveHorizontal />}
@@ -195,9 +195,9 @@ function ToolButton({
         aria-label={label}
         aria-pressed={active}
         className={cn(
-          "pp-bar-btn tw:relative tw:size-9 tw:md:size-8",
+          "pp-bar-btn relative size-9 md:size-8",
           // A soft tint for the tool in use, rather than a solid block.
-          active && "tw:bg-primary/12 tw:text-primary tw:ring-1 tw:ring-primary/25 tw:hover:bg-primary/18 tw:hover:text-primary",
+          active && "bg-primary/12 text-primary ring-1 ring-primary/25 hover:bg-primary/18 hover:text-primary",
         )}
         onClick={onClick}
       >
@@ -205,7 +205,7 @@ function ToolButton({
         {swatch && (
           <span
             aria-hidden
-            className="tw:pointer-events-none tw:absolute tw:bottom-[4px] tw:left-1/2 tw:h-[3px] tw:w-3.5 tw:-translate-x-1/2 tw:rounded-full tw:ring-1 tw:ring-black/20 tw:md:bottom-[3px]"
+            className="pointer-events-none absolute bottom-[4px] left-1/2 h-[3px] w-3.5 -translate-x-1/2 rounded-full ring-1 ring-black/20 md:bottom-[3px]"
             style={{ background: swatch }}
           />
         )}
@@ -248,15 +248,15 @@ function AddMenu({
           aria-label={current ? `${current.name} (add tools)` : "Add a note, text box or area"}
           aria-pressed={!!current}
           className={cn(
-            "pp-bar-btn tw:relative tw:size-9 tw:md:size-8",
-            current && "tw:bg-primary/12 tw:text-primary tw:ring-1 tw:ring-primary/25",
+            "pp-bar-btn relative size-9 md:size-8",
+            current && "bg-primary/12 text-primary ring-1 ring-primary/25",
           )}
         >
           <Icon />
-          <ChevronDown aria-hidden className="tw:absolute tw:right-0.5 tw:bottom-0.5 tw:size-2.5! tw:opacity-60" />
+          <ChevronDown aria-hidden className="absolute right-0.5 bottom-0.5 size-2.5! opacity-60" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent side="top" align="end" className="tw:w-48 tw:p-1">
+      <PopoverContent side="top" align="end" className="w-48 p-1">
         {overflowMarkTools.length > 0 && (
           <>
             {overflowMarkTools.map(({ tool, name, Icon: I }) => (
@@ -265,8 +265,8 @@ function AddMenu({
                 type="button"
                 aria-pressed={active === tool}
                 className={cn(
-                  "tw:flex tw:min-h-11 tw:w-full tw:items-center tw:gap-2 tw:rounded-md tw:px-2 tw:text-left tw:text-sm tw:hover:bg-accent tw:[&_svg]:size-4",
-                  active === tool && "tw:text-primary",
+                  "flex min-h-11 w-full items-center gap-2 rounded-md px-2 text-left text-sm hover:bg-accent [&_svg]:size-4",
+                  active === tool && "text-primary",
                 )}
                 onClick={() => {
                   setOpen(false);
@@ -276,7 +276,7 @@ function AddMenu({
                 <I /> {name}
               </button>
             ))}
-            <Separator className="tw:my-1" />
+            <Separator className="my-1" />
           </>
         )}
         {tools.map(({ tool, name, Icon: I }) => (
@@ -285,8 +285,8 @@ function AddMenu({
             type="button"
             aria-pressed={active === tool}
             className={cn(
-              "tw:flex tw:min-h-11 tw:w-full tw:items-center tw:gap-2 tw:rounded-md tw:px-2 tw:text-left tw:text-sm tw:hover:bg-accent tw:[&_svg]:size-4",
-              active === tool && "tw:text-primary",
+              "flex min-h-11 w-full items-center gap-2 rounded-md px-2 text-left text-sm hover:bg-accent [&_svg]:size-4",
+              active === tool && "text-primary",
             )}
             onClick={() => {
               setOpen(false);
@@ -334,11 +334,11 @@ function ToolPalette() {
     : [];
 
   return (
-    <div className="tw:flex tw:shrink-0 tw:items-center tw:gap-0.5 tw:md:gap-1">
+    <div className="flex shrink-0 items-center gap-0.5 md:gap-1">
       <ToolButton label="Select (V)" active={active === "pointer"} onClick={() => use("pointer")}>
         <MousePointer2 />
       </ToolButton>
-      <div role="group" aria-label="Mark" className="tw:flex tw:items-center tw:gap-0.5 tw:md:border-l tw:md:border-border tw:md:pl-1">
+      <div role="group" aria-label="Mark" className="flex items-center gap-0.5 md:border-l md:border-border md:pl-1">
         <ToolButton
           label="Highlight (H)"
           active={highlighting}
@@ -358,14 +358,14 @@ function ToolPalette() {
           </>
         )}
       </div>
-      <div role="group" aria-label="Add" className="tw:hidden tw:items-center tw:gap-0.5 tw:border-l tw:border-border tw:pl-1 tw:md:flex">
+      <div role="group" aria-label="Add" className="hidden items-center gap-0.5 border-l border-border pl-1 md:flex">
         {adding.map(({ tool, label, Icon, swatch }) => (
           <ToolButton key={tool} label={label} active={active === tool} swatch={swatch} onClick={() => use(tool)}>
             <Icon />
           </ToolButton>
         ))}
       </div>
-      <div className="tw:md:hidden">
+      <div className="md:hidden">
         <AddMenu tools={adding} overflowMarkTools={overflowMarkTools} active={active} use={use} />
       </div>
     </div>
@@ -385,9 +385,9 @@ function UndoRedo({ floating = false }: { floating?: boolean }) {
   return (
     <div
       className={cn(
-        "tw:flex tw:shrink-0 tw:items-center tw:gap-0.5",
+        "flex shrink-0 items-center gap-0.5",
         floating &&
-          "pp-ui tw:pointer-events-auto tw:rounded-full tw:border tw:border-border tw:bg-popover/95 tw:p-0.5 tw:text-popover-foreground tw:shadow-lg tw:backdrop-blur",
+          " pointer-events-auto rounded-full border border-border bg-popover/95 p-0.5 text-popover-foreground shadow-lg backdrop-blur",
       )}
     >
       <Tip label={mac ? "Undo (⌘Z)" : "Undo (Ctrl+Z)"}>
@@ -408,11 +408,11 @@ export function BottomBar() {
   const { role } = useViewer();
   const editable = canAnnotate(role);
   return (
-    <div className="tw:relative tw:max-w-full">
+    <div className="relative max-w-full">
       {editable && (
         // Above the pill (the bar on phones): undo and redo on phones, and the tool's options.
-        <div className="tw:pointer-events-none tw:absolute tw:inset-x-0 tw:bottom-full tw:mb-2 tw:flex tw:flex-col tw:items-center tw:gap-2">
-          <div className="tw:mr-2 tw:self-end tw:md:hidden">
+        <div className="pointer-events-none absolute inset-x-0 bottom-full mb-2 flex flex-col items-center gap-2">
+          <div className="mr-2 self-end md:hidden">
             <UndoRedo floating />
           </div>
           <ToolOptions />
@@ -422,25 +422,25 @@ export function BottomBar() {
         role="toolbar"
         aria-label="Document controls"
         className={cn(
-          "pp-ui tw:pointer-events-auto tw:flex tw:max-w-full tw:items-center tw:border-border tw:bg-popover tw:text-popover-foreground tw:md:bg-popover/95 tw:md:backdrop-blur",
+          " pointer-events-auto flex max-w-full items-center border-border bg-popover text-popover-foreground md:bg-popover/95 md:backdrop-blur",
           // phone: full-width 48px bar — balanced left/right on narrow phones, centered & symmetrical from 500px up
-          "tw:h-12 tw:w-full tw:justify-between tw:gap-1 tw:border-t tw:px-2 tw:pb-[env(safe-area-inset-bottom)]",
-          "tw:min-[500px]:justify-center tw:min-[500px]:gap-2",
+          "h-12 w-full justify-between gap-1 border-t px-2 pb-[env(safe-area-inset-bottom)]",
+          "min-[500px]:justify-center min-[500px]:gap-2",
           // md+: floating pill
-          "tw:md:h-auto tw:md:w-auto tw:md:justify-start tw:md:gap-1 tw:md:overflow-x-auto tw:md:rounded-full tw:md:border tw:md:px-2 tw:md:py-1 tw:md:shadow-lg",
+          "md:h-auto md:w-auto md:justify-start md:gap-1 md:overflow-x-auto md:rounded-full md:border md:px-2 md:py-1 md:shadow-lg",
         )}
       >
-        <div className="tw:flex tw:shrink-0 tw:items-center tw:gap-0.5">
+        <div className="flex shrink-0 items-center gap-0.5">
           <PageInput />
-          <Separator orientation="vertical" className="tw:mx-0.5 tw:data-[orientation=vertical]:h-4 tw:md:data-[orientation=vertical]:h-5" />
+          <Separator orientation="vertical" className="mx-0.5 data-[orientation=vertical]:h-4 md:data-[orientation=vertical]:h-5" />
           <ZoomControls />
         </div>
         {editable && (
           <>
-            <Separator orientation="vertical" className="tw:hidden tw:data-[orientation=vertical]:h-5 tw:min-[500px]:block" />
+            <Separator orientation="vertical" className="hidden data-[orientation=vertical]:h-5 min-[500px]:block" />
             <ToolPalette />
-            <Separator orientation="vertical" className="tw:hidden tw:data-[orientation=vertical]:h-5 tw:md:block" />
-            <div className="tw:hidden tw:md:flex">
+            <Separator orientation="vertical" className="hidden data-[orientation=vertical]:h-5 md:block" />
+            <div className="hidden md:flex">
               <UndoRedo />
             </div>
           </>

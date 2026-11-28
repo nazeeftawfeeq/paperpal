@@ -65,8 +65,8 @@ function ToolbarButton({
         aria-pressed={active}
         disabled={disabled}
         className={cn(
-          "pp-compact-icon tw:flex tw:size-7 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-md tw:text-muted-foreground tw:transition-colors tw:hover:bg-accent tw:hover:text-foreground tw:disabled:pointer-events-none tw:disabled:opacity-35",
-          active && "tw:bg-accent tw:text-primary",
+          " flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-35",
+          active && "bg-accent text-primary",
         )}
         onMouseDown={(e) => {
           // Keep the editor focused and its selection intact when clicking toolbar buttons.
@@ -74,14 +74,14 @@ function ToolbarButton({
         }}
         onClick={onClick}
       >
-        <Icon className="tw:size-3.5" />
+        <Icon className="size-3.5" />
       </button>
     </Tip>
   );
 }
 
 function Divider() {
-  return <span aria-hidden className="tw:mx-0.5 tw:h-4 tw:w-px tw:shrink-0 tw:bg-border" />;
+  return <span aria-hidden className="mx-0.5 h-4 w-px shrink-0 bg-border" />;
 }
 
 export function NotesToolbar({ editor }: { editor: Editor }) {
@@ -174,7 +174,7 @@ export function NotesToolbar({ editor }: { editor: Editor }) {
     <div
       role="toolbar"
       aria-label="Formatting"
-      className="tw:flex tw:shrink-0 tw:flex-wrap tw:items-center tw:gap-0.5 tw:border-b tw:border-border tw:bg-background tw:px-2 tw:py-1.5"
+      className="flex shrink-0 flex-wrap items-center gap-0.5 border-b border-border bg-background px-2 py-1.5"
     >
       <ToolbarButton icon={Heading1} label="Heading 1" active={state.h1} onClick={() => editor.chain().focus().toggleHeading({ level: 1 }).run()} />
       <ToolbarButton icon={Heading2} label="Heading 2" active={state.h2} onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()} />
@@ -200,18 +200,18 @@ export function NotesToolbar({ editor }: { editor: Editor }) {
               aria-label={state.link ? "Edit link" : "Insert link"}
               aria-pressed={state.link}
               className={cn(
-                "pp-compact-icon tw:flex tw:size-7 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-md tw:text-muted-foreground tw:transition-colors tw:hover:bg-accent tw:hover:text-foreground",
-                state.link && "tw:bg-accent tw:text-primary",
+                " flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground",
+                state.link && "bg-accent text-primary",
               )}
             >
-              <Link2 className="tw:size-3.5" />
+              <Link2 className="size-3.5" />
             </button>
           </PopoverTrigger>
         </Tip>
-        <PopoverContent align="start" className="tw:w-72 tw:space-y-2 tw:p-3" aria-label="Link URL">
-          <p className="tw:text-xs tw:font-medium">{state.link ? "Edit link" : "Add link"}</p>
+        <PopoverContent align="start" className="w-72 space-y-2 p-3" aria-label="Link URL">
+          <p className="text-xs font-medium">{state.link ? "Edit link" : "Add link"}</p>
           <form
-            className="tw:space-y-2"
+            className="space-y-2"
             onSubmit={(e) => {
               e.preventDefault();
               applyLink();
@@ -223,28 +223,28 @@ export function NotesToolbar({ editor }: { editor: Editor }) {
               aria-label="Link URL"
               placeholder="https://example.org"
               value={linkUrl}
-              className="tw:h-8 tw:w-full tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-2 tw:text-xs tw:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-ring"
+              className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
               onChange={(e) => {
                 setLinkUrl(e.target.value);
                 if (linkError) setLinkError(null);
               }}
             />
-            {linkError && <p className="tw:text-[11px] tw:text-destructive">{linkError}</p>}
-            <div className="tw:flex tw:items-center tw:justify-between tw:gap-1.5">
-              <div className="tw:flex tw:items-center tw:gap-1">
+            {linkError && <p className="text-[11px] text-destructive">{linkError}</p>}
+            <div className="flex items-center justify-between gap-1.5">
+              <div className="flex items-center gap-1">
                 {state.link && (
                   <>
                     <Button
                       type="button"
                       size="sm"
                       variant="ghost"
-                      className="pp-compact tw:h-7 tw:gap-1 tw:px-2 tw:text-xs tw:text-destructive tw:hover:text-destructive"
+                      className="h-7 gap-1 px-2 text-xs text-destructive hover:text-destructive"
                       onClick={() => {
                         editor.chain().focus().extendMarkRange("link").unsetLink().run();
                         setLinkOpen(false);
                       }}
                     >
-                      <Unlink className="tw:size-3" /> Remove
+                      <Unlink className="size-3" /> Remove
                     </Button>
                     {SAFE_URL_RE.test(state.linkHref) && (
                       <a
@@ -252,15 +252,15 @@ export function NotesToolbar({ editor }: { editor: Editor }) {
                         target="_blank"
                         rel="noopener noreferrer"
                         aria-label="Open link in new tab"
-                        className="tw:inline-flex tw:size-7 tw:items-center tw:justify-center tw:rounded-md tw:text-muted-foreground tw:hover:bg-accent tw:hover:text-foreground"
+                        className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
                       >
-                        <ExternalLink className="tw:size-3.5" />
+                        <ExternalLink className="size-3.5" />
                       </a>
                     )}
                   </>
                 )}
               </div>
-              <Button type="submit" size="sm" className="pp-compact tw:h-7 tw:px-2.5 tw:text-xs">
+              <Button type="submit" size="sm" className="h-7 px-2.5 text-xs">
                 Apply
               </Button>
             </div>
@@ -268,7 +268,7 @@ export function NotesToolbar({ editor }: { editor: Editor }) {
         </PopoverContent>
       </Popover>
 
-      <div className="tw:ml-auto tw:flex tw:items-center tw:gap-0.5">
+      <div className="ml-auto flex items-center gap-0.5">
         <ToolbarButton icon={Undo2} label="Undo note edit" disabled={!state.canUndo} onClick={() => editor.chain().focus().undo().run()} />
         <ToolbarButton icon={Redo2} label="Redo note edit" disabled={!state.canRedo} onClick={() => editor.chain().focus().redo().run()} />
       </div>

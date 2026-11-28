@@ -56,31 +56,31 @@ function AnnotationQuoteView({ node, selected, deleteNode, extension }: ReactNod
       data-annotation-quote={attrs.annotationId}
       data-page-index={attrs.pageIndex}
       className={cn(
-        "pp-note-quote tw:group tw:relative tw:my-2.5 tw:flex tw:overflow-hidden tw:rounded-lg tw:border tw:border-border tw:bg-muted/40 tw:transition-colors tw:hover:border-foreground/20",
-        selected && "tw:border-primary tw:ring-2 tw:ring-primary/35",
+        "pp-note-quote group relative my-2.5 flex overflow-hidden rounded-lg border border-border bg-muted/40 transition-colors hover:border-foreground/20",
+        selected && "border-primary ring-2 ring-primary/35",
       )}
       contentEditable={false}
     >
-      <div aria-hidden className="tw:w-1 tw:shrink-0" style={{ background: attrs.color || "var(--primary)" }} />
+      <div aria-hidden className="w-1 shrink-0" style={{ background: attrs.color || "var(--primary)" }} />
 
-      <div className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col tw:gap-1 tw:px-2.5 tw:py-2">
-        <div className="tw:flex tw:items-center tw:gap-1.5 tw:text-[11px] tw:text-muted-foreground">
+      <div className="flex min-w-0 flex-1 flex-col gap-1 px-2.5 py-2">
+        <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
           <span
             data-drag-handle
             title="Drag to reorder"
             aria-hidden
-            className="tw:-ml-1 tw:flex tw:cursor-grab tw:items-center tw:text-muted-foreground/60 tw:hover:text-foreground tw:active:cursor-grabbing"
+            className="-ml-1 flex cursor-grab items-center text-muted-foreground/60 hover:text-foreground active:cursor-grabbing"
           >
-            <GripVertical className="tw:size-3.5" />
+            <GripVertical className="size-3.5" />
           </span>
-          <Icon className="tw:size-3 tw:shrink-0" aria-hidden />
-          <span className="tw:truncate tw:font-medium tw:text-foreground/80">{label}</span>
-          {author && <span className="tw:truncate">· {author}</span>}
+          <Icon className="size-3 shrink-0" aria-hidden />
+          <span className="truncate font-medium text-foreground/80">{label}</span>
+          {author && <span className="truncate">· {author}</span>}
           <button
             type="button"
             aria-label={`Jump to page ${page}`}
             title={`Jump to page ${page}`}
-            className="pp-compact tw:ml-auto tw:inline-flex tw:h-5 tw:shrink-0 tw:items-center tw:gap-0.5 tw:rounded tw:bg-background tw:px-1.5 tw:text-[11px] tw:font-medium tw:text-primary tw:ring-1 tw:ring-border tw:transition-colors tw:hover:bg-primary/10"
+            className="ml-auto inline-flex h-5 shrink-0 items-center gap-0.5 rounded bg-background px-1.5 text-[11px] font-medium text-primary ring-1 ring-border transition-colors hover:bg-primary/10"
             onClick={(e) => {
               e.preventDefault();
               e.stopPropagation();
@@ -88,15 +88,15 @@ function AnnotationQuoteView({ node, selected, deleteNode, extension }: ReactNod
             }}
           >
             <span>p. {page}</span>
-            <ArrowUpRight className="tw:size-3" aria-hidden />
+            <ArrowUpRight className="size-3" aria-hidden />
           </button>
           <button
             type="button"
             aria-label="Remove quote"
             title="Remove quote"
             className={cn(
-              "pp-compact-icon tw:flex tw:size-5 tw:shrink-0 tw:items-center tw:justify-center tw:rounded tw:text-muted-foreground tw:transition-opacity tw:hover:bg-destructive/15 tw:hover:text-destructive",
-              selected ? "tw:opacity-100" : "tw:opacity-100 tw:md:opacity-0 tw:md:group-hover:opacity-100 tw:md:group-focus-within:opacity-100",
+              " flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-opacity hover:bg-destructive/15 hover:text-destructive",
+              selected ? "opacity-100" : "opacity-100 md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100",
             )}
             onClick={(e) => {
               e.preventDefault();
@@ -104,35 +104,35 @@ function AnnotationQuoteView({ node, selected, deleteNode, extension }: ReactNod
               deleteNode();
             }}
           >
-            <X className="tw:size-3" />
+            <X className="size-3" />
           </button>
         </div>
 
         <button
           type="button"
-          className="pp-compact tw:flex tw:w-full tw:flex-col tw:gap-1 tw:p-0 tw:text-left"
+          className="flex w-full flex-col gap-1 p-0 text-left"
           onClick={(e) => {
             e.preventDefault();
             jump();
           }}
         >
           {quote && (
-            <p className="tw:text-[13px] tw:leading-snug tw:text-foreground/95 tw:whitespace-pre-wrap tw:break-words">
+            <p className="text-[13px] leading-snug text-foreground/95 whitespace-pre-wrap break-words">
               “{quote}”
             </p>
           )}
           {comment && (
             <p
               className={cn(
-                "tw:text-xs tw:leading-snug tw:whitespace-pre-wrap tw:break-words",
-                quote ? "tw:text-muted-foreground" : "tw:text-[13px] tw:text-foreground/95",
+                "text-xs leading-snug whitespace-pre-wrap break-words",
+                quote ? "text-muted-foreground" : "text-[13px] text-foreground/95",
               )}
             >
               {comment}
             </p>
           )}
           {!quote && !comment && (
-            <p className="tw:text-xs tw:italic tw:text-muted-foreground">
+            <p className="text-xs italic text-muted-foreground">
               {label} on page {page}
             </p>
           )}

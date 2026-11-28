@@ -112,34 +112,34 @@ function ColorMeaningsDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="tw:sm:max-w-sm">
+      <DialogContent className="sm:max-w-sm">
         <DialogHeader>
           <DialogTitle>Colour meanings</DialogTitle>
           <DialogDescription>Name what each highlight colour means to you. Only you see these names.</DialogDescription>
         </DialogHeader>
         <form
-          className="tw:space-y-2"
+          className="space-y-2"
           onSubmit={(e) => {
             e.preventDefault();
             void save();
           }}
         >
           {ANNOTATION_COLORS.map(({ name, value }) => (
-            <label key={value} className="tw:flex tw:items-center tw:gap-3">
-              <span aria-hidden className="tw:size-5 tw:shrink-0 tw:rounded-full tw:ring-1 tw:ring-black/15" style={{ background: value }} />
-              <span className="tw:sr-only">{name}</span>
+            <label key={value} className="flex items-center gap-3">
+              <span aria-hidden className="size-5 shrink-0 rounded-full ring-1 ring-black/15" style={{ background: value }} />
+              <span className="sr-only">{name}</span>
               <input
                 aria-label={`${name} means`}
                 value={draft[value] ?? ""}
                 maxLength={MAX_LABEL}
                 placeholder={DEFAULT_LABELS[value]}
-                className="tw:h-9 tw:min-w-0 tw:flex-1 tw:rounded-md tw:border tw:border-input tw:bg-transparent tw:px-3 tw:text-sm tw:outline-none tw:focus-visible:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-ring"
+                className="h-9 min-w-0 flex-1 rounded-md border border-input bg-transparent px-3 text-sm outline-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 onChange={(e) => setDraft((d) => ({ ...d, [value]: e.target.value }))}
               />
             </label>
           ))}
-          <p className="tw:text-xs tw:text-muted-foreground">Leave a name empty to go back to its default.</p>
-          <DialogFooter className="tw:pt-2">
+          <p className="text-xs text-muted-foreground">Leave a name empty to go back to its default.</p>
+          <DialogFooter className="pt-2">
             <Button type="button" variant="ghost" onClick={() => setDraft(DEFAULT_LABELS)}>
               Reset all
             </Button>

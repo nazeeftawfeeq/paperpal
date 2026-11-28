@@ -48,15 +48,15 @@ export function checkPageRange(text: string, pageCount?: number): string | null 
 
 function Field({ label, children, className }: { label: string; children: React.ReactNode; className?: string }) {
   return (
-    <div className={cn("tw:space-y-1.5", className)}>
-      <div className="tw:text-xs tw:font-medium tw:text-muted-foreground">{label}</div>
+    <div className={cn("space-y-1.5", className)}>
+      <div className="text-xs font-medium text-muted-foreground">{label}</div>
       {children}
     </div>
   );
 }
 
 const selectClass =
-  "tw:h-9 tw:w-full tw:rounded-md tw:border tw:border-input tw:bg-background tw:px-2 tw:text-sm tw:outline-none tw:focus-visible:ring-[3px] tw:focus-visible:ring-ring/40";
+  "h-9 w-full rounded-md border border-input bg-background px-2 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/40";
 
 export function ExportDialog({
   open,
@@ -116,21 +116,21 @@ export function ExportDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="tw:sm:max-w-md">
+      <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Export PDF</DialogTitle>
-          <DialogDescription className="tw:truncate">{documentTitle}</DialogDescription>
+          <DialogDescription className="truncate">{documentTitle}</DialogDescription>
         </DialogHeader>
 
-        <div className="tw:space-y-4">
+        <div className="space-y-4">
           <Label>
             <Switch checked={includeAnnotations} onCheckedChange={setIncludeAnnotations} />
             Include annotations
           </Label>
           {includeAnnotations && (
-            <div className="tw:space-y-3 tw:rounded-lg tw:border tw:border-border tw:p-3">
+            <div className="space-y-3 rounded-lg border border-border p-3">
               <Field label="Kinds">
-                <div className="tw:flex tw:flex-wrap tw:gap-1.5">
+                <div className="flex flex-wrap gap-1.5">
                   {KIND_GROUPS.map(({ kinds: group, label }) => {
                     const on = group.every((kind) => kinds.includes(kind));
                     return (
@@ -141,8 +141,8 @@ export function ExportDialog({
                         title={label === "Underlines" ? "Underlines, strike-throughs and squiggles" : label === "Notes" ? "Notes and text boxes" : undefined}
                         onClick={() => setKinds((k) => (on ? k.filter((x) => !group.includes(x)) : [...k, ...group.filter((x) => !k.includes(x))]))}
                         className={cn(
-                          "tw:rounded-full tw:border tw:px-3 tw:py-1 tw:text-sm tw:transition-colors",
-                          on ? "tw:border-primary tw:bg-primary/10 tw:text-primary" : "tw:border-border tw:text-muted-foreground tw:hover:bg-accent",
+                          "rounded-full border px-3 py-1 text-sm transition-colors",
+                          on ? "border-primary bg-primary/10 text-primary" : "border-border text-muted-foreground hover:bg-accent",
                         )}
                       >
                         {label}
@@ -152,27 +152,27 @@ export function ExportDialog({
                 </div>
               </Field>
               <Field label="Whose">
-                <div className="tw:flex tw:flex-wrap tw:gap-4">
-                  <Label className="tw:font-normal">
+                <div className="flex flex-wrap gap-4">
+                  <Label className="font-normal">
                     <Switch checked={includeOwn} onCheckedChange={setIncludeOwn} /> Mine
                   </Label>
                   {canSeeOthers && (
-                    <Label className="tw:font-normal">
+                    <Label className="font-normal">
                       <Switch checked={includeOthers} onCheckedChange={setIncludeOthers} /> Other people's
                     </Label>
                   )}
                 </div>
               </Field>
-              <Label className="tw:font-normal">
+              <Label className="font-normal">
                 <Switch checked={authors} onCheckedChange={setAuthors} /> Show author names
               </Label>
-              {nothing && <p className="tw:text-xs tw:text-destructive">Pick at least one kind and one author, or turn annotations off.</p>}
+              {nothing && <p className="text-xs text-destructive">Pick at least one kind and one author, or turn annotations off.</p>}
             </div>
           )}
 
           <Field label="Pages">
-            <div className="tw:flex tw:gap-2">
-              <select className={cn(selectClass, "tw:w-32")} value={rangeMode} onChange={(e) => setRangeMode(e.target.value as "all" | "custom")}>
+            <div className="flex gap-2">
+              <select className={cn(selectClass, "w-32")} value={rangeMode} onChange={(e) => setRangeMode(e.target.value as"all" | "custom")}>
                 <option value="all">All{pageCount ? ` (${pageCount})` : ""}</option>
                 <option value="custom">Some</option>
               </select>
@@ -186,7 +186,7 @@ export function ExportDialog({
                 />
               )}
             </div>
-            {rangeMode === "custom" && pages && rangeError && <p className="tw:text-xs tw:text-destructive">{rangeError}</p>}
+            {rangeMode === "custom" && pages && rangeError && <p className="text-xs text-destructive">{rangeError}</p>}
           </Field>
 
           <Separator />
@@ -196,10 +196,10 @@ export function ExportDialog({
             Watermark
           </Label>
           {wm.enabled && (
-            <div className="tw:grid tw:grid-cols-2 tw:gap-3">
-              <Field label="Text" className="tw:col-span-2">
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Text" className="col-span-2">
                 <Input value={wm.text} maxLength={200} onChange={(e) => setWm((w) => ({ ...w, text: e.target.value }))} />
-                <p className="tw:text-xs tw:text-muted-foreground">
+                <p className="text-xs text-muted-foreground">
                   Fills in {"{user.name}"}, {"{user.email}"}, {"{date}"}, {"{time}"}, {"{document.title}"}.
                 </p>
               </Field>
@@ -222,7 +222,7 @@ export function ExportDialog({
                   max={100}
                   value={wm.opacity}
                   onChange={(e) => setWm((w) => ({ ...w, opacity: Number(e.target.value) }))}
-                  className="tw:h-9 tw:w-full tw:accent-[var(--primary)]"
+                  className="h-9 w-full accent-[var(--primary)]"
                 />
               </Field>
               <Field label="Colour">
@@ -230,7 +230,7 @@ export function ExportDialog({
                   type="color"
                   value={wm.color}
                   onChange={(e) => setWm((w) => ({ ...w, color: e.target.value.toUpperCase() }))}
-                  className="tw:h-9 tw:w-full tw:cursor-pointer tw:rounded-md tw:border tw:border-input tw:bg-background tw:p-1"
+                  className="h-9 w-full cursor-pointer rounded-md border border-input bg-background p-1"
                 />
               </Field>
               <Field label="Size">
@@ -242,7 +242,7 @@ export function ExportDialog({
               </Field>
             </div>
           )}
-          {error && <p className="tw:text-sm tw:text-destructive">{error}</p>}
+          {error && <p className="text-sm text-destructive">{error}</p>}
         </div>
 
         <DialogFooter>
@@ -250,7 +250,7 @@ export function ExportDialog({
             Cancel
           </Button>
           <Button onClick={() => void submit()} disabled={busy || nothing || !!rangeError}>
-            {busy ? <Loader2 className="tw:animate-spin" /> : <FileDown />} Export
+            {busy ? <Loader2 className="animate-spin" /> : <FileDown />} Export
           </Button>
         </DialogFooter>
       </DialogContent>
