@@ -50,3 +50,19 @@ class SearchUsersPrivacyTestCase(TestCase):
     def test_requires_authentication(self):
         self.client.force_authenticate(user=None)
         self.assertEqual(self.search("alice@example.com").status_code, 401)
+
+    def test_trims_whitespace_and_ignores_username_queries(self):
+        r = self.search("  alice@example.com  ")
+        self.assertEqual([u["id"] for u in r.data], [self.alice.id])
+        self.assertEqual(self.search("alice").data, [])
+
+    def test_caps_results_at_five(self):
+        for i in range(6):
+            User.objects.create_user(
+                username=f"dup{i}", email="shared@example.com", password="pw-123456"
+            )
+        r = self.search("shared@example.com")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(len(r.data), 5)
+        for item in r.data:
+            self.assertNotIn("email", item)

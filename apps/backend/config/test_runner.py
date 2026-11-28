@@ -22,6 +22,16 @@ def _passthrough_vad(audio_bytes: bytes, sample_rate: int = 16000) -> bytes:
     return audio_bytes
 
 
+class _OfflineEncoding:
+    """Deterministic local tokenizer so tiktoken never downloads BPE files in tests/CI."""
+
+    def encode(self, text: str) -> list[int]:
+        return list(range(len(text.split())))
+
+
+_OFFLINE_ENCODING = _OfflineEncoding()
+
+
 class PaperPalTestRunner(DiscoverRunner):
     """Fail fast if any test tries to open a real OpenAI client or fetch Silero VAD."""
 
@@ -37,6 +47,8 @@ class PaperPalTestRunner(DiscoverRunner):
                 "library.services.voice_service.trim_silence_vad",
                 side_effect=_passthrough_vad,
             ),
+            mock.patch("tiktoken.encoding_for_model", return_value=_OFFLINE_ENCODING),
+            mock.patch("tiktoken.get_encoding", return_value=_OFFLINE_ENCODING),
         ]
         for patcher in self._network_patchers:
             patcher.start()
