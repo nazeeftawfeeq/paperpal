@@ -1,13 +1,14 @@
 /**
  * The document viewer (specs/viewer.md): EmbedPDF renders the PDF; this file loads the
- * document and lays out the top bar (floating, auto-hiding), the left rail, the pages, the
- * bottom pill, the right panel and the right icon rail that switches it.
+ * document and lays out the unified top bar (static on desktop/tablet, floating & auto-hiding in
+ * focus mode and on phones), the collapsible left sidebar, the pages, the bottom pill, and the
+ * collapsible right workspace panel.
  */
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Loader2 } from "lucide-react";
 import { DocumentGate, Viewer, type OpenInput } from "@embedpdf/react/runtime";
-import { Stage } from "@embedpdf/react/stage";
+import { Stage, useStage } from "@embedpdf/react/stage";
 import { RenderLayer } from "@embedpdf/react/render";
 import { SelectionLayer, SelectionMenu } from "@embedpdf/react/selection";
 import { AnnotationLayer, AnnotationMenu, type AnnotationRenderer } from "@embedpdf/react/annotation";
@@ -22,7 +23,7 @@ import { useUser } from "../../contexts/UserContext";
 import ShareModal from "../library/components/ShareModal";
 import { ExportDialog } from "../export/ExportDialog";
 import { useExports } from "../export/useExports";
-import { engine, plugins } from "./engine/engine";
+import { engine, PILL_ROOM, plugins, TOP_BAR_HEIGHT } from "./engine/engine";
 import { ViewerProvider, useViewer } from "./store";
 import { AnnotationSync } from "./annotations/useAnnotationSync";
 import { AnnotationPopover } from "./annotations/AnnotationPopover";
@@ -39,9 +40,9 @@ import { ReadingPosition } from "./navigation/ReadingPosition";
 import { SearchPill } from "./navigation/SearchPanel";
 import { ViewerCommands } from "./commands/ViewerCommands";
 import { AutoHideBar, usePointerNearEdge } from "./shell/AutoHideBar";
+import { useViewport } from "./shell/layout";
 import { TopBar } from "./shell/TopBar";
 import { RightPanel } from "./shell/RightPanel";
-import { RightRail } from "./shell/RightRail";
 import { CitationsModal } from "../citations/CitationsModal";
 
 function Centered({ children }: { children: React.ReactNode }) {
@@ -54,11 +55,15 @@ function Centered({ children }: { children: React.ReactNode }) {
 
 /** While the PDF opens: two page-shaped cards with grey lines, where the pages will be. */
 function OpeningPages() {
+  const { isPhone } = useViewport();
   return (
     <div
       aria-busy
       aria-label="Opening the PDF"
-      className="tw:flex tw:min-w-0 tw:flex-1 tw:flex-col tw:items-center tw:gap-4 tw:overflow-hidden tw:bg-canvas tw:px-1 tw:pt-16 tw:md:px-6"
+      className={cn(
+        "tw:flex tw:min-w-0 tw:flex-1 tw:flex-col tw:items-center tw:gap-4 tw:overflow-hidden tw:bg-canvas tw:px-1 tw:md:px-6",
+        isPhone ? "tw:pt-16" : "tw:pt-4",
+      )}
     >
       {[0, 1].map((i) => (
         <div key={i} className="tw:relative tw:aspect-[8.5/11] tw:w-full tw:max-w-[816px] tw:shrink-0 tw:rounded-sm tw:bg-white tw:shadow-sm">
@@ -67,6 +72,31 @@ function OpeningPages() {
       ))}
     </div>
   );
+}
+
+/**
+ * Keep the Stage's top and bottom padding aligned with the shell:
+ * - Desktop/tablet: static top bar sits above the Stage (top: 16), floating BottomBar pill sits
+ *   inside the Stage (bottom: PILL_ROOM even if side panels narrow the stage below 600 px).
+ * - Phone: floating top bar overlaps the Stage (top: TOP_BAR_HEIGHT + 4), BottomBar is docked
+ *   below the Stage (bottom: 8).
+ */
+function StagePaddingSync() {
+  const stage = useStage();
+  const { isPhone } = useViewport();
+  useEffect(() => {
+    const top = isPhone ? TOP_BAR_HEIGHT + 4 : 16;
+    const bottomCompact = isPhone ? 8 : PILL_ROOM;
+    stage.updateSettings({ padding: { top, right: 24, bottom: PILL_ROOM, left: 24 } });
+    stage.setResponsiveRules([
+      {
+        name: "compact",
+        when: { maxWidth: 600 },
+        settings: { padding: { top, right: 4, bottom: bottomCompact, left: 4 } },
+      },
+    ]);
+  }, [stage, isPhone]);
+  return null;
 }
 
 const annotationRenderers: AnnotationRenderer[] = [
@@ -80,10 +110,12 @@ const annotationRenderers: AnnotationRenderer[] = [
 function Pages() {
   const search = useSearch();
   const { focusMode, barHidden } = useViewer();
+  const { isPhone } = useViewport();
   // In focus mode the pill shows while the mouse is near the bottom edge.
   const nearBottom = usePointerNearEdge("bottom", 140);
+  const floatingBarVisible = (focusMode || isPhone) && !barHidden;
   return (
-    <div className="tw:relative tw:min-h-0 tw:min-w-0 tw:flex-1 tw:bg-canvas">
+    <div data-testid="pdf-canvas" className="tw:relative tw:min-h-0 tw:min-w-0 tw:flex-1 tw:bg-canvas">
       <Stage
         // Inline: the Stage sets its own position, which a class can't override.
         style={{ position: "absolute", inset: 0 }}
@@ -118,14 +150,14 @@ function Pages() {
       <div
         className={cn(
           "tw:pointer-events-none tw:absolute tw:inset-x-0 tw:z-20 tw:flex tw:justify-center tw:transition-[top] tw:duration-200",
-          barHidden ? "tw:top-2" : "tw:top-14",
+          floatingBarVisible ? "tw:top-14" : "tw:top-2",
         )}
       >
         <SearchPill />
       </div>
       <div
         className={cn(
-          "tw:pointer-events-none tw:absolute tw:inset-x-0 tw:bottom-4 tw:hidden tw:justify-center tw:transition-opacity tw:duration-300 tw:md:flex",
+          "tw:pointer-events-none tw:absolute tw:inset-x-0 tw:bottom-4 tw:hidden tw:justify-center tw:px-2 tw:transition-opacity tw:duration-300 tw:md:flex",
           focusMode && !nearBottom && "tw:opacity-0 tw:focus-within:opacity-100",
         )}
       >
@@ -144,60 +176,63 @@ function Layout({ readingState }: { readingState: Promise<ReadingState | null> }
   const [exportsOpen, setExportsOpen] = useState(false);
   const [sharesVersion, setSharesVersion] = useState(0);
   const title = doc.extracted_title || doc.title;
-  // Under the floating top bar while it shows: the rail and the right panel start below it.
-  const belowBar = cn("tw:flex tw:h-full tw:shrink-0 tw:transition-[padding] tw:duration-200", !barHidden && "tw:pt-12");
+
+  const topBarProps = {
+    onShare: () => setShareOpen(true),
+    onCite: () => setCiteOpen(true),
+    onExport: () => setExportOpen(true),
+    exports,
+    exportActions: { onDownload: download, onCancel: (id: string) => void cancel(id), onRemove: (id: string) => void remove(id) },
+    exportsOpen,
+    onExportsOpenChange: setExportsOpen,
+    sharesVersion,
+  };
 
   return (
     <TooltipProvider>
       <ColorMeanings>
         <div className="pp-ui tw:flex tw:h-dvh tw:flex-col tw:overflow-hidden tw:bg-canvas tw:text-foreground">
-          <div className="tw:relative tw:flex tw:min-h-0 tw:flex-1">
-            <TopBar
-              onShare={() => setShareOpen(true)}
-              onCite={() => setCiteOpen(true)}
-              onExport={() => setExportOpen(true)}
-              exports={exports}
-              exportActions={{ onDownload: download, onCancel: (id) => void cancel(id), onRemove: (id) => void remove(id) }}
-              exportsOpen={exportsOpen}
-              onExportsOpenChange={setExportsOpen}
-              sharesVersion={sharesVersion}
-            />
-            <DocumentGate
-              fallback={<OpeningPages />}
-              error={() => (
-                <Centered>
-                  <p>This PDF couldn't be opened.</p>
-                  <Link to="/library" className="tw:text-primary tw:underline">
-                    Back to the library
-                  </Link>
-                </Centered>
-              )}
-            >
-              <AnnotationSync>
-                <Eraser />
-                <ToolSettings />
-                <ReadingPosition saved={readingState} />
-                <AutoHideBar />
-                <ViewerCommands onShare={() => setShareOpen(true)} onCite={() => setCiteOpen(true)} onExport={() => setExportOpen(true)} />
-                <div className={belowBar}>
+          <DocumentGate
+            fallback={
+              <div className="tw:relative tw:flex tw:min-h-0 tw:flex-1 tw:flex-col">
+                <TopBar {...topBarProps} />
+                <OpeningPages />
+              </div>
+            }
+            error={() => (
+              <Centered>
+                <p>This PDF couldn't be opened.</p>
+                <Link to="/library" className="tw:text-primary tw:underline">
+                  Back to the library
+                </Link>
+              </Centered>
+            )}
+          >
+            <AnnotationSync>
+              <Eraser />
+              <ToolSettings />
+              <ReadingPosition saved={readingState} />
+              <AutoHideBar />
+              <StagePaddingSync />
+              <ViewerCommands onShare={() => setShareOpen(true)} onCite={() => setCiteOpen(true)} onExport={() => setExportOpen(true)} />
+              <div className="tw:relative tw:flex tw:min-h-0 tw:flex-1 tw:flex-col">
+                <TopBar {...topBarProps} />
+                <div className="tw:relative tw:flex tw:min-h-0 tw:flex-1">
                   <LeftRail />
-                </div>
-                <div className="tw:flex tw:min-h-0 tw:min-w-0 tw:flex-1 tw:flex-col">
-                  <Pages />
-                  {/* Phones: the bar under the pages; focus mode puts it away with the top bar. */}
-                  {!(focusMode && barHidden) && (
-                    <div className="tw:md:hidden">
-                      <BottomBar />
-                    </div>
-                  )}
-                </div>
-                <div className={belowBar}>
+                  <div className="tw:flex tw:min-h-0 tw:min-w-0 tw:flex-1 tw:flex-col">
+                    <Pages />
+                    {/* Phones: the bar under the pages; focus mode puts it away with the top bar. */}
+                    {!(focusMode && barHidden) && (
+                      <div className="tw:md:hidden">
+                        <BottomBar />
+                      </div>
+                    )}
+                  </div>
                   <RightPanel />
-                  <RightRail />
                 </div>
-              </AnnotationSync>
-            </DocumentGate>
-          </div>
+              </div>
+            </AnnotationSync>
+          </DocumentGate>
         </div>
 
         <ExportDialog

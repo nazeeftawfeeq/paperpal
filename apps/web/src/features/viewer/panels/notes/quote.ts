@@ -1,7 +1,7 @@
 /**
  * Data model and drag-and-drop helpers for annotation quote blocks inside the notebook
  * (specs/viewer.md Phase 5). Pure helpers so they are easy to unit-test and share across
- * AnnotationCard, AnnotationPopover, RightRail and NotesPanel.
+ * AnnotationCard, AnnotationPopover, PanelSwitcher and NotesPanel.
  */
 import type { DragEvent as ReactDragEvent } from "react";
 

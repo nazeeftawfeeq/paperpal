@@ -1,8 +1,7 @@
 /**
- * The right panel's panels, in rail order. The right icon rail (RightRail), the panel's header
+ * The right workspace panels, in switcher order. The top-bar PanelSwitcher, the panel's header
  * (RightPanel), the phone sheet's tabs and the palette's panel commands all read this list, so a
- * new panel is one entry here plus its component. Later phases add theirs: Annotations (Phase 4),
- * Notes (Phase 5) and Comments (Phase 7, which removes Chat). See specs/viewer.md §3.
+ * new panel is one entry here plus its component. See specs/viewer.md §3.
  */
 import { lazy, Suspense, type ReactNode } from "react";
 import { LayoutList, MessageCircle, NotebookPen, Sparkles, type LucideIcon } from "lucide-react";

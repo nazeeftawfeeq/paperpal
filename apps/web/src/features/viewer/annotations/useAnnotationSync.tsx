@@ -128,6 +128,11 @@ export function useAnnotationRows(): AnnotationSyncApi {
   return ctx;
 }
 
+// eslint-disable-next-line react-refresh/only-export-components
+export function useOptionalAnnotationRows(): AnnotationSyncApi | null {
+  return useContext(SyncContext);
+}
+
 export function AnnotationSync({ children }: { children: ReactNode }) {
   const { doc, me, role } = useViewer();
   const annotation = useAnnotation();

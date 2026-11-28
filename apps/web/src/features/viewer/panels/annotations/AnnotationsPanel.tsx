@@ -54,7 +54,8 @@ import { useAnnotationRows } from "../../annotations/useAnnotationSync";
 import { useColorMeanings } from "../../annotations/ColorMeanings";
 import { ANNOTATION_COLORS, INK_COLORS } from "../../annotations/palette";
 import { rememberTagNames, useKnownTags } from "../../annotations/TagEditor";
-import { PHONE_QUERY, useViewer } from "../../store";
+import { OVERLAY_QUERY } from "../../shell/layout";
+import { useViewer } from "../../store";
 import { ConfirmDialog, PanelActions } from "../shared";
 import { AnnotationCard, KIND_ICON } from "./AnnotationCard";
 import {
@@ -501,7 +502,7 @@ export function AnnotationsPanel() {
 
   const pickEmptyTool = (toolId: string) => {
     if (interaction.hasTool(toolId)) interaction.activateTool(toolId);
-    if (window.matchMedia(PHONE_QUERY).matches) setPanelOpen(false);
+    if (window.matchMedia(OVERLAY_QUERY).matches) setPanelOpen(false);
   };
 
   // Colours offered in the filter popover: the 5 palette colours (with meanings) plus any ink colours in use.

@@ -11,7 +11,8 @@ import { useSearch, useSearchEvent, useSearchHits, useSearchState, type SearchHi
 import { Button } from "../../../components/ui/button";
 import { Tip } from "../../../components/ui/tooltip";
 import { cn } from "../../../lib/utils";
-import { PHONE_QUERY, useViewer } from "../store";
+import { OVERLAY_QUERY } from "../shell/layout";
+import { useViewer } from "../store";
 
 const TYPING_DELAY_MS = 250;
 /** More hits than this aren't listed (they're still highlighted and stepped through). */
@@ -174,7 +175,7 @@ export function SearchPanel() {
                   run("");
                 } else {
                   input.current?.blur();
-                  if (window.matchMedia(PHONE_QUERY).matches) setRailOpen(false);
+                  if (window.matchMedia(OVERLAY_QUERY).matches) setRailOpen(false);
                 }
               }
             }}
@@ -255,7 +256,7 @@ export function SearchPanel() {
                 )}
                 onClick={() => {
                   search.goToHit(index);
-                  if (window.matchMedia(PHONE_QUERY).matches) setRailOpen(false);
+                  if (window.matchMedia(OVERLAY_QUERY).matches) setRailOpen(false);
                 }}
               >
                 <HitText hit={hit} />
