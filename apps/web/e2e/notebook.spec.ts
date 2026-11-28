@@ -302,7 +302,7 @@ test.describe('the notebook on a phone', () => {
     const { hPage3 } = await seedAnnotations()
     await openReading(page)
 
-    await page.locator('[data-topbar]').getByRole('button', { name: 'Ask PaperPal' }).tap()
+    await page.locator('[data-topbar]').getByRole('button', { name: 'Workspace panels' }).tap()
     const sheet = page.getByRole('region', { name: 'Side panel' })
     await sheet.getByRole('tab', { name: 'Annotations' }).tap()
     const card = sheet.locator(`article[data-annotation-id="${hPage3.client_id}"]`)

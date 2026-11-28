@@ -1,13 +1,16 @@
 /**
- * The top bar slides away while you read (specs/viewer.md §3): scrolling down hides it, scrolling
- * up, going back to the top, or moving the mouse to the top edge brings it back. It stays while
- * it has the keyboard focus or one of its menus is open. In focus mode it stays hidden unless the
- * mouse is at the top edge or you scroll up. The pages never move when it does: it floats over them, and the
- * stage's top padding (engine.ts) keeps the first page clear of it.
+ * Auto-hides the top bar ONLY in Focus mode and on phones (< 768px) (specs/viewer.md Phase 7b):
+ * - On desktop and tablet (>= 768px) outside focus mode, the top bar is static and `barHidden` is
+ *   always `false` so reading never causes bar jitter or vertical panel jumps.
+ * - On phones, scrolling down > 48 px hides the floating bar and scrolling up or returning near
+ *   the top brings it back.
+ * - In focus mode, the floating bar starts hidden and slides back when the mouse reaches the top
+ *   edge, when scrolling up (touch), or while a menu/keyboard focus engages it.
  */
 import { useEffect, useRef, useState } from "react";
 import { useScrollMetrics } from "@embedpdf/react/stage";
 import { useViewer } from "../store";
+import { useViewport } from "./layout";
 
 /** How far a scroll must go, one way, before the bar hides or comes back (screen px). */
 const SCROLL_SLACK = 48;
@@ -66,6 +69,8 @@ function useBarEngaged() {
 
 export function AutoHideBar() {
   const { focusMode, setBarHidden } = useViewer();
+  const { isPhone } = useViewport();
+  const autoHide = focusMode || isPhone;
   const { scrollTop, scrollHeight } = useScrollMetrics();
   const nearTop = usePointerNearEdge("top", 64);
   const engaged = useBarEngaged();
@@ -73,6 +78,10 @@ export function AutoHideBar() {
   const last = useRef({ top: scrollTop, height: scrollHeight, run: 0 });
 
   useEffect(() => {
+    if (!autoHide) {
+      last.current = { top: scrollTop, height: scrollHeight, run: 0 };
+      return;
+    }
     const prev = last.current;
     // A zoom, a rotation or a resize moves scrollTop without the reader scrolling.
     if (prev.height !== scrollHeight) {
@@ -87,15 +96,14 @@ export function AutoHideBar() {
     else if (run > SCROLL_SLACK) setScrolledAway(true);
     else if (run < -SCROLL_SLACK) setScrolledAway(false);
     last.current = { top: scrollTop, height: scrollHeight, run };
-  }, [scrollTop, scrollHeight, focusMode]);
+  }, [autoHide, scrollTop, scrollHeight, focusMode]);
 
-  // Focus mode starts with the bar away; scrolling up brings it back, as outside focus mode, so
-  // a touch screen (no mouse to move to the top edge) can still reach it.
+  // Focus mode starts with the bar away; leaving focus mode or returning to desktop resets it.
   useEffect(() => {
     setScrolledAway(focusMode);
-  }, [focusMode]);
+  }, [focusMode, isPhone]);
 
-  const hidden = scrolledAway && !nearTop && !engaged;
+  const hidden = autoHide && scrolledAway && !nearTop && !engaged;
   useEffect(() => setBarHidden(hidden), [hidden, setBarHidden]);
   useEffect(() => () => setBarHidden(false), [setBarHidden]);
   return null;

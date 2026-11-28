@@ -1,11 +1,14 @@
 /**
- * The viewer's top bar (specs/viewer.md §3): back and the title on the left; on the right the
- * collaborators' avatars, a ⋯ menu and Share, the one filled button. The ⋯ menu holds Cite,
- * Export PDF, the export list (its progress shows as a badge on ⋯), the theme, focus mode, the
- * shortcuts sheet and the palette, all of which are in the palette too. People the document is
- * shared with get "Shared with you", which shows who has access. Phones get back, the title, AI,
- * search and ⋯, with Share, Pages and Contents in the menu. The bar floats over the pages and
- * slides away while you read (AutoHideBar).
+ * The viewer's unified top bar (specs/viewer.md §3, Phase 7b):
+ * - Desktop & tablet (>= 768px, outside focus mode): static 48 px header row above the workspace
+ *   so scrolling never causes bar jitter or vertical panel jumps.
+ *   Left zone: Back, Left sidebar toggle, Search, Document title.
+ *   Right zone: compact segmented PanelSwitcher (AI, Notes, Annotations, Comments), divider,
+ *   collaborator avatars (lg+), Share icon button ("Shared with you" for sharees), and ⋯ menu
+ *   (with export progress badge).
+ * - Focus mode & phones (< 768px): floating (`absolute inset-x-0 top-0`) and auto-hiding via
+ *   AutoHideBar. Phones show Back, title, Search, Workspace panel button (with unread comments
+ *   dot when closed), and ⋯.
  */
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
@@ -20,12 +23,13 @@ import {
   Keyboard,
   Minimize2,
   Palette,
+  PanelLeft,
+  PanelRight,
   Search,
-  Sparkles,
+  Share2,
   SunMoon,
   TableOfContents,
   TextQuote,
-  UserPlus,
   Users,
 } from "lucide-react";
 
@@ -44,15 +48,18 @@ import {
   DropdownMenuTrigger,
 } from "../../../components/ui/dropdown-menu";
 import { Popover, PopoverAnchor, PopoverContent } from "../../../components/ui/popover";
+import { Separator } from "../../../components/ui/separator";
 import { Tip } from "../../../components/ui/tooltip";
 import { listDocumentShares } from "../../../lib/api";
 import { cn } from "../../../lib/utils";
 import { ExportList } from "../../export/ExportList";
 import { isActive, type ExportItem } from "../../export/useExports";
 import { shortcutText as keys } from "../commands/keys";
-import { THEMES, useViewer, type Theme } from "../store";
-import { useIsPhone } from "./RightPanel";
+import { useOptionalAnnotationRows } from "../annotations/useAnnotationSync";
 import { useColorMeanings } from "../annotations/ColorMeanings";
+import { THEMES, useViewer, type Theme } from "../store";
+import { useViewport } from "./layout";
+import { PanelSwitcher } from "./PanelSwitcher";
 
 /** Each theme as a swatch of its paper and ink, like a reading app's theme picker. */
 const THEME_META: Record<Theme, { label: string; paper: string; ink: string }> = {
@@ -155,40 +162,91 @@ export function TopBar({
   onExportsOpenChange: (open: boolean) => void;
   sharesVersion: number;
 }) {
-  const { doc, role, theme, setTheme, panelOpen, tab, openPanel, setPanelOpen, barHidden, focusMode, setFocusMode } = useViewer();
-  const { openRail, focusSearch, setPaletteOpen, setShortcutsOpen } = useViewer();
+  const {
+    doc,
+    role,
+    theme,
+    setTheme,
+    railOpen,
+    railTab,
+    setRailOpen,
+    openRail,
+    focusSearch,
+    panelOpen,
+    setPanelOpen,
+    barHidden,
+    focusMode,
+    setFocusMode,
+    setPaletteOpen,
+    setShortcutsOpen,
+  } = useViewer();
   const { openEditor: openColorMeanings } = useColorMeanings();
-  const phone = useIsPhone();
+  const { isPhone: phone } = useViewport();
+  const unreadCount = useOptionalAnnotationRows()?.unreadCount ?? 0;
   const people = useCollaborators(sharesVersion);
   const title = doc.extracted_title || doc.title;
   const back = doc.folder && doc.my_role === "owner" ? `/library/f/${doc.folder}` : "/library";
   const owner = role === "owner";
   const running = exports.filter(isActive).length;
-  const aiOpen = panelOpen && tab === "ai";
   const shareLabel = owner ? "Share" : "Shared with you";
-  const ShareIcon = owner ? UserPlus : Users;
+  const ShareIcon = owner ? Share2 : Users;
+  const floating = focusMode || phone;
+  const searchOpen = railOpen && railTab === "search" && !focusMode;
+  const showPhoneUnread = phone && unreadCount > 0 && !panelOpen;
 
   return (
     <header
       data-topbar
-      data-hidden={barHidden || undefined}
+      data-floating={floating || undefined}
+      data-hidden={(floating && barHidden) || undefined}
       className={cn(
-        "pp-ui tw:absolute tw:inset-x-0 tw:top-0 tw:z-30 tw:flex tw:h-12 tw:items-center tw:gap-1 tw:border-b tw:border-border tw:bg-background/95 tw:px-2 tw:pt-[env(safe-area-inset-top)] tw:text-foreground tw:backdrop-blur tw:transition-transform tw:duration-200 tw:ease-out",
-        barHidden && "tw:-translate-y-full tw:shadow-none",
+        "pp-ui tw:z-30 tw:flex tw:h-12 tw:shrink-0 tw:items-center tw:gap-1 tw:border-b tw:border-border tw:px-2 tw:text-foreground",
+        floating
+          ? "tw:absolute tw:inset-x-0 tw:top-0 tw:bg-background/95 tw:pt-[env(safe-area-inset-top)] tw:backdrop-blur tw:transition-transform tw:duration-200 tw:ease-out"
+          : "tw:relative tw:bg-background",
+        floating && barHidden && "tw:-translate-y-full tw:shadow-none",
       )}
     >
-      <Tip label="Back to library">
-        <Button variant="ghost" size="icon-sm" asChild>
+      <Tip label="Back to library" side="bottom">
+        <Button variant="ghost" size="icon-sm" className="pp-bar-btn" asChild>
           <Link to={back} aria-label="Back to library">
             <ArrowLeft />
           </Link>
         </Button>
       </Tip>
+
+      {!phone && !focusMode && (
+        <>
+          <Tip label={`Document sidebar (${keys("Alt+1")} / ${keys("Alt+2")})`} side="bottom">
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Document sidebar"
+              aria-pressed={railOpen}
+              className={cn(railOpen && "tw:bg-accent tw:text-primary")}
+              onClick={() => setRailOpen(!railOpen)}
+            >
+              <PanelLeft />
+            </Button>
+          </Tip>
+          <Tip label={`Search (${keys("Mod+F")})`} side="bottom">
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Search in document"
+              aria-pressed={searchOpen}
+              className={cn(searchOpen && "tw:bg-accent tw:text-primary")}
+              onClick={() => (searchOpen ? setRailOpen(false) : focusSearch())}
+            >
+              <Search />
+            </Button>
+          </Tip>
+        </>
+      )}
+
       <h1 className="tw:min-w-0 tw:flex-1 tw:truncate tw:px-1 tw:text-sm tw:font-semibold" title={title}>
         {title}
       </h1>
-
-      <Avatars people={people} />
 
       {focusMode && (
         <Button variant="secondary" size="sm" onClick={() => setFocusMode(false)}>
@@ -196,20 +254,41 @@ export function TopBar({
         </Button>
       )}
 
+      {!phone && (
+        <>
+          <PanelSwitcher />
+          {!focusMode && <Separator orientation="vertical" className="tw:mx-1 tw:data-[orientation=vertical]:h-5" />}
+          <Avatars people={people} />
+          <Tip label={shareLabel} side="bottom">
+            <Button variant="ghost" size="icon-sm" aria-label={shareLabel} onClick={onShare}>
+              <ShareIcon />
+            </Button>
+          </Tip>
+        </>
+      )}
+
       {phone && (
         <>
+          <Button variant="ghost" size="icon-sm" className="pp-bar-btn" aria-label="Search in document" onClick={() => focusSearch()}>
+            <Search />
+          </Button>
           <Button
             variant="ghost"
             size="icon-sm"
-            aria-label="Ask PaperPal"
-            aria-pressed={aiOpen}
-            className={cn("tw:rounded-full", aiOpen && "tw:bg-accent tw:text-primary")}
-            onClick={() => (aiOpen ? setPanelOpen(false) : openPanel("ai"))}
+            aria-label="Workspace panels"
+            aria-pressed={panelOpen}
+            data-unread-count={unreadCount}
+            className={cn("pp-bar-btn tw:relative", panelOpen && "tw:bg-accent tw:text-primary")}
+            onClick={() => setPanelOpen(!panelOpen)}
           >
-            <Sparkles />
-          </Button>
-          <Button variant="ghost" size="icon-sm" className="tw:rounded-full" aria-label="Search in document" onClick={() => focusSearch()}>
-            <Search />
+            <PanelRight />
+            {showPhoneUnread && (
+              <span
+                data-testid="phone-panels-unread"
+                aria-hidden
+                className="tw:pointer-events-none tw:absolute tw:top-1.5 tw:right-1.5 tw:size-2 tw:rounded-full tw:bg-primary tw:ring-2 tw:ring-background"
+              />
+            )}
           </Button>
         </>
       )}
@@ -219,9 +298,9 @@ export function TopBar({
           <PopoverAnchor asChild>
             {/* data-pinned keeps the bar out while the export list is open (AutoHideBar). */}
             <span className="tw:relative tw:inline-flex" data-pinned={(exportsOpen && exports.length > 0) || undefined}>
-              <Tip label="More">
+              <Tip label="More" side="bottom">
                 <DropdownMenuTrigger asChild>
-                  <Button variant="ghost" size="icon-sm" className="tw:rounded-full tw:data-[state=open]:bg-accent" aria-label="More">
+                  <Button variant="ghost" size="icon-sm" className="pp-bar-btn tw:data-[state=open]:bg-accent" aria-label="More">
                     <Ellipsis />
                   </Button>
                 </DropdownMenuTrigger>
@@ -317,18 +396,6 @@ export function TopBar({
           <ExportList exports={exports} {...exportActions} />
         </PopoverContent>
       </Popover>
-
-      {!phone && (
-        <Button
-          variant={owner ? "default" : "outline"}
-          size="sm"
-          className="tw:ml-1.5 tw:h-8 tw:rounded-full tw:px-4 tw:shadow-none"
-          onClick={onShare}
-        >
-          {!owner && <ShareIcon />}
-          {shareLabel}
-        </Button>
-      )}
     </header>
   );
 }

@@ -7,7 +7,8 @@ import { useStage } from "@embedpdf/react/stage";
 import { useAnnotation } from "@embedpdf/react/annotation";
 
 import { boundsOf, type AnnotationRow } from "../../annotations/sync";
-import { PHONE_QUERY, useViewer } from "../../store";
+import { OVERLAY_QUERY } from "../../shell/layout";
+import { useViewer } from "../../store";
 
 const FLASH_PAD = 6;
 
@@ -46,7 +47,7 @@ export function useJumpToAnnotation() {
         setFlash({ pageIndex: row.page_index });
       }
 
-      if (opts.closeOnPhone !== false && window.matchMedia(PHONE_QUERY).matches) {
+      if (opts.closeOnPhone !== false && window.matchMedia(OVERLAY_QUERY).matches) {
         setPanelOpen(false);
       }
     },

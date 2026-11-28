@@ -2,7 +2,8 @@ import { useCallback } from "react";
 import { useStage } from "@embedpdf/react/stage";
 import { useSearch } from "@embedpdf/react/search";
 
-import { PHONE_QUERY, useViewer } from "../../store";
+import { OVERLAY_QUERY } from "../../shell/layout";
+import { useViewer } from "../../store";
 import { passageEnd, passageQueries, type Source } from "./citations";
 
 type Rect = { x: number; y: number; width: number; height: number };
@@ -57,7 +58,7 @@ export function useShowSource() {
     async (source: Source) => {
       const pageIndex = source.page - 1;
       if (!Number.isInteger(pageIndex) || pageIndex < 0 || pageIndex >= stage.getPageCount()) return;
-      if (window.matchMedia(PHONE_QUERY).matches) setPanelOpen(false);
+      if (window.matchMedia(OVERLAY_QUERY).matches) setPanelOpen(false);
       running?.abort();
       const controller = new AbortController();
       running = controller;

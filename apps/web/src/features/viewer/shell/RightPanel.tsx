@@ -1,32 +1,24 @@
 /**
- * The one right-hand panel (specs/viewer.md §3), switched from the right icon rail (RightRail):
- * a header with the panel's name, its own buttons (PanelActions) and close, then the panel.
- * Resizable on desktop, its width remembered. Below `md` it is a bottom sheet with the panels as
- * tabs, since phones have no rail.
+ * The right-hand workspace panel (specs/viewer.md §3, Phase 7b), switched from the top-bar
+ * PanelSwitcher (desktop/tablet) or rendered as a tabbed bottom sheet on phones:
+ * - Wide desktop (>= 1200px) & landscape tablet (900–1199px): docked, resizable, width clamped
+ *   so the PDF canvas never gets squeezed below its floor.
+ * - Portrait tablet (768–899px): overlay slide-over drawer anchored right below the static top
+ *   bar with a backdrop.
+ * - Phone (< 768px): 80dvh bottom sheet with the 4 panels as tabs.
  */
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { X } from "lucide-react";
 
 import { Button } from "../../../components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "../../../components/ui/tabs";
 import { useAnnotationRows } from "../annotations/useAnnotationSync";
-import { PHONE_QUERY, useViewer, type PanelTab } from "../store";
+import { useViewer, type PanelTab } from "../store";
 import { PanelActionsSlot } from "../panels/shared";
+import { effectiveRightPanelWidth, maxRightPanelWidth, useViewport } from "./layout";
 import { PANELS, panelDef } from "./panels";
 
-// eslint-disable-next-line react-refresh/only-export-components
-export function useIsPhone() {
-  const [phone, setPhone] = useState(() => window.matchMedia(PHONE_QUERY).matches);
-  useEffect(() => {
-    const mq = window.matchMedia(PHONE_QUERY);
-    const on = () => setPhone(mq.matches);
-    mq.addEventListener("change", on);
-    return () => mq.removeEventListener("change", on);
-  }, []);
-  return phone;
-}
-
-/** The open panel under a header; `phone` swaps the heading for tabs. */
+/** The open panel under a header; `phone` adds the 4-panel tab bar below the header. */
 function PanelBody({ phone }: { phone: boolean }) {
   const { tab, openPanel, setPanelOpen } = useViewer();
   const { unreadCount } = useAnnotationRows();
@@ -72,14 +64,14 @@ function PanelBody({ phone }: { phone: boolean }) {
 }
 
 export function RightPanel() {
-  const { panelOpen, setPanelOpen, panelWidth, setPanelWidth, focusMode, tab } = useViewer();
-  const phone = useIsPhone();
+  const { panelOpen, setPanelOpen, panelWidth, setPanelWidth, focusMode, railOpen, tab } = useViewer();
+  const { width: viewportWidth, tier, isPhone } = useViewport();
   const drag = useRef<{ x: number; w: number } | null>(null);
 
-  // Focus mode puts the docked panel away (it comes back as it was); a phone's sheet still opens.
-  if (!panelOpen || (focusMode && !phone)) return null;
+  // Focus mode puts the docked/drawer panel away (restoring it on exit); a phone's sheet still opens.
+  if (!panelOpen || (focusMode && !isPhone)) return null;
 
-  if (phone) {
+  if (isPhone) {
     return (
       <>
         <div className="tw:fixed tw:inset-0 tw:z-[1060] tw:bg-black/30 tw:animate-in tw:fade-in-0" onClick={() => setPanelOpen(false)} />
@@ -94,11 +86,43 @@ export function RightPanel() {
     );
   }
 
+  const leftDockedOpen = railOpen && !focusMode && tier === "desktop";
+  const effectiveWidth = effectiveRightPanelWidth({
+    viewportWidth,
+    tier,
+    preferredWidth: panelWidth,
+    leftDockedOpen,
+  });
+  const maxWidth = maxRightPanelWidth({ viewportWidth, tier, leftDockedOpen });
+
+  if (tier === "tablet-narrow") {
+    return (
+      <>
+        <div
+          data-testid="panel-backdrop"
+          className="tw:absolute tw:inset-0 tw:z-20 tw:bg-black/25 tw:animate-in tw:fade-in-0"
+          onClick={() => setPanelOpen(false)}
+        />
+        <aside
+          aria-label={panelDef(tab).label}
+          data-testid="right-panel"
+          data-layout="drawer"
+          className="pp-ui tw:absolute tw:inset-y-0 tw:right-0 tw:z-25 tw:flex tw:flex-col tw:border-l tw:border-border tw:bg-background tw:shadow-xl tw:animate-in tw:slide-in-from-right tw:duration-200"
+          style={{ width: effectiveWidth }}
+        >
+          <PanelBody phone={false} />
+        </aside>
+      </>
+    );
+  }
+
   return (
     <aside
       aria-label={panelDef(tab).label}
+      data-testid="right-panel"
+      data-layout="docked"
       className="pp-ui tw:relative tw:flex tw:h-full tw:shrink-0 tw:flex-col tw:border-l tw:border-border tw:bg-background"
-      style={{ width: panelWidth }}
+      style={{ width: effectiveWidth }}
     >
       <div
         role="separator"
@@ -107,16 +131,16 @@ export function RightPanel() {
         tabIndex={0}
         className="tw:absolute tw:inset-y-0 tw:-left-1 tw:z-10 tw:w-2 tw:cursor-col-resize tw:transition-colors tw:hover:bg-primary/30"
         onPointerDown={(e) => {
-          drag.current = { x: e.clientX, w: panelWidth };
+          drag.current = { x: e.clientX, w: effectiveWidth };
           e.currentTarget.setPointerCapture(e.pointerId);
         }}
         onPointerMove={(e) => {
-          if (drag.current) setPanelWidth(drag.current.w + (drag.current.x - e.clientX));
+          if (drag.current) setPanelWidth(Math.min(maxWidth, drag.current.w + (drag.current.x - e.clientX)));
         }}
         onPointerUp={() => (drag.current = null)}
         onKeyDown={(e) => {
-          if (e.key === "ArrowLeft") setPanelWidth(panelWidth + 24);
-          if (e.key === "ArrowRight") setPanelWidth(panelWidth - 24);
+          if (e.key === "ArrowLeft") setPanelWidth(Math.min(maxWidth, effectiveWidth + 24));
+          if (e.key === "ArrowRight") setPanelWidth(effectiveWidth - 24);
         }}
       />
       <PanelBody phone={false} />

@@ -468,6 +468,20 @@ button.pp-citation::after {
     min-height: 2.25rem !important;
     padding: 0.375rem !important;
   }
+  .pp-ui button.pp-bar-btn,
+  .pp-ui a.pp-bar-btn {
+    min-width: 2.25rem !important;
+    min-height: 2.25rem !important;
+    padding: 0 !important;
+  }
+  .pp-ui button.pp-bar-zoom {
+    min-width: auto !important;
+    min-height: 2.25rem !important;
+    padding: 0 0.375rem !important;
+  }
+  .pp-ui input.pp-page-input {
+    font-size: 0.875rem !important;
+  }
 }
 
 /* Scoped stand-in for Preflight. :where() keeps it at zero specificity. */

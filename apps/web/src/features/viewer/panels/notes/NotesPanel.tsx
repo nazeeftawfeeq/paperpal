@@ -26,7 +26,8 @@ import { Tip } from "../../../../components/ui/tooltip";
 import { getDocumentNote, saveDocumentNote, saveDocumentNoteOnExit } from "../../../../lib/api";
 import { cn } from "../../../../lib/utils";
 import { useAnnotationRows } from "../../annotations/useAnnotationSync";
-import { PHONE_QUERY, useViewer } from "../../store";
+import { OVERLAY_QUERY } from "../../shell/layout";
+import { useViewer } from "../../store";
 import { useJumpToAnnotation } from "../annotations/useJumpToAnnotation";
 import { useShowSource } from "../ai/useShowSource";
 import { PanelActions } from "../shared";
@@ -134,7 +135,7 @@ export function NotesPanel() {
         stage.goToPage(attrs.pageIndex, { arrivalAlign: { y: "start" } });
         setFlash({ pageIndex: attrs.pageIndex });
       }
-      if (window.matchMedia(PHONE_QUERY).matches) setPanelOpen(false);
+      if (window.matchMedia(OVERLAY_QUERY).matches) setPanelOpen(false);
     },
     [jumpToAnnotation, stage, setFlash, setPanelOpen, showSource],
   );
