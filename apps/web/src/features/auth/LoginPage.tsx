@@ -406,33 +406,43 @@ export default function LoginPage() {
     }
   };
 
+  const themeToggleLabel = isDark ? "Switch to light mode" : "Switch to dark mode";
+  const ThemeIcon = isDark ? Sun : Moon;
+
   return (
     <div className="relative h-full w-full overflow-y-auto bg-canvas min-[900px]:bg-background text-foreground">
-      {/* Quiet light/dark toggle */}
+      {/* Quiet light/dark toggle — desktop top-right corner */}
       <button
         type="button"
         onClick={toggleTheme}
-        aria-label={isDark ? "Switch to light mode" : "Switch to dark mode"}
-        title={isDark ? "Switch to light mode" : "Switch to dark mode"}
-        className="fixed top-4 right-4 z-10 inline-flex size-8 cursor-pointer items-center justify-center rounded-lg border border-border/80 bg-background/80 text-muted-foreground shadow-xs backdrop-blur-xs transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring outline-none"
+        aria-label={themeToggleLabel}
+        title={themeToggleLabel}
+        className="fixed top-4 right-4 z-10 hidden min-[900px]:inline-flex size-8 cursor-pointer items-center justify-center rounded-lg border border-border/80 bg-background/80 text-muted-foreground shadow-xs backdrop-blur-xs transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring outline-none"
       >
-        {isDark ? (
-          <Sun className="size-4" aria-hidden="true" />
-        ) : (
-          <Moon className="size-4" aria-hidden="true" />
-        )}
+        <ThemeIcon className="size-4" aria-hidden="true" />
       </button>
 
       <div className="grid min-h-full grid-cols-1 min-[900px]:grid-cols-[minmax(380px,44%)_1fr]">
         {/* Left pane (desktop) / Centered card (phone & narrow tablet) */}
         <main className="flex flex-col justify-center px-5 py-8 sm:px-8 min-[900px]:border-r min-[900px]:border-border min-[900px]:bg-background min-[900px]:px-12 min-[900px]:py-10">
           <div className="mx-auto flex w-full max-w-[400px] flex-col rounded-xl border border-border bg-card p-6 shadow-xs sm:p-8 min-[900px]:max-w-[380px] min-[900px]:rounded-none min-[900px]:border-0 min-[900px]:bg-transparent min-[900px]:p-0 min-[900px]:shadow-none">
-            {/* Minimal PaperPal mark */}
-            <div className="flex items-center gap-2">
-              <PaperPalLogo className="size-7" />
-              <span className="text-sm font-semibold tracking-tight text-foreground">
-                PaperPal
-              </span>
+            {/* Minimal PaperPal mark (+ inline theme toggle on phone/tablet) */}
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <PaperPalLogo className="size-7" />
+                <span className="text-sm font-semibold tracking-tight text-foreground">
+                  PaperPal
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={toggleTheme}
+                aria-label={themeToggleLabel}
+                title={themeToggleLabel}
+                className="inline-flex min-[900px]:hidden size-8 cursor-pointer items-center justify-center rounded-lg border border-border/80 bg-background/60 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring outline-none"
+              >
+                <ThemeIcon className="size-4" aria-hidden="true" />
+              </button>
             </div>
 
             {/* Editorial headline + 1-sentence pitch */}
