@@ -16,6 +16,7 @@ import {
   Moon,
   Plus,
   Puzzle,
+  Settings,
   Sun,
   Users,
 } from "lucide-react";
@@ -82,6 +83,7 @@ export interface LibrarySidebarProps {
   onDownloadExport: (item: ExportItem) => void;
   onCancelExport: (id: string) => void;
   onRemoveExport: (id: string) => void;
+  onOpenSettings: (tab?: "profile" | "usage") => void;
 }
 
 function FolderTreeItem({
@@ -488,6 +490,19 @@ function SidebarBody({
               <Separator className="my-1" />
 
               <div className="space-y-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUserMenuOpen(false);
+                    onNavigateDone?.();
+                    props.onOpenSettings("profile");
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-sm text-foreground transition-colors hover:bg-accent"
+                >
+                  <Settings className="size-4 text-muted-foreground" aria-hidden />
+                  <span>Settings</span>
+                </button>
+
                 <button
                   type="button"
                   onClick={toggleTheme}

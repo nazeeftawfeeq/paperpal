@@ -15,7 +15,12 @@ from rest_framework.views import APIView
 
 from .demo import get_or_create_demo_user, is_demo_user
 from .models import ExtensionToken
-from .serializers import ExtensionTokenSerializer, PublicUserSerializer, UserSerializer
+from .serializers import (
+    ExtensionTokenSerializer,
+    ProfileUpdateSerializer,
+    PublicUserSerializer,
+    UserSerializer,
+)
 
 logger = logging.getLogger(__name__)
 User = get_user_model()
@@ -78,12 +83,60 @@ class CsrfView(APIView):
 
 
 class MeView(APIView):
-    """GET /api/v1/accounts/me/"""
+    """
+    GET /api/v1/accounts/me/ — return the signed-in user's profile.
+    PATCH /api/v1/accounts/me/ — update display name (first_name / last_name); browser session only, disabled for demo.
+    DELETE /api/v1/accounts/me/ — permanently delete the account and all owned data; browser session only, disabled for demo and staff.
+    """
 
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
         return Response(UserSerializer(request.user).data)
+
+    def patch(self, request):
+        if isinstance(request.auth, ExtensionToken):
+            return Response(
+                {"detail": "A browser session is required to update profile settings."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        if is_demo_user(request.user):
+            return Response(
+                {"detail": "The demo account profile cannot be edited."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        serializer = ProfileUpdateSerializer(
+            instance=request.user,
+            data=request.data,
+            partial=True,
+        )
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(UserSerializer(request.user).data, status=status.HTTP_200_OK)
+
+    def delete(self, request):
+        if isinstance(request.auth, ExtensionToken):
+            return Response(
+                {"detail": "A browser session is required to delete your account."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        if is_demo_user(request.user):
+            return Response(
+                {"detail": "The demo account cannot be deleted."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        if request.user.is_staff or request.user.is_superuser:
+            return Response(
+                {"detail": "Staff accounts must be managed in the admin panel."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        user = request.user
+        # Delete the user and cascade owned data (Documents trigger post_delete storage cleanup;
+        # ExtensionTokens cascade; UsageEvents set user=None so daily spend accounting stays intact).
+        user.delete()
+        logout(request)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class UsageView(APIView):

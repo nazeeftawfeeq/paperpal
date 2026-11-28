@@ -12,6 +12,7 @@ import {
   PanelRight,
   Puzzle,
   Search,
+  Settings,
   Sun,
   Users,
 } from "lucide-react";
@@ -51,6 +52,7 @@ export interface LibraryCommandPaletteProps {
   onFocusSearch: () => void;
   onToggleSidebar: () => void;
   onToggleInspector: () => void;
+  onOpenSettings: () => void;
   onConnectExtension: () => void;
   // Keyboard navigation hooks
   focusedRow: Row | null;
@@ -87,6 +89,7 @@ export function LibraryCommandPalette({
   onFocusSearch,
   onToggleSidebar,
   onToggleInspector,
+  onOpenSettings,
   onConnectExtension,
   focusedRow,
   onMoveFocus,
@@ -296,6 +299,14 @@ export function LibraryCommandPalette({
           >
             {theme === "dark" ? <Sun /> : <Moon />}
             <span>{theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}</span>
+          </CommandItem>
+          <CommandItem
+            value="Settings"
+            keywords={["profile", "account", "name", "usage", "quotas", "appearance", "delete"]}
+            onSelect={() => run(onOpenSettings)}
+          >
+            <Settings />
+            <span>Settings</span>
           </CommandItem>
           <CommandItem
             value="Connect Chrome extension"

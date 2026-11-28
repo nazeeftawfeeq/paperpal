@@ -12,6 +12,7 @@ from .models import (
     DocumentNote, Tag, ANNOTATION_COLOR_MEANINGS,
 )
 from accounts.demo import is_demo_user
+from accounts.serializers import user_display_name
 from .permissions import effective_role_for_folder, effective_role_for_document, ShareRole as SR, ROLE_ORDER
 
 User = get_user_model()
@@ -34,6 +35,7 @@ class SimpleUserSerializer(serializers.ModelSerializer):
 
 class DocumentSerializer(serializers.ModelSerializer):
     owner = serializers.ReadOnlyField(source="owner.username")
+    owner_display_name = serializers.SerializerMethodField()
     file_url = serializers.SerializerMethodField()
     folder = serializers.PrimaryKeyRelatedField(
         queryset=Folder.objects.all(),
@@ -70,7 +72,7 @@ class DocumentSerializer(serializers.ModelSerializer):
         model = Document
         fields = [
             "id", "title", "file", "file_url", "mime", "size_bytes",
-            "page_count", "owner", "created_at", "updated_at",
+            "page_count", "owner", "owner_display_name", "created_at", "updated_at",
             "folder", "folder_path",
             "is_shared", "share_count", "my_role", "is_in_shared_folder",
             # Processing fields
@@ -82,7 +84,7 @@ class DocumentSerializer(serializers.ModelSerializer):
             "key_terms",
         ]
         read_only_fields = [
-            "mime", "size_bytes", "page_count", "owner",
+            "mime", "size_bytes", "page_count", "owner", "owner_display_name",
             "created_at", "updated_at", "folder_path",
             # Processing fields are read-only
             "processing_status", "processing_progress", "processing_error", "processed_at",
@@ -127,6 +129,9 @@ class DocumentSerializer(serializers.ModelSerializer):
         if not value.lower().startswith(("http://", "https://")):
             raise serializers.ValidationError("URL must start with http:// or https://.")
         return value
+
+    def get_owner_display_name(self, obj) -> str:
+        return user_display_name(obj.owner)
 
     def get_key_terms(self, obj) -> list[str]:
         raw = obj.technical_terms or {}
@@ -628,6 +633,7 @@ class DocumentNoteSerializer(serializers.ModelSerializer):
 
 class FolderSerializer(serializers.ModelSerializer):
     owner = serializers.ReadOnlyField(source="owner.username")
+    owner_display_name = serializers.SerializerMethodField()
     children_count = serializers.SerializerMethodField()
     documents_count = serializers.SerializerMethodField()
     # NEW FIELDS:
@@ -638,12 +644,15 @@ class FolderSerializer(serializers.ModelSerializer):
     class Meta:
         model = Folder
         fields = [
-            "id", "name", "parent", "path", "owner",
+            "id", "name", "parent", "path", "owner", "owner_display_name",
             "children_count", "documents_count",
             "is_shared", "share_count", "my_role",  # NEW
             "created_at"
         ]
-        read_only_fields = ["owner", "path", "children_count", "documents_count", "created_at"]
+        read_only_fields = ["owner", "owner_display_name", "path", "children_count", "documents_count", "created_at"]
+
+    def get_owner_display_name(self, obj) -> str:
+        return user_display_name(obj.owner)
 
     def get_children_count(self, obj):
         """Count only child folders the current user has access to"""

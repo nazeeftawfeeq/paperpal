@@ -7,6 +7,7 @@ import {
   isItemOwner,
   isItemShared,
   isPdfFile,
+  ownerDisplayName,
 } from "./libraryUtils";
 
 const NOW = Date.parse("2026-11-28T12:00:00Z");
@@ -85,6 +86,37 @@ describe("libraryUtils", () => {
     expect(isItemShared({ is_shared: true, my_role: "owner" })).toBe(true);
     expect(isItemShared({ is_shared: false, my_role: "commenter" })).toBe(true);
     expect(isItemShared({ is_shared: false, my_role: "owner" })).toBe(false);
+  });
+
+  it("prefers owner_display_name over raw username for shared items", () => {
+    expect(
+      ownerDisplayName({
+        my_role: "owner",
+        owner: "nazeef6",
+        owner_display_name: "Nazeef Tawfeeq",
+      }),
+    ).toBe("You");
+    expect(
+      ownerDisplayName({
+        my_role: "viewer",
+        owner: "nazeef6",
+        owner_display_name: "Nazeef Tawfeeq",
+      }),
+    ).toBe("Nazeef Tawfeeq");
+    expect(
+      ownerDisplayName({
+        my_role: "viewer",
+        owner: "nazeef6",
+        share_info: {
+          shared_by: "nazeef6",
+          shared_by_display_name: "Nazeef Tawfeeq",
+          shared_by_email: "nazeef@example.com",
+          role: "viewer",
+          shared_at: "2026-11-28T10:00:00Z",
+        },
+      }),
+    ).toBe("Nazeef Tawfeeq");
+    expect(ownerDisplayName({ my_role: "viewer", owner: "nazeef6" })).toBe("nazeef6");
   });
 
   it("filters across title, filename, author, and year and keeps folders in home view", () => {
