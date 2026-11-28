@@ -12,7 +12,7 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 
 from pathlib import Path
 from dotenv import load_dotenv
-import os, sys, dj_database_url
+import json, os, sys, dj_database_url
 from datetime import timedelta
 
 from django.core.exceptions import ImproperlyConfigured
@@ -302,13 +302,32 @@ CELERY_ENABLE_UTC = True
 
 
 # ============================================================================
-# OPENAI CONFIGURATION
+# AI PROVIDERS (every AI call goes through library/services/llm.py)
 # ============================================================================
 
-OPENAI_API_KEY = os.getenv('OPENAI_API_KEY', '')
+# Chat (answers, summaries, metadata, terms) runs on OpenRouter, an OpenAI-compatible API.
+LLM_BASE_URL = os.getenv('LLM_BASE_URL', 'https://openrouter.ai/api/v1')
+LLM_API_KEY = os.getenv('LLM_API_KEY', '')
+LLM_CHAT_MODEL = os.getenv('LLM_CHAT_MODEL', 'deepseek/deepseek-v4.1-flash')
+# Tried in order when the main model fails (outage, rate limit); OpenRouter accepts at most 3.
+LLM_FALLBACK_MODELS = [
+    m.strip() for m in os.getenv('LLM_FALLBACK_MODELS', 'deepseek/deepseek-v4-flash,qwen/qwen3.8-flash').split(',')
+    if m.strip()
+]
+# OpenRouter provider routing sent with every chat request (JSON object). The default sends
+# each request to the cheapest host serving the model. See https://openrouter.ai/docs (Provider Routing).
+try:
+    LLM_PROVIDER_PREFERENCES = json.loads(os.getenv('LLM_PROVIDER_PREFERENCES', '{"sort": "price"}') or '{}')
+except json.JSONDecodeError as exc:
+    raise ImproperlyConfigured(f"LLM_PROVIDER_PREFERENCES must be a JSON object: {exc}") from exc
+if not isinstance(LLM_PROVIDER_PREFERENCES, dict):
+    raise ImproperlyConfigured("LLM_PROVIDER_PREFERENCES must be a JSON object")
+# Reasoning effort for models that think before answering ('none' turns it off where the model
+# allows, so short tasks don't spend their max_tokens thinking). Empty = the model's default.
+LLM_REASONING_EFFORT = os.getenv('LLM_REASONING_EFFORT', 'none').strip()
 
-# Models used by library/services/llm.py (every AI call goes through it)
-LLM_CHAT_MODEL = os.getenv('LLM_CHAT_MODEL', 'gpt-4o-mini')  # answers, summaries, metadata, terms
+# Embeddings and voice still call OpenAI until specs/ai-providers.md Phases B and D.
+OPENAI_API_KEY = os.getenv('OPENAI_API_KEY', '')
 STT_MODEL = os.getenv('STT_MODEL', 'whisper-1')  # voice questions
 
 # Size limits for user-supplied text sent to AI models (characters).
