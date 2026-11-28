@@ -213,51 +213,68 @@ def run_ocr_and_overwrite(document: Document, force: bool = False):
             os.remove(tmp_out_path)
 
 
-def extract_metadata_with_llm(text: str, user=None) -> Dict[str, Any]:
-    """Extract title, author, publication year, and citation metadata using GPT-4o-mini."""
-    if not settings.OPENAI_API_KEY:
-        logger.warning("OPENAI_API_KEY not set, skipping metadata extraction")
-        return {}
+METADATA_SYSTEM_PROMPT = (
+    "Extract the following metadata from this research paper/document:\n"
+    "- title: The document title\n"
+    "- author: Author name(s) (comma-separated if multiple)\n"
+    "- year: Publication year (integer)\n"
+    "- doi: DOI identifier (if present)\n"
+    "- journal: Journal or conference name (if present)\n"
+    "- volume: Volume number (if present)\n"
+    "- issue: Issue number (if present)\n"
+    "- pages: Page range (e.g., '123-145' or '123' if present)\n"
+    "- url: URL or web address (if present)\n"
+    "- publisher: Publisher name (if present)\n\n"
+    "Return ONLY a valid JSON object with these keys. If a field cannot be determined, omit it or use null."
+)
 
-    # The start of a paper usually holds the title, authors and abstract
-    prompt_text = text[:settings.METADATA_CHARS_LIMIT]
+SUMMARY_SYSTEM_PROMPT = (
+    "You are a research assistant. Summarize this document in 1-2 concise paragraphs. "
+    "Focus on the main findings, methodology, and conclusions. "
+    "Be clear and informative."
+)
+
+# Parameters for the pipeline's chat calls, shared with the model eval (eval_models).
+METADATA_PARAMS = {"temperature": 0.1, "max_tokens": 500}
+SUMMARY_PARAMS = {"temperature": 0.3, "max_tokens": 600}
+
+
+def metadata_messages(text: str) -> list[dict]:
+    """Messages for metadata extraction. The start of a paper holds the title, authors and abstract."""
+    return [
+        {"role": "system", "content": METADATA_SYSTEM_PROMPT},
+        {"role": "user", "content": text[:settings.METADATA_CHARS_LIMIT]},
+    ]
+
+
+def summary_messages(text: str) -> list[dict]:
+    """Messages for the document summary (input bounded by SUMMARY_CHARS_LIMIT, ~8k tokens)."""
+    return [
+        {"role": "system", "content": SUMMARY_SYSTEM_PROMPT},
+        {"role": "user", "content": text[:settings.SUMMARY_CHARS_LIMIT]},
+    ]
+
+
+def extract_metadata_with_llm(text: str, user=None) -> Dict[str, Any]:
+    """
+    Extract title, author, publication year and citation metadata with the chat model.
+
+    Asks for JSON mode and parses the reply tolerantly (``llm.chat_json``). Tries 3 times,
+    then gives up with ``{}`` so processing goes on without metadata.
+    """
+    if not llm.is_configured():
+        logger.warning("LLM_API_KEY not set, skipping metadata extraction")
+        return {}
 
     for attempt in range(3):
         try:
-            response = llm.chat(
-                purpose="metadata",
-                user=user,
-                messages=[
-                    {
-                        "role": "system",
-                        "content": (
-                            "Extract the following metadata from this research paper/document:\n"
-                            "- title: The document title\n"
-                            "- author: Author name(s) (comma-separated if multiple)\n"
-                            "- year: Publication year (integer)\n"
-                            "- doi: DOI identifier (if present)\n"
-                            "- journal: Journal or conference name (if present)\n"
-                            "- volume: Volume number (if present)\n"
-                            "- issue: Issue number (if present)\n"
-                            "- pages: Page range (e.g., '123-145' or '123' if present)\n"
-                            "- url: URL or web address (if present)\n"
-                            "- publisher: Publisher name (if present)\n\n"
-                            "Return ONLY valid JSON with these keys. If a field cannot be determined, omit it or use null."
-                        )
-                    },
-                    {
-                        "role": "user",
-                        "content": prompt_text
-                    }
-                ],
-                response_format={"type": "json_object"},
-                temperature=0.1,
-                max_tokens=500
+            data, _ = llm.chat_json(
+                metadata_messages(text), purpose="metadata", user=user, **METADATA_PARAMS
             )
-
-            result = json.loads(response.text)
-            logger.info(f"Metadata extracted: {result}")
-            return result
+            if not isinstance(data, dict):
+                raise ValueError(f"metadata reply is a {type(data).__name__}, not an object")
+            logger.info(f"Metadata extracted: {data}")
+            return data
         except Exception as e:
             logger.error(f"Metadata extraction attempt {attempt + 1} failed: {e}")
             if attempt == 2:  # Last attempt
@@ -269,37 +286,16 @@ def extract_metadata_with_llm(text: str, user=None) -> Dict[str, Any]:
 
 
 def generate_summary_with_llm(text: str, user=None) -> str:
-    """Generate a short summary using GPT-4o-mini."""
-    if not settings.OPENAI_API_KEY:
-        logger.warning("OPENAI_API_KEY not set, skipping summarization")
+    """Generate a short summary with the chat model (3 attempts, then ``""``)."""
+    if not llm.is_configured():
+        logger.warning("LLM_API_KEY not set, skipping summarization")
         return ""
-
-    # Keep the prompt bounded (SUMMARY_CHARS_LIMIT, default 30k chars ≈ 8k tokens)
-    truncated = text[:settings.SUMMARY_CHARS_LIMIT]
 
     for attempt in range(3):
         try:
             response = llm.chat(
-                purpose="summary",
-                user=user,
-                messages=[
-                    {
-                        "role": "system",
-                        "content": (
-                            "You are a research assistant. Summarize this document in 1-2 concise paragraphs. "
-                            "Focus on the main findings, methodology, and conclusions. "
-                            "Be clear and informative."
-                        )
-                    },
-                    {
-                        "role": "user",
-                        "content": truncated
-                    }
-                ],
-                temperature=0.3,
-                max_tokens=300
+                summary_messages(text), purpose="summary", user=user, **SUMMARY_PARAMS
             )
-
             summary = response.text.strip()
             logger.info(f"Summary generated: {len(summary)} characters")
             return summary
@@ -332,7 +328,7 @@ def generate_embeddings_for_document(document: Document, full_text: str, page_te
         logger.info(f"Document {document.id}: Embeddings disabled, skipping")
         return 0
 
-    if not settings.OPENAI_API_KEY:
+    if not llm.is_configured("embed"):
         logger.warning(f"Document {document.id}: OPENAI_API_KEY not set, skipping embeddings")
         return 0
 

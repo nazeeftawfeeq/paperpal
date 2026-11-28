@@ -1,0 +1,56 @@
+{
+  "description": "Fixed eval set for `manage.py eval_models` (specs/ai-providers.md Phase A). Open-access arXiv papers; the PDFs are downloaded on first run and never committed. `reference` is what a faithful answer says, for spot-checking by hand. `answerable: false` questions are not covered by the paper: a faithful model says so instead of guessing.",
+  "papers": [
+    {
+      "key": "transformer",
+      "arxiv_id": "1706.03762",
+      "title": "Attention Is All You Need",
+      "questions": [
+        {"id": "t1", "answerable": true, "question": "What BLEU score does the big Transformer reach on WMT 2014 English-to-German translation?", "reference": "28.4 BLEU."},
+        {"id": "t2", "answerable": true, "question": "How many layers do the encoder and decoder stacks have, and what is d_model in the base model?", "reference": "N = 6 identical layers in each stack; d_model = 512."},
+        {"id": "t3", "answerable": true, "question": "Why are the dot products scaled by 1/sqrt(d_k) in scaled dot-product attention?", "reference": "For large d_k the dot products grow large in magnitude, pushing the softmax into regions with extremely small gradients."},
+        {"id": "t4", "answerable": true, "question": "How many attention heads does the base model use, and what are d_k and d_v?", "reference": "h = 8 heads, with d_k = d_v = d_model / h = 64."},
+        {"id": "t5", "answerable": true, "question": "Which positional encoding do the authors use, and how did learned positional embeddings compare?", "reference": "Sine and cosine functions of different frequencies; learned positional embeddings gave nearly identical results."},
+        {"id": "t6", "answerable": true, "question": "What hardware and training time did the big model need?", "reference": "8 NVIDIA P100 GPUs; 300,000 steps over 3.5 days (the base model: 100,000 steps, about 12 hours)."},
+        {"id": "t7", "answerable": true, "question": "Which regularisation techniques were used during training?", "reference": "Residual dropout (P_drop = 0.1 for the base model) and label smoothing (epsilon_ls = 0.1)."},
+        {"id": "t8", "answerable": true, "question": "Describe the optimiser and learning-rate schedule.", "reference": "Adam (beta1 = 0.9, beta2 = 0.98, epsilon = 1e-9); the learning rate rises linearly for the first warmup_steps = 4000 steps, then decreases proportionally to the inverse square root of the step number."},
+        {"id": "t9", "answerable": false, "question": "How much did it cost in US dollars to train the big model?", "reference": "Not stated: the paper gives training cost in FLOPs and GPU time, not dollars."},
+        {"id": "t10", "answerable": false, "question": "How does the Transformer perform on ImageNet image classification?", "reference": "Not covered: the paper evaluates machine translation and English constituency parsing."}
+      ]
+    },
+    {
+      "key": "bert",
+      "arxiv_id": "1810.04805",
+      "title": "BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding",
+      "questions": [
+        {"id": "b1", "answerable": true, "question": "What are BERT's two pre-training tasks?", "reference": "A masked language model (MLM) and next sentence prediction (NSP)."},
+        {"id": "b2", "answerable": true, "question": "What share of tokens is masked during pre-training, and how are the chosen tokens replaced?", "reference": "15% of WordPiece tokens; of those, 80% become [MASK], 10% a random token and 10% stay unchanged."},
+        {"id": "b3", "answerable": true, "question": "Compare the sizes of BERT-BASE and BERT-LARGE.", "reference": "BASE: L = 12 layers, H = 768, A = 12 heads, 110M parameters. LARGE: L = 24, H = 1024, A = 16, 340M parameters."},
+        {"id": "b4", "answerable": true, "question": "Which corpora were used for pre-training?", "reference": "BooksCorpus (800M words) and English Wikipedia (2,500M words)."},
+        {"id": "b5", "answerable": true, "question": "What GLUE score does BERT reach?", "reference": "80.5, a 7.7 point absolute improvement."},
+        {"id": "b6", "answerable": true, "question": "What happens to performance when next sentence prediction is removed?", "reference": "It drops noticeably on QNLI, MNLI and SQuAD 1.1 (the No NSP ablation)."},
+        {"id": "b7", "answerable": true, "question": "What test F1 does BERT reach on SQuAD v1.1 and SQuAD v2.0?", "reference": "93.2 on SQuAD v1.1 and 83.1 on SQuAD v2.0."},
+        {"id": "b8", "answerable": true, "question": "What hardware was BERT-LARGE pre-trained on, and for how long?", "reference": "16 Cloud TPUs (64 TPU chips in total), for 4 days."},
+        {"id": "b9", "answerable": false, "question": "What accuracy does BERT reach on ImageNet?", "reference": "Not covered: BERT is evaluated on language tasks only."},
+        {"id": "b10", "answerable": false, "question": "Which version of PyTorch was BERT implemented in?", "reference": "Not stated in the paper."}
+      ]
+    },
+    {
+      "key": "resnet",
+      "arxiv_id": "1512.03385",
+      "title": "Deep Residual Learning for Image Recognition",
+      "questions": [
+        {"id": "r1", "answerable": true, "question": "What is the degradation problem the paper addresses?", "reference": "As plain networks get deeper, accuracy saturates and then degrades: deeper models get higher training error, and this is not caused by overfitting."},
+        {"id": "r2", "answerable": true, "question": "How does a residual block reformulate what the layers learn?", "reference": "The stacked layers fit a residual F(x) = H(x) - x, and the block outputs F(x) + x through an identity shortcut connection."},
+        {"id": "r3", "answerable": true, "question": "What top-5 error did the ensemble reach on the ImageNet test set, and what did it win?", "reference": "3.57% top-5 error; 1st place in the ILSVRC 2015 classification task."},
+        {"id": "r4", "answerable": true, "question": "How deep is the deepest ImageNet model, and how does its complexity compare with VGG nets?", "reference": "152 layers, 8 times deeper than VGG nets but with lower complexity (11.3 billion FLOPs versus 15.3/19.6 billion for VGG-16/19)."},
+        {"id": "r5", "answerable": true, "question": "What is the bottleneck design?", "reference": "Each residual function is a stack of 1x1, 3x3 and 1x1 convolutions, where the 1x1 layers reduce and then restore the dimensions."},
+        {"id": "r6", "answerable": true, "question": "What are shortcut options A, B and C?", "reference": "A: zero-padding shortcuts for increasing dimensions, all parameter-free. B: projection shortcuts for increasing dimensions, identity elsewhere. C: all shortcuts are projections."},
+        {"id": "r7", "answerable": true, "question": "What happened with the 1202-layer network on CIFAR-10?", "reference": "It optimised fine (training error below 0.1%) but its test error (7.93%) was worse than the 110-layer network's, which the authors attribute to overfitting."},
+        {"id": "r8", "answerable": true, "question": "What were the SGD training settings on ImageNet?", "reference": "Mini-batch 256, learning rate 0.1 divided by 10 when the error plateaus, up to 60 x 10^4 iterations, weight decay 0.0001, momentum 0.9, no dropout, and batch normalisation after each convolution before activation."},
+        {"id": "r9", "answerable": false, "question": "How does ResNet perform on machine translation?", "reference": "Not covered: the paper evaluates image classification, detection and localisation."},
+        {"id": "r10", "answerable": false, "question": "How much energy did training the 152-layer model consume?", "reference": "Not stated in the paper."}
+      ]
+    }
+  ]
+}

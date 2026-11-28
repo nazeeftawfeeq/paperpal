@@ -15,6 +15,8 @@ media/
 # Local uploads, diagnostics and editor backups: never commit (see specs/repo-reset.md)
 apps/backend/documents/
 apps/backend/diagnostics/
+# Model eval output and its downloaded papers (manage.py eval_models)
+apps/backend/eval-results/
 *.pdf
 *.bak
 *.backup

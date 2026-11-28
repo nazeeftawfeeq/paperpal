@@ -2,32 +2,43 @@
 The single entry point for AI provider calls (chat, embeddings, transcription).
 
 Every call site goes through these wrappers instead of building its own client, so that:
-- there is one cached client per API key (connection reuse, one place to configure it);
-- every call reports what it used (provider, model, tokens, audio seconds) through the
+- there is one cached client per API key and base URL (connection reuse, one place to configure it);
+- every call reports what it used (provider, model, tokens, audio seconds, cost) through the
   usage hooks below, which per-user quotas and the daily budget will build on
   (specs/ai-cost-limits.md);
 - switching providers (specs/ai-providers.md) is a change to this file and settings only.
 
-OCR still runs locally through ocrmypdf (tasks.run_ocr_and_overwrite), so there is no
-ocr() wrapper yet. Add one here when OCR moves to an API.
+Providers: chat goes to OpenRouter (``LLM_BASE_URL`` / ``LLM_API_KEY``), with the routing
+options built in ``_chat_request`` sent on every request: a ``models`` fallback list, the
+``LLM_PROVIDER_PREFERENCES`` provider routing and ``LLM_REASONING_EFFORT``. Embeddings and
+transcription still use OpenAI (``OPENAI_API_KEY``) until specs/ai-providers.md Phases B and D.
+OCR still runs locally through ocrmypdf (tasks.run_ocr_and_overwrite), so there is no ocr()
+wrapper yet.
 
-Tests should mock these functions (e.g. ``mock.patch("library.services.llm.chat")``)
-and never reach the network.
+Tests should mock these functions (e.g. ``mock.patch("library.services.llm.chat")``) or the
+client (``library.testing.FakeLLM``) and never reach the network.
 """
 
 from __future__ import annotations
 
 import functools
+import json
 import logging
+import re
 from dataclasses import dataclass
 from typing import Any, Callable, Iterator, Optional
 
+import openai
 from django.conf import settings
 from openai import OpenAI
 
 logger = logging.getLogger(__name__)
 
-PROVIDER = "openai"
+# Which provider serves each kind of call (reported in Usage.provider).
+CHAT_PROVIDER = "openrouter"
+OPENAI_PROVIDER = "openai"  # embeddings until Phase B, transcription until Phase D
+# OpenRouter rejects a ``models`` fallback list longer than this.
+MAX_FALLBACK_MODELS = 3
 
 
 # ---------------------------------------------------------------------------
@@ -47,6 +58,8 @@ class Usage:
     audio_seconds: float = 0.0
     items: int = 0  # number of texts embedded
     user_id: Optional[int] = None
+    cost_usd: Optional[float] = None  # what the provider charged, when it says (OpenRouter does)
+    host: Optional[str] = None  # the upstream host that served an OpenRouter request
 
 
 UsageHook = Callable[[Usage], None]
@@ -66,9 +79,9 @@ def unregister_usage_hook(hook: UsageHook) -> None:
 
 def _log_usage(usage: Usage) -> None:
     logger.info(
-        "AI usage: kind=%s purpose=%s model=%s in=%s out=%s audio_s=%s items=%s user=%s",
-        usage.kind, usage.purpose, usage.model, usage.input_tokens, usage.output_tokens,
-        usage.audio_seconds, usage.items, usage.user_id,
+        "AI usage: kind=%s purpose=%s model=%s host=%s in=%s out=%s audio_s=%s items=%s cost=%s user=%s",
+        usage.kind, usage.purpose, usage.model, usage.host, usage.input_tokens, usage.output_tokens,
+        usage.audio_seconds, usage.items, usage.cost_usd, usage.user_id,
     )
 
 
@@ -90,35 +103,135 @@ def _user_id(user: Any) -> Optional[int]:
     return getattr(user, "id", user)
 
 
+def _number(value: Any) -> Optional[float]:
+    """A numeric response field, or None (provider extras are optional and untyped)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
+def _text(value: Any) -> Optional[str]:
+    """A string response field, or None."""
+    return value if isinstance(value, str) and value else None
+
+
 # ---------------------------------------------------------------------------
 # Client
 # ---------------------------------------------------------------------------
 
-def is_configured() -> bool:
-    """True when an API key is set. Callers skip optional AI steps otherwise."""
-    return bool(settings.OPENAI_API_KEY)
+def _credentials(kind: str) -> tuple[str, Optional[str]]:
+    """``(api_key, base_url)`` for a kind of call: "chat", "embed" or "transcribe"."""
+    if kind == "chat":
+        return settings.LLM_API_KEY, (settings.LLM_BASE_URL or None)
+    if kind in ("embed", "transcribe"):
+        return settings.OPENAI_API_KEY, None
+    raise ValueError(f"Unknown AI call kind: {kind!r}")
+
+
+def is_configured(kind: str = "chat") -> bool:
+    """True when the provider for ``kind`` has an API key. Callers skip optional AI steps otherwise."""
+    return bool(_credentials(kind)[0])
 
 
 @functools.lru_cache(maxsize=4)
-def _client_for(api_key: str) -> OpenAI:
-    return OpenAI(api_key=api_key)
+def _client_for(api_key: str, base_url: Optional[str] = None) -> OpenAI:
+    return OpenAI(api_key=api_key, base_url=base_url)
 
 
-def get_client() -> OpenAI:
-    """The shared client for the configured key (cached per key)."""
-    return _client_for(settings.OPENAI_API_KEY)
+def get_client(kind: str = "chat") -> OpenAI:
+    """The shared client for ``kind``'s provider (cached per key and base URL)."""
+    api_key, base_url = _credentials(kind)
+    return _client_for(api_key, base_url)
+
+
+def _is_openrouter() -> bool:
+    return "openrouter.ai" in (settings.LLM_BASE_URL or "")
+
+
+def _chat_request(model: Optional[str], params: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    """
+    The model and API params for one chat completion, with OpenRouter's routing options.
+
+    - ``models``: ``LLM_FALLBACK_MODELS``, tried in order if the main model fails. Only when the
+      caller uses the default model; an explicit ``model`` (e.g. the eval) runs that model alone.
+    - ``provider``: ``LLM_PROVIDER_PREFERENCES`` (default: cheapest host first), plus
+      ``require_parameters`` when the request asks for ``response_format``, so JSON mode only
+      goes to hosts that honour it.
+    - ``reasoning``: ``LLM_REASONING_EFFORT`` (default ``none``), so thinking models don't spend
+      a short task's ``max_tokens`` on reasoning (``_create_completion`` retries models that can't
+      turn it off). Reasoning text is never returned.
+
+    A caller's own ``extra_body`` keys win. None of this is sent to a base URL other than OpenRouter.
+    """
+    params = dict(params)
+    if model is None:
+        model = settings.LLM_CHAT_MODEL
+        fallbacks = [m for m in settings.LLM_FALLBACK_MODELS if m != model][:MAX_FALLBACK_MODELS]
+    else:
+        fallbacks = []
+    if not _is_openrouter():
+        return model, params
+
+    extra_body = dict(params.pop("extra_body", None) or {})
+    if fallbacks:
+        extra_body.setdefault("models", fallbacks)
+    provider = dict(settings.LLM_PROVIDER_PREFERENCES)
+    if "response_format" in params:
+        provider.setdefault("require_parameters", True)
+    provider.update(extra_body.get("provider") or {})
+    if provider:
+        extra_body["provider"] = provider
+    if settings.LLM_REASONING_EFFORT:
+        extra_body.setdefault("reasoning", {"effort": settings.LLM_REASONING_EFFORT, "exclude": True})
+    if extra_body:
+        params["extra_body"] = extra_body
+    return model, params
+
+
+# Some models can't stop reasoning (OpenRouter answers 400 "Reasoning is mandatory for this
+# endpoint and cannot be disabled"), and OpenRouter doesn't move on to a fallback model for it.
+# Such a request is retried once at this effort, which those models accept with a few tokens.
+MANDATORY_REASONING_EFFORT = "minimal"
+
+
+def _retry_params_for(exc: Exception, params: dict[str, Any]) -> Optional[dict[str, Any]]:
+    """Params to retry with when ``exc`` says reasoning can't be turned off, else None."""
+    if not isinstance(exc, openai.BadRequestError) or "reasoning is mandatory" not in str(exc).lower():
+        return None
+    extra_body = dict(params.get("extra_body") or {})
+    reasoning = dict(extra_body.get("reasoning") or {})
+    if reasoning.get("effort") != "none":
+        return None
+    reasoning["effort"] = MANDATORY_REASONING_EFFORT
+    extra_body["reasoning"] = reasoning
+    return {**params, "extra_body": extra_body}
+
+
+def _create_completion(model: str, messages: list[dict], params: dict[str, Any]) -> Any:
+    client = get_client("chat")
+    try:
+        return client.chat.completions.create(model=model, messages=messages, **params)
+    except openai.BadRequestError as exc:
+        retry = _retry_params_for(exc, params)
+        if retry is None:
+            raise
+        logger.info("Model %s can't turn reasoning off; retrying at effort=%s", model, MANDATORY_REASONING_EFFORT)
+        return client.chat.completions.create(model=model, messages=messages, **retry)
 
 
 # ---------------------------------------------------------------------------
-# Wrappers
+# Chat
 # ---------------------------------------------------------------------------
 
 @dataclass(frozen=True)
 class ChatResult:
     text: str
-    model: str
+    model: str  # the model that answered (a fallback, if the main one failed)
     input_tokens: int
     output_tokens: int
+    cost_usd: Optional[float] = None
+    host: Optional[str] = None
+    finish_reason: Optional[str] = None
 
     @property
     def total_tokens(self) -> int:
@@ -137,23 +250,103 @@ def chat(
     Run a chat completion and return its text.
 
     ``params`` are passed through to the API (temperature, max_tokens, response_format, ...).
+    ``model`` defaults to ``LLM_CHAT_MODEL`` with ``LLM_FALLBACK_MODELS`` behind it.
     Raises the provider's exception on failure; callers decide whether to retry or degrade.
     """
-    model = model or settings.LLM_CHAT_MODEL
-    response = get_client().chat.completions.create(model=model, messages=messages, **params)
+    model, params = _chat_request(model, params)
+    response = _create_completion(model, messages, params)
     usage = getattr(response, "usage", None)
+    choice = response.choices[0]
     result = ChatResult(
-        text=response.choices[0].message.content or "",
-        model=getattr(response, "model", None) or model,
+        text=choice.message.content or "",
+        model=_text(getattr(response, "model", None)) or model,
         input_tokens=getattr(usage, "prompt_tokens", 0) or 0,
         output_tokens=getattr(usage, "completion_tokens", 0) or 0,
+        cost_usd=_number(getattr(usage, "cost", None)),
+        host=_text(getattr(response, "provider", None)),
+        finish_reason=_text(getattr(choice, "finish_reason", None)),
     )
+    if not result.text.strip():
+        logger.warning(
+            "Empty chat reply: purpose=%s model=%s host=%s finish_reason=%s out_tokens=%s",
+            purpose, result.model, result.host, result.finish_reason, result.output_tokens,
+        )
     _report(Usage(
-        kind="chat", purpose=purpose, provider=PROVIDER, model=result.model,
+        kind="chat", purpose=purpose, provider=CHAT_PROVIDER, model=result.model,
         input_tokens=result.input_tokens, output_tokens=result.output_tokens,
-        user_id=_user_id(user),
+        user_id=_user_id(user), cost_usd=result.cost_usd, host=result.host,
     ))
     return result
+
+
+# Reasoning some models print inline before their answer, and Markdown code fences.
+_THINK_BLOCK = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
+_CODE_FENCE = re.compile(r"```(?:json)?\s*(.*?)```", re.DOTALL | re.IGNORECASE)
+
+
+def parse_json(text: str) -> Any:
+    """
+    Parse a model's JSON reply, tolerating what models wrap around it: ``<think>`` blocks,
+    Markdown code fences and a sentence before or after. Raises ``ValueError`` otherwise.
+    """
+    cleaned = _THINK_BLOCK.sub("", text or "").strip()
+    fenced = _CODE_FENCE.search(cleaned)
+    candidates = ([fenced.group(1).strip()] if fenced else []) + [cleaned]
+    decoder = json.JSONDecoder()
+    for candidate in candidates:
+        try:
+            return json.loads(candidate)
+        except ValueError:
+            pass
+        # The first JSON object or array in the text, ignoring anything after it.
+        for index, char in enumerate(candidate):
+            if char in "{[":
+                try:
+                    return decoder.raw_decode(candidate, index)[0]
+                except ValueError:
+                    continue
+    raise ValueError("reply contains no valid JSON")
+
+
+class InvalidJSONReply(ValueError):
+    """``chat_json`` got a reply that isn't JSON. ``result`` is the (already paid-for) reply."""
+
+    def __init__(self, result: ChatResult) -> None:
+        super().__init__(f"model {result.model} returned invalid JSON")
+        self.result = result
+
+
+def chat_json(
+    messages: list[dict],
+    *,
+    purpose: str,
+    user: Any = None,
+    model: Optional[str] = None,
+    **params: Any,
+) -> tuple[Any, ChatResult]:
+    """
+    Run a chat completion whose reply must be JSON and return ``(parsed, result)``.
+
+    Asks for JSON mode (``response_format`` ``json_object``, which needs a top-level object).
+    If no host for the model supports it, OpenRouter answers 404 and the call is retried once
+    without it, so the prompt itself must also ask for JSON. The reply is parsed with
+    ``parse_json``; a reply that still isn't JSON is logged and raises ``InvalidJSONReply``.
+    """
+    params.setdefault("response_format", {"type": "json_object"})
+    try:
+        result = chat(messages, purpose=purpose, user=user, model=model, **params)
+    except openai.NotFoundError:
+        logger.warning("No host supports JSON mode for purpose=%s; retrying without it", purpose)
+        params.pop("response_format", None)
+        result = chat(messages, purpose=purpose, user=user, model=model, **params)
+    try:
+        return parse_json(result.text), result
+    except ValueError:
+        logger.warning(
+            "Invalid JSON reply: purpose=%s model=%s host=%s chars=%s finish_reason=%s",
+            purpose, result.model, result.host, len(result.text), result.finish_reason,
+        )
+        raise InvalidJSONReply(result) from None
 
 
 class ChatStream:
@@ -207,17 +400,21 @@ class ChatStream:
         resolved_model = self._model
         input_tokens = 0
         output_tokens = 0
+        cost_usd: Optional[float] = None
+        host: Optional[str] = None
+        finish_reason: Optional[str] = None
         try:
             for chunk in self._raw_stream:
-                chunk_model = getattr(chunk, "model", None)
-                if chunk_model:
-                    resolved_model = chunk_model
+                resolved_model = _text(getattr(chunk, "model", None)) or resolved_model
+                host = _text(getattr(chunk, "provider", None)) or host
                 usage = getattr(chunk, "usage", None)
                 if usage is not None:
                     input_tokens = getattr(usage, "prompt_tokens", 0) or 0
                     output_tokens = getattr(usage, "completion_tokens", 0) or 0
+                    cost_usd = _number(getattr(usage, "cost", None))
                 choices = getattr(chunk, "choices", None) or ()
                 if choices:
+                    finish_reason = _text(getattr(choices[0], "finish_reason", None)) or finish_reason
                     delta = getattr(choices[0], "delta", None)
                     text = getattr(delta, "content", None)
                     if text:
@@ -228,15 +425,20 @@ class ChatStream:
                 model=resolved_model,
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,
+                cost_usd=cost_usd,
+                host=host,
+                finish_reason=finish_reason,
             )
             _report(Usage(
                 kind="chat",
                 purpose=self._purpose,
-                provider=PROVIDER,
+                provider=CHAT_PROVIDER,
                 model=self.result.model,
                 input_tokens=self.result.input_tokens,
                 output_tokens=self.result.output_tokens,
                 user_id=_user_id(self._user),
+                cost_usd=self.result.cost_usd,
+                host=self.result.host,
             ))
         finally:
             self.close()
@@ -251,36 +453,35 @@ def chat_stream(
     **params: Any,
 ) -> ChatStream:
     """
-    Run a streaming chat completion (OpenAI/OpenRouter compatible).
+    Run a streaming chat completion (OpenAI/OpenRouter compatible), routed like ``chat()``.
 
-    Requests the final usage chunk via ``stream_options={"include_usage": True}`` so every
-    streaming call still reports token usage to registered hooks once it completes.
+    Requests the final usage chunk via ``stream_options={"include_usage": True}`` (OpenAI needs
+    it; OpenRouter always sends usage) so every streaming call still reports token usage to
+    registered hooks once it completes.
     """
-    model = model or settings.LLM_CHAT_MODEL
     params = dict(params)
     params.pop("stream", None)
     stream_options = dict(params.pop("stream_options", None) or {})
     stream_options.setdefault("include_usage", True)
-    raw = get_client().chat.completions.create(
-        model=model,
-        messages=messages,
-        stream=True,
-        stream_options=stream_options,
-        **params,
-    )
+    model, params = _chat_request(model, params)
+    raw = _create_completion(model, messages, {**params, "stream": True, "stream_options": stream_options})
     return ChatStream(raw, model=model, purpose=purpose, user=user)
 
+
+# ---------------------------------------------------------------------------
+# Embeddings and transcription (OpenAI until Phases B and D)
+# ---------------------------------------------------------------------------
 
 def embed(texts: list[str], *, purpose: str, user: Any = None) -> list[list[float]]:
     """Embed ``texts`` (non-empty strings) in one request. Returns vectors in input order."""
     if not texts:
         return []
     model = settings.EMBEDDING_MODEL
-    response = get_client().embeddings.create(model=model, input=texts, encoding_format="float")
+    response = get_client("embed").embeddings.create(model=model, input=texts, encoding_format="float")
     vectors = [item.embedding for item in sorted(response.data, key=lambda item: item.index)]
     usage = getattr(response, "usage", None)
     _report(Usage(
-        kind="embed", purpose=purpose, provider=PROVIDER, model=model,
+        kind="embed", purpose=purpose, provider=OPENAI_PROVIDER, model=model,
         input_tokens=getattr(usage, "prompt_tokens", 0) or 0, items=len(texts),
         user_id=_user_id(user),
     ))
@@ -309,14 +510,14 @@ def transcribe(
         kwargs["prompt"] = prompt
     if language:
         kwargs["language"] = language
-    response = get_client().audio.transcriptions.create(**kwargs)
+    response = get_client("transcribe").audio.transcriptions.create(**kwargs)
     result = Transcript(
         text=response.text,
         language=getattr(response, "language", None),
         duration=getattr(response, "duration", None),
     )
     _report(Usage(
-        kind="transcribe", purpose=purpose, provider=PROVIDER, model=model,
+        kind="transcribe", purpose=purpose, provider=OPENAI_PROVIDER, model=model,
         audio_seconds=float(result.duration or 0), user_id=_user_id(user),
     ))
     return result
