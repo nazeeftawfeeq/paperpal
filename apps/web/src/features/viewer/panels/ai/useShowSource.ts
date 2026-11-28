@@ -2,6 +2,7 @@ import { useCallback } from "react";
 import { useStage } from "@embedpdf/react/stage";
 import { useSearch } from "@embedpdf/react/search";
 
+import { stageScrollBehavior } from "../../shell/a11y";
 import { OVERLAY_QUERY } from "../../shell/layout";
 import { useViewer } from "../../store";
 import { passageEnd, passageQueries, type Source } from "./citations";
@@ -70,7 +71,7 @@ export function useShowSource() {
       const showRect = (rect: Rect) => {
         // A little room around the words.
         const padded = { x: rect.x - 4, y: rect.y - 3, width: rect.width + 8, height: rect.height + 6 };
-        stage.reveal(pageIndex, { rect: padded, align: { x: "center", y: "center" }, zoom: "keep", behavior: "smooth" });
+        stage.reveal(pageIndex, { rect: padded, align: { x: "center", y: "center" }, zoom: "keep", behavior: stageScrollBehavior() });
         setFlash({ pageIndex, rect: padded });
       };
 

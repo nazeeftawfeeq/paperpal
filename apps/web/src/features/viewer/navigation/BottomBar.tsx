@@ -67,7 +67,7 @@ function PageInput() {
       <input
         aria-label="Page number"
         inputMode="numeric"
-        className="pp-page-input tw:h-8 tw:w-7 tw:rounded-md tw:text-center tw:outline-none tw:hover:bg-accent tw:focus:bg-accent tw:md:h-7 tw:md:w-10"
+        className="pp-page-input tw:h-11 tw:w-7 tw:rounded-md tw:text-center tw:outline-none tw:hover:bg-accent tw:focus:bg-accent tw:focus-visible:ring-2 tw:focus-visible:ring-ring tw:md:h-7 tw:md:w-10"
         value={value}
         onFocus={(e) => {
           setEditing(true);
@@ -419,8 +419,10 @@ export function BottomBar() {
         </div>
       )}
       <div
+        role="toolbar"
+        aria-label="Document controls"
         className={cn(
-          "pp-ui tw:pointer-events-auto tw:flex tw:max-w-full tw:items-center tw:border-border tw:bg-popover/95 tw:text-popover-foreground tw:backdrop-blur",
+          "pp-ui tw:pointer-events-auto tw:flex tw:max-w-full tw:items-center tw:border-border tw:bg-popover tw:text-popover-foreground tw:md:bg-popover/95 tw:md:backdrop-blur",
           // phone: full-width 48px bar — balanced left/right on narrow phones, centered & symmetrical from 500px up
           "tw:h-12 tw:w-full tw:justify-between tw:gap-1 tw:border-t tw:px-2 tw:pb-[env(safe-area-inset-bottom)]",
           "tw:min-[500px]:justify-center tw:min-[500px]:gap-2",

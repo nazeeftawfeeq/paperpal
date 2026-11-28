@@ -4,6 +4,7 @@
  * click goes to the page. Pages with search hits show how many.
  */
 import { useEffect } from "react";
+import { Loader2 } from "lucide-react";
 import { Stage, useStage, useStageState } from "@embedpdf/react/stage";
 import { RenderLayer } from "@embedpdf/react/render";
 import { useSearchHits } from "@embedpdf/react/search";
@@ -70,19 +71,29 @@ export function Thumbnails() {
 
   return (
     <div className="tw:relative tw:min-h-0 tw:flex-1" data-testid="thumbnails">
-      <Stage
-        token={ThumbsToken}
-        style={{ position: "absolute", inset: 0 }}
-        pageChrome={(page) => <ThumbChrome page={page} current={page.pageIndex === current} onPick={(i) => main.goToPage(i)} />}
-      >
-        {() => (
-          <>
-            <RenderLayer thumbnail />
-            <PageTint />
-            <PageSkeleton lines={10} />
-          </>
-        )}
-      </Stage>
+      {pages.length === 0 ? (
+        <div
+          role="status"
+          aria-label="Loading page thumbnails"
+          className="tw:flex tw:h-full tw:items-center tw:justify-center tw:gap-2 tw:p-4 tw:text-xs tw:text-muted-foreground"
+        >
+          <Loader2 className="tw:size-4 tw:animate-spin" aria-hidden /> Loading pages…
+        </div>
+      ) : (
+        <Stage
+          token={ThumbsToken}
+          style={{ position: "absolute", inset: 0 }}
+          pageChrome={(page) => <ThumbChrome page={page} current={page.pageIndex === current} onPick={(i) => main.goToPage(i)} />}
+        >
+          {() => (
+            <>
+              <RenderLayer thumbnail />
+              <PageTint />
+              <PageSkeleton lines={10} />
+            </>
+          )}
+        </Stage>
+      )}
     </div>
   );
 }

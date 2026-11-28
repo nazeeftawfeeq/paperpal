@@ -37,7 +37,7 @@ export function FlashLayer() {
       aria-hidden
       data-testid="flash"
       data-kind={rect ? "passage" : "page"}
-      className="tw:pointer-events-none tw:absolute tw:rounded-sm tw:bg-primary/15 tw:outline-2 tw:outline-primary tw:animate-out tw:fade-out-0 tw:duration-[2000ms] tw:ease-in tw:fill-mode-forwards"
+      className="pp-flash tw:pointer-events-none tw:absolute tw:rounded-sm tw:bg-primary/15 tw:outline-2 tw:outline-primary tw:animate-out tw:fade-out-0 tw:duration-[2000ms] tw:ease-in tw:fill-mode-forwards"
       style={style}
     />
   );

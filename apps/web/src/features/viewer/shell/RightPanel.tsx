@@ -36,7 +36,7 @@ function PanelBody({ phone }: { phone: boolean }) {
       {phone && (
         <div className="tw:shrink-0 tw:border-b tw:border-border tw:px-2 tw:py-1.5">
           <Tabs value={tab} onValueChange={(t) => openPanel(t as PanelTab)} className="tw:w-full">
-            <TabsList className="tw:flex tw:h-9 tw:w-full">
+            <TabsList className="tw:flex tw:h-11 tw:w-full">
               {PANELS.map(({ id, short, icon: Icon }) => {
                 const hasUnread = id === "comments" && unreadCount > 0;
                 return (
@@ -77,7 +77,7 @@ export function RightPanel() {
         <div className="tw:fixed tw:inset-0 tw:z-[1060] tw:bg-black/30 tw:animate-in tw:fade-in-0" onClick={() => setPanelOpen(false)} />
         <section
           aria-label="Side panel"
-          className="pp-ui tw:fixed tw:inset-x-0 tw:bottom-0 tw:z-[1070] tw:flex tw:h-[80dvh] tw:flex-col tw:rounded-t-2xl tw:border-t tw:border-border tw:bg-background tw:shadow-2xl tw:animate-in tw:slide-in-from-bottom"
+          className="pp-ui tw:fixed tw:inset-x-0 tw:bottom-0 tw:z-[1070] tw:flex tw:h-[min(80dvh,calc(100dvh-2.5rem))] tw:flex-col tw:rounded-t-2xl tw:border-t tw:border-border tw:bg-background tw:pb-[env(safe-area-inset-bottom)] tw:shadow-2xl tw:animate-in tw:slide-in-from-bottom"
         >
           <div className="tw:mx-auto tw:mt-2 tw:h-1 tw:w-10 tw:shrink-0 tw:rounded-full tw:bg-muted-foreground/30" aria-hidden />
           <PanelBody phone />
@@ -129,7 +129,7 @@ export function RightPanel() {
         aria-orientation="vertical"
         aria-label="Resize panel"
         tabIndex={0}
-        className="tw:absolute tw:inset-y-0 tw:-left-1 tw:z-10 tw:w-2 tw:cursor-col-resize tw:transition-colors tw:hover:bg-primary/30"
+        className="tw:absolute tw:inset-y-0 tw:-left-1 tw:z-10 tw:w-2 tw:cursor-col-resize tw:transition-colors tw:hover:bg-primary/30 tw:focus-visible:bg-primary/40"
         onPointerDown={(e) => {
           drag.current = { x: e.clientX, w: effectiveWidth };
           e.currentTarget.setPointerCapture(e.pointerId);

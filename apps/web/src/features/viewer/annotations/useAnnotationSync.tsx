@@ -56,6 +56,9 @@ import {
   changedFields,
   createFromEngine,
   diffRows,
+  filterPollDiff,
+  isNotFoundError,
+  isPollStale,
   isTextMarkup,
   kindOf,
   kindOfSubtype,
@@ -79,6 +82,10 @@ interface AnnotationSyncApi {
   rows: readonly AnnotationRow[];
   /** True once the initial list of annotations has finished loading. */
   loaded: boolean;
+  /** Non-null if the initial load of annotations failed. */
+  loadError: string | null;
+  /** Retry loading the document's annotations after an initial load error. */
+  retryLoad: () => void;
   /** Our row for an engine annotation, when it's one of ours. */
   rowFor: (a: EngineAnnotation | null | undefined) => AnnotationRow | undefined;
   /** The engine's live annotation for one of our rows, if present. */
@@ -147,6 +154,8 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
   const search = useSearch();
   const [version, setVersion] = useState(0);
   const [isLoaded, setIsLoaded] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [seenMap, setSeenMap] = useState<SeenMap>(() => readSeenMap(me.id, doc.id));
 
   useEffect(() => {
@@ -183,13 +192,28 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
   const refByNm = useRef(new Map<string, AnnotationRef>());
   const applying = useRef(new Set<string>()); // client ids this hook is changing in the engine
   const creating = useRef(new Map<string, Promise<AnnotationRow | null>>());
+  const updating = useRef(new Set<string>());
   const deleting = useRef(new Set<string>());
+  // Monotonic counter bumped on every local write so overlapping poll responses are discarded.
+  const mutationGen = useRef(0);
+  const loadErrorRef = useRef<string | null>(null);
+  loadErrorRef.current = loadError;
   // Rows the user deleted, so an undo that brings one back keeps its quote.
   const deleted = useRef(new Map<string, AnnotationRow>());
   const quote = useRef<Promise<string> | null>(null);
   const loaded = useRef(false);
 
   const bump = useCallback(() => setVersion((v) => v + 1), []);
+  const markLocalMutation = useCallback(() => {
+    mutationGen.current += 1;
+  }, []);
+
+  const retryLoad = useCallback(() => {
+    loaded.current = false;
+    setLoadError(null);
+    setIsLoaded(false);
+    setLoadAttempt((n) => n + 1);
+  }, []);
 
   const track = useCallback((a: EngineAnnotation, clientId: string) => {
     nmByRef.current.set(refKey(a.ref), clientId);
@@ -269,37 +293,50 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
       const fresh = await listAnnotations(doc.id);
       for (const row of fresh) rows.current.set(row.client_id, row);
       await addToEngine(fresh);
+      setLoadError(null);
       setIsLoaded(true);
       bump();
     })().catch((e) => {
+      const msg = apiError(e);
+      setLoadError(msg);
       setIsLoaded(true);
-      toast.error("Couldn't load annotations", { description: apiError(e) });
+      toast.error("Couldn't load annotations", { description: msg });
     });
-  }, [status, pages, annotation, doc.id, addToEngine, history, bump]);
+  }, [status, pages, annotation, doc.id, addToEngine, history, bump, loadAttempt]);
 
   // 2. Poll for others' changes while the tab is visible.
   const pollNow = useCallback(async () => {
-    if (!loaded.current || document.visibilityState !== "visible") return;
-    const diff = diffRows(rows.current, await listAnnotations(doc.id));
-    const pending = new Set(creating.current.keys());
+    if (!loaded.current || loadErrorRef.current || document.visibilityState !== "visible") return;
+    const inFlightCount = () => creating.current.size + deleting.current.size + updating.current.size;
+    if (inFlightCount() > 0) return;
+    const startGen = mutationGen.current;
+    const fresh = await listAnnotations(doc.id);
+    // Discard stale snapshots that overlapped a local create, edit, or delete (prevents ghost resurrections).
+    if (isPollStale(startGen, mutationGen.current, inFlightCount())) return;
+    const diff = filterPollDiff(diffRows(rows.current, fresh), {
+      creating: new Set(creating.current.keys()),
+      deleting: deleting.current,
+      updating: updating.current,
+    });
     let changed = false;
-    const added = diff.added.filter((row) => !pending.has(row.client_id));
-    for (const row of added) rows.current.set(row.client_id, row);
-    if (added.length) {
-      await addToEngine(added).catch(() => undefined);
+    for (const row of diff.added) rows.current.set(row.client_id, row);
+    if (diff.added.length) {
+      await addToEngine(diff.added).catch(() => undefined);
       changed = true;
     }
     for (const row of diff.changed) {
+      if (isPollStale(startGen, mutationGen.current, inFlightCount())) break;
       rows.current.set(row.client_id, row);
       await replaceInEngine(row).catch(() => undefined);
       changed = true;
     }
     for (const row of diff.metaChanged) {
+      if (isPollStale(startGen, mutationGen.current, inFlightCount())) break;
       rows.current.set(row.client_id, row);
       changed = true;
     }
     for (const clientId of diff.removed) {
-      if (pending.has(clientId)) continue;
+      if (isPollStale(startGen, mutationGen.current, inFlightCount())) break;
       rows.current.delete(clientId);
       await removeFromEngine(clientId).catch(() => undefined);
       changed = true;
@@ -329,6 +366,7 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
   const createRemote = useCallback(
     (a: EngineAnnotation, clientId: string, pendingQuote: Promise<string> | null) => {
       track(a, clientId);
+      markLocalMutation();
       const save = (async () => {
         const text = pendingQuote ? await pendingQuote : (deleted.current.get(clientId)?.text ?? "");
         const body = createFromEngine(a, { documentId: doc.id, pageIndex: pageIndexOf(a), clientId, quote: text });
@@ -345,11 +383,12 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
           return null;
         } finally {
           creating.current.delete(clientId);
+          markLocalMutation();
         }
       })();
       creating.current.set(clientId, save);
     },
-    [track, doc.id, pageIndexOf, bump, quietly, annotation, history],
+    [track, markLocalMutation, doc.id, pageIndexOf, bump, quietly, annotation, history],
   );
 
   useAnnotationEvent(
@@ -381,27 +420,34 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
       if (!row || !patch || !canEditRow(row, me.id, role)) return;
       const changed = changedFields(row, patch);
       if (!changed) return;
+      updating.current.add(clientId);
+      markLocalMutation();
       try {
         rows.current.set(clientId, await updateAnnotation(row.id, changed));
         bump();
       } catch (e) {
         toast.error("Couldn't save the change", { description: apiError(e) });
         await replaceInEngine(row).catch(() => undefined);
+      } finally {
+        updating.current.delete(clientId);
+        markLocalMutation();
       }
     },
-    [track, serverRow, me.id, role, bump, replaceInEngine],
+    [track, serverRow, me.id, role, markLocalMutation, bump, replaceInEngine],
   );
 
   const deleteRemote = useCallback(
     async (clientId: string) => {
       if (deleting.current.has(clientId)) return;
       deleting.current.add(clientId);
+      markLocalMutation();
       const ref = refByNm.current.get(clientId);
       if (ref) nmByRef.current.delete(refKey(ref));
       refByNm.current.delete(clientId);
       const row = await serverRow(clientId);
       if (!row) {
         deleting.current.delete(clientId);
+        markLocalMutation();
         return;
       }
       try {
@@ -410,15 +456,23 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
         deleted.current.set(clientId, row);
         bump();
       } catch (e) {
-        toast.error("Couldn't delete the annotation", { description: apiError(e) });
-        await addToEngine([row]).catch(() => undefined);
-        // An undo of the delete would now add it a second time.
-        history?.clear();
+        if (isNotFoundError(e)) {
+          // Already deleted on the server (e.g. another tab/device or earlier poll race): drop locally cleanly.
+          rows.current.delete(clientId);
+          deleted.current.set(clientId, row);
+          bump();
+        } else {
+          toast.error("Couldn't delete the annotation", { description: apiError(e) });
+          await addToEngine([row]).catch(() => undefined);
+          // An undo of the delete would now add it a second time.
+          history?.clear();
+        }
       } finally {
         deleting.current.delete(clientId);
+        markLocalMutation();
       }
     },
-    [serverRow, bump, addToEngine, history],
+    [markLocalMutation, serverRow, bump, addToEngine, history],
   );
 
   useAnnotationEvent(
@@ -560,14 +614,17 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
         await annotation.update(eng.ref, { contents: comment });
         return;
       }
+      markLocalMutation();
       try {
         rows.current.set(row.client_id, await updateAnnotation(row.id, { comment }));
         bump();
       } catch (e) {
         toast.error("Couldn't save the comment", { description: apiError(e) });
+      } finally {
+        markLocalMutation();
       }
     },
-    [me.id, role, engineFor, annotation, bump],
+    [me.id, role, engineFor, annotation, markLocalMutation, bump],
   );
 
   const setColor = useCallback(
@@ -578,14 +635,17 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
         await annotation.update(eng.ref, row.kind === "freetext" ? { fontColor: color } : { color });
         return;
       }
+      markLocalMutation();
       try {
         rows.current.set(row.client_id, await updateAnnotation(row.id, { color }));
         bump();
       } catch (e) {
         toast.error("Couldn't save the colour", { description: apiError(e) });
+      } finally {
+        markLocalMutation();
       }
     },
-    [me.id, role, engineFor, annotation, bump],
+    [me.id, role, engineFor, annotation, markLocalMutation, bump],
   );
 
   // Tag saves go one after another, so quick edits arrive in the order they were made.
@@ -595,17 +655,20 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
       const save = async () => {
         const row = clientId ? await serverRow(clientId) : null;
         if (!row || !canEditRow(row, me.id, role)) return;
+        markLocalMutation();
         try {
           rows.current.set(row.client_id, await updateAnnotation(row.id, { tags }));
           bump();
         } catch (e) {
           toast.error("Couldn't save the tags", { description: apiError(e) });
+        } finally {
+          markLocalMutation();
         }
       };
       tagQueue.current = tagQueue.current.then(save, save);
       return tagQueue.current;
     },
-    [serverRow, me.id, role, bump],
+    [serverRow, me.id, role, markLocalMutation, bump],
   );
 
   const setTags = useCallback(
@@ -617,6 +680,7 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
 
   const addCommentReply = useCallback(
     async (row: AnnotationRow, body: string): Promise<AnnotationComment | null> => {
+      markLocalMutation();
       try {
         const created = await createAnnotationComment(row.id, body);
         const current = rows.current.get(row.client_id) ?? row;
@@ -630,13 +694,16 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
       } catch (e) {
         toast.error("Couldn't post the reply", { description: apiError(e) });
         return null;
+      } finally {
+        markLocalMutation();
       }
     },
-    [bump, markSeenIds],
+    [markLocalMutation, bump, markSeenIds],
   );
 
   const editCommentReply = useCallback(
     async (row: AnnotationRow, commentId: number, body: string): Promise<AnnotationComment | null> => {
+      markLocalMutation();
       try {
         const updated = await updateAnnotationComment(row.id, commentId, body);
         const current = rows.current.get(row.client_id) ?? row;
@@ -647,13 +714,16 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
       } catch (e) {
         toast.error("Couldn't save the reply", { description: apiError(e) });
         return null;
+      } finally {
+        markLocalMutation();
       }
     },
-    [bump],
+    [markLocalMutation, bump],
   );
 
   const deleteCommentReply = useCallback(
     async (row: AnnotationRow, commentId: number): Promise<boolean> => {
+      markLocalMutation();
       try {
         await deleteAnnotationComment(row.id, commentId);
         const current = rows.current.get(row.client_id) ?? row;
@@ -664,13 +734,16 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
       } catch (e) {
         toast.error("Couldn't delete the reply", { description: apiError(e) });
         return false;
+      } finally {
+        markLocalMutation();
       }
     },
-    [bump],
+    [markLocalMutation, bump],
   );
 
   const setResolved = useCallback(
     async (row: AnnotationRow, resolved: boolean): Promise<AnnotationRow | null> => {
+      markLocalMutation();
       try {
         const updated = await resolveAnnotation(row.id, resolved);
         rows.current.set(row.client_id, updated);
@@ -680,9 +753,11 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
       } catch (e) {
         toast.error(resolved ? "Couldn't resolve the thread" : "Couldn't reopen the thread", { description: apiError(e) });
         return null;
+      } finally {
+        markLocalMutation();
       }
     },
-    [bump, markSeenIds],
+    [markLocalMutation, bump, markSeenIds],
   );
 
   // Development only: the end-to-end tests (apps/web/e2e) drive the engine through this.
@@ -723,6 +798,8 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
     () => ({
       rows: rowList,
       loaded: isLoaded,
+      loadError,
+      retryLoad,
       rowFor,
       engineFor,
       canEdit: (a) => {
@@ -752,7 +829,7 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
       version,
     }),
     [
-      rowList, isLoaded, rowFor, engineFor, remove, removeRow, setComment, setColor, setTags, setTagsForRow,
+      rowList, isLoaded, loadError, retryLoad, rowFor, engineFor, remove, removeRow, setComment, setColor, setTags, setTagsForRow,
       addCommentReply, editCommentReply, deleteCommentReply, setResolved, unreadThreadIds, unreadCount,
       markThreadRead, markAllThreadsRead, version, me.id, role,
     ],

@@ -1,16 +1,20 @@
 /**
  * What goes with the drawing tools besides their buttons, mounted once per viewer:
- * - cursors that show the tool's colour and size: a dot as wide as the pen's line at the
- *   current zoom, a translucent one for the freehand highlighter, and a text cursor with a
- *   colour tab for the text highlighter;
- * - the options row (ToolOptions) opens again whenever another tool is picked.
+ * - desktop-only cursors that show the tool's colour and size: skipped completely on coarse/touch
+ *   pointers (`pointer: coarse`), and zoom-dependent ink cursors only subscribe when `ink` or
+ *   `ink-highlight` is active, quantized to integer diameters so zooming doesn't churn re-renders
+ *   (specs/viewer.md Phase 8);
+ * - the options row (ToolOptions) opens whenever another tool is picked, and auto-hides as soon
+ *   as a canvas gesture starts while a tool with options is active.
  */
+import { useEffect, useState } from "react";
 import { useAnnotationDefaults } from "@embedpdf/react/annotation";
-import { useInteractionEvent, useToolCursor } from "@embedpdf/react/interaction";
+import { useInteractionEvent, useInteractionState, useToolCursor } from "@embedpdf/react/interaction";
 import { useStageState } from "@embedpdf/react/stage";
 
 import { useViewer } from "../store";
 import { COMMENT_PIN_DEFAULT_COLOR, commentPinCursor } from "./commentPinStyle";
+import { TOOLS_WITH_OPTIONS } from "./palette";
 
 /** CSS pixels per page point at 100%. */
 const PX_PER_PT = 4 / 3;
@@ -18,18 +22,21 @@ const PX_PER_PT = 4 / 3;
 const svg = (size: number, body: string) =>
   `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}">${body}</svg>`;
 
+/** Quantize a tool's cursor diameter to an integer in [4, 26] CSS px (stays within 32 px cursor cap). */
+function cursorDiameter(widthPt: number, zoom: number): number {
+  return Math.min(26, Math.max(4, Math.round(widthPt * (zoom || 1) * PX_PER_PT)));
+}
+
 /** A dot the size of the line the tool draws, outlined so it shows on any colour. */
-function dotCursor(color: string, widthPt: number, zoom: number, translucent = false) {
-  // Capped so the image stays within 32 px, the largest cursor every browser shows.
-  const d = Math.min(26, Math.max(4, Math.round(widthPt * zoom * PX_PER_PT)));
-  const size = d + 4;
+function dotCursor(color: string, diameter: number, translucent = false) {
+  const size = diameter + 4;
   const c = size / 2;
   const fill = translucent ? `fill="${color}" fill-opacity="0.55"` : `fill="${color}"`;
   return {
     svg: svg(
       size,
-      `<circle cx="${c}" cy="${c}" r="${d / 2 + 1}" fill="none" stroke="rgba(0,0,0,0.55)" stroke-width="1"/>` +
-        `<circle cx="${c}" cy="${c}" r="${d / 2}" ${fill} stroke="#fff" stroke-width="1"/>`,
+      `<circle cx="${c}" cy="${c}" r="${diameter / 2 + 1}" fill="none" stroke="rgba(0,0,0,0.55)" stroke-width="1"/>` +
+        `<circle cx="${c}" cy="${c}" r="${diameter / 2}" ${fill} stroke="#fff" stroke-width="1"/>`,
     ),
     hotspot: { x: c, y: c },
   };
@@ -47,21 +54,58 @@ function textHighlightCursor(color: string) {
   };
 }
 
-export function ToolSettings() {
-  const { setToolOptionsOpen } = useViewer();
-  const zoom = useStageState((s) => s.zoomLevel) || 1;
-  const ink = useAnnotationDefaults("ink") as { color?: string; strokeWidth?: number };
-  const marker = useAnnotationDefaults("ink-highlight") as { color?: string; strokeWidth?: number };
+/** True on touch-primary devices (`pointer: coarse`), where SVG mouse cursors are never shown. */
+function useIsCoarsePointer(): boolean {
+  const [coarse, setCoarse] = useState(() =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(pointer: coarse)").matches
+      : false,
+  );
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(pointer: coarse)");
+    const update = () => setCoarse(mq.matches);
+    update();
+    mq.addEventListener("change", update);
+    return () => mq.removeEventListener("change", update);
+  }, []);
+  return coarse;
+}
+
+/** Zoom-dependent dot cursor, mounted only while `ink` or `ink-highlight` is active on desktop. */
+function InkDotCursor({ toolId }: { toolId: "ink" | "ink-highlight" }) {
+  const isMarker = toolId === "ink-highlight";
+  const defaults = useAnnotationDefaults(toolId) as { color?: string; strokeWidth?: number };
+  const color = defaults.color ?? (isMarker ? "#FFD54F" : "#E03131");
+  const strokeWidth = defaults.strokeWidth ?? (isMarker ? 12 : 2);
+  // Selector returns a quantized integer diameter so smooth zooming only re-renders on pixel-step changes.
+  const diameter = useStageState((s) => cursorDiameter(strokeWidth, s.zoomLevel));
+
+  useToolCursor({
+    toolId,
+    cursors: { crosshair: dotCursor(color, diameter, isMarker) },
+  });
+  return null;
+}
+
+/** Desktop-only custom SVG cursors (never mounted on touch/coarse devices). */
+function DesktopToolCursors() {
+  const activeToolId = useInteractionState((s) => s.activeToolId);
   const highlight = useAnnotationDefaults("highlight") as { color?: string };
   const note = useAnnotationDefaults("note") as { color?: string };
 
-  useToolCursor({ toolId: "ink", cursors: { crosshair: dotCursor(ink.color ?? "#E03131", ink.strokeWidth ?? 2, zoom) } });
-  useToolCursor({
-    toolId: "ink-highlight",
-    cursors: { crosshair: dotCursor(marker.color ?? "#FFD54F", marker.strokeWidth ?? 12, zoom, true) },
-  });
   useToolCursor({ toolId: "highlight", cursors: { text: textHighlightCursor(highlight.color ?? "#FFD54F") } });
   useToolCursor({ toolId: "note", cursors: { crosshair: commentPinCursor(note.color ?? COMMENT_PIN_DEFAULT_COLOR) } });
+
+  if (activeToolId === "ink" || activeToolId === "ink-highlight") {
+    return <InkDotCursor toolId={activeToolId} />;
+  }
+  return null;
+}
+
+export function ToolSettings() {
+  const { setToolOptionsOpen } = useViewer();
+  const isCoarse = useIsCoarsePointer();
 
   useInteractionEvent(
     (i) => i.onToolChanged,
@@ -69,5 +113,14 @@ export function ToolSettings() {
       if (toolId !== previousToolId) setToolOptionsOpen(true);
     },
   );
-  return null;
+
+  // Dismiss ToolOptions as soon as a drawing/marking gesture starts on the PDF canvas.
+  useInteractionEvent(
+    (i) => i.onGestureStarted,
+    ({ toolId }) => {
+      if (TOOLS_WITH_OPTIONS.has(toolId)) setToolOptionsOpen(false);
+    },
+  );
+
+  return isCoarse ? null : <DesktopToolCursors />;
 }

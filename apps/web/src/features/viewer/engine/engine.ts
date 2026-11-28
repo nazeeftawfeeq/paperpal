@@ -71,7 +71,9 @@ export const plugins = [
     scrollChaining: false,
     responsive: [],
   }),
-  renderPlugin(),
+  // Uncompressed local fast path: skips worker PNG compression and main-thread PNG decode on
+  // high-DPR zoomed tiles while keeping EmbedPDF's default 640 px base & tile tuning (specs/viewer.md Phase 8).
+  renderPlugin({ format: "bmp" }),
   interactionPlugin(),
   selectionPlugin({ color: TEXT_SELECTION_COLOR }),
   annotationPlugin({
@@ -87,16 +89,15 @@ export const plugins = [
         defaults: { color: "#FFD54F", blendMode: "multiply" },
         afterCreate: { select: false, tool: "stay" },
       },
-      // Each stroke is its own drawing, saved (and one undo step) the moment the pen lifts,
-      // instead of waiting to group strokes (the engine's default waits 800 ms). When the pen
-      // lifts, EmbedPDF redraws the stroke as the curves Acrobat and PDFium fit to its points
-      // (within √2 pt), which can round a sharp corner by a pixel or two at 100%; that fit is
-      // fixed in the engine. The e2e test "a drawing stays where it was drawn" measures it.
+      // Native stroke grouping (800 ms, EmbedPDF's default) keeps handwritten words/sketches as
+      // one annotation across the PDF, Annotations log and export with zero flicker or sync races
+      // (specs/viewer.md Phase 8). When the pen lifts, EmbedPDF fits Acrobat/PDFium cubic curves
+      // (within √2 pt), which can round sharp corners by a pixel or two at 100%.
       {
         id: "ink",
         enables: ["annotation-draw"],
         defaults: { color: "#E03131", strokeWidth: 2 },
-        ink: { groupStrokesMs: 0 },
+        ink: { groupStrokesMs: 800 },
         afterCreate: { select: false, tool: "stay" },
       },
       // The freehand highlighter (the Highlight button's second mode): wide ink multiplied with

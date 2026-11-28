@@ -15,8 +15,9 @@ import { useStageState } from "@embedpdf/react/stage";
 import { Button } from "../../../../components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../../../../components/ui/dropdown-menu";
 import { api, askAIStream } from "../../../../lib/api";
+import { domScrollBehavior } from "../../shell/a11y";
 import { useViewer } from "../../store";
-import { Composer, ConfirmDialog, PanelActions } from "../shared";
+import { Composer, ConfirmDialog, PanelActions, PanelErrorState } from "../shared";
 import { AIMessage, PaperPalMark } from "./AIMessage";
 import { MAX_QUOTE_CHARS } from "./citations";
 import { VoiceButton } from "./VoiceButton";
@@ -112,6 +113,7 @@ export function AIPanel() {
   const [loading, setLoading] = useState(false);
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -130,7 +132,7 @@ export function AIPanel() {
   }, [conversations, doc.id]);
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: asking ? "auto" : "smooth", block: "end" });
+    endRef.current?.scrollIntoView({ behavior: asking ? "auto" : domScrollBehavior(), block: "end" });
   }, [conversations, asking]);
 
   useEffect(() => {
@@ -142,6 +144,7 @@ export function AIPanel() {
 
   const load = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const r = await api.get<AIConversationData[]>("/library/ai-conversations/", { params: { document: doc.id } });
       const fetchedIds = new Set(r.data.map((c) => c.id));
@@ -152,8 +155,11 @@ export function AIPanel() {
         ].sort(byDate),
       );
       setError(null);
+      setLoadError(null);
     } catch (e) {
-      setError(errorText(e, "Couldn't load your conversation."));
+      const msg = errorText(e, "Couldn't load your conversation.");
+      setLoadError(msg);
+      setError(msg);
     } finally {
       setLoading(false);
     }
@@ -310,7 +316,7 @@ export function AIPanel() {
       <PanelActions>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon-sm" aria-label="Conversation options">
+            <Button variant="ghost" size="icon-sm" className="pp-sheet-btn" aria-label="Conversation options">
               <MoreHorizontal />
             </Button>
           </DropdownMenuTrigger>
@@ -324,11 +330,14 @@ export function AIPanel() {
 
       <div className="tw:min-h-0 tw:flex-1 tw:space-y-6 tw:overflow-y-auto tw:px-4 tw:pt-4 tw:pb-2" aria-live="polite">
         {loading && empty && (
-          <div className="tw:flex tw:justify-center tw:py-10 tw:text-muted-foreground">
-            <Loader2 className="tw:size-6 tw:animate-spin" />
+          <div role="status" aria-label="Loading conversation" className="tw:flex tw:justify-center tw:py-10 tw:text-muted-foreground">
+            <Loader2 className="tw:size-6 tw:animate-spin" aria-hidden />
           </div>
         )}
-        {!loading && empty && <EmptyConversation onAsk={(q) => void ask(q, null)} disabled={asking} />}
+        {!loading && empty && loadError && (
+          <PanelErrorState title="Couldn't load your conversation" description={loadError} onRetry={() => void load()} />
+        )}
+        {!loading && empty && !loadError && <EmptyConversation onAsk={(q) => void ask(q, null)} disabled={asking} />}
         {conversations.map((c) => {
           const isPending = c.id === PENDING_ID;
           return (
@@ -344,10 +353,10 @@ export function AIPanel() {
             />
           );
         })}
-        {error && (
+        {error && !(empty && loadError) && (
           <div role="alert" className="tw:flex tw:items-start tw:gap-2 tw:rounded-lg tw:border tw:border-destructive/30 tw:bg-destructive/10 tw:p-3 tw:text-sm tw:text-destructive">
-            <AlertCircle className="tw:mt-0.5 tw:size-4 tw:shrink-0" />
-            {error}
+            <AlertCircle className="tw:mt-0.5 tw:size-4 tw:shrink-0" aria-hidden />
+            <span className="tw:flex-1">{error}</span>
           </div>
         )}
         <div ref={endRef} />
