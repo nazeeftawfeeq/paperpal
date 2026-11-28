@@ -9,13 +9,23 @@ export interface UploadBatchResult {
   failed: number;
 }
 
+export interface EnqueueOptions {
+  /** Called synchronously right after pre-flight checks admit at least one file. */
+  onAccepted?: () => void;
+}
+
 export interface UploadQueueValue {
   items: UploadItem[];
-  /** Upload picked or dropped PDFs into a folder. */
-  enqueue: (files: File[], folderId: number | null) => Promise<UploadBatchResult>;
-  /** Upload a folder's PDFs, recreating its folders from `paths` (bulk_upload). */
-  enqueueFolder: (files: File[], paths: string[], folderId: number | null) => Promise<UploadBatchResult>;
-  /** Queued: drop it. Processing: cancel_processing (deletes the document). */
+  /** Upload picked or dropped PDFs into a folder (per-file, max 3 concurrent, with pre-flight checks). */
+  enqueue: (files: File[], folderId: number | null, options?: EnqueueOptions) => Promise<UploadBatchResult>;
+  /** Upload a folder's PDFs in sequential `max_bulk_files` batches, recreating subfolders from `paths`. */
+  enqueueFolder: (
+    files: File[],
+    paths: string[],
+    folderId: number | null,
+    options?: EnqueueOptions,
+  ) => Promise<UploadBatchResult>;
+  /** Queued: drop it. Uploading: abort the request. Processing: cancel_processing (deletes the document). */
   cancel: (key: string) => Promise<void>;
   /** Failed processing: retry_processing. Failed upload: send the File again, if still in memory. */
   retry: (key: string) => Promise<void>;

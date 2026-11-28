@@ -1,24 +1,34 @@
 import { describe, expect, it } from "vitest";
 
+import type { UsageSummary } from "../../../lib/api";
 import {
   INTERRUPTED_MESSAGE,
   LEGACY_STORAGE_KEY,
+  MB,
   READY_TTL_MS,
+  checkFilesBeforeUpload,
   chunk,
   countItems,
+  distributeBatchLoaded,
+  formatUploadBytes,
+  isReadable,
   itemsToSave,
   loadSaved,
   newItem,
+  pendingTotals,
+  placeholderItemsForView,
   pollIds,
   queueReducer,
   readyTransitions,
   restoreItems,
   saveItems,
+  scaleLoaded,
   stepOf,
   stepValueText,
   storageKey,
   summaryText,
   titleFromFileName,
+  uploadPercent,
   type StatusEntry,
   type UploadItem,
 } from "./queue";
@@ -190,6 +200,10 @@ describe("steps", () => {
   it("maps the server status to one of four steps", () => {
     expect(stepOf(at({ phase: "queued" })).index).toBe(0);
     expect(stepOf(at({ phase: "uploading" })).index).toBe(0);
+    expect(stepOf(at({ phase: "uploading", loaded: 4.2 * MB, size: 11 * MB }))).toEqual({
+      index: 0,
+      label: "Uploading 4.2 of 11 MB",
+    });
     expect(stepOf(at({ phase: "processing", serverStatus: "pending" }))).toEqual({ index: 1, label: "Queued" });
     expect(stepOf(at({ phase: "processing", serverStatus: "extracting" }))).toEqual({ index: 1, label: "Reading text" });
     expect(stepOf(at({ phase: "processing", serverStatus: "ocr" })).label).toBe("Running OCR (scanned PDF)");
@@ -198,12 +212,261 @@ describe("steps", () => {
     expect(stepOf(at({ phase: "processing", serverStatus: "embeddings" })).index).toBe(3);
     expect(stepOf(at({ phase: "ready" }))).toEqual({ index: 4, label: "Ready" });
     expect(stepOf(at({ phase: "ready", aiSkipped: true })).label).toBe("Ready · AI paused");
+    expect(stepOf(at({ phase: "ready", note: "First 60 pages indexed." })).label).toBe(
+      "Ready · First 60 pages indexed.",
+    );
     expect(stepOf(at({ phase: "failed", failedAt: "upload" })).index).toBe(0);
   });
 
   it("describes the bar for screen readers", () => {
+    expect(stepValueText(at({ phase: "uploading", loaded: 38, size: 100 }))).toBe("Uploading, 38%");
+    expect(stepValueText(at({ phase: "uploading", loaded: 0, size: 0 }))).toBe("Uploading, step 1 of 4");
     expect(stepValueText(at({ phase: "processing", serverStatus: "summarizing" }))).toBe("Summarising, step 3 of 4");
     expect(stepValueText(at({ phase: "ready" }))).toBe("Ready");
+  });
+
+  it("marks papers readable from metadata onwards", () => {
+    expect(isReadable(at({ phase: "uploading", docId: null }))).toBe(false);
+    expect(isReadable(at({ phase: "processing", docId: 1, serverStatus: "pending" }))).toBe(false);
+    expect(isReadable(at({ phase: "processing", docId: 1, serverStatus: "extracting" }))).toBe(false);
+    expect(isReadable(at({ phase: "processing", docId: 1, serverStatus: "ocr" }))).toBe(false);
+    expect(isReadable(at({ phase: "processing", docId: 1, serverStatus: "metadata" }))).toBe(true);
+    expect(isReadable(at({ phase: "processing", docId: 1, serverStatus: "summarizing" }))).toBe(true);
+    expect(isReadable(at({ phase: "processing", docId: 1, serverStatus: "embeddings" }))).toBe(true);
+    expect(isReadable(at({ phase: "ready", docId: 1 }))).toBe(true);
+    expect(isReadable(at({ phase: "ready", docId: null }))).toBe(false);
+    expect(isReadable(at({ phase: "failed", docId: 1, failedAt: "processing" }))).toBe(false);
+  });
+});
+
+describe("byte progress", () => {
+  it("scales axios multipart bytes onto file size and distributes across a batch", () => {
+    expect(scaleLoaded(550, 1100, 1000)).toBe(500);
+    expect(scaleLoaded(1500, 1100, 1000)).toBe(1000);
+    expect(scaleLoaded(400, 0, 1000)).toBe(400);
+    expect(scaleLoaded(0, 1000, 0)).toBe(0);
+
+    expect(distributeBatchLoaded([100, 300, 600], 500, 1000)).toEqual([50, 150, 300]);
+    expect(distributeBatchLoaded([100, 300], 200, 0)).toEqual([50, 150]);
+    expect(distributeBatchLoaded([0, 0], 100, 100)).toEqual([0, 0]);
+  });
+
+  it("formats upload bytes and percent cleanly", () => {
+    expect(formatUploadBytes(4.2 * MB, 11 * MB)).toBe("4.2 of 11 MB");
+    expect(formatUploadBytes(512 * 1024, 1024 * 512)).toBe("512 of 512 KB");
+    expect(formatUploadBytes(120, 500)).toBe("120 of 500 B");
+    expect(uploadPercent({ loaded: 380, size: 1000 })).toBe(38);
+    expect(uploadPercent({ loaded: 0, size: 0 })).toBeNull();
+  });
+
+  it("progress action updates only uploading items and keeps reference on no-op", () => {
+    const items = [
+      item({ key: "up", phase: "uploading", size: 1000, loaded: 0 }),
+      item({ key: "proc", phase: "processing", docId: 1, size: 1000, loaded: 0 }),
+    ];
+    const next = queueReducer(items, {
+      type: "progress",
+      updates: [
+        { key: "up", loaded: 400 },
+        { key: "proc", loaded: 400 },
+      ],
+    });
+    expect(next[0].loaded).toBe(400);
+    expect(next[1].loaded).toBe(0);
+    expect(queueReducer(next, { type: "progress", updates: [{ key: "up", loaded: 400 }] })).toBe(next);
+  });
+});
+
+function fakeFile(name: string, size: number, type = "application/pdf"): File {
+  const f = new File([""], name, { type });
+  Object.defineProperty(f, "size", { value: size });
+  return f;
+}
+
+function fakeUsage(over: Partial<{
+  exempt: boolean;
+  uploadsEnabled: boolean;
+  uploadsMessage: string | null;
+  maxUploadMb: number;
+  docsRemaining: number | null;
+  docsLimit: number | null;
+  storageRemaining: number | null;
+  storageLimit: number | null;
+}> = {}): UsageSummary {
+  const q = { used: 0, limit: 30, remaining: 30, period: "day" as const };
+  return {
+    date: "2026-11-29",
+    resets_at: "2026-11-30T00:00:00Z",
+    exempt: over.exempt ?? false,
+    shared_pool: false,
+    ai: { enabled: true, reason: null, message: null },
+    uploads: {
+      enabled: over.uploadsEnabled ?? true,
+      reason: over.uploadsEnabled === false ? "disabled" : null,
+      message: over.uploadsMessage ?? null,
+    },
+    quotas: {
+      ai_questions: q,
+      voice: q,
+      clips: q,
+      documents: {
+        used: 0,
+        limit: over.docsLimit !== undefined ? over.docsLimit : 15,
+        remaining: over.docsRemaining !== undefined ? over.docsRemaining : 15,
+        period: "total",
+      },
+      storage: {
+        used: 0,
+        limit: over.storageLimit !== undefined ? over.storageLimit : 100 * MB,
+        remaining: over.storageRemaining !== undefined ? over.storageRemaining : 100 * MB,
+        period: "total",
+        unit: "bytes",
+      },
+      ocr_pages: { used: 0, limit: 100, remaining: 100, period: "total" },
+    },
+    limits: {
+      max_upload_mb: over.maxUploadMb ?? 20,
+      max_bulk_files: 20,
+      max_pages_per_doc: 60,
+      max_query_chars: 1000,
+      max_voice_seconds: 30,
+      max_voice_mb: 1,
+    },
+  };
+}
+
+describe("checkFilesBeforeUpload", () => {
+  it("refuses demo and paused uploads without admitting anything", () => {
+    const entries = [{ file: fakeFile("a.pdf", 100) }];
+    const demo = checkFilesBeforeUpload(entries, { usage: fakeUsage(), isDemo: true });
+    expect(demo.admitted).toHaveLength(0);
+    expect(demo.refused[0].reason).toMatch(/demo/i);
+
+    const paused = checkFilesBeforeUpload(entries, {
+      usage: fakeUsage({ uploadsEnabled: false, uploadsMessage: "Uploads paused." }),
+      isDemo: false,
+    });
+    expect(paused.admitted).toHaveLength(0);
+    expect(paused.refused[0].reason).toBe("Uploads paused.");
+  });
+
+  it("refuses non-PDFs and files larger than max_upload_mb while admitting valid ones", () => {
+    const entries = [
+      { file: fakeFile("notes.txt", 100, "text/plain") },
+      { file: fakeFile("huge.pdf", 25 * MB) },
+      { file: fakeFile("ok.pdf", 2 * MB) },
+    ];
+    const res = checkFilesBeforeUpload(entries, { usage: fakeUsage({ maxUploadMb: 20 }), isDemo: false });
+    expect(res.admitted.map((e) => e.file.name)).toEqual(["ok.pdf"]);
+    expect(res.refused.map((r) => [r.name, r.code])).toEqual([
+      ["notes.txt", "not_a_pdf"],
+      ["huge.pdf", "file_too_large"],
+    ]);
+  });
+
+  it("enforces remaining documents and storage quotas including pending uploads", () => {
+    const entries = [
+      { file: fakeFile("one.pdf", 4 * MB) },
+      { file: fakeFile("too-big-for-room.pdf", 8 * MB) },
+      { file: fakeFile("fits.pdf", 2 * MB) },
+      { file: fakeFile("over-doc-limit.pdf", 1 * MB) },
+    ];
+    // 3 doc slots left, 1 already in flight -> 2 slots; 10 MB left, 3 MB in flight -> 7 MB left.
+    const res = checkFilesBeforeUpload(entries, {
+      usage: fakeUsage({ docsRemaining: 3, docsLimit: 15, storageRemaining: 10 * MB, storageLimit: 100 * MB }),
+      isDemo: false,
+      pendingDocs: 1,
+      pendingBytes: 3 * MB,
+    });
+    expect(res.admitted.map((e) => e.file.name)).toEqual(["one.pdf", "fits.pdf"]);
+    expect(res.refused.map((r) => [r.name, r.code])).toEqual([
+      ["too-big-for-room.pdf", "quota_exceeded"],
+      ["over-doc-limit.pdf", "quota_exceeded"],
+    ]);
+  });
+
+  it("skips per-user quotas for exempt (staff) users and still checks max_upload_mb", () => {
+    const entries = [
+      { file: fakeFile("a.pdf", 2 * MB) },
+      { file: fakeFile("b.pdf", 25 * MB) },
+    ];
+    const res = checkFilesBeforeUpload(entries, {
+      usage: fakeUsage({ exempt: true, docsRemaining: 0, storageRemaining: 0, maxUploadMb: 20 }),
+      isDemo: false,
+    });
+    expect(res.admitted.map((e) => e.file.name)).toEqual(["a.pdf"]);
+    expect(res.refused.map((r) => r.name)).toEqual(["b.pdf"]);
+  });
+
+  it("sums pending queued and uploading items", () => {
+    const totals = pendingTotals([
+      item({ key: "q", phase: "queued", size: 100 }),
+      item({ key: "u", phase: "uploading", size: 250 }),
+      item({ key: "p", phase: "processing", docId: 1, size: 900 }),
+    ]);
+    expect(totals).toEqual({ pendingDocs: 2, pendingBytes: 350 });
+  });
+});
+
+describe("placeholderItemsForView", () => {
+  const items = [
+    item({ key: "root-up", phase: "uploading", folderId: null, title: "Alpha" }),
+    item({ key: "f5-proc", phase: "processing", docId: 10, folderId: 5, title: "Beta" }),
+    item({ key: "f5-dup", phase: "processing", docId: 11, folderId: 5, title: "Already Listed" }),
+    item({ key: "f5-ready", phase: "ready", docId: 12, folderId: 5, title: "Done" }),
+    item({ key: "f5-fail", phase: "failed", failedAt: "processing", docId: 13, folderId: 5, title: "Broken" }),
+  ];
+
+  it("shows active items matching the folder and hides ones already in the real list", () => {
+    const out = placeholderItemsForView(items, {
+      viewMode: "home",
+      currentFolderId: 5,
+      existingDocIds: new Set([11]),
+      filterType: "all",
+      filterQuery: "",
+    });
+    expect(out.map((i) => i.key)).toEqual(["f5-proc"]);
+  });
+
+  it("shows all active items in All Papers, none in Shared or Web Clips, and respects filters", () => {
+    const all = placeholderItemsForView(items, {
+      viewMode: "all",
+      currentFolderId: null,
+      existingDocIds: new Set([11]),
+      filterType: "all",
+      filterQuery: "",
+    });
+    expect(all.map((i) => i.key)).toEqual(["root-up", "f5-proc"]);
+
+    expect(
+      placeholderItemsForView(items, {
+        viewMode: "all",
+        currentFolderId: null,
+        existingDocIds: new Set(),
+        filterType: "all",
+        filterQuery: "beta",
+      }).map((i) => i.key),
+    ).toEqual(["f5-proc"]);
+
+    expect(
+      placeholderItemsForView(items, {
+        viewMode: "shared-with-me",
+        currentFolderId: null,
+        existingDocIds: new Set(),
+        filterType: "all",
+        filterQuery: "",
+      }),
+    ).toEqual([]);
+
+    expect(
+      placeholderItemsForView(items, {
+        viewMode: "home",
+        currentFolderId: null,
+        existingDocIds: new Set(),
+        filterType: "shared",
+        filterQuery: "",
+      }),
+    ).toEqual([]);
   });
 });
 

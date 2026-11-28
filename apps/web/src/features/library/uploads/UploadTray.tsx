@@ -21,11 +21,12 @@ import { cn } from "../../../lib/utils";
 import {
   STEP_COUNT,
   countItems,
-  formatFileSize,
   isFinished,
+  isReadable,
   stepOf,
   stepValueText,
   summaryText,
+  uploadPercent,
   type UploadItem,
 } from "./queue";
 
@@ -40,10 +41,11 @@ function readCollapsedAt(): string | null {
   }
 }
 
-function StepBar({ item }: { item: UploadItem }) {
+export function StepBar({ item, className }: { item: UploadItem; className?: string }) {
   const step = stepOf(item);
   const failed = item.phase === "failed";
   const active = item.phase !== "ready" && !failed;
+  const pct = item.phase === "uploading" ? uploadPercent(item) : null;
   return (
     <div
       role="progressbar"
@@ -52,20 +54,36 @@ function StepBar({ item }: { item: UploadItem }) {
       aria-valuemax={STEP_COUNT}
       aria-valuenow={Math.min(step.index, STEP_COUNT)}
       aria-valuetext={stepValueText(item)}
-      className="mt-1.5 flex gap-1"
+      className={cn("mt-1.5 flex gap-1", className)}
     >
-      {Array.from({ length: STEP_COUNT }, (_, i) => (
-        <span
-          key={i}
-          aria-hidden
-          className={cn(
-            "h-1 flex-1 rounded-full bg-muted",
-            i < step.index && "bg-primary",
-            i === step.index && active && "animate-pulse bg-primary/45 motion-reduce:animate-none",
-            i === step.index && failed && "bg-destructive",
-          )}
-        />
-      ))}
+      {Array.from({ length: STEP_COUNT }, (_, i) => {
+        if (i === 0 && item.phase === "uploading" && pct !== null && item.loaded > 0) {
+          return (
+            <span
+              key={i}
+              aria-hidden
+              className="relative h-1 flex-1 overflow-hidden rounded-full bg-muted"
+            >
+              <span
+                className="block h-full rounded-full bg-primary transition-[width] duration-150 motion-reduce:transition-none"
+                style={{ width: `${pct}%` }}
+              />
+            </span>
+          );
+        }
+        return (
+          <span
+            key={i}
+            aria-hidden
+            className={cn(
+              "h-1 flex-1 rounded-full bg-muted",
+              i < step.index && "bg-primary",
+              i === step.index && active && "animate-pulse bg-primary/45 motion-reduce:animate-none",
+              i === step.index && failed && "bg-destructive",
+            )}
+          />
+        );
+      })}
     </div>
   );
 }
@@ -90,6 +108,7 @@ function TrayItem({
   const step = stepOf(item);
   const failedProcessing = item.phase === "failed" && item.failedAt === "processing";
   const failedUpload = item.phase === "failed" && item.failedAt === "upload";
+  const readable = isReadable(item);
   const [busy, setBusy] = useState(false);
 
   const run = (fn: () => void | Promise<void>) => async () => {
@@ -101,9 +120,25 @@ function TrayItem({
     }
   };
 
-  // Queued and processing items cancel; finished ones dismiss. A send in flight can't be stopped yet.
-  const showX = item.phase === "queued" || item.phase === "processing" || item.phase === "ready" || failedUpload;
-  const xLabel = item.phase === "ready" || failedUpload ? `Dismiss ${item.title}` : `Cancel ${item.title}`;
+  // Queued, uploading and processing items cancel; finished ones dismiss.
+  const isDismiss = item.phase === "ready" || failedUpload;
+  const showX =
+    item.phase === "queued" ||
+    item.phase === "uploading" ||
+    item.phase === "processing" ||
+    isDismiss;
+  const xLabel = isDismiss ? `Dismiss ${item.title}` : `Cancel ${item.title}`;
+
+  const statusText =
+    item.phase === "failed"
+      ? `Failed: ${item.error ?? "Unknown error"}`
+      : item.phase === "ready"
+        ? step.label
+        : item.phase === "uploading"
+          ? item.size > 0
+            ? step.label
+            : `${step.label}…`
+          : `${step.label}…`;
 
   return (
     <li
@@ -128,9 +163,9 @@ function TrayItem({
               variant="ghost"
               size="icon-sm"
               disabled={busy}
-              onClick={item.phase === "processing" ? run(onCancel) : onRemove}
+              onClick={isDismiss ? onRemove : run(onCancel)}
               aria-label={xLabel}
-              title={item.phase === "ready" || failedUpload ? "Dismiss" : "Cancel"}
+              title={isDismiss ? "Dismiss" : "Cancel"}
               className="size-6 shrink-0 text-muted-foreground hover:text-foreground"
             >
               {busy ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <X className="size-3.5" aria-hidden />}
@@ -143,19 +178,15 @@ function TrayItem({
         <div className="mt-1.5 flex min-h-6 items-center justify-between gap-2 text-xs">
           <span
             className={cn(
-              "min-w-0",
+              "min-w-0 tabular-nums",
               item.phase === "failed" ? "line-clamp-2 break-words text-destructive" : "truncate text-muted-foreground",
             )}
             title={item.error ?? item.note ?? undefined}
           >
-            {item.phase === "failed"
-              ? `Failed: ${item.error ?? "Unknown error"}`
-              : item.phase === "ready"
-                ? step.label
-                : `${step.label}…${item.size > 0 && item.phase === "uploading" ? ` · ${formatFileSize(item.size)}` : ""}`}
+            {statusText}
           </span>
           <span className="flex shrink-0 items-center gap-1">
-            {item.phase === "ready" && item.docId !== null && (
+            {readable && (
               <Button type="button" variant="ghost" size="sm" onClick={onOpen} className="h-6 px-2 text-xs text-primary">
                 <ExternalLink className="size-3" aria-hidden />
                 Open
@@ -191,6 +222,9 @@ function TrayItem({
             )}
           </span>
         </div>
+        {item.phase === "processing" && readable && (
+          <p className="mt-0.5 text-[11px] text-primary/85">Ready to read · AI in a moment</p>
+        )}
       </div>
     </li>
   );

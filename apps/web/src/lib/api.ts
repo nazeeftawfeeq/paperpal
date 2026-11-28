@@ -444,10 +444,16 @@ export async function uploadDocument(title: string, file: File) {
   return r.data;
 }
 
+export interface UploadRequestOptions {
+  signal?: AbortSignal;
+  onProgress?: (loaded: number, total: number) => void;
+}
+
 export async function uploadDocumentToFolder(
   title: string,
   file: File,
-  folderId: number | null
+  folderId: number | null,
+  options?: UploadRequestOptions,
 ) {
   const form = new FormData();
   form.append("title", title);
@@ -458,6 +464,10 @@ export async function uploadDocumentToFolder(
   }
   const r = await api.post<Document>("/library/documents/", form, {
     headers: { "Content-Type": "multipart/form-data" },
+    signal: options?.signal,
+    onUploadProgress: options?.onProgress
+      ? (e) => options.onProgress?.(e.loaded, e.total ?? 0)
+      : undefined,
   });
   return r.data;
 }
@@ -679,7 +689,8 @@ export async function listDocumentsByFolder(
 export async function bulkUpload(
   files: File[],
   paths: string[],
-  rootFolderId: number | null
+  rootFolderId: number | null,
+  options?: UploadRequestOptions,
 ) {
   const form = new FormData();
   files.forEach((f) => form.append("files", f));
@@ -697,7 +708,13 @@ export async function bulkUpload(
   }>(
     "/library/documents/bulk_upload/",
     form,
-    { headers: { "Content-Type": "multipart/form-data" } }
+    {
+      headers: { "Content-Type": "multipart/form-data" },
+      signal: options?.signal,
+      onUploadProgress: options?.onProgress
+        ? (e) => options.onProgress?.(e.loaded, e.total ?? 0)
+        : undefined,
+    }
   );
   return r.data;
 }

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   AlertCircle,
   ArrowDown,
@@ -41,6 +41,8 @@ import {
 } from "../../components/ui/dropdown-menu";
 import { Skeleton } from "../../components/ui/skeleton";
 import { Tip } from "../../components/ui/tooltip";
+import { useUploadQueue } from "../../contexts/useUploadQueue";
+import { useUsage } from "../../contexts/UsageContext";
 import { useUser } from "../../contexts/useUser";
 import type { Document, Folder, WebClip } from "../../lib/api";
 import { cn } from "../../lib/utils";
@@ -52,6 +54,13 @@ import {
   rowKey,
   rowsEqual,
 } from "./libraryUtils";
+import {
+  isReadable,
+  placeholderItemsForView,
+  stepOf,
+  type UploadItem,
+} from "./uploads/queue";
+import { StepBar } from "./uploads/UploadTray";
 import type {
   FilterType,
   Row,
@@ -75,6 +84,7 @@ export interface DocumentListProps {
   loadError: string | null;
   onRetryLoad: () => void;
   viewMode: ViewMode;
+  currentFolderId: number | null;
   filterType: FilterType;
   onFilterTypeChange: (next: FilterType) => void;
   filterQuery: string;
@@ -85,6 +95,7 @@ export interface DocumentListProps {
   focusedRow: Row | null;
   onFocusRow: (row: Row | null) => void;
   onOpenRow: (row: Row) => void;
+  onOpenDocId: (docId: number) => void;
   onInspectRow: (row: Row) => void;
   selectedItems: SelectionItem[];
   isSelected: (kind: SelectionItem["kind"], id: number) => boolean;
@@ -147,17 +158,150 @@ function visibleFilterPills(viewMode: ViewMode) {
   return ALL_FILTER_PILLS;
 }
 
+function PlaceholderRow({
+  item,
+  onOpen,
+  onCancel,
+}: {
+  item: UploadItem;
+  onOpen: () => void;
+  onCancel: () => void;
+}) {
+  const [cancelling, setCancelling] = useState(false);
+  const step = stepOf(item);
+  const readable = isReadable(item);
+  const label =
+    item.phase === "uploading"
+      ? item.size > 0
+        ? step.label
+        : `${step.label}…`
+      : item.phase === "processing" && readable
+        ? `${step.label} · Ready to read`
+        : `${step.label}…`;
+
+  const handleCancel = async () => {
+    setCancelling(true);
+    try {
+      await onCancel();
+    } finally {
+      setCancelling(false);
+    }
+  };
+
+  return (
+    <div
+      role="row"
+      data-testid="upload-placeholder-row"
+      data-phase={item.phase}
+      data-doc-id={item.docId ?? undefined}
+      className="flex items-center gap-3 bg-muted/20 px-3 py-2.5 sm:grid sm:grid-cols-[20px_minmax(0,1fr)_minmax(0,150px)_116px] sm:px-4 md:grid-cols-[20px_minmax(0,1fr)_minmax(0,170px)_60px_124px] xl:grid-cols-[20px_minmax(0,1fr)_minmax(0,200px)_64px_92px_124px]"
+    >
+      {/* Non-selectable spacer */}
+      <div role="cell" className="hidden size-5 shrink-0 sm:block" aria-hidden />
+
+      {/* Title (+ inline step & bar on phones) */}
+      <div role="cell" className="flex min-w-0 flex-1 items-center gap-2.5">
+        <span className="shrink-0">
+          <FileText className="size-4 text-muted-foreground" aria-hidden />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-sm font-medium text-foreground" title={item.fileName}>
+            {item.title}
+          </div>
+          <div className="mt-1 sm:hidden">
+            <StepBar item={item} className="mt-0 max-w-44" />
+            <div className="mt-1 truncate text-xs tabular-nums text-muted-foreground">{label}</div>
+          </div>
+        </div>
+      </div>
+
+      {/* Step label + small four-segment bar across the middle metadata columns */}
+      <div
+        role="cell"
+        className="hidden min-w-0 sm:col-span-1 sm:block md:col-span-2 xl:col-span-3"
+      >
+        <div className="truncate text-xs tabular-nums text-muted-foreground" title={label}>
+          {label}
+        </div>
+        <StepBar item={item} className="mt-1 max-w-40" />
+      </div>
+
+      {/* Open (once readable) + Cancel */}
+      <div role="cell" className="flex shrink-0 items-center justify-end gap-1">
+        {readable && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={onOpen}
+            className="h-7 px-2 text-xs text-primary"
+          >
+            <ExternalLink className="size-3" aria-hidden />
+            Open
+          </Button>
+        )}
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          disabled={cancelling}
+          onClick={() => void handleCancel()}
+          aria-label={`Cancel ${item.title}`}
+          title="Cancel"
+          className="size-7 text-muted-foreground hover:text-foreground"
+        >
+          {cancelling ? (
+            <Loader2 className="size-3.5 animate-spin" aria-hidden />
+          ) : (
+            <X className="size-3.5" aria-hidden />
+          )}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 export function DocumentList(props: DocumentListProps) {
   const { isDemo } = useUser();
+  const { usage } = useUsage();
+  const uploadQueue = useUploadQueue();
   const [draggingOver, setDraggingOver] = useState(false);
 
+  const uploadsBlocked = isDemo || Boolean(usage && !usage.uploads.enabled);
   const pills = visibleFilterPills(props.viewMode);
   const allSelected = props.rows.length > 0 && props.selectedItems.length === props.rows.length;
   const someSelected = props.selectedItems.length > 0 && !allSelected;
   const canBulkMove = props.viewMode === "home" && !isDemo;
 
+  const existingDocIds = useMemo(() => {
+    const ids = new Set<number>();
+    for (const r of props.rows) {
+      if (r.kind === "doc") ids.add(r.doc.id);
+    }
+    return ids;
+  }, [props.rows]);
+
+  const placeholders = useMemo(
+    () =>
+      placeholderItemsForView(uploadQueue.items, {
+        viewMode: props.viewMode,
+        currentFolderId: props.currentFolderId,
+        existingDocIds,
+        filterType: props.filterType,
+        filterQuery: props.filterQuery,
+      }),
+    [
+      uploadQueue.items,
+      props.viewMode,
+      props.currentFolderId,
+      existingDocIds,
+      props.filterType,
+      props.filterQuery,
+    ],
+  );
+
   const handleDragOver = (e: React.DragEvent) => {
-    if (isDemo) return;
+    if (uploadsBlocked) return;
     if (e.dataTransfer.types.includes("Files")) {
       e.preventDefault();
       e.dataTransfer.dropEffect = "copy";
@@ -173,7 +317,7 @@ export function DocumentList(props: DocumentListProps) {
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
     setDraggingOver(false);
-    if (isDemo) return;
+    if (uploadsBlocked) return;
     const files = Array.from(e.dataTransfer.files || []);
     if (files.length) props.onDropFiles(files);
   };
@@ -468,7 +612,7 @@ export function DocumentList(props: DocumentListProps) {
               Retry
             </Button>
           </div>
-        ) : props.rows.length === 0 ? (
+        ) : props.rows.length === 0 && placeholders.length === 0 ? (
           <div className="mx-auto max-w-sm px-4 py-16 text-center">
             {props.filterQuery.trim() || props.filterType !== "all" ? (
               <>
@@ -511,9 +655,11 @@ export function DocumentList(props: DocumentListProps) {
                 <p className="mt-1 text-xs text-muted-foreground">
                   {isDemo
                     ? "No items in this view."
-                    : "Drop PDFs here or upload papers to start reading and annotating."}
+                    : uploadsBlocked
+                      ? usage?.uploads.message || "Uploads are currently paused."
+                      : "Drop PDFs here or upload papers to start reading and annotating."}
                 </p>
-                {!isDemo && (
+                {!uploadsBlocked && (
                   <Button
                     type="button"
                     size="sm"
@@ -537,6 +683,7 @@ export function DocumentList(props: DocumentListProps) {
               <div role="columnheader" className="flex items-center justify-center">
                 <Checkbox
                   aria-label="Select all items"
+                  disabled={props.rows.length === 0}
                   checked={allSelected ? true : someSelected ? "indeterminate" : false}
                   onCheckedChange={props.onToggleSelectAll}
                 />
@@ -602,6 +749,14 @@ export function DocumentList(props: DocumentListProps) {
 
             {/* Rows */}
             <div role="rowgroup" className="divide-y divide-border">
+              {placeholders.map((item) => (
+                <PlaceholderRow
+                  key={`upload:${item.key}`}
+                  item={item}
+                  onOpen={() => item.docId !== null && props.onOpenDocId(item.docId)}
+                  onCancel={() => void uploadQueue.cancel(item.key)}
+                />
+              ))}
               {props.rows.map((row, idx) => {
                 const key = rowKey(row);
                 const id =

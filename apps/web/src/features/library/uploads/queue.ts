@@ -1,8 +1,17 @@
 /**
  * The upload queue's pure parts (specs/uploads.md §2.1): the item shape, the reducer, the
- * mapping from the server's processing status to the tray's four steps, and saving the list
- * per user. `contexts/UploadQueueContext.tsx` runs it (sending, polling, retry and cancel).
+ * mapping from the server's processing status to the tray's four steps, byte progress math,
+ * pre-flight validation, placeholder-row selection, and saving the list per user.
+ * `contexts/UploadQueueContext.tsx` runs it (sending, polling, retry and cancel).
  */
+import type { UsageSummary } from "../../../lib/api";
+import { isPdfFile } from "../libraryUtils";
+import type { FilterType, ViewMode } from "../types";
+import type { SkippedUpload } from "../uploadMessages";
+
+export const MB = 1024 * 1024;
+export const DEFAULT_MAX_BULK_FILES = 20;
+export const MAX_CONCURRENT_UPLOADS = 3;
 
 /** The server's processing steps while a document isn't finished (`tasks.update_status`). */
 export type ServerStatus = "pending" | "extracting" | "ocr" | "metadata" | "summarizing" | "embeddings";
@@ -63,6 +72,7 @@ export interface TrackInfo {
 export type QueueAction =
   | { type: "add"; items: UploadItem[] }
   | { type: "patch"; key: string; patch: Partial<UploadItem> }
+  | { type: "progress"; updates: Array<{ key: string; loaded: number }> }
   | { type: "track"; docId: number; info: TrackInfo; key: string; now: string }
   | { type: "statuses"; statuses: StatusEntry[]; missing: number[]; now: string }
   | { type: "remove"; key: string }
@@ -169,6 +179,19 @@ export function queueReducer(items: UploadItem[], action: QueueAction): UploadIt
         docId != null ? items.filter((x) => x.key === action.key || x.docId !== docId) : items;
       return rest.map((x) => (x.key === action.key ? { ...x, ...action.patch } : x));
     }
+    case "progress": {
+      if (!action.updates.length) return items;
+      const byKey = new Map(action.updates.map((u) => [u.key, u.loaded]));
+      let changed = false;
+      const next = items.map((x) => {
+        if (x.phase !== "uploading") return x;
+        const loaded = byKey.get(x.key);
+        if (loaded === undefined || loaded === x.loaded) return x;
+        changed = true;
+        return { ...x, loaded };
+      });
+      return changed ? next : items;
+    }
     case "track": {
       const existing = items.find((x) => x.docId === action.docId);
       if (existing) {
@@ -231,8 +254,36 @@ export function queueReducer(items: UploadItem[], action: QueueAction): UploadIt
 
 export const isActive = (i: UploadItem) =>
   i.phase === "queued" || i.phase === "uploading" || i.phase === "processing";
+export const isSending = (i: UploadItem) => i.phase === "queued" || i.phase === "uploading";
 export const isFailedProcessing = (i: UploadItem) => i.phase === "failed" && i.failedAt === "processing";
 export const isFinished = (i: UploadItem) => !isActive(i) && !isFailedProcessing(i);
+
+/** Steps where OCR is done and the PDF file on disk is final, so the viewer can open it now. */
+const READABLE_STATUSES: ReadonlySet<ServerStatus> = new Set([
+  "metadata",
+  "summarizing",
+  "embeddings",
+]);
+
+/** Whether the paper can already be opened in the viewer (from `metadata` onwards, or `ready`). */
+export function isReadable(item: UploadItem): boolean {
+  if (item.docId === null) return false;
+  if (item.phase === "ready") return true;
+  return item.phase === "processing" && item.serverStatus !== null && READABLE_STATUSES.has(item.serverStatus);
+}
+
+/** Count and byte size of items still queued or uploading (not yet in server usage). */
+export function pendingTotals(items: UploadItem[]): { pendingDocs: number; pendingBytes: number } {
+  let pendingDocs = 0;
+  let pendingBytes = 0;
+  for (const item of items) {
+    if (isSending(item)) {
+      pendingDocs += 1;
+      pendingBytes += Math.max(0, item.size);
+    }
+  }
+  return { pendingDocs, pendingBytes };
+}
 
 /** The ids to poll: every item the server is still processing. */
 export function pollIds(items: UploadItem[]): number[] {
@@ -276,21 +327,194 @@ export function stepOf(item: UploadItem): UploadStep {
     case "queued":
       return { index: 0, label: "Waiting to upload" };
     case "uploading":
-      return { index: 0, label: "Uploading" };
+      return {
+        index: 0,
+        label: item.size > 0 ? `Uploading ${formatUploadBytes(item.loaded, item.size)}` : "Uploading",
+      };
     case "processing":
       return SERVER_STEP[item.serverStatus ?? "pending"];
     case "ready":
-      return { index: STEP_COUNT, label: item.aiSkipped ? "Ready · AI paused" : "Ready" };
+      return {
+        index: STEP_COUNT,
+        label: item.aiSkipped ? "Ready · AI paused" : item.note ? `Ready · ${item.note}` : "Ready",
+      };
     case "failed":
       return { index: item.failedAt === "upload" ? 0 : 1, label: "Failed" };
   }
 }
 
-/** The progress bar's `aria-valuetext`: "Summarising, step 3 of 4". */
+/** Percentage (0–100) uploaded for an item with a known size, else null. */
+export function uploadPercent(item: Pick<UploadItem, "loaded" | "size">): number | null {
+  if (item.size <= 0) return null;
+  return Math.min(100, Math.max(0, Math.round((item.loaded / item.size) * 100)));
+}
+
+/** The progress bar's `aria-valuetext`: "Uploading, 38%" or "Summarising, step 3 of 4". */
 export function stepValueText(item: UploadItem): string {
+  if (item.phase === "uploading") {
+    const pct = uploadPercent(item);
+    if (pct !== null) return `Uploading, ${pct}%`;
+  }
   const step = stepOf(item);
   if (item.phase === "ready" || item.phase === "failed") return step.label;
   return `${step.label}, step ${step.index + 1} of ${STEP_COUNT}`;
+}
+
+/** Map axios multipart progress (`loaded`/`total`) cleanly into `[0, size]`. */
+export function scaleLoaded(loaded: number, total: number, size: number): number {
+  if (size <= 0 || loaded <= 0) return 0;
+  if (total > 0) return Math.min(size, Math.max(0, Math.round((loaded / total) * size)));
+  return Math.min(size, Math.max(0, Math.round(loaded)));
+}
+
+/** Spread one `bulk_upload` batch's byte total across its files in proportion to their size. */
+export function distributeBatchLoaded(sizes: number[], loaded: number, total: number): number[] {
+  const batchSize = sizes.reduce((sum, s) => sum + Math.max(0, s), 0);
+  const denom = total > 0 ? total : batchSize;
+  const fraction = denom > 0 ? Math.min(1, Math.max(0, loaded / denom)) : 0;
+  return sizes.map((s) => (s > 0 ? Math.min(s, Math.round(fraction * s)) : 0));
+}
+
+/* ---------------- Pre-flight checks (§2.6) ---------------- */
+
+export interface PreflightOptions {
+  usage: UsageSummary | null;
+  isDemo: boolean;
+  pendingDocs?: number;
+  pendingBytes?: number;
+}
+
+export interface PreflightResult<T extends { file: File }> {
+  admitted: T[];
+  refused: SkippedUpload[];
+}
+
+function formatLimitMb(bytes: number): string {
+  const mb = bytes / MB;
+  return Number.isInteger(mb) ? `${mb} MB` : `${mb.toFixed(1)} MB`;
+}
+
+/**
+ * Validate files against `useUsage()` before sending. Refused files are never sent and are
+ * reported in one `describeSkippedUploads` toast. The server still enforces every limit.
+ */
+export function checkFilesBeforeUpload<T extends { file: File }>(
+  entries: T[],
+  { usage, isDemo, pendingDocs = 0, pendingBytes = 0 }: PreflightOptions,
+): PreflightResult<T> {
+  if (!entries.length) return { admitted: [], refused: [] };
+
+  if (isDemo) {
+    return {
+      admitted: [],
+      refused: entries.map(({ file }) => ({
+        name: file.name,
+        reason: "Uploads are disabled in the demo account.",
+        code: "demo_disabled",
+      })),
+    };
+  }
+
+  if (usage && !usage.uploads.enabled) {
+    const reason = usage.uploads.message || "Uploads are currently paused.";
+    return {
+      admitted: [],
+      refused: entries.map(({ file }) => ({
+        name: file.name,
+        reason,
+        code: "uploads_unavailable",
+      })),
+    };
+  }
+
+  const maxUploadMb = usage?.limits.max_upload_mb ?? null;
+  const maxUploadBytes = maxUploadMb !== null ? maxUploadMb * MB : null;
+  const enforceQuotas = Boolean(usage && !usage.exempt);
+  let docsRemaining =
+    enforceQuotas && usage && usage.quotas.documents.remaining !== null
+      ? Math.max(0, usage.quotas.documents.remaining - pendingDocs)
+      : null;
+  let storageRemaining =
+    enforceQuotas && usage && usage.quotas.storage.remaining !== null
+      ? Math.max(0, usage.quotas.storage.remaining - pendingBytes)
+      : null;
+
+  const admitted: T[] = [];
+  const refused: SkippedUpload[] = [];
+
+  for (const entry of entries) {
+    const { file } = entry;
+    if (!isPdfFile(file)) {
+      refused.push({ name: file.name, reason: "Not a PDF.", code: "not_a_pdf" });
+      continue;
+    }
+    if (maxUploadBytes !== null && file.size > maxUploadBytes) {
+      refused.push({
+        name: file.name,
+        reason: `Too large (${(file.size / MB).toFixed(1)} MB). The limit is ${maxUploadMb} MB per PDF.`,
+        code: "file_too_large",
+      });
+      continue;
+    }
+    if (docsRemaining !== null && docsRemaining <= 0) {
+      const limit = usage?.quotas.documents.limit;
+      refused.push({
+        name: file.name,
+        reason: limit
+          ? `You've reached the limit of ${limit} documents. Delete one to upload another.`
+          : "You've reached your document limit. Delete one to upload another.",
+        code: "quota_exceeded",
+      });
+      continue;
+    }
+    if (storageRemaining !== null && file.size > storageRemaining) {
+      const limit = usage?.quotas.storage.limit;
+      refused.push({
+        name: file.name,
+        reason: limit
+          ? `This upload would go past your ${formatLimitMb(limit)} of storage. Delete a document to make room.`
+          : "This upload would go past your storage limit. Delete a document to make room.",
+        code: "quota_exceeded",
+      });
+      continue;
+    }
+    admitted.push(entry);
+    if (docsRemaining !== null) docsRemaining -= 1;
+    if (storageRemaining !== null) storageRemaining -= file.size;
+  }
+
+  return { admitted, refused };
+}
+
+/* ---------------- Placeholder rows (§2.7) ---------------- */
+
+/**
+ * Active uploads that should appear as placeholder rows at the top of `DocumentList` for the
+ * current view/folder. Disappears automatically once the real document appears (`existingDocIds`).
+ */
+export function placeholderItemsForView(
+  items: UploadItem[],
+  opts: {
+    viewMode: ViewMode;
+    currentFolderId: number | null;
+    existingDocIds: ReadonlySet<number>;
+    filterType: FilterType;
+    filterQuery: string;
+  },
+): UploadItem[] {
+  const { viewMode, currentFolderId, existingDocIds, filterType, filterQuery } = opts;
+  if (viewMode === "shared-with-me" || viewMode === "webclips") return [];
+  if (filterType === "webclips" || filterType === "shared") return [];
+  const q = filterQuery.trim().toLowerCase();
+  return items.filter((item) => {
+    if (!isActive(item)) return false;
+    if (item.docId !== null && existingDocIds.has(item.docId)) return false;
+    if (viewMode === "home" && item.folderId !== currentFolderId) return false;
+    if (q && !item.title.toLowerCase().includes(q) && !item.fileName.toLowerCase().includes(q)) {
+      return false;
+    }
+    return true;
+  });
 }
 
 /* ---------------- Summary ---------------- */
@@ -413,10 +637,26 @@ export function saveItems(storage: StorageLike, userId: number, items: UploadIte
 
 /* ---------------- Misc ---------------- */
 
+function trimZero(n: string): string {
+  return n.endsWith(".0") ? n.slice(0, -2) : n;
+}
+
 export function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes < MB) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / MB).toFixed(1)} MB`;
+}
+
+/** Compact byte progress sharing one unit: "4.2 of 11 MB", "120 of 512 KB", "10 of 20 B". */
+export function formatUploadBytes(loaded: number, size: number): string {
+  const clamped = Math.min(Math.max(0, loaded), Math.max(0, size));
+  if (size >= MB) {
+    return `${trimZero((clamped / MB).toFixed(1))} of ${trimZero((size / MB).toFixed(1))} MB`;
+  }
+  if (size >= 1024) {
+    return `${trimZero((clamped / 1024).toFixed(1))} of ${trimZero((size / 1024).toFixed(1))} KB`;
+  }
+  return `${Math.round(clamped)} of ${Math.round(size)} B`;
 }
 
 /** "paper.final.pdf" → "paper.final" (the title a new document gets). */
