@@ -58,6 +58,7 @@ import { useOptionalCapability } from "@embedpdf/react/runtime";
 import { HistoryToken, useHistoryState } from "@embedpdf/react/history";
 
 import { useViewer, type Theme } from "../store";
+import { isOverlayViewport } from "../shell/layout";
 import { canAnnotate } from "../annotations/sync";
 import { ERASER_TOOL } from "../annotations/eraserGeometry";
 import { useColorMeanings } from "../annotations/ColorMeanings";
@@ -241,7 +242,8 @@ export function useViewerCommands({ onShare, onCite, onExport }: DocumentActions
       );
     }
 
-    // Escape works everywhere outside a dialog: leave focus mode, else drop the tool and selection.
+    // Escape works everywhere outside a dialog: leave focus mode, dismiss overlay drawers/sheets,
+    // or drop the active tool and selection.
     list.push({
       id: "escape",
       label: "Leave focus mode, or back to Select",
@@ -251,6 +253,11 @@ export function useViewerCommands({ onShare, onCite, onExport }: DocumentActions
       run: () => {
         if (focusMode) {
           setFocusMode(false);
+          return;
+        }
+        if (isOverlayViewport() && (railOpen || panelOpen)) {
+          if (railOpen) setRailOpen(false);
+          if (panelOpen) setPanelOpen(false);
           return;
         }
         interaction.activateTool("pointer");

@@ -8,7 +8,8 @@ import { ChevronRight, TableOfContents, Loader2 } from "lucide-react";
 import { useOutline, useOutlineState } from "@embedpdf/react/outline";
 
 import { cn } from "../../../lib/utils";
-import { useViewer, PHONE_QUERY } from "../store";
+import { OVERLAY_QUERY } from "../shell/layout";
+import { useViewer } from "../store";
 
 export function OutlinePanel() {
   const outline = useOutline();
@@ -86,8 +87,8 @@ export function OutlinePanel() {
               style={item.color && !isCurrent ? { color: item.color } : undefined}
               onClick={() => {
                 outline.activate(item.ref);
-                // On a phone the rail is a sheet over the page: close it to show where you went.
-                if (window.matchMedia(PHONE_QUERY).matches) setRailOpen(false);
+                // On phones and narrow tablets the sidebar is an overlay: close it to show where you went.
+                if (window.matchMedia(OVERLAY_QUERY).matches) setRailOpen(false);
               }}
             >
               {item.title || "Untitled"}

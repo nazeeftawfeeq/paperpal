@@ -350,7 +350,7 @@ test.describe('the annotations log on a phone', () => {
     await seedLogAnnotations()
     await openReading(page)
 
-    await page.locator('[data-topbar]').getByRole('button', { name: 'Ask PaperPal' }).tap()
+    await page.locator('[data-topbar]').getByRole('button', { name: 'Workspace panels' }).tap()
     const sheet = page.getByRole('region', { name: 'Side panel' })
     await sheet.getByRole('tab', { name: 'Annotations' }).tap()
     await expect(sheet.getByTestId('annotations-count')).toHaveText('4 annotations')

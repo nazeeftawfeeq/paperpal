@@ -329,7 +329,7 @@ test.describe('Phase 6 — AI on a phone', () => {
     await stubSSE(page)
     await open(page)
 
-    await page.locator('[data-topbar]').getByRole('button', { name: 'Ask PaperPal' }).tap()
+    await page.locator('[data-topbar]').getByRole('button', { name: 'Workspace panels' }).tap()
     const sheet = page.getByRole('region', { name: 'Side panel' })
     await expect(sheet.getByRole('button', { name: 'Ask by voice' })).toBeVisible()
     await sheet.getByRole('button', { name: 'What are the key findings?' }).tap()

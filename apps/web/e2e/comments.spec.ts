@@ -245,7 +245,10 @@ test.describe('comments on a phone', () => {
     const seeded = await seededAnnotation('owner')
 
     await openTextDoc(page, 'owner')
-    await page.locator('[data-topbar]').getByRole('button', { name: 'Ask PaperPal' }).tap()
+    const panelsBtn = page.locator('[data-topbar]').getByRole('button', { name: 'Workspace panels' })
+    await expect(panelsBtn.getByTestId('phone-panels-unread')).toBeVisible()
+    await panelsBtn.tap()
+    await expect(panelsBtn.getByTestId('phone-panels-unread')).toHaveCount(0)
     const sheet = page.getByRole('region', { name: 'Side panel' })
     const tabList = sheet.getByRole('tablist')
     const overflow = await tabList.evaluate((el) => el.scrollWidth > el.clientWidth + 1)
