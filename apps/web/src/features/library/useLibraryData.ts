@@ -465,24 +465,21 @@ export function useLibraryData() {
     });
   }, []);
 
-  // Uploads: sent and tracked by the upload queue (contexts/UploadQueueContext.tsx); the tray is the feedback.
+  // Uploads: pre-flight checked, sent and tracked by the upload queue (contexts/UploadQueueContext.tsx).
   const uploadFiles = useCallback(
     async (rawFiles: File[]) => {
-      const pdfs = rawFiles.filter(isPdfFile);
-      if (!pdfs.length) {
-        if (rawFiles.length > 0) {
-          toast.error("Only PDF files can be uploaded.");
-        }
-        return false;
-      }
+      if (!rawFiles.length) return false;
 
       const targetFolderId = viewMode === "shared-with-me" ? null : currentFolderId;
-      if (viewMode === "shared-with-me" || viewMode === "webclips") {
-        setViewMode("home");
-        navigate("/library", { state: { viewMode: "home" } });
-      }
+      const onAccepted =
+        viewMode === "shared-with-me" || viewMode === "webclips"
+          ? () => {
+              setViewMode("home");
+              navigate("/library", { state: { viewMode: "home" } });
+            }
+          : undefined;
 
-      const { created } = await enqueue(pdfs, targetFolderId);
+      const { created } = await enqueue(rawFiles, targetFolderId, { onAccepted });
       return created > 0;
     },
     [currentFolderId, enqueue, navigate, viewMode],
@@ -497,15 +494,18 @@ export function useLibraryData() {
       }
 
       const targetFolderId = viewMode === "shared-with-me" ? null : currentFolderId;
-      if (viewMode === "shared-with-me" || viewMode === "webclips") {
-        setViewMode("home");
-        navigate("/library", { state: { viewMode: "home" } });
-      }
+      const onAccepted =
+        viewMode === "shared-with-me" || viewMode === "webclips"
+          ? () => {
+              setViewMode("home");
+              navigate("/library", { state: { viewMode: "home" } });
+            }
+          : undefined;
 
       const paths = pdfs.map(
         (f: File & { webkitRelativePath?: string }) => f.webkitRelativePath || f.name,
       );
-      const { created } = await enqueueFolder(pdfs, paths, targetFolderId);
+      const { created } = await enqueueFolder(pdfs, paths, targetFolderId, { onAccepted });
       // The upload made its subfolders right away; its papers appear as they finish processing.
       if (created > 0) await Promise.all([load(), refreshFolderTree()]);
       return created > 0;

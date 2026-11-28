@@ -1,8 +1,9 @@
 /**
- * The upload queue (specs/uploads.md §2): sends uploads, polls their processing with one batch
- * request at a time, and handles retry, cancel and delete. Mounted in `App.tsx` (inside
- * `UserProvider`), so it keeps running while the user is in the viewer. The pure parts are in
- * `features/library/uploads/queue.ts`.
+ * The upload queue (specs/uploads.md §2): pre-flight checks, per-file concurrent uploads (3 at once)
+ * with byte progress and AbortController cancel, sequential `max_bulk_files` folder batches,
+ * one-at-a-time batch status polling, retry/cancel/delete, and `beforeunload` protection.
+ * Mounted in `App.tsx` (inside `UserProvider`), so it keeps running while the user is in the viewer.
+ * The pure parts are in `features/library/uploads/queue.ts`.
  */
 import {
   useCallback,
@@ -27,14 +28,21 @@ import {
 } from "../lib/api";
 import { apiErrorMessage } from "../lib/errors";
 import {
+  DEFAULT_MAX_BULK_FILES,
+  MAX_CONCURRENT_UPLOADS,
+  checkFilesBeforeUpload,
   chunk,
+  distributeBatchLoaded,
+  isSending,
   isServerStatus,
   loadSaved,
   newItem,
+  pendingTotals,
   pollIds,
   queueReducer,
   readyTransitions,
   saveItems,
+  scaleLoaded,
   titleFromFileName,
   type QueueAction,
   type TrackInfo,
@@ -42,13 +50,19 @@ import {
 } from "../features/library/uploads/queue";
 import { describeSkippedUploads, type SkippedUpload } from "../features/library/uploadMessages";
 import { useUsage } from "./UsageContext";
-import { UploadQueueContext, type UploadBatchResult, type UploadQueueValue } from "./useUploadQueue";
+import {
+  UploadQueueContext,
+  type EnqueueOptions,
+  type UploadBatchResult,
+  type UploadQueueValue,
+} from "./useUploadQueue";
 import { useUser } from "./useUser";
 
 const POLL_MS = 2_000;
 const HIDDEN_POLL_MS = 10_000;
 /** The server's cap on ids per processing_statuses request. */
 const MAX_IDS_PER_POLL = 50;
+const PROGRESS_THROTTLE_MS = 80;
 const UPLOAD_FAILED = "Upload failed. Please try again.";
 
 interface State {
@@ -65,11 +79,25 @@ function stateReducer(state: State, action: StateAction): State {
   return items === state.items ? state : { ...state, items };
 }
 
-interface Pending {
-  item: UploadItem;
+type SingleOutcome = "created" | "failed" | "cancelled";
+
+interface SingleTask {
+  key: string;
   file: File;
-  /** The relative path inside a picked folder (bulk_upload recreates its folders), else null. */
-  path: string | null;
+  folderId: number | null;
+  session: number;
+  resolve: (outcome: SingleOutcome) => void;
+}
+
+interface FolderEntry {
+  key: string;
+  file: File;
+  path: string;
+}
+
+interface ActiveFolderBatch {
+  controller: AbortController;
+  liveKeys: Set<string>;
 }
 
 function newKey(): string {
@@ -94,49 +122,138 @@ function skippedOf(error: unknown): SkippedUpload[] {
   return Array.isArray(data?.skipped) ? data.skipped : [];
 }
 
+/** Leading + trailing throttle so the first and final byte progress events arrive immediately. */
+function createProgressThrottle(fn: (loaded: number, total: number) => void, intervalMs = PROGRESS_THROTTLE_MS) {
+  let lastAt = -Infinity;
+  let pending: [number, number] | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const flush = () => {
+    timer = undefined;
+    if (!pending) return;
+    const [loaded, total] = pending;
+    pending = null;
+    lastAt = Date.now();
+    fn(loaded, total);
+  };
+
+  return {
+    push(loaded: number, total: number) {
+      const now = Date.now();
+      const done = total > 0 && loaded >= total;
+      if (done || now - lastAt >= intervalMs) {
+        if (timer !== undefined) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+        pending = null;
+        lastAt = now;
+        fn(loaded, total);
+        return;
+      }
+      pending = [loaded, total];
+      if (timer === undefined) {
+        timer = setTimeout(flush, Math.max(0, intervalMs - (now - lastAt)));
+      }
+    },
+    cancel() {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      pending = null;
+    },
+  };
+}
+
 export function UploadQueueProvider({ children }: { children: ReactNode }) {
-  const { currentUser } = useUser();
-  const { refreshUsage } = useUsage();
+  const { currentUser, isDemo } = useUser();
+  const { usage, refreshUsage } = useUsage();
   const navigate = useNavigate();
   const userId = currentUser?.id ?? null;
 
   const [state, dispatch] = useReducer(stateReducer, { owner: null, items: [] });
 
-  // Read by callbacks and the poll loop, so a re-render never restarts or aborts anything.
+  // Read by callbacks, workers and the poll loop, so a re-render never restarts or aborts anything.
   const itemsRef = useRef(state.items);
   useLayoutEffect(() => {
     itemsRef.current = state.items;
   }, [state.items]);
 
-  /** Bumped when the user changes: answers for the previous user's requests are dropped. */
+  /** Bumped when the user changes or unmounts: answers for old requests are dropped. */
   const sessionRef = useRef(0);
   /** Files of items not yet created on the server (for Retry). */
   const filesRef = useRef(new Map<string, { file: File; path: string | null }>());
+  /** Keys cancelled while queued or uploading, so settling requests never resurrect them. */
+  const cancelledKeysRef = useRef(new Set<string>());
+  /** Single-file upload pool (at most MAX_CONCURRENT_UPLOADS in flight). */
+  const singleQueueRef = useRef<SingleTask[]>([]);
+  const activeSingleCountRef = useRef(0);
+  const singleControllersRef = useRef(new Map<string, AbortController>());
+  /** Sequential folder upload chain + active in-flight batches for cancellation. */
+  const folderChainRef = useRef<Promise<void>>(Promise.resolve());
+  const activeBatchesRef = useRef(new Set<ActiveFolderBatch>());
+
   const listenersRef = useRef(new Set<(item: UploadItem) => void>());
   const traysRef = useRef(0);
   const wakeRef = useRef<() => void>(() => undefined);
   const navigateRef = useRef(navigate);
   const refreshUsageRef = useRef(refreshUsage);
+  const usageRef = useRef(usage);
+  const isDemoRef = useRef(isDemo);
   useLayoutEffect(() => {
     navigateRef.current = navigate;
     refreshUsageRef.current = refreshUsage;
-  }, [navigate, refreshUsage]);
+    usageRef.current = usage;
+    isDemoRef.current = isDemo;
+  }, [navigate, refreshUsage, usage, isDemo]);
 
-  // Load the user's saved list (and drop the previous user's).
+  const abortAllInFlight = useCallback(() => {
+    for (const controller of singleControllersRef.current.values()) controller.abort();
+    singleControllersRef.current.clear();
+    for (const batch of activeBatchesRef.current) batch.controller.abort();
+    activeBatchesRef.current.clear();
+    const pending = singleQueueRef.current.splice(0);
+    for (const task of pending) task.resolve("cancelled");
+  }, []);
+
+  // Load the user's saved list (and abort/drop the previous user's in-flight uploads).
   useEffect(() => {
     sessionRef.current += 1;
+    abortAllInFlight();
     filesRef.current.clear();
+    cancelledKeysRef.current.clear();
     dispatch({
       type: "load",
       owner: userId,
       items: userId === null ? [] : loadSaved(window.localStorage, userId, Date.now()),
     });
-  }, [userId]);
+  }, [userId, abortAllInFlight]);
+
+  useEffect(
+    () => () => {
+      sessionRef.current += 1;
+      abortAllInFlight();
+    },
+    [abortAllInFlight],
+  );
 
   // Save it under its owner's key.
   useEffect(() => {
     if (state.owner !== null) saveItems(window.localStorage, state.owner, state.items);
   }, [state]);
+
+  // Warn before leaving the page while bytes are queued or uploading (§2.6).
+  const hasSending = state.items.some(isSending);
+  useEffect(() => {
+    if (!hasSending) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [hasSending]);
 
   const emitReady = useCallback((item: UploadItem) => {
     for (const listener of listenersRef.current) listener(item);
@@ -252,115 +369,286 @@ export function UploadQueueProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  /**
-   * Send a batch the way the library always has: one file → POST documents/, several or a
-   * folder → one bulk_upload. (Specs/uploads.md Phase 2 moves to one request per file.)
-   */
-  const send = useCallback(
-    async (batch: Pending[], asFolder: boolean, folderId: number | null): Promise<UploadBatchResult> => {
-      const session = sessionRef.current;
-      const live = () => session === sessionRef.current;
-      const result = { created: 0, failed: 0 };
-      if (!batch.length) return result;
-
-      if (!asFolder && batch.length === 1) {
-        const [{ item, file }] = batch;
-        try {
-          const doc = await uploadDocumentToFolder(titleFromFileName(file.name), file, folderId);
-          if (!live()) return result;
-          markSent(item.key, doc.id, doc.folder ?? folderId, doc.processing_status);
-          result.created = 1;
-        } catch (error) {
-          if (!live()) return result;
-          markUploadFailed(item.key, apiErrorMessage(error, UPLOAD_FAILED));
-          result.failed = 1;
-        }
-      } else {
-        const done = new Set<string>();
-        const failByName = (skipped: SkippedUpload[]) => {
-          for (const s of skipped) {
-            const match = batch.find((b) => !done.has(b.item.key) && b.file.name === s.name);
-            if (!match) continue;
-            done.add(match.item.key);
-            markUploadFailed(match.item.key, s.reason);
-            result.failed++;
-          }
-        };
-        try {
-          const res = await bulkUpload(
-            batch.map((b) => b.file),
-            batch.map((b) => b.path ?? b.file.name),
-            folderId,
-          );
-          if (!live()) return result;
-          for (const c of res.created) {
-            const b = batch[c.index];
-            if (!b) continue;
-            done.add(b.item.key);
-            markSent(b.item.key, c.id, c.folder);
-            result.created++;
-          }
-          failByName(res.skipped);
-          if (res.skipped.length) toast.warning(describeSkippedUploads(res.skipped), { duration: 7000 });
-          for (const b of batch) {
-            if (done.has(b.item.key)) continue;
-            markUploadFailed(b.item.key, UPLOAD_FAILED);
-            result.failed++;
-          }
-        } catch (error) {
-          if (!live()) return result;
-          const skipped = skippedOf(error);
-          failByName(skipped);
-          if (skipped.length) toast.warning(describeSkippedUploads(skipped), { duration: 7000 });
-          const message = apiErrorMessage(error, UPLOAD_FAILED);
-          for (const b of batch) {
-            if (done.has(b.item.key)) continue;
-            markUploadFailed(b.item.key, message);
-            result.failed++;
-          }
-        }
+  /** Pump the single-file concurrency pool (up to MAX_CONCURRENT_UPLOADS at once). */
+  const drainSinglesRef = useRef<() => void>(() => undefined);
+  const drainSingles = useCallback(() => {
+    while (activeSingleCountRef.current < MAX_CONCURRENT_UPLOADS && singleQueueRef.current.length > 0) {
+      const task = singleQueueRef.current.shift()!;
+      const live = () => task.session === sessionRef.current && !cancelledKeysRef.current.has(task.key);
+      if (!live()) {
+        task.resolve("cancelled");
+        continue;
       }
-      if (result.created > 0) void refreshUsageRef.current();
-      return result;
+
+      activeSingleCountRef.current += 1;
+      const controller = new AbortController();
+      singleControllersRef.current.set(task.key, controller);
+      dispatch({
+        type: "patch",
+        key: task.key,
+        patch: { phase: "uploading", loaded: 0, failedAt: null, error: null, finishedAt: null },
+      });
+
+      const progress = createProgressThrottle((loaded, total) => {
+        if (!live()) return;
+        dispatch({
+          type: "progress",
+          updates: [{ key: task.key, loaded: scaleLoaded(loaded, total, task.file.size) }],
+        });
+      });
+
+      void (async () => {
+        let outcome: SingleOutcome = "failed";
+        try {
+          const doc = await uploadDocumentToFolder(titleFromFileName(task.file.name), task.file, task.folderId, {
+            signal: controller.signal,
+            onProgress: (loaded, total) => progress.push(loaded, total),
+          });
+          progress.cancel();
+          if (!live()) {
+            outcome = "cancelled";
+          } else {
+            markSent(task.key, doc.id, doc.folder ?? task.folderId, doc.processing_status);
+            void refreshUsageRef.current();
+            outcome = "created";
+          }
+        } catch (error) {
+          progress.cancel();
+          if (!live() || isAbort(error)) {
+            outcome = "cancelled";
+          } else {
+            markUploadFailed(task.key, apiErrorMessage(error, UPLOAD_FAILED));
+            outcome = "failed";
+          }
+        } finally {
+          singleControllersRef.current.delete(task.key);
+          activeSingleCountRef.current -= 1;
+          task.resolve(outcome);
+          drainSinglesRef.current();
+        }
+      })();
+    }
+  }, [markSent, markUploadFailed]);
+
+  useLayoutEffect(() => {
+    drainSinglesRef.current = drainSingles;
+  }, [drainSingles]);
+
+  const queueSingleTask = useCallback(
+    (key: string, file: File, folderId: number | null, session: number): Promise<SingleOutcome> =>
+      new Promise<SingleOutcome>((resolve) => {
+        singleQueueRef.current.push({ key, file, folderId, session, resolve });
+        drainSingles();
+      }),
+    [drainSingles],
+  );
+
+  /** Send folder files in sequential `max_bulk_files` batches with size-weighted progress. */
+  const runFolderBatches = useCallback(
+    (entries: FolderEntry[], folderId: number | null, session: number): Promise<UploadBatchResult> => {
+      const run = async (): Promise<UploadBatchResult> => {
+        const live = () => session === sessionRef.current;
+        const result: UploadBatchResult = { created: 0, failed: 0 };
+        const allSkipped: SkippedUpload[] = [];
+        const batchSize = Math.max(1, usageRef.current?.limits.max_bulk_files ?? DEFAULT_MAX_BULK_FILES);
+
+        for (const group of chunk(entries, batchSize)) {
+          if (!live()) break;
+          const active = group.filter((entry) => !cancelledKeysRef.current.has(entry.key));
+          if (!active.length) continue;
+
+          const controller = new AbortController();
+          const liveKeys = new Set(active.map((e) => e.key));
+          const handle: ActiveFolderBatch = { controller, liveKeys };
+          activeBatchesRef.current.add(handle);
+
+          for (const entry of active) {
+            dispatch({
+              type: "patch",
+              key: entry.key,
+              patch: { phase: "uploading", loaded: 0, failedAt: null, error: null, finishedAt: null },
+            });
+          }
+
+          const sizes = active.map((e) => e.file.size);
+          const progress = createProgressThrottle((loaded, total) => {
+            if (!live()) return;
+            const distributed = distributeBatchLoaded(sizes, loaded, total);
+            const updates: Array<{ key: string; loaded: number }> = [];
+            for (let i = 0; i < active.length; i++) {
+              const key = active[i].key;
+              if (liveKeys.has(key)) updates.push({ key, loaded: distributed[i] });
+            }
+            if (updates.length) dispatch({ type: "progress", updates });
+          });
+
+          const done = new Set<string>();
+          const failByName = (skipped: SkippedUpload[]) => {
+            for (const s of skipped) {
+              const match = active.find((e) => liveKeys.has(e.key) && !done.has(e.key) && e.file.name === s.name);
+              if (!match) continue;
+              done.add(match.key);
+              markUploadFailed(match.key, s.reason);
+              result.failed++;
+            }
+          };
+
+          let createdInBatch = 0;
+          try {
+            const res = await bulkUpload(
+              active.map((e) => e.file),
+              active.map((e) => e.path),
+              folderId,
+              {
+                signal: controller.signal,
+                onProgress: (loaded, total) => progress.push(loaded, total),
+              },
+            );
+            progress.cancel();
+            if (!live()) break;
+            for (const c of res.created) {
+              const entry = active[c.index];
+              if (!entry || !liveKeys.has(entry.key)) continue;
+              done.add(entry.key);
+              markSent(entry.key, c.id, c.folder);
+              result.created++;
+              createdInBatch++;
+            }
+            failByName(res.skipped);
+            allSkipped.push(...res.skipped);
+            for (const entry of active) {
+              if (!liveKeys.has(entry.key) || done.has(entry.key)) continue;
+              markUploadFailed(entry.key, UPLOAD_FAILED);
+              result.failed++;
+            }
+          } catch (error) {
+            progress.cancel();
+            if (!live() || isAbort(error)) {
+              // Cancelled by user or user switched: items already removed.
+            } else {
+              const skipped = skippedOf(error);
+              failByName(skipped);
+              allSkipped.push(...skipped);
+              const message = apiErrorMessage(error, UPLOAD_FAILED);
+              for (const entry of active) {
+                if (!liveKeys.has(entry.key) || done.has(entry.key)) continue;
+                markUploadFailed(entry.key, message);
+                result.failed++;
+              }
+            }
+          } finally {
+            progress.cancel();
+            activeBatchesRef.current.delete(handle);
+          }
+
+          if (createdInBatch > 0) void refreshUsageRef.current();
+        }
+
+        if (live() && allSkipped.length > 0) {
+          toast.warning(describeSkippedUploads(allSkipped), { duration: 7000 });
+        }
+        return result;
+      };
+
+      const chained = folderChainRef.current.then(run, run);
+      folderChainRef.current = chained.then(
+        () => undefined,
+        () => undefined,
+      );
+      return chained;
     },
     [markSent, markUploadFailed],
   );
 
-  const prepare = useCallback((files: File[], paths: (string | null)[], folderId: number | null): Pending[] => {
-    const now = new Date().toISOString();
-    return files.map((file, i) => {
-      const item = newItem(
-        {
-          key: newKey(),
-          fileName: file.name,
-          title: file.name,
-          size: file.size,
-          folderId,
-          phase: "uploading",
-        },
-        now,
-      );
-      filesRef.current.set(item.key, { file, path: paths[i] ?? null });
-      return { item, file, path: paths[i] ?? null };
-    });
-  }, []);
-
   const enqueue = useCallback(
-    async (files: File[], folderId: number | null) => {
-      const batch = prepare(files, [], folderId);
-      dispatch({ type: "add", items: batch.map((b) => b.item) });
-      return send(batch, false, folderId);
+    async (files: File[], folderId: number | null, options?: EnqueueOptions): Promise<UploadBatchResult> => {
+      const { pendingDocs, pendingBytes } = pendingTotals(itemsRef.current);
+      const { admitted, refused } = checkFilesBeforeUpload(
+        files.map((file) => ({ file })),
+        { usage: usageRef.current, isDemo: isDemoRef.current, pendingDocs, pendingBytes },
+      );
+      if (refused.length > 0) {
+        toast.warning(describeSkippedUploads(refused), { duration: 7000 });
+      }
+      if (!admitted.length) return { created: 0, failed: refused.length };
+
+      options?.onAccepted?.();
+      const session = sessionRef.current;
+      const now = new Date().toISOString();
+      const createdItems: UploadItem[] = admitted.map(({ file }) => {
+        const item = newItem(
+          {
+            key: newKey(),
+            fileName: file.name,
+            title: file.name,
+            size: file.size,
+            folderId,
+            phase: "queued",
+          },
+          now,
+        );
+        filesRef.current.set(item.key, { file, path: null });
+        return item;
+      });
+      dispatch({ type: "add", items: createdItems });
+
+      const outcomes = await Promise.all(
+        createdItems.map((item, i) => queueSingleTask(item.key, admitted[i].file, folderId, session)),
+      );
+      let created = 0;
+      let failed = refused.length;
+      for (const outcome of outcomes) {
+        if (outcome === "created") created += 1;
+        else if (outcome === "failed") failed += 1;
+      }
+      return { created, failed };
     },
-    [prepare, send],
+    [queueSingleTask],
   );
 
   const enqueueFolder = useCallback(
-    async (files: File[], paths: string[], folderId: number | null) => {
-      const batch = prepare(files, paths, folderId);
-      dispatch({ type: "add", items: batch.map((b) => b.item) });
-      return send(batch, true, folderId);
+    async (
+      files: File[],
+      paths: string[],
+      folderId: number | null,
+      options?: EnqueueOptions,
+    ): Promise<UploadBatchResult> => {
+      const { pendingDocs, pendingBytes } = pendingTotals(itemsRef.current);
+      const { admitted, refused } = checkFilesBeforeUpload(
+        files.map((file, i) => ({ file, path: paths[i] ?? file.name })),
+        { usage: usageRef.current, isDemo: isDemoRef.current, pendingDocs, pendingBytes },
+      );
+      if (refused.length > 0) {
+        toast.warning(describeSkippedUploads(refused), { duration: 7000 });
+      }
+      if (!admitted.length) return { created: 0, failed: refused.length };
+
+      options?.onAccepted?.();
+      const session = sessionRef.current;
+      const now = new Date().toISOString();
+      const entries: FolderEntry[] = [];
+      const createdItems: UploadItem[] = admitted.map(({ file, path }) => {
+        const item = newItem(
+          {
+            key: newKey(),
+            fileName: file.name,
+            title: file.name,
+            size: file.size,
+            folderId,
+            phase: "queued",
+          },
+          now,
+        );
+        filesRef.current.set(item.key, { file, path });
+        entries.push({ key: item.key, file, path });
+        return item;
+      });
+      dispatch({ type: "add", items: createdItems });
+
+      const batchResult = await runFolderBatches(entries, folderId, session);
+      return { created: batchResult.created, failed: batchResult.failed + refused.length };
     },
-    [prepare, send],
+    [runFolderBatches],
   );
 
   /* ---------------- Retry, cancel, remove ---------------- */
@@ -374,12 +662,35 @@ export function UploadQueueProvider({ children }: { children: ReactNode }) {
     async (key: string) => {
       const item = itemsRef.current.find((i) => i.key === key);
       if (!item) return;
-      if (item.phase === "queued" || item.docId === null) {
-        // Phase 1 sends can't be stopped once started; a queued one simply leaves.
-        if (item.phase !== "uploading") remove(key);
+
+      if (item.phase === "queued") {
+        cancelledKeysRef.current.add(key);
+        const idx = singleQueueRef.current.findIndex((t) => t.key === key);
+        if (idx !== -1) {
+          const [task] = singleQueueRef.current.splice(idx, 1);
+          task.resolve("cancelled");
+        }
+        remove(key);
         return;
       }
-      if (item.phase !== "processing") return;
+
+      if (item.phase === "uploading") {
+        cancelledKeysRef.current.add(key);
+        const controller = singleControllersRef.current.get(key);
+        if (controller) {
+          singleControllersRef.current.delete(key);
+          controller.abort();
+        }
+        for (const batch of activeBatchesRef.current) {
+          if (batch.liveKeys.delete(key) && batch.liveKeys.size === 0) {
+            batch.controller.abort();
+          }
+        }
+        remove(key);
+        return;
+      }
+
+      if (item.phase !== "processing" || item.docId === null) return;
       try {
         await cancelDocumentProcessing(item.docId);
         remove(key);
@@ -403,7 +714,13 @@ export function UploadQueueProvider({ children }: { children: ReactNode }) {
       if (item.failedAt === "processing" && item.docId !== null) {
         try {
           await retryDocumentProcessing(item.docId);
-          dispatch({ type: "track", docId: item.docId, key: newKey(), info: { title: item.title }, now: new Date().toISOString() });
+          dispatch({
+            type: "track",
+            docId: item.docId,
+            key: newKey(),
+            info: { title: item.title },
+            now: new Date().toISOString(),
+          });
         } catch (error) {
           if (errorStatus(error) === 404) {
             remove(key);
@@ -415,14 +732,27 @@ export function UploadQueueProvider({ children }: { children: ReactNode }) {
       }
       const saved = filesRef.current.get(key);
       if (!saved) return;
+      cancelledKeysRef.current.delete(key);
+      const session = sessionRef.current;
       dispatch({
         type: "patch",
         key,
-        patch: { phase: "uploading", failedAt: null, error: null, finishedAt: null, startedAt: new Date().toISOString() },
+        patch: {
+          phase: "queued",
+          loaded: 0,
+          failedAt: null,
+          error: null,
+          finishedAt: null,
+          startedAt: new Date().toISOString(),
+        },
       });
-      await send([{ item, file: saved.file, path: saved.path }], saved.path !== null, item.folderId);
+      if (saved.path !== null) {
+        await runFolderBatches([{ key, file: saved.file, path: saved.path }], item.folderId, session);
+      } else {
+        await queueSingleTask(key, saved.file, item.folderId, session);
+      }
     },
-    [remove, send],
+    [queueSingleTask, remove, runFolderBatches],
   );
 
   const deleteFailed = useCallback(
@@ -493,7 +823,21 @@ export function UploadQueueProvider({ children }: { children: ReactNode }) {
       registerTray,
       canResend,
     }),
-    [state.items, enqueue, enqueueFolder, cancel, retry, remove, deleteFailed, clearFinished, track, forget, onReady, registerTray, canResend],
+    [
+      state.items,
+      enqueue,
+      enqueueFolder,
+      cancel,
+      retry,
+      remove,
+      deleteFailed,
+      clearFinished,
+      track,
+      forget,
+      onReady,
+      registerTray,
+      canResend,
+    ],
   );
 
   return <UploadQueueContext.Provider value={value}>{children}</UploadQueueContext.Provider>;

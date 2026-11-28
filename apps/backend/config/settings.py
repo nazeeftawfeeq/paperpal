@@ -99,7 +99,7 @@ REST_FRAMEWORK = {
         "extension_token": os.getenv("THROTTLE_EXTENSION_TOKEN", "5/hour"),
         "ai": os.getenv("THROTTLE_AI", "10/min"),  # ask_ai, chat_with_content
         "voice": os.getenv("THROTTLE_VOICE", "5/min"),  # voice-query
-        "upload": os.getenv("THROTTLE_UPLOAD", "10/hour"),  # documents create, bulk_upload
+        "upload": os.getenv("THROTTLE_UPLOAD", "60/hour"),  # documents create, bulk_upload
         "search": os.getenv("THROTTLE_SEARCH", "30/min"),  # semantic_search (embeds the query)
         "clip": os.getenv("THROTTLE_CLIP", "10/min"),  # clip_from_web
     },

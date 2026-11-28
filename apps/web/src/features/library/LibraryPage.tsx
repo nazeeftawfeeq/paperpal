@@ -158,11 +158,12 @@ export default function LibraryPage() {
             <DocumentList
               rows={data.rows} loading={data.loading} loadError={data.loadError}
               onRetryLoad={() => void data.load()} viewMode={data.viewMode}
+              currentFolderId={data.currentFolderId}
               filterType={data.filterType} onFilterTypeChange={data.setFilterType}
               filterQuery={data.filterQuery} onClearFilterQuery={() => data.setFilterQuery("")}
               sortField={data.sortField} sortDirection={data.sortDirection} onToggleSort={data.toggleSort}
               focusedRow={data.focusedRow} onFocusRow={data.focusRow}
-              onOpenRow={data.openRow} onInspectRow={handleInspectRow}
+              onOpenRow={data.openRow} onOpenDocId={data.openDocument} onInspectRow={handleInspectRow}
               selectedItems={data.selectedItems} isSelected={data.isSelected}
               onToggleSelect={data.toggleSelect} onSelectRange={data.selectRange}
               onToggleSelectAll={data.toggleSelectAll} onClearSelection={data.clearSelection}

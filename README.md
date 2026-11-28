@@ -345,7 +345,7 @@ Every AI call is written to a `UsageEvent` ledger with its cost. Per-user quotas
 | `MAX_BULK_FILES` | Files per bulk upload | `20` |
 | `MAX_PAGES_PER_DOC` | Pages summarised and embedded per PDF (the rest stay readable) | `60` |
 | `MAX_VOICE_SECONDS` | Longest voice question | `30` |
-| `THROTTLE_AI`, `THROTTLE_VOICE`, `THROTTLE_UPLOAD`, `THROTTLE_SEARCH`, `THROTTLE_CLIP` | Per-user rate limits | `10/min`, `5/min`, `10/hour`, `30/min`, `10/min` |
+| `THROTTLE_AI`, `THROTTLE_VOICE`, `THROTTLE_UPLOAD`, `THROTTLE_SEARCH`, `THROTTLE_CLIP` | Per-user rate limits | `10/min`, `5/min`, `60/hour`, `30/min`, `10/min` |
 
 > [!NOTE]
 > All configuration is done via environment variables. **Never hardcode credentials in your code.** See [apps/backend/.env.example](apps/backend/.env.example) for a complete configuration template.

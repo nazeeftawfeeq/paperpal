@@ -491,26 +491,39 @@ test.describe('Uploads: queue and tray (owner, stubbed)', () => {
   test('two processing papers are polled with one batch request at a time', async ({ page }) => {
     const errors = collectErrors(page)
     const legacyPolls: string[] = []
+    let bulkCalls = 0
     await page.route('**/processing_status/', (route: Route) => {
       legacyPolls.push(route.request().url())
       return route.continue()
     })
-    await page.route('**/library/documents/bulk_upload/', (route: Route) =>
-      route.fulfill({
+    await page.route('**/library/documents/bulk_upload/', (route: Route) => {
+      bulkCalls += 1
+      return route.continue()
+    })
+    const ids = [99994, 99995]
+    let nextIdx = 0
+    await page.route('**/library/documents/', (route: Route) => {
+      if (route.request().method() !== 'POST') return route.continue()
+      const id = ids[nextIdx++] ?? 99999
+      return route.fulfill({
         status: 201,
         json: {
-          created: [
-            { id: 99994, title: 'first', folder: null, index: 0 },
-            { id: 99995, title: 'second', folder: null, index: 1 },
-          ],
-          skipped: [],
-          count: 2,
+          id,
+          title: `doc-${id}`,
+          folder: null,
+          file_url: `/media/doc-${id}.pdf`,
+          size_bytes: 15,
+          owner: 'e2e_owner',
+          created_at: new Date().toISOString(),
+          processing_status: 'pending',
+          processing_progress: 0,
+          my_role: 'owner',
         },
-      }),
-    )
+      })
+    })
     const statuses = await stubStatuses(
       page,
-      (ids) => ({ statuses: ids.map((id) => statusEntry(id, { status: 'ocr' })), missing: [] }),
+      (reqIds) => ({ statuses: reqIds.map((id) => statusEntry(id, { status: 'ocr' })), missing: [] }),
       { delayMs: 600 },
     )
 
@@ -519,8 +532,10 @@ test.describe('Uploads: queue and tray (owner, stubbed)', () => {
     await expect(tray(page).getByTestId('upload-item')).toHaveCount(2)
     await expect(tray(page).getByTestId('upload-item').first()).toContainText('Running OCR (scanned PDF)')
     await expect.poll(() => statuses.seen.length, { timeout: 15_000 }).toBeGreaterThanOrEqual(3)
-    expect(new Set(statuses.seen)).toEqual(new Set(['99994,99995']))
+    const normalized = statuses.seen.map((s) => s.split(',').sort().join(','))
+    expect(normalized.some((s) => s === '99994,99995')).toBe(true)
     expect(statuses.maxInFlight()).toBe(1)
+    expect(bulkCalls).toBe(0)
     expect(legacyPolls).toEqual([])
     expect(errors).toEqual([])
   })
@@ -566,6 +581,318 @@ test.describe('Uploads: queue and tray (owner, stubbed)', () => {
     } finally {
       await other.close()
     }
+    expect(errors).toEqual([])
+  })
+
+  test('byte progress moves while uploading and cancel aborts the in-flight request', async ({ page }) => {
+    const errors = collectErrors(page)
+    const abortedUrls: string[] = []
+    page.on('requestfailed', (req) => {
+      if (req.url().includes('/library/documents/') && req.method() === 'POST') {
+        abortedUrls.push(req.failure()?.errorText ?? '')
+      }
+    })
+
+    // CDP Fetch.requestPaused holds XHR before Chromium emits upload progress events, so emit a
+    // real upload ProgressEvent on the XHR while the stubbed route holds the request open.
+    await page.addInitScript(() => {
+      const origOpen = XMLHttpRequest.prototype.open
+      const origSend = XMLHttpRequest.prototype.send
+      XMLHttpRequest.prototype.open = function (method: string, url: string | URL, ...rest: unknown[]) {
+        ;(this as XMLHttpRequest & { __ppMethod?: string; __ppUrl?: string }).__ppMethod = method
+        ;(this as XMLHttpRequest & { __ppMethod?: string; __ppUrl?: string }).__ppUrl = String(url)
+        return origOpen.apply(this, [method, url, ...rest] as Parameters<typeof origOpen>)
+      }
+      XMLHttpRequest.prototype.send = function (body?: Document | XMLHttpRequestBodyInit | null) {
+        const meta = this as XMLHttpRequest & { __ppMethod?: string; __ppUrl?: string }
+        const result = origSend.call(this, body)
+        if (meta.__ppMethod?.toUpperCase() === 'POST' && meta.__ppUrl?.includes('/library/documents/')) {
+          let aborted = false
+          this.addEventListener('abort', () => {
+            aborted = true
+          })
+          setTimeout(() => {
+            if (aborted) return
+            this.upload.dispatchEvent(
+              new ProgressEvent('progress', { lengthComputable: true, loaded: 128 * 1024, total: 256 * 1024 }),
+            )
+          }, 120)
+        }
+        return result
+      }
+    })
+
+    let releaseUpload!: () => void
+    const uploadHeld = new Promise<void>((resolve) => {
+      releaseUpload = resolve
+    })
+    await page.route('**/library/documents/', async (route: Route) => {
+      if (route.request().method() !== 'POST') return route.continue()
+      await uploadHeld
+      await route.fulfill({ status: 201, json: { id: 99981, title: 'slow', folder: null, processing_status: 'pending' } }).catch(() => undefined)
+    })
+
+    await page.goto('/library')
+    const bigBuf = Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(256 * 1024 - 16, 0x20), Buffer.from('\n%%EOF\n')])
+    await page.locator('input[type="file"][accept*="pdf"]').setInputFiles({
+      name: 'slow-upload.pdf',
+      mimeType: 'application/pdf',
+      buffer: bigBuf,
+    })
+
+    const item = tray(page).getByTestId('upload-item')
+    await expect(item).toHaveAttribute('data-phase', 'uploading')
+    // Upload progress updates aria-valuetext and byte label.
+    await expect(item.getByRole('progressbar')).toHaveAttribute('aria-valuetext', 'Uploading, 50%')
+    await expect(item).toContainText('Uploading 128 of 256 KB')
+
+    // beforeunload warns while an upload is in flight.
+    const blockedWhileUploading = await page.evaluate(() => {
+      const ev = new Event('beforeunload', { cancelable: true })
+      return !window.dispatchEvent(ev)
+    })
+    expect(blockedWhileUploading).toBe(true)
+
+    // Cancel mid-upload aborts the request and removes the item from tray and placeholder list.
+    await item.getByRole('button', { name: 'Cancel slow-upload.pdf' }).click()
+    await expect(tray(page)).toBeHidden()
+    await expect(page.getByTestId('upload-placeholder-row')).toHaveCount(0)
+    await expect.poll(() => abortedUrls.length).toBeGreaterThanOrEqual(1)
+    expect(abortedUrls[0]).toContain('ABORTED')
+
+    const blockedAfterCancel = await page.evaluate(() => {
+      const ev = new Event('beforeunload', { cancelable: true })
+      return !window.dispatchEvent(ev)
+    })
+    expect(blockedAfterCancel).toBe(false)
+
+    releaseUpload()
+    expect(errors).toEqual([])
+  })
+
+  test('picked PDFs send one request per file with at most 3 in flight at once', async ({ page }) => {
+    const errors = collectErrors(page)
+    let inFlight = 0
+    let maxInFlight = 0
+    let postCount = 0
+    let nextId = 97000
+    await page.route('**/library/documents/', async (route: Route) => {
+      if (route.request().method() !== 'POST') return route.continue()
+      inFlight += 1
+      maxInFlight = Math.max(maxInFlight, inFlight)
+      postCount += 1
+      const id = nextId++
+      await new Promise((r) => setTimeout(r, 250))
+      inFlight -= 1
+      await route.fulfill({
+        status: 201,
+        json: { id, title: `p-${id}`, folder: null, processing_status: 'pending' },
+      })
+    })
+    await stubStatuses(page, (ids) => ({
+      statuses: ids.map((id) => statusEntry(id, { status: 'extracting' })),
+      missing: [],
+    }))
+
+    await page.goto('/library')
+    await page
+      .locator('input[type="file"][accept*="pdf"]')
+      .setInputFiles([PDF('1.pdf'), PDF('2.pdf'), PDF('3.pdf'), PDF('4.pdf'), PDF('5.pdf')])
+
+    await expect(tray(page).getByTestId('upload-item')).toHaveCount(5)
+    await expect.poll(() => postCount, { timeout: 10_000 }).toBe(5)
+    expect(maxInFlight).toBeLessThanOrEqual(3)
+    expect(maxInFlight).toBeGreaterThanOrEqual(2)
+    expect(errors).toEqual([])
+  })
+
+  test('a 25-file folder is sent as 2 sequential batches (20 + 5)', async ({ page }) => {
+    const errors = collectErrors(page)
+    const usage = usagePayload()
+    usage.quotas.documents = { used: 0, limit: 100, remaining: 100, period: 'total' }
+    await page.route('**/accounts/usage/', (route: Route) => route.fulfill({ json: usage }))
+
+    const batchSizes: number[] = []
+    let inFlight = 0
+    let maxInFlight = 0
+    let nextId = 98000
+    await page.route('**/library/documents/bulk_upload/', async (route: Route) => {
+      inFlight += 1
+      maxInFlight = Math.max(maxInFlight, inFlight)
+      const body = route.request().postData() ?? ''
+      const count = (body.match(/name="files"/g) ?? []).length
+      batchSizes.push(count)
+      await new Promise((r) => setTimeout(r, 150))
+      inFlight -= 1
+      const created = Array.from({ length: count }, (_, index) => ({
+        id: nextId++,
+        title: `f-${index}`,
+        folder: null,
+        index,
+      }))
+      await route.fulfill({ status: 201, json: { created, skipped: [], count } })
+    })
+    await stubStatuses(page, (ids) => ({
+      statuses: ids.map((id) => statusEntry(id, { status: 'extracting' })),
+      missing: [],
+    }))
+
+    await page.goto('/library')
+    await expect(page.getByRole('table', { name: 'Library items' })).toBeVisible()
+
+    // Drive the hidden webkitdirectory input with 25 File objects carrying webkitRelativePath.
+    await page.evaluate(() => {
+      const input = document.querySelector('input[webkitdirectory]') as HTMLInputElement
+      const dt = new DataTransfer()
+      for (let i = 1; i <= 25; i++) {
+        const file = new File(['%PDF-1.4\n%%EOF\n'], `paper-${i}.pdf`, { type: 'application/pdf' })
+        Object.defineProperty(file, 'webkitRelativePath', { value: `Corpus/Sub/paper-${i}.pdf` })
+        dt.items.add(file)
+      }
+      input.files = dt.files
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+
+    await expect(tray(page).getByTestId('upload-item')).toHaveCount(25)
+    await expect.poll(() => batchSizes.length, { timeout: 15_000 }).toBe(2)
+    expect(batchSizes).toEqual([20, 5])
+    expect(maxInFlight).toBe(1)
+    expect(errors).toEqual([])
+  })
+
+  test('an oversized file is refused before sending with zero network requests', async ({ page }) => {
+    const errors = collectErrors(page)
+    const usage = usagePayload()
+    usage.limits.max_upload_mb = 1
+    await page.route('**/accounts/usage/', (route: Route) => route.fulfill({ json: usage }))
+
+    let uploadRequests = 0
+    await page.route('**/library/documents/', (route: Route) => {
+      if (route.request().method() === 'POST') {
+        uploadRequests += 1
+        return route.fulfill({ status: 500, json: { detail: 'should not be called' } })
+      }
+      return route.continue()
+    })
+
+    const usageLoaded = page.waitForResponse((res) => res.url().includes('/accounts/usage/'))
+    await page.goto('/library')
+    await usageLoaded
+
+    const oversized = Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(1.5 * 1024 * 1024, 0x20)])
+    await page.locator('input[type="file"][accept*="pdf"]').setInputFiles({
+      name: 'too-big.pdf',
+      mimeType: 'application/pdf',
+      buffer: oversized,
+    })
+
+    await expect(page.getByText(/1 file wasn't uploaded/i)).toBeVisible()
+    await expect(page.getByText(/too-big\.pdf/i)).toBeVisible()
+    await expect(page.getByText(/1 MB per PDF/i)).toBeVisible()
+    await expect(tray(page)).toHaveCount(0)
+    expect(uploadRequests).toBe(0)
+    expect(errors).toEqual([])
+  })
+
+  test('a placeholder row appears at the top of the list and is replaced by the real row', async ({ page }) => {
+    const errors = collectErrors(page)
+    const id = 99988
+    let completed = false
+
+    await stubSingleUpload(page, id, 'graduating')
+    await page.route('**/library/documents/?*', async (route: Route) => {
+      if (route.request().method() !== 'GET') return route.continue()
+      const res = await route.fetch()
+      const list = (await res.json()) as Array<Record<string, unknown>>
+      if (completed && !list.some((d) => d.id === id)) {
+        list.unshift({
+          id,
+          title: 'graduating',
+          extracted_title: 'Placeholder Graduated Paper',
+          author: 'Test Author',
+          publication_year: 2026,
+          folder: null,
+          file: '/media/graduating.pdf',
+          file_url: '/media/graduating.pdf',
+          mime: 'application/pdf',
+          size_bytes: 15,
+          page_count: 4,
+          owner: 'e2e_owner',
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+          processing_status: 'completed',
+          processing_progress: 100,
+          my_role: 'owner',
+        })
+      }
+      await route.fulfill({ response: res, json: list })
+    })
+
+    let polls = 0
+    await stubStatuses(page, () => {
+      polls += 1
+      if (polls < 2) return { statuses: [statusEntry(id, { status: 'extracting' })], missing: [] }
+      completed = true
+      return {
+        statuses: [statusEntry(id, { status: 'completed', title: 'Placeholder Graduated Paper' })],
+        missing: [],
+      }
+    })
+
+    await page.goto('/library')
+    await page.locator('input[type="file"][accept*="pdf"]').setInputFiles(PDF('graduating.pdf'))
+
+    const table = page.getByRole('table', { name: 'Library items' })
+    const placeholder = table.getByTestId('upload-placeholder-row')
+    await expect(placeholder).toHaveCount(1)
+    await expect(placeholder).toContainText('graduating.pdf')
+    await expect(placeholder).toContainText('Reading text')
+    // Placeholder rows are not selectable.
+    await expect(placeholder.getByRole('checkbox')).toHaveCount(0)
+
+    // Once completed, the real row appears and the placeholder disappears with no duplicate.
+    await expect(table.locator(`[data-row-key="doc:${id}"]`)).toContainText('Placeholder Graduated Paper')
+    await expect(table.getByTestId('upload-placeholder-row')).toHaveCount(0)
+    expect(errors).toEqual([])
+  })
+
+  test('Open is enabled from metadata onwards in both the tray and placeholder row', async ({ page }) => {
+    const errors = collectErrors(page)
+    const id = 99989
+    let stage: 'ocr' | 'metadata' = 'ocr'
+
+    await stubSingleUpload(page, id, 'early-open')
+    await stubStatuses(page, () => ({
+      statuses: [
+        statusEntry(
+          id,
+          stage === 'ocr'
+            ? { status: 'ocr' }
+            : { status: 'metadata', title: 'Early Readable Paper' },
+        ),
+      ],
+      missing: [],
+    }))
+
+    await page.goto('/library')
+    await page.locator('input[type="file"][accept*="pdf"]').setInputFiles(PDF('early-open.pdf'))
+
+    const trayItem = tray(page).getByTestId('upload-item')
+    const placeholder = page.getByTestId('upload-placeholder-row')
+    await expect(trayItem).toContainText('Running OCR (scanned PDF)')
+    // Not readable yet during OCR.
+    await expect(trayItem.getByRole('button', { name: 'Open', exact: true })).toHaveCount(0)
+    await expect(placeholder.getByRole('button', { name: 'Open', exact: true })).toHaveCount(0)
+
+    // Advance to metadata: Open becomes available and title upgrades.
+    stage = 'metadata'
+    await expect(trayItem).toContainText('Early Readable Paper')
+    await expect(trayItem).toContainText('Ready to read · AI in a moment')
+    await expect(trayItem.getByRole('button', { name: 'Open', exact: true })).toBeVisible()
+    await expect(placeholder.getByRole('button', { name: 'Open', exact: true })).toBeVisible()
+
+    await trayItem.getByRole('button', { name: 'Open', exact: true }).click()
+    await expect(page).toHaveURL(new RegExp(`/doc/${id}$`))
     expect(errors).toEqual([])
   })
 })
