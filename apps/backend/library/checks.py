@@ -61,3 +61,34 @@ def check_removed_embedding_settings(app_configs=None, **kwargs):
             id="library.W002",
         ))
     return warnings
+
+
+@checks.register(checks.Tags.security, deploy=True)
+def check_r2_deploy_settings(app_configs=None, **kwargs):
+    """``library.W003`` / ``W004``: verify R2 credentials and private presigned URLs in deploy checks."""
+    if not getattr(settings, "USE_R2", False):
+        return []
+    warnings: list[checks.CheckMessage] = []
+    missing = [
+        env_name
+        for env_name, attr in (
+            ("R2_ACCESS_KEY_ID", "AWS_ACCESS_KEY_ID"),
+            ("R2_SECRET_ACCESS_KEY", "AWS_SECRET_ACCESS_KEY"),
+            ("R2_BUCKET_NAME", "AWS_STORAGE_BUCKET_NAME"),
+            ("R2_ENDPOINT_URL", "AWS_S3_ENDPOINT_URL"),
+        )
+        if not getattr(settings, attr, None)
+    ]
+    if missing:
+        warnings.append(checks.Warning(
+            f"USE_R2=1 but required R2 settings are missing: {', '.join(missing)}.",
+            hint="Set all R2_* environment variables before deploying.",
+            id="library.W003",
+        ))
+    if not getattr(settings, "AWS_QUERYSTRING_AUTH", True):
+        warnings.append(checks.Warning(
+            "R2_QUERYSTRING_AUTH is disabled; objects will be served with unsigned URLs.",
+            hint="Keep R2_QUERYSTRING_AUTH=True with a private R2 bucket in production.",
+            id="library.W004",
+        ))
+    return warnings

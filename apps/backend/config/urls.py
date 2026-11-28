@@ -20,8 +20,10 @@ from django.contrib import admin
 from django.urls import path, include
 
 from accounts.admin import throttled_admin_login
+from config.health import health_check
 
 urlpatterns = [
+    path("api/v1/health/", health_check, name="health-check"),
     path("_allauth/", include("allauth.headless.urls")),
     path("accounts/", include("allauth.urls")),
     path("api/v1/accounts/", include("accounts.urls")),
@@ -34,4 +36,5 @@ if settings.ADMIN_URL:
         path(settings.ADMIN_URL, admin.site.urls),
     ]
 
-urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+if settings.DEBUG and not settings.USE_R2:
+    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

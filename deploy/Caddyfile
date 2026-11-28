@@ -1,0 +1,8 @@
+{$API_DOMAIN} {
+    encode zstd gzip
+
+    reverse_proxy api:8000 {
+        # Flush Server-Sent Events (AI streaming chat) immediately without buffering.
+        flush_interval -1
+    }
+}

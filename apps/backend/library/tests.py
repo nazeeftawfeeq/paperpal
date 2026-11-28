@@ -5062,3 +5062,284 @@ class DocumentMetadataPatchTestCase(TestCase):
             self.assertEqual(res.status_code, expected_status)
         self.doc.refresh_from_db()
         self.assertEqual(self.doc.extracted_title, "")
+
+
+class HealthCheckTestCase(TestCase):
+    """`GET /api/v1/health/`: unauthenticated DB + Redis readiness probe."""
+
+    url = "/api/v1/health/"
+
+    def test_healthy_returns_200_without_auth(self):
+        with mock.patch("config.health._check_redis", return_value=True):
+            res = self.client.get(self.url)
+        self.assertEqual(res.status_code, 200)
+        self.assertIn("no-store", res["Cache-Control"])
+        self.assertEqual(
+            res.json(),
+            {"status": "ok", "checks": {"database": "ok", "redis": "ok"}},
+        )
+
+    def test_redis_failure_returns_503_without_leaking_error(self):
+        fake_client = mock.MagicMock()
+        fake_client.ping.side_effect = RuntimeError("redis://secret-password@host:6379 refused")
+        with mock.patch("config.health.redis.Redis.from_url", return_value=fake_client):
+            with self.assertLogs("config.health", level="ERROR"):
+                res = self.client.get(self.url)
+        self.assertEqual(res.status_code, 503)
+        self.assertEqual(
+            res.json(),
+            {"status": "error", "checks": {"database": "ok", "redis": "error"}},
+        )
+        self.assertNotIn("secret-password", res.content.decode())
+        fake_client.close.assert_called_once()
+
+    def test_database_failure_returns_503_without_leaking_error(self):
+        with (
+            mock.patch("config.health._check_database", return_value=False),
+            mock.patch("config.health._check_redis", return_value=True),
+        ):
+            res = self.client.get(self.url)
+        self.assertEqual(res.status_code, 503)
+        self.assertEqual(
+            res.json(),
+            {"status": "error", "checks": {"database": "error", "redis": "ok"}},
+        )
+
+    def test_rejects_post(self):
+        res = self.client.post(self.url)
+        self.assertEqual(res.status_code, 405)
+
+    @override_settings(SECURE_SSL_REDIRECT=True, SECURE_REDIRECT_EXEMPT=[r"^api/v1/health/$"])
+    def test_exempt_from_ssl_redirect_for_internal_container_probes(self):
+        with mock.patch("config.health._check_redis", return_value=True):
+            res = self.client.get(self.url)
+        self.assertEqual(res.status_code, 200)
+
+
+class ProductionHardeningTestCase(TestCase):
+    """Production settings, private R2 presigned URLs, check --deploy, and export re-signing."""
+
+    PROD_SECRET = "p0r1o2d3-4s5e6c7r8e9t-0k1e2y3-4f5o6r7-8d9e0p1l2o3y4-5c6h7e8c9k0"
+
+    def _run_python(self, code: str, **env):
+        import os
+        import subprocess
+        import sys
+        from django.conf import settings as django_settings
+
+        base_env = {
+            **os.environ,
+            "DEBUG": "False",
+            "SECRET_KEY": self.PROD_SECRET,
+            "DATABASE_URL": "postgres://u:p@localhost:5432/db",
+            "ALLOWED_HOSTS": "api.paperpal.example.com",
+            "FRONTEND_URL": "https://paperpal.example.com",
+            "CORS_ORIGINS": "",
+            "CSRF_TRUSTED_ORIGINS": "",
+            "USE_R2": "0",
+            "SENTRY_DSN": "",
+            "R2_PUBLIC_BASE": "",
+            "R2_QUERYSTRING_AUTH": "",
+            "SECURE_PROXY_SSL_HEADER": "",
+            "SECURE_SSL_REDIRECT": "",
+            "SECURE_HSTS_SECONDS": "",
+            "SECURE_HSTS_INCLUDE_SUBDOMAINS": "",
+            "SECURE_HSTS_PRELOAD": "",
+            "SESSION_COOKIE_DOMAIN": "",
+            "CSRF_COOKIE_DOMAIN": "",
+            "DB_CONN_MAX_AGE": "",
+        }
+        base_env.update(env)
+        return subprocess.run(
+            [sys.executable, "-c", code],
+            cwd=django_settings.BASE_DIR,
+            env=base_env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+
+    def test_production_defaults_and_cors_isolation(self):
+        import json
+
+        code = (
+            "import json, config.settings as s; "
+            "print(json.dumps({"
+            "'proxy': list(s.SECURE_PROXY_SSL_HEADER) if s.SECURE_PROXY_SSL_HEADER else None,"
+            "'ssl_redirect': s.SECURE_SSL_REDIRECT,"
+            "'hsts': s.SECURE_HSTS_SECONDS,"
+            "'hsts_sub': s.SECURE_HSTS_INCLUDE_SUBDOMAINS,"
+            "'hsts_preload': s.SECURE_HSTS_PRELOAD,"
+            "'sess_secure': s.SESSION_COOKIE_SECURE,"
+            "'sess_httponly': s.SESSION_COOKIE_HTTPONLY,"
+            "'csrf_secure': s.CSRF_COOKIE_SECURE,"
+            "'conn_max_age': s.DATABASES['default']['CONN_MAX_AGE'],"
+            "'conn_health': s.DATABASES['default']['CONN_HEALTH_CHECKS'],"
+            "'cors': s.CORS_ALLOWED_ORIGINS,"
+            "'csrf_trusted': s.CSRF_TRUSTED_ORIGINS,"
+            "'staticfiles': s.STORAGES['staticfiles']['BACKEND'],"
+            "'whitenoise': 'whitenoise.middleware.WhiteNoiseMiddleware' in s.MIDDLEWARE,"
+            "}))"
+        )
+        r = self._run_python(code)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        data = json.loads(r.stdout)
+        self.assertEqual(data["proxy"], ["HTTP_X_FORWARDED_PROTO", "https"])
+        self.assertTrue(data["ssl_redirect"])
+        self.assertEqual(data["hsts"], 31536000)
+        self.assertTrue(data["hsts_sub"])
+        self.assertTrue(data["hsts_preload"])
+        self.assertTrue(data["sess_secure"])
+        self.assertTrue(data["sess_httponly"])
+        self.assertTrue(data["csrf_secure"])
+        self.assertEqual(data["conn_max_age"], 60)
+        self.assertTrue(data["conn_health"])
+        self.assertEqual(
+            data["cors"],
+            ["https://paperpal.example.com", "chrome-extension://mmiklkblpnbgbfefbgdlojnmfmnbblip"],
+        )
+        self.assertEqual(data["csrf_trusted"], ["https://paperpal.example.com"])
+        self.assertEqual(data["staticfiles"], "whitenoise.storage.CompressedManifestStaticFilesStorage")
+        self.assertTrue(data["whitenoise"])
+
+    def test_private_r2_presigned_urls_ignore_public_base(self):
+        import json
+
+        code = (
+            "import json, config.settings as s; "
+            "print(json.dumps({"
+            "'auth': s.AWS_QUERYSTRING_AUTH,"
+            "'expire': s.AWS_QUERYSTRING_EXPIRE,"
+            "'custom_domain': s.AWS_S3_CUSTOM_DOMAIN,"
+            "'backend': s.STORAGES['default']['BACKEND'],"
+            "}))"
+        )
+        r = self._run_python(
+            code,
+            USE_R2="1",
+            R2_ACCESS_KEY_ID="k",
+            R2_SECRET_ACCESS_KEY="s",
+            R2_BUCKET_NAME="paperpal-prod",
+            R2_ENDPOINT_URL="https://acct.r2.cloudflarestorage.com",
+            R2_PUBLIC_BASE="https://pub-old.r2.dev",
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        data = json.loads(r.stdout)
+        self.assertTrue(data["auth"])
+        self.assertEqual(data["expire"], 3600)
+        self.assertIsNone(data["custom_domain"])
+        self.assertEqual(data["backend"], "storages.backends.s3boto3.S3Boto3Storage")
+
+    def test_production_security_env_overrides(self):
+        import json
+
+        code = (
+            "import json, config.settings as s; "
+            "print(json.dumps({"
+            "'proxy': list(s.SECURE_PROXY_SSL_HEADER) if s.SECURE_PROXY_SSL_HEADER else None,"
+            "'ssl_redirect': s.SECURE_SSL_REDIRECT,"
+            "'hsts': s.SECURE_HSTS_SECONDS,"
+            "'hsts_preload': s.SECURE_HSTS_PRELOAD,"
+            "'sess_domain': s.SESSION_COOKIE_DOMAIN,"
+            "'csrf_domain': s.CSRF_COOKIE_DOMAIN,"
+            "'csrf_trusted': s.CSRF_TRUSTED_ORIGINS,"
+            "'conn_max_age': s.DATABASES['default']['CONN_MAX_AGE'],"
+            "}))"
+        )
+        r = self._run_python(
+            code,
+            SECURE_PROXY_SSL_HEADER="HTTP_X_CUSTOM_PROTO,https",
+            SECURE_SSL_REDIRECT="False",
+            SECURE_HSTS_SECONDS="3600",
+            SECURE_HSTS_PRELOAD="False",
+            SESSION_COOKIE_DOMAIN=".paperpal.example.com",
+            CSRF_TRUSTED_ORIGINS="https://paperpal.example.com,https://api.paperpal.example.com",
+            DB_CONN_MAX_AGE="30",
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        data = json.loads(r.stdout)
+        self.assertEqual(data["proxy"], ["HTTP_X_CUSTOM_PROTO", "https"])
+        self.assertFalse(data["ssl_redirect"])
+        self.assertEqual(data["hsts"], 3600)
+        self.assertFalse(data["hsts_preload"])
+        self.assertEqual(data["sess_domain"], ".paperpal.example.com")
+        self.assertEqual(data["csrf_domain"], ".paperpal.example.com")
+        self.assertEqual(
+            data["csrf_trusted"],
+            ["https://paperpal.example.com", "https://api.paperpal.example.com"],
+        )
+        self.assertEqual(data["conn_max_age"], 30)
+
+    def test_manage_check_deploy_passes_cleanly_in_prod_config(self):
+        import os
+        import subprocess
+        import sys
+        from django.conf import settings as django_settings
+
+        env = {
+            **os.environ,
+            "DEBUG": "False",
+            "SECRET_KEY": self.PROD_SECRET,
+            "DATABASE_URL": "postgres://u:p@localhost:5432/db",
+            "ALLOWED_HOSTS": "api.paperpal.example.com",
+            "FRONTEND_URL": "https://paperpal.example.com",
+            "USE_R2": "1",
+            "R2_ACCESS_KEY_ID": "k",
+            "R2_SECRET_ACCESS_KEY": "s",
+            "R2_BUCKET_NAME": "paperpal-prod",
+            "R2_ENDPOINT_URL": "https://acct.r2.cloudflarestorage.com",
+            "SENTRY_DSN": "",
+        }
+        r = subprocess.run(
+            [sys.executable, "manage.py", "check", "--deploy", "--fail-level", "WARNING"],
+            cwd=django_settings.BASE_DIR,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(r.returncode, 0, r.stdout + "\n" + r.stderr)
+
+    def test_r2_deploy_check_warns_on_missing_creds_or_public_mode(self):
+        from library.checks import check_r2_deploy_settings
+
+        with override_settings(
+            USE_R2=True,
+            AWS_ACCESS_KEY_ID="",
+            AWS_SECRET_ACCESS_KEY="s",
+            AWS_STORAGE_BUCKET_NAME="b",
+            AWS_S3_ENDPOINT_URL="https://acct.r2.cloudflarestorage.com",
+            AWS_QUERYSTRING_AUTH=False,
+        ):
+            ids = [w.id for w in check_r2_deploy_settings()]
+        self.assertIn("library.W003", ids)
+        self.assertIn("library.W004", ids)
+
+    @override_settings(USE_R2=True, AWS_QUERYSTRING_AUTH=True)
+    def test_export_status_resigns_private_r2_url(self):
+        user = User.objects.create_user(username="r2exporter", password="testpass123")
+        client = APIClient()
+        client.force_authenticate(user=user)
+        file_path = f"exports/{user.id}/paper_annotated.pdf"
+        task_result = mock.MagicMock(
+            state="SUCCESS",
+            result={
+                "success": True,
+                "file_path": file_path,
+                "download_url": "https://acct.r2.cloudflarestorage.com/old-expired-sig",
+            },
+        )
+        with (
+            mock.patch("celery.result.AsyncResult", return_value=task_result),
+            mock.patch(
+                "library.views.exports.default_storage.url",
+                return_value="https://acct.r2.cloudflarestorage.com/paperpal-prod/exports/fresh-sig",
+            ) as mock_url,
+        ):
+            res = client.get("/api/v1/library/exports/r2-task-1/")
+        self.assertEqual(res.status_code, 200)
+        mock_url.assert_called_once_with(file_path)
+        self.assertEqual(
+            res.data["download_url"],
+            "https://acct.r2.cloudflarestorage.com/paperpal-prod/exports/fresh-sig",
+        )

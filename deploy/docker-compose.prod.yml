@@ -1,0 +1,139 @@
+# PaperPal production stack (Hetzner VPS: Caddy + Gunicorn + Celery worker/beat + Redis)
+# Usage:
+#   cp deploy/.env.prod.example deploy/.env.prod   # fill in real values
+#   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod up -d --build
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-backend: &backend-common
+  image: ${BACKEND_IMAGE:-paperpal-backend:local}
+  build:
+    context: ../apps/backend
+    dockerfile: Dockerfile
+  env_file:
+    - ${ENV_FILE:-.env.prod}
+  restart: unless-stopped
+  logging: *default-logging
+  networks:
+    - paperpal
+
+services:
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "no", "--maxmemory", "128mb", "--maxmemory-policy", "noeviction"]
+    restart: unless-stopped
+    mem_limit: 192m
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    logging: *default-logging
+    networks:
+      - paperpal
+
+  api:
+    <<: *backend-common
+    depends_on:
+      redis:
+        condition: service_healthy
+    mem_limit: 512m
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/', timeout=5)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 25s
+
+  worker:
+    <<: *backend-common
+    command:
+      [
+        "celery",
+        "-A",
+        "config",
+        "worker",
+        "--loglevel=info",
+        "--concurrency=2",
+        "--max-tasks-per-child=100",
+      ]
+    environment:
+      # Keep OCR single-threaded per task so scanned PDFs stay within the 4 GB VPS budget.
+      OCR_JOBS: "1"
+    depends_on:
+      redis:
+        condition: service_healthy
+    mem_limit: 1024m
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "celery -A config inspect ping --destination celery@$$HOSTNAME --timeout 10 | grep -q pong",
+        ]
+      interval: 60s
+      timeout: 15s
+      retries: 3
+      start_period: 30s
+
+  beat:
+    <<: *backend-common
+    command:
+      [
+        "celery",
+        "-A",
+        "config",
+        "beat",
+        "--loglevel=info",
+        "--schedule",
+        "/tmp/celerybeat-schedule",
+      ]
+    depends_on:
+      redis:
+        condition: service_healthy
+    mem_limit: 256m
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      API_DOMAIN: ${API_DOMAIN:?Set API_DOMAIN in deploy/.env.prod (e.g. api.paperpal.example.com)}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      api:
+        condition: service_healthy
+    mem_limit: 128m
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:2019/config/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging: *default-logging
+    networks:
+      - paperpal
+
+volumes:
+  caddy_data:
+  caddy_config:
+
+networks:
+  paperpal:
+    driver: bridge

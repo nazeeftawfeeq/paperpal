@@ -64,6 +64,20 @@ jobs:
       - name: Check migrations
         run: python manage.py makemigrations --check --dry-run
 
+      - name: Check production deploy settings
+        env:
+          DEBUG: "False"
+          SECRET_KEY: "ci-deploy-check-secret-key-with-plenty-of-unique-characters-0123456789"
+          ALLOWED_HOSTS: "api.paperpal.example.com"
+          FRONTEND_URL: "https://paperpal.example.com"
+          USE_R2: "1"
+          R2_ACCESS_KEY_ID: "ci-r2-key"
+          R2_SECRET_ACCESS_KEY: "ci-r2-secret"
+          R2_BUCKET_NAME: "paperpal-prod"
+          R2_ENDPOINT_URL: "https://ci.r2.cloudflarestorage.com"
+          SENTRY_DSN: ""
+        run: python manage.py check --deploy --fail-level WARNING
+
       - name: Run Django tests
         run: python manage.py test --verbosity=2
 

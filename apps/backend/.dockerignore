@@ -1,0 +1,29 @@
+# Python / venv / caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Local secrets & runtime artifacts
+.env
+.env.*
+!.env.example
+staticfiles/
+media/
+documents/
+diagnostics/
+demo-papers/
+eval-results/
+celerybeat-schedule*
+celerybeat.pid
+*.sqlite3
+*.log
+*.pdf
+
+# VCS / IDE
+.git/
+.gitignore
+.vscode/
+.idea/
