@@ -23,10 +23,11 @@ from contextlib import contextmanager
 from typing import Any, Callable, Iterable, Optional, Sequence
 from unittest import mock
 
+from library.models import EMBEDDING_DIMENSIONS
 from library.services import llm
 
 LLM_CLIENT_TARGET = "library.services.llm.get_client"
-EMBEDDING_DIM = 1536
+EMBEDDING_DIM = EMBEDDING_DIMENSIONS
 
 
 def unit_vector(*head: float, dim: int = EMBEDDING_DIM) -> list[float]:
@@ -260,6 +261,8 @@ class FakeLLM:
         *,
         default_vector: Optional[Sequence[float]] = None,
         prompt_tokens: int = 10,
+        cost: Optional[float] = None,
+        host: Optional[str] = None,
     ) -> None:
         fallback = list(default_vector) if default_vector is not None else unit_vector(1.0)
 
@@ -276,6 +279,8 @@ class FakeLLM:
                 for idx in range(len(inputs))
             ]
             response.usage.prompt_tokens = prompt_tokens
+            response.usage.cost = cost
+            response.provider = host
             return response
 
         self.client.embeddings.create.side_effect = _create_embeddings
