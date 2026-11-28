@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { X, Copy, Download, CheckCircle } from 'lucide-react';
 import { getCitation } from '../../lib/api';
 import type { CitationStyle, Document } from '../../lib/api';
@@ -49,22 +49,7 @@ export function CitationsModal({ isOpen, onClose, document: doc }: CitationsModa
     };
   }, [isOpen, onClose]);
 
-  // Fetch citation when modal opens or style changes
-  useEffect(() => {
-    if (isOpen) {
-      fetchCitation(selectedStyle);
-    }
-  }, [isOpen, selectedStyle, doc.id]);
-
-  // Reset copied state after 2 seconds
-  useEffect(() => {
-    if (copied) {
-      const timer = setTimeout(() => setCopied(false), 2000);
-      return () => clearTimeout(timer);
-    }
-  }, [copied]);
-
-  const fetchCitation = async (style: CitationStyle) => {
+  const fetchCitation = useCallback(async (style: CitationStyle) => {
     setLoading(true);
     setError(null);
     try {
@@ -76,7 +61,22 @@ export function CitationsModal({ isOpen, onClose, document: doc }: CitationsModa
     } finally {
       setLoading(false);
     }
-  };
+  }, [doc.id]);
+
+  // Fetch citation when modal opens or style changes
+  useEffect(() => {
+    if (isOpen) {
+      fetchCitation(selectedStyle);
+    }
+  }, [isOpen, selectedStyle, fetchCitation]);
+
+  // Reset copied state after 2 seconds
+  useEffect(() => {
+    if (copied) {
+      const timer = setTimeout(() => setCopied(false), 2000);
+      return () => clearTimeout(timer);
+    }
+  }, [copied]);
 
   const handleCopyToClipboard = async () => {
     try {

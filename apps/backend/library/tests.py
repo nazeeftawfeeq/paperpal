@@ -947,51 +947,25 @@ from unittest import mock
 from django.test import override_settings
 
 from .models import AIConversation, WebClip
+from .testing import (
+    FakeLLM,
+    LLM_CLIENT_TARGET as LLM_CLIENT,
+    MockLLMMixin,
+    make_pdf_bytes as _pdf_bytes,
+    make_stream_chunks as _fake_stream_chunks,
+    mock_llm,
+    unit_vector as _vec,
+)
 
 CLIP_URL = "/api/v1/library/documents/clip_from_web/"
 CHAT_URL = "/api/v1/library/ai-conversations/chat_with_content/"
 
 
-LLM_CLIENT = "library.services.llm.get_client"
-
-
 def _fake_openai_client():
-    """A stand-in for the OpenAI client (patch LLM_CLIENT) whose chat completion returns a fixed answer."""
-    client = mock.MagicMock()
-    completion = mock.MagicMock()
-    completion.model = "gpt-4o-mini"
-    completion.choices = [mock.MagicMock(message=mock.MagicMock(content="fake answer"))]
-    completion.usage.prompt_tokens = 30
-    completion.usage.completion_tokens = 12
-    client.chat.completions.create.return_value = completion
+    """Backwards-compatible wrapper around the shared FakeLLM client."""
+    client = FakeLLM().client
+    client.embeddings.create.side_effect = None
     return client
-
-
-def _fake_stream_chunks(parts, *, model="gpt-4o-mini", prompt_tokens=30, completion_tokens=12, fail_after=None):
-    """A stand-in for OpenAI's streaming chat completion response (with a final usage-only chunk)."""
-    class _Stream:
-        def __init__(self):
-            self.closed = False
-
-        def close(self):
-            self.closed = True
-
-        def __iter__(self):
-            for idx, text in enumerate(parts):
-                if fail_after is not None and idx >= fail_after:
-                    raise RuntimeError("upstream secret stack detail")
-                chunk = mock.MagicMock()
-                chunk.model = model
-                chunk.usage = None
-                chunk.choices = [mock.MagicMock(delta=mock.MagicMock(content=text))]
-                yield chunk
-            final = mock.MagicMock()
-            final.model = model
-            final.choices = []
-            final.usage = mock.MagicMock(prompt_tokens=prompt_tokens, completion_tokens=completion_tokens)
-            yield final
-
-    return _Stream()
 
 
 def _parse_sse(streaming_response) -> list[tuple[str, dict]]:
@@ -1428,11 +1402,6 @@ class LLMServiceTestCase(TestCase):
         return self._user
 
 
-def _vec(*head):
-    """A 1536-dim vector starting with ``head`` (rest zeros)."""
-    return list(head) + [0.0] * (1536 - len(head))
-
-
 @override_settings(OPENAI_API_KEY="test-key", ENABLE_EMBEDDINGS=True)
 class RAGTestCase(TestCase):
     def setUp(self):
@@ -1787,19 +1756,6 @@ class BulkUploadTestCase(TestCase):
         self.assertEqual([(c["title"], c["index"]) for c in r.data["created"]], [("a", 1), ("b", 2)])
         self.assertEqual(r.data["skipped"], [{"name": "notes.txt", "reason": "Not a PDF"}])
         self.assertNotEqual(r.data["created"][0]["folder"], r.data["created"][1]["folder"])
-
-
-def _pdf_bytes(text=None):
-    """A one-page PDF: blank (like a scan with no text layer) or with ``text``."""
-    import io as _io
-    from reportlab.pdfgen import canvas
-    buf = _io.BytesIO()
-    c = canvas.Canvas(buf)
-    if text:
-        c.drawString(72, 720, text)
-    c.showPage()
-    c.save()
-    return buf.getvalue()
 
 
 @override_settings(OPENAI_API_KEY="test-key", ENABLE_OCR=True, OCR_STRATEGY="smart", OCR_MIN_CHARS_PER_PAGE=10)
@@ -2785,3 +2741,907 @@ class AnnotationCommentsTestCase(TestCase):
     def test_human_chat_endpoint_is_removed(self):
         r = self.as_user(self.owner).get("/api/v1/library/chat-messages/")
         self.assertEqual(r.status_code, 404)
+
+
+@override_settings(OPENAI_API_KEY="test-key")
+class LLMFixtureAndNetworkGuardTestCase(TestCase):
+    """Unmocked AI calls fail fast under PaperPalTestRunner; mock_llm/MockLLMMixin handle all wrappers."""
+
+    def test_unmocked_llm_calls_are_blocked_by_test_runner(self):
+        from .services import llm
+
+        for call in (
+            lambda: llm.chat([{"role": "user", "content": "hi"}], purpose="guard"),
+            lambda: list(llm.chat_stream([{"role": "user", "content": "hi"}], purpose="guard")),
+            lambda: llm.embed(["hello"], purpose="guard"),
+            lambda: llm.transcribe(mock.MagicMock(), purpose="guard"),
+        ):
+            with self.subTest(call=call):
+                with self.assertRaisesRegex(RuntimeError, "Unmocked AI client call blocked"):
+                    call()
+
+    def test_mock_llm_context_manager_mocks_all_wrappers_and_captures_usage(self):
+        from .services import llm
+
+        with mock_llm(chat_text="ok", transcript_text="spoken", transcript_duration=2.25) as fake:
+            chat_res = llm.chat([{"role": "user", "content": "q"}], purpose="rag")
+            self.assertEqual(chat_res.text, "ok")
+
+            fake.set_stream(["a", "b"])
+            stream = llm.chat_stream([{"role": "user", "content": "q"}], purpose="rag_stream")
+            self.assertEqual(list(stream), ["a", "b"])
+
+            vecs = llm.embed(["one", "two"], purpose="embed_test")
+            self.assertEqual(len(vecs), 2)
+            self.assertEqual(len(vecs[0]), 1536)
+
+            tr = llm.transcribe(mock.MagicMock(), purpose="voice_query")
+            self.assertEqual((tr.text, tr.duration), ("spoken", 2.25))
+
+            self.assertEqual([u.purpose for u in fake.usages], ["rag", "rag_stream", "embed_test", "voice_query"])
+
+
+class PermissionsAndSharingTestCase(TestCase):
+    """Role matrix (owner/commenter/viewer/stranger/anonymous) across documents, folders, and shares."""
+
+    def setUp(self):
+        from .models import DocumentShare, Folder, FolderShare, ProcessingStatus
+
+        self.owner = User.objects.create_user(username="perm_owner", email="po@example.com", password="testpass123")
+        self.commenter = User.objects.create_user(username="perm_comm", email="pc@example.com", password="testpass123")
+        self.viewer = User.objects.create_user(username="perm_view", email="pv@example.com", password="testpass123")
+        self.stranger = User.objects.create_user(username="perm_str", email="ps@example.com", password="testpass123")
+
+        self.folder = Folder.objects.create(owner=self.owner, name="Research")
+        self.sub = Folder.objects.create(owner=self.owner, name="Sub", parent=self.folder)
+        self.doc = Document.objects.create(
+            owner=self.owner,
+            title="Paper",
+            processing_status=ProcessingStatus.COMPLETED,
+            file=SimpleUploadedFile("paper.pdf", _pdf_bytes("hello"), content_type="application/pdf"),
+        )
+        self.nested_doc = Document.objects.create(
+            owner=self.owner,
+            folder=self.sub,
+            title="Nested",
+            processing_status=ProcessingStatus.COMPLETED,
+            file=SimpleUploadedFile("nested.pdf", _pdf_bytes("nested"), content_type="application/pdf"),
+        )
+        self.addCleanup(lambda: self.doc.file.storage.delete(self.doc.file.name))
+        self.addCleanup(lambda: self.nested_doc.file.storage.delete(self.nested_doc.file.name))
+
+        DocumentShare.objects.create(document=self.doc, user=self.commenter, role="commenter", created_by=self.owner)
+        DocumentShare.objects.create(document=self.doc, user=self.viewer, role="viewer", created_by=self.owner)
+        FolderShare.objects.create(folder=self.folder, user=self.viewer, role="viewer", created_by=self.owner)
+        FolderShare.objects.create(folder=self.folder, user=self.commenter, role="commenter", created_by=self.owner)
+
+    def client_for(self, user):
+        c = APIClient()
+        if user is not None:
+            c.force_authenticate(user=user)
+        return c
+
+    def test_document_crud_and_list_matrix_across_roles(self):
+        doc_url = f"/api/v1/library/documents/{self.doc.id}/"
+
+        # Anonymous gets 401
+        self.assertEqual(self.client_for(None).get(doc_url).status_code, 401)
+        self.assertEqual(self.client_for(None).get("/api/v1/library/documents/").status_code, 401)
+
+        # Stranger gets 404 on detail/annotations/PATCH/DELETE and sees nothing in list
+        stranger_c = self.client_for(self.stranger)
+        self.assertEqual(stranger_c.get(doc_url).status_code, 404)
+        self.assertEqual(stranger_c.get(f"{doc_url}annotations/").status_code, 404)
+        self.assertEqual(stranger_c.patch(doc_url, {"title": "Hacked"}, format="json").status_code, 404)
+        self.assertEqual(stranger_c.delete(doc_url).status_code, 404)
+        self.assertEqual(stranger_c.get("/api/v1/library/documents/?view=all").data, [])
+
+        # Viewer & commenter can GET detail & annotations, see it in shared-with-me/all (not home),
+        # and cannot PATCH or DELETE.
+        for user, expected_role in ((self.viewer, "viewer"), (self.commenter, "commenter")):
+            c = self.client_for(user)
+            detail = c.get(doc_url)
+            self.assertEqual(detail.status_code, 200)
+            self.assertEqual(detail.data["my_role"], expected_role)
+            self.assertEqual(c.get(f"{doc_url}annotations/").status_code, 200)
+            self.assertEqual([d["id"] for d in c.get("/api/v1/library/documents/").data], [])
+            self.assertEqual(
+                [d["id"] for d in c.get("/api/v1/library/documents/?view=shared-with-me").data],
+                [self.doc.id],
+            )
+            self.assertIn(self.doc.id, [d["id"] for d in c.get("/api/v1/library/documents/?view=all").data])
+            self.assertEqual(c.patch(doc_url, {"title": "Nope"}, format="json").status_code, 403)
+            self.assertEqual(c.delete(doc_url).status_code, 403)
+
+        # Owner can GET (my_role="owner"), PATCH, and DELETE
+        owner_c = self.client_for(self.owner)
+        self.assertEqual(owner_c.get(doc_url).data["my_role"], "owner")
+        self.assertEqual(owner_c.patch(doc_url, {"title": "Renamed"}, format="json").status_code, 200)
+        self.assertEqual(owner_c.delete(doc_url).status_code, 204)
+
+    def test_folder_crud_and_list_matrix_across_roles(self):
+        url = f"/api/v1/library/folders/{self.folder.id}/"
+
+        self.assertEqual(self.client_for(None).get(url).status_code, 401)
+        stranger_c = self.client_for(self.stranger)
+        self.assertEqual(stranger_c.get(url).status_code, 404)
+        self.assertEqual(stranger_c.patch(url, {"name": "X"}, format="json").status_code, 404)
+        self.assertEqual(stranger_c.delete(url).status_code, 404)
+
+        for user in (self.viewer, self.commenter):
+            c = self.client_for(user)
+            self.assertEqual(c.get(url).status_code, 200)
+            self.assertEqual([f["id"] for f in c.get("/api/v1/library/folders/?view=home").data], [])
+            self.assertIn(self.folder.id, [f["id"] for f in c.get("/api/v1/library/folders/?view=shared-with-me").data])
+            self.assertEqual(c.patch(url, {"name": "Nope"}, format="json").status_code, 403)
+            self.assertEqual(c.delete(url).status_code, 403)
+
+        owner_c = self.client_for(self.owner)
+        self.assertEqual(owner_c.patch(url, {"name": "Renamed"}, format="json").status_code, 200)
+
+    def test_only_owner_can_create_document_or_folder_shares(self):
+        for actor in (self.commenter, self.viewer, self.stranger):
+            c = self.client_for(actor)
+            r_doc = c.post(
+                "/api/v1/library/document-shares/",
+                {"document": self.doc.id, "user_id": self.stranger.id, "role": "viewer"},
+                format="json",
+            )
+            r_folder = c.post(
+                "/api/v1/library/folder-shares/",
+                {"folder": self.folder.id, "user_id": self.stranger.id, "role": "viewer"},
+                format="json",
+            )
+            self.assertEqual(r_doc.status_code, 403)
+            self.assertEqual(r_folder.status_code, 403)
+
+    def test_folder_share_cascades_create_and_delete(self):
+        from .models import DocumentShare, FolderShare
+
+        owner_c = self.client_for(self.owner)
+        created = owner_c.post(
+            "/api/v1/library/folder-shares/",
+            {"folder": self.folder.id, "user_id": self.stranger.id, "role": "commenter"},
+            format="json",
+        )
+        self.assertEqual(created.status_code, 201, created.data)
+        self.assertTrue(FolderShare.objects.filter(folder=self.sub, user=self.stranger, role="commenter").exists())
+        self.assertTrue(DocumentShare.objects.filter(document=self.nested_doc, user=self.stranger, role="commenter").exists())
+
+        deleted = owner_c.delete(f"/api/v1/library/folder-shares/{created.data['id']}/")
+        self.assertEqual(deleted.status_code, 204)
+        self.assertFalse(FolderShare.objects.filter(folder=self.sub, user=self.stranger).exists())
+        self.assertFalse(DocumentShare.objects.filter(document=self.nested_doc, user=self.stranger).exists())
+
+    def test_document_share_auto_shares_ancestors_and_cleans_up_on_revoke(self):
+        from .models import FolderShare
+
+        owner_c = self.client_for(self.owner)
+        created = owner_c.post(
+            "/api/v1/library/document-shares/",
+            {"document": self.nested_doc.id, "user_id": self.stranger.id, "role": "viewer"},
+            format="json",
+        )
+        self.assertEqual(created.status_code, 201, created.data)
+        self.assertTrue(FolderShare.objects.filter(folder=self.sub, user=self.stranger).exists())
+        self.assertTrue(FolderShare.objects.filter(folder=self.folder, user=self.stranger).exists())
+
+        # Revoking the only shared doc cleans up ancestor folder shares too.
+        self.assertEqual(owner_c.delete(f"/api/v1/library/document-shares/{created.data['id']}/").status_code, 204)
+        self.assertFalse(FolderShare.objects.filter(folder=self.sub, user=self.stranger).exists())
+        self.assertFalse(FolderShare.objects.filter(folder=self.folder, user=self.stranger).exists())
+
+    def test_remove_my_access_and_share_listings(self):
+        from .models import DocumentShare, FolderShare
+
+        # Stranger cannot remove non-existent access and sees empty share lists.
+        stranger_c = self.client_for(self.stranger)
+        self.assertEqual(
+            stranger_c.delete(f"/api/v1/library/document-shares/document/{self.doc.id}/remove-my-access/").status_code,
+            404,
+        )
+        self.assertEqual(
+            stranger_c.delete(f"/api/v1/library/folder-shares/folder/{self.folder.id}/remove-my-access/").status_code,
+            404,
+        )
+        self.assertEqual(stranger_c.get(f"/api/v1/library/document-shares/?document={self.doc.id}").data, [])
+        self.assertEqual(stranger_c.get(f"/api/v1/library/folder-shares/?folder={self.folder.id}").data, [])
+        self.assertEqual(
+            stranger_c.get(f"/api/v1/library/folder-shares/folder/{self.folder.id}/all-shares/").status_code,
+            403,
+        )
+
+        # SharedWithMeView & SharedByMeView
+        swm = self.client_for(self.viewer).get("/api/v1/library/shared/with-me/")
+        self.assertEqual(swm.status_code, 200)
+        self.assertEqual([d["id"] for d in swm.data["documents"]], [self.doc.id])
+        self.assertEqual(swm.data["documents"][0]["share_info"]["role"], "viewer")
+        self.assertEqual([f["id"] for f in swm.data["folders"]], [self.folder.id])
+
+        sbm = self.client_for(self.owner).get("/api/v1/library/shared/by-me/")
+        self.assertEqual(sbm.status_code, 200)
+        self.assertEqual(len(sbm.data["document_shares"]), 2)
+        self.assertEqual(len(sbm.data["folder_shares"]), 2)
+
+        # Viewer sees all-shares forbidden; owner sees it.
+        self.assertEqual(
+            self.client_for(self.viewer).get(f"/api/v1/library/folder-shares/folder/{self.folder.id}/all-shares/").status_code,
+            403,
+        )
+        all_sh = self.client_for(self.owner).get(f"/api/v1/library/folder-shares/folder/{self.folder.id}/all-shares/")
+        self.assertEqual(all_sh.status_code, 200)
+        self.assertEqual(all_sh.data["total_folder_shares"], 2)
+
+        # Viewer removes own access from document and folder.
+        viewer_c = self.client_for(self.viewer)
+        self.assertEqual(
+            viewer_c.delete(f"/api/v1/library/document-shares/document/{self.doc.id}/remove-my-access/").status_code,
+            204,
+        )
+        self.assertFalse(DocumentShare.objects.filter(document=self.doc, user=self.viewer).exists())
+        self.assertEqual(
+            viewer_c.delete(f"/api/v1/library/folder-shares/folder/{self.folder.id}/remove-my-access/").status_code,
+            204,
+        )
+        self.assertFalse(FolderShare.objects.filter(folder=self.folder, user=self.viewer).exists())
+
+
+class UploadValidationTestCase(TestCase):
+    """Single and bulk document upload validation, folder ownership checks, and task queueing."""
+
+    def setUp(self):
+        from .models import Folder, FolderShare
+
+        self.owner = User.objects.create_user(username="up_owner", password="testpass123")
+        self.other = User.objects.create_user(username="up_other", password="testpass123")
+        self.owner_folder = Folder.objects.create(owner=self.owner, name="Owned")
+        self.other_folder = Folder.objects.create(owner=self.other, name="OtherFolder")
+        # Even when shared as commenter, a non-owner cannot upload into someone else's folder.
+        FolderShare.objects.create(folder=self.other_folder, user=self.owner, role="commenter", created_by=self.other)
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.owner)
+
+    def test_single_upload_validation_and_task_queueing(self):
+        # Anonymous gets 401
+        anon = APIClient()
+        self.assertEqual(anon.post("/api/v1/library/documents/", {"title": "NoAuth"}).status_code, 401)
+
+        with mock.patch("library.tasks.process_document_task.delay", return_value=mock.MagicMock(id="t-1")) as delay:
+            # Missing file -> 400
+            r_missing = self.client.post("/api/v1/library/documents/", {"title": "MissingFile"}, format="multipart")
+            self.assertEqual(r_missing.status_code, 400)
+            delay.assert_not_called()
+
+            # Uploading into another user's folder (even shared) -> 400
+            r_bad_folder = self.client.post(
+                "/api/v1/library/documents/",
+                {
+                    "title": "BadFolder",
+                    "folder": self.other_folder.id,
+                    "file": SimpleUploadedFile("a.pdf", _pdf_bytes("ok"), content_type="application/pdf"),
+                },
+                format="multipart",
+            )
+            self.assertEqual(r_bad_folder.status_code, 400)
+            self.assertIn("folder", r_bad_folder.data)
+            delay.assert_not_called()
+
+            # Valid upload into own folder -> 201 and queues processing
+            r_ok = self.client.post(
+                "/api/v1/library/documents/",
+                {
+                    "title": "GoodDoc",
+                    "folder": self.owner_folder.id,
+                    "file": SimpleUploadedFile("good.pdf", _pdf_bytes("hello"), content_type="application/pdf"),
+                },
+                format="multipart",
+            )
+            self.assertEqual(r_ok.status_code, 201, r_ok.data)
+            doc = Document.objects.get(id=r_ok.data["id"])
+            self.addCleanup(lambda: doc.file.storage.delete(doc.file.name))
+            delay.assert_called_once_with(doc.id)
+            self.assertEqual(doc.celery_task_id, "t-1")
+            self.assertEqual(doc.owner_id, self.owner.id)
+            self.assertEqual(doc.folder_id, self.owner_folder.id)
+
+    def test_bulk_upload_validation_limits_and_path_sanitization(self):
+        from .models import Folder
+
+        url = "/api/v1/library/documents/bulk_upload/"
+        with mock.patch("library.tasks.process_document_task.delay", return_value=mock.MagicMock(id="bt-1")) as delay:
+            # Empty files -> 400
+            self.assertEqual(self.client.post(url, {}, format="multipart").status_code, 400)
+
+            # Non-existent root_folder_id -> 400
+            r_nf = self.client.post(
+                url,
+                {
+                    "files": [SimpleUploadedFile("a.pdf", b"%PDF", content_type="application/pdf")],
+                    "root_folder_id": "999999",
+                },
+                format="multipart",
+            )
+            self.assertEqual(r_nf.status_code, 400)
+
+            # Someone else's (even shared) root_folder_id -> 403
+            r_forb = self.client.post(
+                url,
+                {
+                    "files": [SimpleUploadedFile("a.pdf", b"%PDF", content_type="application/pdf")],
+                    "root_folder_id": str(self.other_folder.id),
+                },
+                format="multipart",
+            )
+            self.assertEqual(r_forb.status_code, 403)
+
+            # All non-PDF files -> 400 with skipped list
+            r_nonpdf = self.client.post(
+                url,
+                {
+                    "files": [SimpleUploadedFile("readme.txt", b"hi", content_type="text/plain")],
+                    "paths": ["readme.txt"],
+                    "root_folder_id": "null",
+                },
+                format="multipart",
+            )
+            self.assertEqual(r_nonpdf.status_code, 400)
+            self.assertEqual(r_nonpdf.data["skipped"], [{"name": "readme.txt", "reason": "Not a PDF"}])
+
+            # Over 500 files -> 400 (exercise bulk_upload's own MAX_FILES cap)
+            too_many = [
+                SimpleUploadedFile(f"f{i}.pdf", b"%PDF", content_type="application/pdf")
+                for i in range(501)
+            ]
+            with override_settings(DATA_UPLOAD_MAX_NUMBER_FILES=600):
+                r_many = self.client.post(url, {"files": too_many, "root_folder_id": "null"}, format="multipart")
+            self.assertEqual(r_many.status_code, 400)
+            self.assertIn("500", r_many.data["detail"])
+            delay.assert_not_called()
+
+            # Path traversal segments ("..", ".") are ignored cleanly
+            r_trav = self.client.post(
+                url,
+                {
+                    "files": [SimpleUploadedFile("safe.pdf", b"%PDF", content_type="application/pdf")],
+                    "paths": ["../.././SafeDir/safe.pdf"],
+                    "root_folder_id": "null",
+                },
+                format="multipart",
+            )
+            self.assertEqual(r_trav.status_code, 201, r_trav.data)
+            doc = Document.objects.get(id=r_trav.data["created"][0]["id"])
+            self.addCleanup(lambda: doc.file.storage.delete(doc.file.name))
+            self.assertEqual(doc.folder.name, "SafeDir")
+            self.assertFalse(Folder.objects.filter(name__in=[".", ".."]).exists())
+
+
+class ProcessingStatusTestCase(TestCase):
+    """processing_status polling, list filtering of incomplete docs, and cancel_processing rules."""
+
+    def setUp(self):
+        from django.utils import timezone
+        from .models import DocumentShare, ProcessingStatus
+
+        self.owner = User.objects.create_user(username="ps_owner", password="testpass123")
+        self.commenter = User.objects.create_user(username="ps_comm", password="testpass123")
+        self.viewer = User.objects.create_user(username="ps_view", password="testpass123")
+        self.stranger = User.objects.create_user(username="ps_str", password="testpass123")
+
+        self.pending_doc = Document.objects.create(
+            owner=self.owner,
+            title="PendingDoc",
+            processing_status=ProcessingStatus.EXTRACTING_TEXT,
+            processing_progress=20,
+            celery_task_id="celery-pending-1",
+            file=SimpleUploadedFile("p.pdf", _pdf_bytes("p"), content_type="application/pdf"),
+        )
+        self.done_doc = Document.objects.create(
+            owner=self.owner,
+            title="DoneDoc",
+            processing_status=ProcessingStatus.COMPLETED,
+            processing_progress=100,
+            processed_at=timezone.now(),
+            file=SimpleUploadedFile("d.pdf", _pdf_bytes("d"), content_type="application/pdf"),
+        )
+        self.failed_doc = Document.objects.create(
+            owner=self.owner,
+            title="FailedDoc",
+            processing_status=ProcessingStatus.FAILED,
+            processing_progress=40,
+            processing_error="Processing failed.",
+            file=SimpleUploadedFile("f.pdf", _pdf_bytes("f"), content_type="application/pdf"),
+        )
+        for doc in (self.pending_doc, self.done_doc, self.failed_doc):
+            self.addCleanup(lambda d=doc: d.file.storage.delete(d.file.name))
+            DocumentShare.objects.create(document=doc, user=self.commenter, role="commenter", created_by=self.owner)
+            DocumentShare.objects.create(document=doc, user=self.viewer, role="viewer", created_by=self.owner)
+
+    def client_for(self, user):
+        c = APIClient()
+        if user is not None:
+            c.force_authenticate(user=user)
+        return c
+
+    def test_processing_status_payload_and_list_filters_incomplete_documents(self):
+        owner_c = self.client_for(self.owner)
+
+        # List view only shows COMPLETED documents
+        listed_ids = [d["id"] for d in owner_c.get("/api/v1/library/documents/").data]
+        self.assertEqual(listed_ids, [self.done_doc.id])
+
+        # processing_status returns exact state for pending, completed, and failed docs
+        from .models import ProcessingStatus
+        r_pend = owner_c.get(f"/api/v1/library/documents/{self.pending_doc.id}/processing_status/")
+        self.assertEqual(r_pend.status_code, 200)
+        self.assertEqual(r_pend.data["status"], ProcessingStatus.EXTRACTING_TEXT)
+        self.assertEqual(r_pend.data["progress"], 20)
+        self.assertFalse(r_pend.data["completed"])
+        self.assertIsNone(r_pend.data["processed_at"])
+
+        r_done = owner_c.get(f"/api/v1/library/documents/{self.done_doc.id}/processing_status/")
+        self.assertEqual(r_done.status_code, 200)
+        self.assertTrue(r_done.data["completed"])
+        self.assertEqual(r_done.data["progress"], 100)
+        self.assertIsNotNone(r_done.data["processed_at"])
+
+        r_fail = owner_c.get(f"/api/v1/library/documents/{self.failed_doc.id}/processing_status/")
+        self.assertEqual(r_fail.status_code, 200)
+        self.assertEqual(r_fail.data["status"], "failed")
+        self.assertEqual(r_fail.data["error"], "Processing failed.")
+        self.assertFalse(r_fail.data["completed"])
+
+    def test_processing_status_permissions(self):
+        url = f"/api/v1/library/documents/{self.pending_doc.id}/processing_status/"
+        self.assertEqual(self.client_for(None).get(url).status_code, 401)
+        self.assertEqual(self.client_for(self.stranger).get(url).status_code, 404)
+        for user in (self.owner, self.commenter, self.viewer):
+            self.assertEqual(self.client_for(user).get(url).status_code, 200)
+
+    def test_cancel_processing_permissions_and_state_guards(self):
+        pend_url = f"/api/v1/library/documents/{self.pending_doc.id}/cancel_processing/"
+        done_url = f"/api/v1/library/documents/{self.done_doc.id}/cancel_processing/"
+        fail_url = f"/api/v1/library/documents/{self.failed_doc.id}/cancel_processing/"
+
+        self.assertEqual(self.client_for(self.stranger).post(pend_url).status_code, 404)
+        self.assertEqual(self.client_for(self.viewer).post(pend_url).status_code, 403)
+        self.assertEqual(self.client_for(self.commenter).post(pend_url).status_code, 403)
+
+        owner_c = self.client_for(self.owner)
+        self.assertEqual(owner_c.post(done_url).status_code, 400)
+        self.assertEqual(owner_c.post(fail_url).status_code, 400)
+
+        with mock.patch("celery.current_app.control.revoke") as revoke:
+            r = owner_c.post(pend_url)
+        self.assertEqual(r.status_code, 200)
+        revoke.assert_called_once_with("celery-pending-1", terminate=True)
+        self.assertFalse(Document.objects.filter(id=self.pending_doc.id).exists())
+
+
+@override_settings(OPENAI_API_KEY="test-key", ENABLE_EMBEDDINGS=True)
+class AskAIPermissionsAndFlowTestCase(MockLLMMixin, TestCase):
+    """ask_ai role access, missing-embeddings guard, and AIConversationViewSet privacy."""
+
+    def setUp(self):
+        super().setUp()
+        from .models import DocumentChunk, DocumentShare
+
+        self.owner = User.objects.create_user(username="ai_owner", password="testpass123")
+        self.commenter = User.objects.create_user(username="ai_comm", password="testpass123")
+        self.viewer = User.objects.create_user(username="ai_view", password="testpass123")
+        self.stranger = User.objects.create_user(username="ai_str", password="testpass123")
+
+        self.doc = Document.objects.create(
+            owner=self.owner,
+            title="AI Paper",
+            has_embeddings=True,
+            file=SimpleUploadedFile("ai.pdf", _pdf_bytes("ai"), content_type="application/pdf"),
+        )
+        self.unindexed = Document.objects.create(
+            owner=self.owner,
+            title="NoChunks",
+            has_embeddings=False,
+            file=SimpleUploadedFile("no.pdf", _pdf_bytes("no"), content_type="application/pdf"),
+        )
+        self.addCleanup(lambda: self.doc.file.storage.delete(self.doc.file.name))
+        self.addCleanup(lambda: self.unindexed.file.storage.delete(self.unindexed.file.name))
+
+        DocumentChunk.objects.create(
+            document=self.doc, chunk_index=0, page_number=0, text="Attention is all you need.", embedding=_vec(1.0), token_count=5
+        )
+        DocumentShare.objects.create(document=self.doc, user=self.commenter, role="commenter", created_by=self.owner)
+        DocumentShare.objects.create(document=self.doc, user=self.viewer, role="viewer", created_by=self.owner)
+
+    def client_for(self, user):
+        c = APIClient()
+        if user is not None:
+            c.force_authenticate(user=user)
+        return c
+
+    def test_role_access_matrix_for_ask_ai(self):
+        body = {"document_id": self.doc.id, "query": "What is the thesis?"}
+
+        self.assertEqual(self.client_for(None).post(ASK_AI_URL, body, format="json").status_code, 401)
+
+        r_stranger = self.client_for(self.stranger).post(ASK_AI_URL, body, format="json")
+        self.assertEqual(r_stranger.status_code, 403)
+        self.llm.assert_not_called()
+
+        for user in (self.owner, self.commenter, self.viewer):
+            r = self.client_for(user).post(ASK_AI_URL, body, format="json")
+            self.assertEqual(r.status_code, 201, r.data)
+            self.assertEqual(r.data["ai_response"], "fake answer")
+
+    def test_ask_ai_returns_400_when_document_has_no_chunks(self):
+        r = self.client_for(self.owner).post(
+            ASK_AI_URL, {"document_id": self.unindexed.id, "query": "What?"}, format="json"
+        )
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("no embeddings", r.data["error"].lower())
+        self.llm.client.chat.completions.create.assert_not_called()
+
+    def test_conversation_privacy_direct_post_blocked_delete_and_include_history_false(self):
+        owner_c = self.client_for(self.owner)
+        viewer_c = self.client_for(self.viewer)
+        stranger_c = self.client_for(self.stranger)
+
+        # Direct POST to /ai-conversations/ is blocked
+        direct = owner_c.post(
+            "/api/v1/library/ai-conversations/",
+            {"document": self.doc.id, "user_question": "hi"},
+            format="json",
+        )
+        self.assertEqual(direct.status_code, 403)
+
+        r_owner = owner_c.post(ASK_AI_URL, {"document_id": self.doc.id, "query": "owner question"}, format="json")
+        r_viewer = viewer_c.post(ASK_AI_URL, {"document_id": self.doc.id, "query": "viewer question"}, format="json")
+        self.assertEqual((r_owner.status_code, r_viewer.status_code), (201, 201))
+
+        # Each user only sees their own conversations; stranger sees none
+        self.assertEqual(
+            [row["user_question"] for row in owner_c.get(f"/api/v1/library/ai-conversations/?document={self.doc.id}").data],
+            ["owner question"],
+        )
+        self.assertEqual(
+            [row["user_question"] for row in viewer_c.get(f"/api/v1/library/ai-conversations/?document={self.doc.id}").data],
+            ["viewer question"],
+        )
+        self.assertEqual(stranger_c.get(f"/api/v1/library/ai-conversations/?document={self.doc.id}").data, [])
+
+        # include_history=False omits previous Q&A from prompt
+        owner_c.post(
+            ASK_AI_URL,
+            {"document_id": self.doc.id, "query": "fresh question", "include_history": False},
+            format="json",
+        )
+        self.assertNotIn("owner question", self.llm.last_chat_messages[1]["content"])
+
+        # Viewer cannot delete owner's conversation; owner can
+        self.assertEqual(viewer_c.delete(f"/api/v1/library/ai-conversations/{r_owner.data['id']}/").status_code, 404)
+        self.assertEqual(owner_c.delete(f"/api/v1/library/ai-conversations/{r_owner.data['id']}/").status_code, 204)
+
+
+@override_settings(OPENAI_API_KEY="test-key")
+class VoiceQueryViewTestCase(MockLLMMixin, TestCase):
+    """VoiceQueryView permissions, term/prompt caps, VAD fallback, and error isolation."""
+
+    def setUp(self):
+        super().setUp()
+        from .models import DocumentShare
+
+        self.owner = User.objects.create_user(username="vq_owner", password="testpass123")
+        self.viewer = User.objects.create_user(username="vq_view", password="testpass123")
+        self.commenter = User.objects.create_user(username="vq_comm", password="testpass123")
+        self.stranger = User.objects.create_user(username="vq_str", password="testpass123")
+
+        self.doc = Document.objects.create(
+            owner=self.owner,
+            title="raw_filename",
+            extracted_title="Domain-Aware ASR Paper",
+            technical_terms={"all": [f"Term{i}" for i in range(80)]},
+            file=SimpleUploadedFile("vq.pdf", _pdf_bytes("vq"), content_type="application/pdf"),
+        )
+        self.plain_doc = Document.objects.create(
+            owner=self.owner,
+            title="NoTerms",
+            technical_terms={},
+            file=SimpleUploadedFile("vq2.pdf", _pdf_bytes("vq2"), content_type="application/pdf"),
+        )
+        self.addCleanup(lambda: self.doc.file.storage.delete(self.doc.file.name))
+        self.addCleanup(lambda: self.plain_doc.file.storage.delete(self.plain_doc.file.name))
+        DocumentShare.objects.create(document=self.doc, user=self.viewer, role="viewer", created_by=self.owner)
+        DocumentShare.objects.create(document=self.doc, user=self.commenter, role="commenter", created_by=self.owner)
+
+    def client_for(self, user):
+        c = APIClient()
+        if user is not None:
+            c.force_authenticate(user=user)
+        return c
+
+    def audio(self, content=b"fake webm audio"):
+        return SimpleUploadedFile("q.webm", content, content_type="audio/webm")
+
+    def test_voice_permissions_across_roles(self):
+        self.assertEqual(
+            self.client_for(None).post(VOICE_URL, {"document_id": self.doc.id, "audio": self.audio()}, format="multipart").status_code,
+            401,
+        )
+        self.assertEqual(
+            self.client_for(self.owner).post(VOICE_URL, {"document_id": 999999, "audio": self.audio()}, format="multipart").status_code,
+            404,
+        )
+        r_stranger = self.client_for(self.stranger).post(
+            VOICE_URL, {"document_id": self.doc.id, "audio": self.audio()}, format="multipart"
+        )
+        self.assertEqual(r_stranger.status_code, 403)
+        self.llm.assert_not_called()
+
+        for user in (self.owner, self.viewer, self.commenter):
+            r = self.client_for(user).post(
+                VOICE_URL, {"document_id": self.doc.id, "audio": self.audio()}, format="multipart"
+            )
+            self.assertEqual(r.status_code, 200, r.data)
+            self.assertEqual(r.data["transcript"], "fake transcript")
+
+    def test_voice_caps_context_terms_and_whisper_prompt_and_records_usage(self):
+        self.llm.set_transcript("what is Term0?", language="en", duration=2.5)
+        r = self.client_for(self.owner).post(
+            VOICE_URL, {"document_id": self.doc.id, "audio": self.audio()}, format="multipart"
+        )
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertEqual(len(r.data["context_terms"]), 60)  # get_document_terms cap
+        prompt = self.llm.transcribe_calls[0].kwargs["prompt"]
+        self.assertIn("Domain-Aware ASR Paper", prompt)
+        self.assertIn("Term49", prompt)
+        self.assertNotIn("Term50", prompt)  # build_whisper_prompt cap = 50
+        self.assertEqual(len(self.llm.usages), 1)
+        self.assertEqual(
+            (self.llm.usages[0].kind, self.llm.usages[0].purpose, self.llm.usages[0].user_id, self.llm.usages[0].audio_seconds),
+            ("transcribe", "voice_query", self.owner.id, 2.5),
+        )
+
+        # Document with no technical terms omits prompt
+        r_plain = self.client_for(self.owner).post(
+            VOICE_URL, {"document_id": self.plain_doc.id, "audio": self.audio()}, format="multipart"
+        )
+        self.assertEqual(r_plain.status_code, 200)
+        self.assertNotIn("prompt", self.llm.transcribe_calls[1].kwargs)
+
+    def test_voice_vad_fallback_and_generic_error_on_transcription_failure(self):
+        # VAD failure falls back to raw audio bytes and succeeds
+        with mock.patch("library.services.voice_service.trim_silence_vad", side_effect=RuntimeError("vad boom")):
+            r_ok = self.client_for(self.owner).post(
+                VOICE_URL, {"document_id": self.doc.id, "audio": self.audio(b"raw-bytes")}, format="multipart"
+            )
+        self.assertEqual(r_ok.status_code, 200)
+
+        # Transcription failure returns generic 500 without leaking exception text
+        self.llm.client.audio.transcriptions.create.side_effect = RuntimeError(SECRET)
+        with self.assertLogs("library.views", level="ERROR"):
+            r_err = self.client_for(self.owner).post(
+                VOICE_URL, {"document_id": self.doc.id, "audio": self.audio()}, format="multipart"
+            )
+        self.assertEqual(r_err.status_code, 500)
+        self.assertNotIn("SECRET", str(r_err.data))
+
+
+@override_settings(
+    OPENAI_API_KEY="test-key",
+    MAX_QUERY_CHARS=20,
+    MAX_QUOTE_CHARS=25,
+    MAX_CHAT_CONTENT_CHARS=50,
+    MAX_CLIP_CHARS=60,
+    MAX_ANNOTATION_COMMENT_CHARS=30,
+    MAX_ANNOTATION_TEXT_CHARS=30,
+)
+class PayloadSizeLimitsTestCase(MockLLMMixin, TestCase):
+    """Enforces text and geometry payload caps across annotation and AI endpoints before any AI call."""
+
+    def setUp(self):
+        super().setUp()
+        self.user = User.objects.create_user(username="limits_user", password="testpass123")
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+        self.doc = Document.objects.create(
+            owner=self.user,
+            title="LimitsDoc",
+            page_count=2,
+            file=SimpleUploadedFile("lim.pdf", _pdf_bytes("lim"), content_type="application/pdf"),
+        )
+        self.addCleanup(lambda: self.doc.file.storage.delete(self.doc.file.name))
+
+    def test_annotation_stroke_count_and_tag_limits(self):
+        # Over 200 strokes rejected
+        r_strokes = self.client.post(
+            ANNOTATIONS_URL,
+            {
+                "client_id": str(uuid.uuid4()),
+                "document": self.doc.id,
+                "kind": "ink",
+                "page_index": 0,
+                "ink": [{"points": [[0, 0], [1, 1]], "width": 1}] * 201,
+            },
+            format="json",
+        )
+        self.assertEqual(r_strokes.status_code, 400)
+        self.assertIn("ink", r_strokes.data)
+
+        # Over 20 tags rejected
+        r_tags = self.client.post(
+            ANNOTATIONS_URL,
+            {
+                "client_id": str(uuid.uuid4()),
+                "document": self.doc.id,
+                "kind": "highlight",
+                "page_index": 0,
+                "rects": [[0, 0, 10, 10]],
+                "tags": [f"tag{i}" for i in range(21)],
+            },
+            format="json",
+        )
+        self.assertEqual(r_tags.status_code, 400)
+        self.assertIn("tags", r_tags.data)
+
+        # Tag over 50 chars rejected
+        r_long_tag = self.client.post(
+            ANNOTATIONS_URL,
+            {
+                "client_id": str(uuid.uuid4()),
+                "document": self.doc.id,
+                "kind": "highlight",
+                "page_index": 0,
+                "rects": [[0, 0, 10, 10]],
+                "tags": ["t" * 51],
+            },
+            format="json",
+        )
+        self.assertEqual(r_long_tag.status_code, 400)
+        self.assertIn("tags", r_long_tag.data)
+
+    def test_oversized_ai_payloads_rejected_before_any_llm_call(self):
+        cases = [
+            (ASK_AI_URL, {"document_id": self.doc.id, "query": "q" * 21}),
+            (ASK_AI_URL, {"document_id": self.doc.id, "query": "ok", "quote": "x" * 26}),
+            (SEARCH_URL, {"query": "s" * 21}),
+            (CHAT_URL, {"url": "https://e.com/1", "title": "T", "content": "c" * 51, "query": "ok"}),
+            (CLIP_URL, {"url": "https://e.com/2", "title": "T", "content": "c" * 61}),
+        ]
+        for url, payload in cases:
+            with self.subTest(url=url):
+                r = self.client.post(url, payload, format="json")
+                self.assertEqual(r.status_code, 400, r.data)
+        self.llm.assert_not_called()
+
+
+@override_settings(
+    OPENAI_API_KEY="test-key",
+    ENABLE_OCR=True,
+    OCR_STRATEGY="smart",
+    OCR_MIN_CHARS_PER_PAGE=20,
+    ENABLE_EMBEDDINGS=True,
+    CHUNK_SIZE=500,
+    CHUNK_OVERLAP=50,
+)
+class ProcessDocumentTaskFixturePDFTestCase(MockLLMMixin, TestCase):
+    """End-to-end process_document_task on a tiny multi-page fixture PDF with only library.services.llm mocked."""
+
+    PAGE_1 = (
+        "Transformer Architectures for ZebrafishNet Genome Analysis. "
+        "We introduce ZebrafishNet, a self-attention model evaluated on the SLIDESPEECH benchmark."
+    )
+    PAGE_2 = (
+        "Experimental Results and Conclusions. "
+        "Our cross-entropy training objective reduces word error rate across all evaluated datasets."
+    )
+
+    def setUp(self):
+        super().setUp()
+        self.user = User.objects.create_user(username="pipeline_user", password="testpass123")
+        self.doc = Document.objects.create(
+            owner=self.user,
+            title="fixture-paper",
+            file=SimpleUploadedFile(
+                "fixture-paper.pdf",
+                _pdf_bytes(pages=[self.PAGE_1, self.PAGE_2]),
+                content_type="application/pdf",
+            ),
+        )
+        self.addCleanup(lambda: self.doc.file.storage.delete(self.doc.file.name))
+
+    def test_full_pipeline_on_tiny_multipage_fixture_pdf(self):
+        import json
+        from .models import DocumentChunk, ProcessingStatus
+        from .tasks import process_document_task
+
+        metadata_json = json.dumps({
+            "title": "Transformer Architectures for ZebrafishNet",
+            "author": ["Ada Lovelace", "Alan Turing"],
+            "year": 2025,
+            "doi": "10.1000/zfnet.2025",
+            "journal": "Journal of Research",
+            "volume": "12",
+            "issue": "3",
+            "pages": "101-115",
+            "url": "example.org/papers/zfnet",
+            "publisher": "Open Science Press",
+        })
+        self.llm.set_chat_sequence([
+            metadata_json,
+            "Concise summary of ZebrafishNet and its SLIDESPEECH results.",
+            json.dumps(["ZebrafishNet", "SLIDESPEECH", "self-attention"]),
+        ])
+        self.llm.set_embeddings([_vec(1.0, 0.0), _vec(0.0, 1.0)])
+
+        with mock.patch("library.tasks.ocrmypdf.ocr") as ocr_mock:
+            process_document_task(self.doc.id)
+
+        ocr_mock.assert_not_called()
+        self.doc.refresh_from_db()
+
+        self.assertEqual(self.doc.processing_status, ProcessingStatus.COMPLETED)
+        self.assertEqual(self.doc.processing_progress, 100)
+        self.assertIsNotNone(self.doc.processed_at)
+        self.assertEqual(self.doc.page_count, 2)
+        self.assertFalse(self.doc.was_ocr_processed)
+        self.assertIn("ZebrafishNet", self.doc.full_text)
+        self.assertIn("cross-entropy", self.doc.full_text)
+
+        # Metadata & citation fields
+        self.assertEqual(self.doc.extracted_title, "Transformer Architectures for ZebrafishNet")
+        self.assertEqual(self.doc.author, "Ada Lovelace, Alan Turing")
+        self.assertEqual(self.doc.publication_year, 2025)
+        self.assertEqual(self.doc.doi, "10.1000/zfnet.2025")
+        self.assertEqual(self.doc.journal, "Journal of Research")
+        self.assertEqual((self.doc.volume, self.doc.issue, self.doc.pages), ("12", "3", "101-115"))
+        self.assertEqual(self.doc.url, "https://example.org/papers/zfnet")
+        self.assertEqual(self.doc.publisher, "Open Science Press")
+
+        # Summary, chunks/embeddings, and technical terms
+        self.assertEqual(self.doc.summary, "Concise summary of ZebrafishNet and its SLIDESPEECH results.")
+        self.assertTrue(self.doc.has_embeddings)
+        self.assertEqual(self.doc.chunk_count, 2)
+        chunks = list(DocumentChunk.objects.filter(document=self.doc).order_by("chunk_index"))
+        self.assertEqual([c.page_number for c in chunks], [0, 1])
+        self.assertIn("ZebrafishNet", chunks[0].text)
+        self.assertIn("cross-entropy", chunks[1].text)
+        self.assertEqual(self.doc.technical_terms, {"all": ["ZebrafishNet", "SLIDESPEECH", "self-attention"]})
+
+        # All 4 AI stages reported usage attributed to the document owner
+        self.assertEqual(
+            [(u.kind, u.purpose, u.user_id) for u in self.llm.usages],
+            [
+                ("chat", "metadata", self.user.id),
+                ("chat", "summary", self.user.id),
+                ("embed", "document_embeddings", self.user.id),
+                ("chat", "terms", self.user.id),
+            ],
+        )
+
+    def test_pipeline_degrades_gracefully_on_embedding_error_and_bad_terms_json(self):
+        from .models import ProcessingStatus
+        from .tasks import process_document_task
+
+        self.llm.set_chat_sequence([
+            '{"title": "Partial Paper"}',
+            "Summary ok.",
+            "not valid json at all",
+        ])
+        self.llm.client.embeddings.create.side_effect = ValueError("embed error")
+
+        with mock.patch("library.embedding_utils.time.sleep"), \
+                self.assertLogs("library", level="ERROR"):
+            process_document_task(self.doc.id)
+
+        self.doc.refresh_from_db()
+        self.assertEqual(self.doc.processing_status, ProcessingStatus.COMPLETED)
+        self.assertFalse(self.doc.has_embeddings)
+        self.assertEqual(self.doc.summary, "Summary ok.")
+        # Invalid JSON from LLM falls back to regex extraction (picks up SLIDESPEECH / self-attention)
+        terms = self.doc.technical_terms.get("all", [])
+        self.assertTrue(any("SLIDESPEECH" in t for t in terms), terms)
+
+    def test_missing_document_raises(self):
+        from .tasks import process_document_task
+
+        with self.assertLogs("library.tasks", level="ERROR"):
+            with self.assertRaises(Document.DoesNotExist):
+                process_document_task(999999)

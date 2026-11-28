@@ -1,4 +1,4 @@
-import axios, { AxiosError, type InternalAxiosRequestConfig } from "axios";
+import axios, { AxiosError, AxiosHeaders, type InternalAxiosRequestConfig } from "axios";
 import { decodeAskAIEvent, parseSseBuffer } from "../features/viewer/panels/ai/stream";
 import type { Source } from "../features/viewer/panels/ai/citations";
 import type { AIConversationData } from "../features/viewer/panels/ai/types";
@@ -106,8 +106,8 @@ api.interceptors.request.use(
       try {
         const token = await ensureFreshAccess();
         if (token) {
-          config.headers = config.headers ?? {};
-          (config.headers as any).Authorization = `Bearer ${token}`;
+          config.headers = AxiosHeaders.from(config.headers);
+          config.headers.set("Authorization", `Bearer ${token}`);
         }
       } catch {
         // ensureFreshAccess already redirected on failure
@@ -134,8 +134,8 @@ api.interceptors.response.use(
       original._retry = true;
       try {
         const newAccess = await refreshAccessToken();
-        original.headers = original.headers ?? {};
-        (original.headers as any).Authorization = `Bearer ${newAccess}`;
+        original.headers = AxiosHeaders.from(original.headers);
+        original.headers.set("Authorization", `Bearer ${newAccess}`);
         return api.request(original);
       } catch {
         // refreshAccessToken already forced logout
@@ -513,7 +513,7 @@ export async function listFolders(
   viewMode?: "all" | "home" | "shared-by-me" | "shared-with-me" | "webclips"
 ) {
   const parent = parentId === null ? "null" : parentId?.toString() ?? undefined;
-  const params: any = parent ? { parent } : {};
+  const params: Record<string, string> = parent ? { parent } : {};
 
   // Only add the view param for shared-with-me (shared-by-me will be implemented later)
   if (viewMode === "shared-with-me") {
@@ -567,7 +567,7 @@ export async function listDocumentsByFolder(
   viewMode?: "all" | "home" | "shared-by-me" | "shared-with-me" | "webclips"
 ) {
   const folder = folderId === null ? "null" : folderId?.toString() ?? undefined;
-  const params: any = folder ? { folder } : {};
+  const params: Record<string, string> = folder ? { folder } : {};
 
   if (viewMode === "shared-with-me") {
     params.view = "shared-with-me";
@@ -789,20 +789,41 @@ export async function listSharedByMe() {
   const r = await api.get("/library/shared/by-me/");
   return r.data;
 }
-export async function listFolderShares(folderId: number) {
-  const r = await api.get(`/library/folder-shares/?folder=${folderId}`);
+export type ShareRole = "viewer" | "commenter";
+
+export type ShareUser = {
+  id: number;
+  username: string;
+  email?: string;
+  first_name?: string;
+  last_name?: string;
+};
+
+export type ShareRecord = {
+  id: number;
+  folder?: number;
+  document?: number;
+  user: ShareUser;
+  role: ShareRole;
+  can_reshare: boolean;
+  created_by?: ShareUser | null;
+  created_at?: string;
+};
+
+export async function listFolderShares(folderId: number): Promise<ShareRecord[]> {
+  const r = await api.get<ShareRecord[]>(`/library/folder-shares/?folder=${folderId}`);
   return r.data;
 }
-export async function listDocumentShares(docId: number) {
-  const r = await api.get(`/library/document-shares/?document=${docId}`);
+export async function listDocumentShares(docId: number): Promise<ShareRecord[]> {
+  const r = await api.get<ShareRecord[]>(`/library/document-shares/?document=${docId}`);
   return r.data;
 }
-export async function createFolderShare(payload: { folder: number; user_id: number; role: string; can_reshare?: boolean; }) {
-  const r = await api.post(`/library/folder-shares/`, payload);
+export async function createFolderShare(payload: { folder: number; user_id: number; role: string; can_reshare?: boolean; }): Promise<ShareRecord> {
+  const r = await api.post<ShareRecord>(`/library/folder-shares/`, payload);
   return r.data;
 }
-export async function createDocumentShare(payload: { document: number; user_id: number; role: string; can_reshare?: boolean; }) {
-  const r = await api.post(`/library/document-shares/`, payload);
+export async function createDocumentShare(payload: { document: number; user_id: number; role: string; can_reshare?: boolean; }): Promise<ShareRecord> {
+  const r = await api.post<ShareRecord>(`/library/document-shares/`, payload);
   return r.data;
 }
 export async function updateShare(kind: "folder" | "document", id: number, patch: Partial<{ role: string; can_reshare: boolean; }>) {
