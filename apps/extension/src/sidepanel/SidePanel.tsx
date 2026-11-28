@@ -1,8 +1,11 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import ChatTab from './components/ChatTab';
 import SearchTab from './components/SearchTab';
 import CitationsTab from './components/CitationsTab';
-import { MessageSquare, Search, FileText, Loader2 } from 'lucide-react';
+import { STORAGE_KEYS } from '../shared/api/client';
+import { CONNECT_URL } from '../shared/config';
+import { AuthStatusData, MessageResponse } from '../shared/types/messages';
+import { BookOpen, ExternalLink, FileText, Loader2, MessageSquare, Search } from 'lucide-react';
 
 type TabType = 'chat' | 'search' | 'citations';
 
@@ -12,37 +15,68 @@ export default function SidePanel() {
   const [loading, setLoading] = useState(true);
   const [libraryStats, setLibraryStats] = useState<{ totalDocs: number; totalWebClips: number } | null>(null);
 
-  useEffect(() => {
-    checkAuthStatus();
-    // Fetch library stats immediately when side panel opens
-    fetchLibraryStats();
-  }, []);
-
-  const checkAuthStatus = async () => {
-    try {
-      const response = await chrome.runtime.sendMessage({ action: 'getAuthStatus' });
-      if (response.success) {
-        setIsAuthenticated(response.data.isAuthenticated);
-      }
-    } catch (err) {
-      console.error('Failed to check auth status:', err);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const fetchLibraryStats = async () => {
+  const fetchLibraryStats = useCallback(async () => {
     try {
       const response = await chrome.runtime.sendMessage({ action: 'getLibraryStats' });
       if (response.success && response.data) {
         setLibraryStats({
           totalDocs: response.data.document_count,
-          totalWebClips: response.data.web_clip_count
+          totalWebClips: response.data.web_clip_count,
         });
       }
     } catch (err) {
       console.error('Failed to fetch library stats:', err);
     }
+  }, []);
+
+  useEffect(() => {
+    const checkAuthStatus = async () => {
+      try {
+        const response = (await chrome.runtime.sendMessage({
+          action: 'getAuthStatus',
+          verify: true,
+        })) as MessageResponse<AuthStatusData>;
+        if (response.success) {
+          setIsAuthenticated(response.data.isAuthenticated);
+        }
+      } catch (err) {
+        console.error('Failed to check auth status:', err);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    void checkAuthStatus();
+
+    const handleStorageChange = (
+      changes: { [key: string]: chrome.storage.StorageChange },
+      areaName: string
+    ) => {
+      if (areaName !== 'local') return;
+      if (changes[STORAGE_KEYS.TOKEN]) {
+        const nextToken = changes[STORAGE_KEYS.TOKEN].newValue;
+        const connected = typeof nextToken === 'string' && nextToken.trim().length > 0;
+        setIsAuthenticated(connected);
+        if (!connected) {
+          setLibraryStats(null);
+        }
+      }
+    };
+
+    chrome.storage.onChanged.addListener(handleStorageChange);
+    return () => {
+      chrome.storage.onChanged.removeListener(handleStorageChange);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (isAuthenticated) {
+      void fetchLibraryStats();
+    }
+  }, [isAuthenticated, fetchLibraryStats]);
+
+  const handleConnect = () => {
+    chrome.tabs.create({ url: CONNECT_URL });
   };
 
   if (loading) {
@@ -56,21 +90,22 @@ export default function SidePanel() {
   if (!isAuthenticated) {
     return (
       <div className="auth-container">
-        <div className="auth-icon">
-          🎓
+        <div className="auth-icon" aria-hidden="true">
+          <BookOpen size={28} color="#2563eb" />
         </div>
-        <h2 className="auth-title">PaperPal Side Panel</h2>
-        <p className="auth-subtitle" style={{ maxWidth: '240px' }}>
-          Please login through the extension popup to access the AI assistant and your library.
+        <h2 className="auth-title">Connect PaperPal</h2>
+        <p className="auth-subtitle" style={{ maxWidth: '260px' }}>
+          Connect your PaperPal account to chat about pages, search your library, and generate
+          citations. This panel updates automatically once connected.
         </p>
         <button
-          onClick={() => {
-            // This might not work in all contexts, but it's a fallback
-            alert('Please click the extension icon in your toolbar to login.');
-          }}
+          type="button"
+          onClick={handleConnect}
           className="btn btn-primary"
+          style={{ padding: '10px 18px', gap: '8px' }}
         >
-          Open Extension Popup
+          <ExternalLink size={16} />
+          Connect to PaperPal
         </button>
       </div>
     );

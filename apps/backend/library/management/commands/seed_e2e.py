@@ -13,9 +13,11 @@ in them, so the viewer opens them at the first page again.
 import io
 import json
 import uuid
+from importlib import import_module
 
 import pikepdf
 from django.conf import settings
+from django.contrib.auth import BACKEND_SESSION_KEY, HASH_SESSION_KEY, SESSION_KEY
 from django.contrib.auth.models import User
 from django.core.files.base import ContentFile
 from django.core.management.base import BaseCommand, CommandError
@@ -24,6 +26,7 @@ from django.utils import timezone
 from reportlab.lib.pagesizes import letter
 from reportlab.pdfgen import canvas
 
+from accounts.models import ExtensionToken
 from library.models import Annotation, ColorLabel, Document, DocumentShare, ProcessingStatus, ShareRole, Tag
 
 OWNER, COMMENTER, VIEWER = "e2e_owner", "e2e_commenter", "e2e_viewer"
@@ -143,9 +146,10 @@ class Command(BaseCommand):
                     "commenter": self._user(commenter_name, password, "Commenter"),
                     "viewer": self._user(viewer_name, password, "Viewer"),
                 }
-                # Tags and colour meanings start from the defaults on every run too.
+                # Tags, colour meanings, and extension tokens start clean on every run too.
                 Tag.objects.filter(user__in=users.values()).delete()
                 ColorLabel.objects.filter(user__in=users.values()).delete()
+                ExtensionToken.objects.filter(user__in=users.values()).delete()
                 for doc in Document.objects.filter(owner=users["owner"]):
                     doc.file.delete(save=False)
                     doc.delete()
@@ -167,8 +171,13 @@ class Command(BaseCommand):
                     comment="Seeded comment",
                     color="#FF6B6B",
                 )
+                sessions = {
+                    role: self._create_session_key(user) for role, user in users.items()
+                }
                 slots.append({
                     "users": {"owner": owner_name, "commenter": commenter_name, "viewer": viewer_name},
+                    "userIds": {role: user.id for role, user in users.items()},
+                    "sessions": sessions,
                     "documents": {"text": two_column.id, "js_payload": js_payload.id, "reading": reading.id},
                     "annotations": {"commenter_highlight": str(seeded.client_id)},
                 })
@@ -177,10 +186,26 @@ class Command(BaseCommand):
             payload["workers"] = slots
         self.stdout.write(json.dumps(payload))
 
+    def _create_session_key(self, user: User) -> str:
+        """Create a real Django browser session for an e2e user (DEBUG only)."""
+        SessionStore = import_module(settings.SESSION_ENGINE).SessionStore
+        session = SessionStore()
+        session[SESSION_KEY] = user._meta.pk.value_to_string(user)
+        session[BACKEND_SESSION_KEY] = "django.contrib.auth.backends.ModelBackend"
+        session[HASH_SESSION_KEY] = user.get_session_auth_hash()
+        session.save()
+        return session.session_key
+
     def _user(self, username: str, password: str, first_name: str) -> User:
-        user, _ = User.objects.get_or_create(username=username, defaults={"first_name": first_name})
+        email = f"{username}@e2e.local"
+        user, _ = User.objects.get_or_create(
+            username=username,
+            defaults={"first_name": first_name, "email": email},
+        )
         if user.first_name != first_name:
             user.first_name = first_name
+        if not user.email:
+            user.email = email
         user.set_password(password)
         user.save()
         return user

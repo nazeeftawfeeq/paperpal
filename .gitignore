@@ -64,6 +64,7 @@ Thumbs.db
 # 🔹 Local configuration
 # ============================================
 .local/
+*.pem
 
 # Browser-check output: old Playwright MCP files, Playwright CLI snapshots and screenshots,
 # and the e2e tests' logins and results

@@ -414,6 +414,27 @@ class ExtensionTokenAuthTestCase(TestCase):
             self.assertEqual(client.post(EXTENSION_TOKEN_URL).status_code, 201)
         self.assertEqual(client.post(EXTENSION_TOKEN_URL).status_code, 429)
 
+    def test_cors_pins_extension_id_and_rejects_arbitrary_extension_origins(self):
+        pinned_id = settings.DEFAULT_EXTENSION_ID
+        self.assertRegex(pinned_id, r"^[a-p]{32}$")
+        self.assertEqual(settings.EXTENSION_ID, pinned_id)
+        pinned_origin = f"chrome-extension://{pinned_id}"
+        self.assertIn(pinned_origin, settings.CORS_ALLOWED_ORIGINS)
+        self.assertFalse(getattr(settings, "CORS_ALLOWED_ORIGIN_REGEXES", []))
+
+        _, raw_token = ExtensionToken.mint(self.alice)
+        client = APIClient()
+        client.credentials(HTTP_AUTHORIZATION=f"Token {raw_token}")
+
+        allowed = client.get(ME_URL, HTTP_ORIGIN=pinned_origin)
+        self.assertEqual(allowed.status_code, 200)
+        self.assertEqual(allowed.headers.get("Access-Control-Allow-Origin"), pinned_origin)
+
+        spoofed_origin = "chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        blocked = client.get(ME_URL, HTTP_ORIGIN=spoofed_origin)
+        self.assertEqual(blocked.status_code, 200)
+        self.assertNotIn("Access-Control-Allow-Origin", blocked.headers)
+
 
 class AllauthHeadlessAndSocialLinkingTestCase(TestCase):
     def setUp(self):
@@ -433,6 +454,41 @@ class AllauthHeadlessAndSocialLinkingTestCase(TestCase):
         # Social OAuth callbacks are mounted at /accounts/<provider>/login/callback/
         self.assertEqual(resolve("/accounts/google/login/callback/").url_name, "google_callback")
         self.assertEqual(resolve("/accounts/github/login/callback/").url_name, "github_callback")
+
+    @override_settings(
+        SOCIALACCOUNT_PROVIDERS={
+            "google": {
+                "SCOPE": ["openid", "profile", "email"],
+                "APP": {"client_id": "g-id", "secret": "g-secret", "key": ""},
+            },
+            "github": {
+                "SCOPE": ["user:email"],
+                "APP": {"client_id": "gh-id", "secret": "gh-secret", "key": ""},
+            },
+        }
+    )
+    def test_headless_provider_redirect_accepts_csrf_form_post(self):
+        csrf_client = APIClient(enforce_csrf_checks=True)
+        csrf_resp = csrf_client.get(CSRF_URL)
+        csrf_token = csrf_resp.cookies["csrftoken"].value
+
+        # Config lists both configured providers
+        cfg = csrf_client.get("/_allauth/browser/v1/config")
+        provider_ids = {p["id"] for p in cfg.json()["data"]["socialaccount"]["providers"]}
+        self.assertEqual(provider_ids, {"google", "github"})
+
+        # Form POST with csrfmiddlewaretoken redirects (302) to Google OAuth consent URL
+        resp = csrf_client.post(
+            "/_allauth/browser/v1/auth/provider/redirect",
+            {
+                "provider": "google",
+                "callback_url": "http://localhost:5173/library",
+                "process": "login",
+                "csrfmiddlewaretoken": csrf_token,
+            },
+        )
+        self.assertEqual(resp.status_code, 302)
+        self.assertIn("accounts.google.com", resp["Location"])
 
     def test_adapters_enforce_social_only_signup(self):
         req = _request_with_session(self.factory)

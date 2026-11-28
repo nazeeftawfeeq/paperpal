@@ -4,7 +4,7 @@ import App from "./App";
 import { RequireAuth } from "./RequireAuth";
 
 import LoginPage from "../features/auth/LoginPage";
-import RegisterPage from "../features/auth/RegisterPage";
+import ConnectExtensionPage from "../features/auth/ConnectExtensionPage";
 import LibraryPage from "../features/library/LibraryPage";
 
 // The viewer and its PDF engine load only when a document is opened.
@@ -15,13 +15,13 @@ const router = createBrowserRouter([
     element: <App />,
     children: [
       { path: "/login", element: <LoginPage /> },
-      { path: "/register", element: <RegisterPage /> },
       {
         element: <RequireAuth />,
         children: [
           { path: "/", element: <Navigate to="/library" replace /> },
           { path: "/library", element: <LibraryPage /> },
           { path: "/library/f/:folderId", element: <LibraryPage /> },
+          { path: "/connect-extension", element: <ConnectExtensionPage /> },
           {
             path: "/doc/:id",
             element: (
@@ -32,6 +32,7 @@ const router = createBrowserRouter([
           },
         ],
       },
+      { path: "*", element: <Navigate to="/library" replace /> },
     ],
   },
 ]);

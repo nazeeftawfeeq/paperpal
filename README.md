@@ -191,6 +191,20 @@ paperpal/
 
 ### Chrome Extension Setup
 
+The Chrome extension is distributed as a zip on **GitHub Releases** (not the Chrome Web Store). Its `manifest.json` pins a public `key` so every unpacked install gets the same deterministic Extension ID (`mmiklkblpnbgbfefbgdlojnmfmnbblip`), which is required for CORS allowlisting and one-click token handoff from `/connect-extension`.
+
+#### Install from GitHub Releases (recommended for users)
+
+1. Download the latest `paperpal-extension-v*.zip` from the repository's **Releases** page.
+2. Unzip the archive to a permanent folder on your computer (the extracted folder should contain `manifest.json` directly inside it).
+3. Open `chrome://extensions/` in Chrome (or any Chromium browser).
+4. Turn on **Developer mode** (top-right toggle).
+5. Click **Load unpacked** and select the extracted folder containing `manifest.json`.
+6. Confirm the extension ID is `mmiklkblpnbgbfefbgdlojnmfmnbblip`, pin the PaperPal icon to your toolbar, click it, and choose **Connect to PaperPal** to sign in and link your account (no passwords — uses a revocable `ExtensionToken`).
+7. You can revoke the connection anytime from the extension popup (**Disconnect**) or from `/connect-extension` in the web app.
+
+#### Build from source (for developers)
+
 1. **Navigate to the extension directory:**
    ```bash
    cd apps/extension
@@ -204,7 +218,8 @@ paperpal/
 3. **Configure environment variables (optional):**
    ```bash
    cp .env.example .env.local
-   # Edit VITE_API_BASE / VITE_WEB_URL if not using local defaults
+   # Edit VITE_API_BASE / VITE_WEB_URL if not using local defaults.
+   # VITE_WEB_URL also sets manifest.json externally_connectable.matches at build time.
    ```
 
 4. **Build the extension:**
@@ -213,10 +228,29 @@ paperpal/
    ```
 
 5. **Load in Chrome:**
-   - Open `chrome://extensions/`
-   - Enable "Developer mode"
-   - Click "Load unpacked"
-   - Select the `apps/extension/dist` folder
+   - Open `chrome://extensions/`, enable **Developer mode**, click **Load unpacked**, and select `apps/extension/dist`.
+   - Click the PaperPal toolbar icon → **Connect to PaperPal** (opens `http://localhost:5173/connect-extension`).
+
+<details>
+<summary>How the pinned <code>manifest.json</code> <code>key</code> and Extension ID were generated</summary>
+
+A 2048-bit RSA key pair was generated with OpenSSL, keeping the private key (`.pem`) strictly out of git (`.gitignore` excludes `*.pem` and `.local/`) and embedding only the DER-encoded SubjectPublicKeyInfo public key (base64) as `"key"` in `apps/extension/manifest.json`:
+
+```bash
+# 1. Generate a private key outside the repo (keep in a password manager; never commit)
+openssl genrsa 2048 | openssl pkcs8 -topk8 -nocrypt -out .local/paperpal-extension.pem
+
+# 2. Extract the base64-encoded DER public key for manifest.json "key"
+openssl rsa -in .local/paperpal-extension.pem -pubout -outform DER | openssl base64 -A
+
+# 3. Derive Chrome's 32-char extension ID (first 16 bytes of SHA-256(DER pubkey), hex 0-f mapped to a-p)
+openssl rsa -in .local/paperpal-extension.pem -pubout -outform DER \
+  | openssl dgst -sha256 -binary \
+  | xxd -p -l 16 \
+  | tr '0123456789abcdef' 'abcdefghijklmnop'
+```
+
+</details>
 
 ---
 
@@ -472,10 +506,11 @@ The backend exposes a REST API under `/api/v1/`. The main endpoints are:
 
 | Endpoint | Description |
 |----------|-------------|
-| `POST /api/v1/accounts/register/` | User registration |
-| `POST /api/v1/accounts/token/` | JWT login (returns `access` and `refresh`) |
-| `POST /api/v1/accounts/token/refresh/` | Refresh the access token |
-| `GET /api/v1/accounts/me/` | Current user |
+| `GET /api/v1/accounts/csrf/` | Issue CSRF cookie for SPA clients |
+| `GET /api/v1/accounts/me/` | Current authenticated user |
+| `POST /api/v1/accounts/logout/` | End browser session |
+| `POST /api/v1/accounts/demo-login/` | Start read-mostly demo session |
+| `GET/POST/DELETE /api/v1/accounts/extension-token/` | List, mint, or revoke Chrome extension bearer tokens |
 | `GET/POST /api/v1/library/folders/` | List or create folders |
 | `GET/POST /api/v1/library/documents/` | List documents or upload one |
 | `POST /api/v1/library/documents/bulk_upload/` | Upload many PDFs at once |

@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from "react";
-import { me } from "../lib/api";
+import React, { useCallback, useEffect, useState } from "react";
+import { ensureCsrfToken, me } from "../lib/api";
+import { isDemoUser } from "../lib/auth";
 import { UserContext, type User } from "./useUser";
 
 export type { User } from "./useUser";
@@ -11,39 +12,32 @@ export const UserProvider: React.FC<{ children: React.ReactNode }> = ({
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<Error | null>(null);
 
-  const fetchUser = async () => {
-    // Only fetch user if we have an access token
-    const hasToken = localStorage.getItem("access");
-    if (!hasToken) {
-      setIsLoading(false);
-      setCurrentUser(null);
-      return;
-    }
-
+  const fetchUser = useCallback(async (): Promise<User | null> => {
     try {
       setIsLoading(true);
       setError(null);
       const user = await me();
       setCurrentUser(user);
+      // Warm up the CSRF cookie once a session is confirmed so unload keepalive saves have it.
+      void ensureCsrfToken().catch(() => undefined);
+      return user;
     } catch (err) {
       setError(err as Error);
-      // Don't log error if we're on login page (expected to fail)
-      if (!window.location.pathname.includes("/login")) {
-        console.error("Failed to fetch current user:", err);
-      }
       setCurrentUser(null);
+      return null;
     } finally {
       setIsLoading(false);
     }
-  };
-
-  useEffect(() => {
-    fetchUser();
   }, []);
 
-  const isCurrentUser = (userId: number) => {
-    return currentUser?.id === userId;
-  };
+  useEffect(() => {
+    void fetchUser();
+  }, [fetchUser]);
+
+  const isCurrentUser = useCallback(
+    (userId: number) => currentUser?.id === userId,
+    [currentUser],
+  );
 
   return (
     <UserContext.Provider
@@ -51,7 +45,9 @@ export const UserProvider: React.FC<{ children: React.ReactNode }> = ({
         currentUser,
         isLoading,
         error,
+        isDemo: isDemoUser(currentUser),
         refetch: fetchUser,
+        setCurrentUser,
         isCurrentUser,
       }}
     >

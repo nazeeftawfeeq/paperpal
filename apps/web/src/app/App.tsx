@@ -3,23 +3,34 @@ import { Outlet, Link, useLocation } from "react-router-dom";
 import { UploadProgressProvider } from "../contexts/UploadProgressContext";
 import { useUser } from "../contexts/useUser";
 import { useState, useRef, useEffect } from "react";
-import { User, LogOut, Settings, HelpCircle } from "lucide-react";
+import { LogOut, Puzzle } from "lucide-react";
+import { logout as apiLogout } from "../lib/api";
+import { displayName, userInitials } from "../lib/auth";
 
 export default function App() {
   const location = useLocation();
-  const { currentUser, isLoading } = useUser();
+  const { currentUser, isLoading, isDemo } = useUser();
   const [showUserMenu, setShowUserMenu] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
   const userMenuRef = useRef<HTMLDivElement>(null);
 
-  const logout = () => {
-    localStorage.removeItem("access");
-    localStorage.removeItem("refresh");
-    window.location.replace("/login");
+  const handleLogout = async () => {
+    setLoggingOut(true);
+    try {
+      await apiLogout();
+    } catch {
+      // Even if the session already expired, continue to /login.
+    } finally {
+      // Hard redirect clears all in-memory state (library, viewer, upload context) cleanly.
+      window.location.replace("/login");
+    }
   };
 
-  // 🔐 Hide the global navbar on the viewer route and auth pages
+  // Hide the global navbar on the viewer route and Tailwind auth/extension pages
   const isViewerRoute = location.pathname.startsWith("/doc");
-  const isAuthRoute = location.pathname.startsWith("/login") || location.pathname.startsWith("/register");
+  const isAuthRoute =
+    location.pathname.startsWith("/login") ||
+    location.pathname.startsWith("/connect-extension");
 
   // Close user menu when clicking outside
   useEffect(() => {
@@ -41,36 +52,20 @@ export default function App() {
     };
   }, [showUserMenu]);
 
-  const getInitials = (name: string) => {
-    if (!name) return "U";
-    return name
-      .split(" ")
-      .map((n) => n[0])
-      .join("")
-      .toUpperCase()
-      .slice(0, 2);
-  };
-
-  const getDisplayName = () => {
-    if (!currentUser) return "User";
-    if (currentUser.first_name && currentUser.last_name) {
-      return `${currentUser.first_name} ${currentUser.last_name}`;
-    }
-    return currentUser.username;
-  };
+  const name = displayName(currentUser);
 
   const stringToColor = (str: string) => {
     let hash = 0;
     for (let i = 0; i < str.length; i++) {
       hash = str.charCodeAt(i) + ((hash << 5) - hash);
     }
-    const hue = hash % 360;
+    const hue = Math.abs(hash) % 360;
     return `hsl(${hue}, 65%, 50%)`;
   };
 
   return (
     <UploadProgressProvider>
-      <div className="d-flex flex-column vh-100" style={{ overflow: 'hidden' }}>
+      <div className="d-flex flex-column vh-100" style={{ overflow: "hidden" }}>
         {!isViewerRoute && !isAuthRoute && (
           <nav
             className="d-flex align-items-center justify-content-between px-4 border-bottom"
@@ -97,7 +92,6 @@ export default function App() {
             {/* Right side - User Avatar */}
             <div className="position-relative" ref={userMenuRef}>
               {isLoading ? (
-                // Loading skeleton
                 <div
                   className="rounded-circle"
                   style={{
@@ -109,6 +103,9 @@ export default function App() {
                 />
               ) : currentUser ? (
                 <button
+                  type="button"
+                  aria-label="Account menu"
+                  aria-expanded={showUserMenu}
                   className="btn p-0 border-0 d-flex align-items-center gap-2"
                   onClick={() => setShowUserMenu(!showUserMenu)}
                   style={{
@@ -123,47 +120,48 @@ export default function App() {
                     style={{
                       width: 38,
                       height: 38,
-                      background: stringToColor(getDisplayName()),
+                      background: stringToColor(name),
                       color: "#ffffff",
                       fontSize: "0.875rem",
                       fontWeight: 600,
                       boxShadow: "0 2px 8px rgba(0, 0, 0, 0.1)",
                     }}
                   >
-                    {getInitials(getDisplayName())}
+                    {userInitials(name)}
                   </div>
                 </button>
               ) : null}
 
               {/* User Dropdown Menu */}
-              {showUserMenu && (
+              {showUserMenu && currentUser && (
                 <div
                   className="position-absolute bg-white border rounded shadow-lg"
                   style={{
                     top: 48,
                     right: 0,
-                    minWidth: 220,
+                    minWidth: 230,
                     zIndex: 1050,
                   }}
                 >
-                  {/* User Info */}
+                  {/* Signed in as */}
                   <div className="px-3 py-3 border-bottom">
-                    <div className="fw-semibold" style={{ fontSize: "0.9375rem" }}>
-                      {getDisplayName()}
+                    <div className="text-muted" style={{ fontSize: "0.75rem" }}>
+                      {isDemo ? "Signed in as (demo)" : "Signed in as"}
                     </div>
-                    {currentUser?.email && (
+                    <div className="fw-semibold mt-1" style={{ fontSize: "0.9375rem" }}>
+                      {name}
+                    </div>
+                    {currentUser.email && (
                       <div className="text-muted small mt-1">{currentUser.email}</div>
                     )}
                   </div>
 
-                  {/* Menu Items */}
+                  {/* Actions */}
                   <div className="py-1">
-                    <button
+                    <Link
+                      to="/connect-extension"
                       className="btn btn-link text-decoration-none text-dark w-100 text-start px-3 py-2 d-flex align-items-center gap-2"
-                      onClick={() => {
-                        setShowUserMenu(false);
-                        // TODO: Navigate to profile/settings
-                      }}
+                      onClick={() => setShowUserMenu(false)}
                       style={{
                         borderRadius: 0,
                         fontSize: "0.875rem",
@@ -176,61 +174,18 @@ export default function App() {
                         (e.currentTarget.style.backgroundColor = "transparent")
                       }
                     >
-                      <User size={16} />
-                      Profile
-                    </button>
-                    <button
-                      className="btn btn-link text-decoration-none text-dark w-100 text-start px-3 py-2 d-flex align-items-center gap-2"
-                      onClick={() => {
-                        setShowUserMenu(false);
-                        // TODO: Navigate to settings
-                      }}
-                      style={{
-                        borderRadius: 0,
-                        fontSize: "0.875rem",
-                        transition: "background-color 0.15s ease",
-                      }}
-                      onMouseEnter={(e) =>
-                        (e.currentTarget.style.backgroundColor = "#f3f4f6")
-                      }
-                      onMouseLeave={(e) =>
-                        (e.currentTarget.style.backgroundColor = "transparent")
-                      }
-                    >
-                      <Settings size={16} />
-                      Settings
-                    </button>
-                    <button
-                      className="btn btn-link text-decoration-none text-dark w-100 text-start px-3 py-2 d-flex align-items-center gap-2"
-                      onClick={() => {
-                        setShowUserMenu(false);
-                        // TODO: Open help/documentation
-                      }}
-                      style={{
-                        borderRadius: 0,
-                        fontSize: "0.875rem",
-                        transition: "background-color 0.15s ease",
-                      }}
-                      onMouseEnter={(e) =>
-                        (e.currentTarget.style.backgroundColor = "#f3f4f6")
-                      }
-                      onMouseLeave={(e) =>
-                        (e.currentTarget.style.backgroundColor = "transparent")
-                      }
-                    >
-                      <HelpCircle size={16} />
-                      Help
-                    </button>
+                      <Puzzle size={16} />
+                      Connect extension
+                    </Link>
                   </div>
 
-                  {/* Logout */}
+                  {/* Log out */}
                   <div className="border-top py-1">
                     <button
+                      type="button"
+                      disabled={loggingOut}
                       className="btn btn-link text-decoration-none text-danger w-100 text-start px-3 py-2 d-flex align-items-center gap-2"
-                      onClick={() => {
-                        setShowUserMenu(false);
-                        logout();
-                      }}
+                      onClick={handleLogout}
                       style={{
                         borderRadius: 0,
                         fontSize: "0.875rem",
@@ -244,7 +199,7 @@ export default function App() {
                       }
                     >
                       <LogOut size={16} />
-                      Sign out
+                      {loggingOut ? "Logging out…" : "Log out"}
                     </button>
                   </div>
                 </div>
@@ -253,7 +208,7 @@ export default function App() {
           </nav>
         )}
 
-        <div style={{ flex: 1, overflow: 'hidden', minHeight: 0 }}>
+        <div style={{ flex: 1, overflow: "hidden", minHeight: 0 }}>
           <Outlet />
         </div>
       </div>
