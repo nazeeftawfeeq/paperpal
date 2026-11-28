@@ -178,7 +178,7 @@ AUTH_PASSWORD_VALIDATORS = [
 if TESTING:
     PASSWORD_HASHERS = ['django.contrib.auth.hashers.MD5PasswordHasher']
 
-# Block unmocked OpenAI / Silero VAD network calls across the entire test suite.
+# Block unmocked AI client / tiktoken network calls across the entire test suite.
 TEST_RUNNER = "config.test_runner.PaperPalTestRunner"
 
 
@@ -343,9 +343,12 @@ EMBED_QUERY_INSTRUCTION = os.getenv(
 # Texts per embeddings request. Hosts rate-limit large requests (Nebius answered 429 to 64 chunks).
 EMBED_BATCH_SIZE = max(1, int(os.getenv('EMBED_BATCH_SIZE', '32')))
 
-# Voice still calls OpenAI until specs/ai-providers.md Phase D.
-OPENAI_API_KEY = os.getenv('OPENAI_API_KEY', '')
-STT_MODEL = os.getenv('STT_MODEL', 'whisper-1')  # voice questions
+# Voice transcription runs on Groq's OpenAI-compatible Whisper API (free tier).
+STT_BASE_URL = os.getenv('STT_BASE_URL', 'https://api.groq.com/openai/v1')
+STT_API_KEY = os.getenv('STT_API_KEY', '')
+STT_MODEL = os.getenv('STT_MODEL', 'whisper-large-v3-turbo')
+# Maximum uploaded voice clip size in megabytes (30 s of Opus is ~120–250 KB).
+MAX_VOICE_MB = float(os.getenv('MAX_VOICE_MB', '1'))
 
 # Size limits for user-supplied text sent to AI models (characters).
 # Requests over a limit are rejected with HTTP 400. See specs/ai-cost-limits.md.

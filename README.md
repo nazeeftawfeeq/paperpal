@@ -32,7 +32,8 @@
 ### 🤖 AI-Powered Features
 - **Document Chat** – Ask questions about your documents and get AI-generated answers with citations
 - **Auto-Summarization** – Generate concise summaries of lengthy research papers
-- **Metadata Extraction** – Automatically extract title, authors, and publication details using GPT-4o-mini
+- **Metadata Extraction** – Automatically extract title, authors, and publication details via OpenRouter
+- **Voice Questions** – Dictate questions in the viewer, transcribed via Groq Whisper with paper-specific technical terms
 
 ### 🔗 Chrome Extension
 - **Side Panel** – Access your library without leaving your current tab
@@ -64,7 +65,7 @@ paperpal/
 | Celery + Redis | Async task processing |
 | PostgreSQL + pgvector | Database with vector search |
 | OpenRouter (OpenAI-compatible API) | Chat (answers, summaries, metadata, terms) and embeddings (`qwen/qwen3-embedding-8b`, 1024-d) |
-| OpenAI API | Voice transcription (moving to Groq) |
+| Groq (OpenAI-compatible API) | Voice transcription (`whisper-large-v3-turbo`) |
 | ocrmypdf v17 + pypdfium2 / Tesseract | Local OCR processing (no Ghostscript required) |
 | Cloudflare R2 | Object storage |
 
@@ -98,7 +99,7 @@ paperpal/
 - **PostgreSQL 15+** with the [pgvector](https://github.com/pgvector/pgvector) extension installed on the server (see the note below)
 - **Redis** (for the Celery task queue)
 - **Tesseract OCR** (`tesseract-ocr` + `tesseract-ocr-eng`) on your `PATH` (optional, needed by OCRmyPDF v17 to OCR scanned PDFs; Ghostscript is not required because rasterization uses `pypdfium2`)
-- **OpenRouter API key** (chat and semantic search) and **OpenAI API key** (voice)
+- **OpenRouter API key** (chat and semantic search) and **Groq API key** (voice questions, free tier)
 
 > [!NOTE]
 > You don't need to run `CREATE EXTENSION vector` yourself. Migration `library/0012` runs `CREATE EXTENSION IF NOT EXISTS vector`, so the pgvector package must be installed on the Postgres server and the database role used by Django must be allowed to create extensions (Neon's owner role is). There is no SQLite fallback: `DATABASE_URL` must point at Postgres.
@@ -106,7 +107,7 @@ paperpal/
 > [!IMPORTANT]
 > Two API keys are needed for the AI features:
 > - **OpenRouter** (`LLM_API_KEY`): AI chat with documents, auto-summarization, metadata and term extraction, and semantic search (embeddings)
-> - **OpenAI** (`OPENAI_API_KEY`): voice questions
+> - **Groq** (`STT_API_KEY`): voice questions (free tier available, no credit card required)
 >
 > Without them, the app will run but these features are skipped or fail.
 
@@ -233,7 +234,7 @@ The backend requires the following environment variables (see `apps/backend/.env
 | `DATABASE_URL` | PostgreSQL (with pgvector) connection URL with credentials. Always required |
 | `REDIS_URL` | Redis connection for Celery (default: `redis://localhost:6379/0`) |
 | `LLM_API_KEY` | OpenRouter API key for chat, summaries, metadata, terms and embeddings (search, RAG) |
-| `OPENAI_API_KEY` | OpenAI API key for voice questions |
+| `STT_API_KEY` | Groq API key for voice questions (`whisper-large-v3-turbo`) |
 
 #### Storage Configuration (Cloudflare R2)
 
@@ -271,7 +272,9 @@ The backend requires the following environment variables (see `apps/backend/.env
 | `EMBED_DIMENSIONS` | Embedding size; must match the database columns (the app refuses to start otherwise) | `1024` |
 | `EMBED_QUERY_INSTRUCTION` | Instruction put before search queries (empty = none) | `Given a question about a research paper, retrieve the passage of the paper that answers it` |
 | `EMBED_BATCH_SIZE` | Texts per embeddings request | `32` |
-| `STT_MODEL` | Speech-to-text model for voice questions | `whisper-1` |
+| `STT_BASE_URL` | OpenAI-compatible base URL for voice transcription | `https://api.groq.com/openai/v1` |
+| `STT_MODEL` | Speech-to-text model for voice questions | `whisper-large-v3-turbo` |
+| `MAX_VOICE_MB` | Maximum uploaded voice clip size in megabytes | `1` |
 | `METADATA_CHARS_LIMIT` | Characters of a PDF's text sent for metadata extraction | `3000` |
 | `SUMMARY_CHARS_LIMIT` | Characters of a PDF's text sent for summarisation | `30000` |
 | `TERMS_CHARS_LIMIT` | Characters of a PDF's text sent for technical term extraction | `8000` |
@@ -451,8 +454,8 @@ Document processing (text extraction, OCR, metadata, summarization, embeddings) 
 
 ### AI features returning errors
 
-- Verify `LLM_API_KEY` (OpenRouter: chat, summaries, metadata, embeddings) and `OPENAI_API_KEY` (voice) are set in `apps/backend/.env`
-- Check that both accounts have credit left
+- Verify `LLM_API_KEY` (OpenRouter: chat, summaries, metadata, embeddings) and `STT_API_KEY` (Groq: voice) are set in `apps/backend/.env`
+- Check that your OpenRouter account has credit left and Groq free-tier rate limits haven't been hit
 - Every AI call logs an `AI usage:` line with its model, host, tokens and cost
 - Review the Celery worker logs for detailed error messages
 
@@ -506,7 +509,7 @@ This project is private and not licensed for public use.
 
 ## 🙏 Acknowledgments
 
-- [react-pdf-viewer](https://react-pdf-viewer.dev/) for PDF rendering
-- [OpenAI](https://openai.com/) for AI capabilities
+- [EmbedPDF](https://www.embedpdf.com/) for PDF rendering
+- [OpenRouter](https://openrouter.ai/) & [Groq](https://groq.com/) for AI capabilities
 - [Cloudflare R2](https://www.cloudflare.com/products/r2/) for storage
 - [pgvector](https://github.com/pgvector/pgvector) for vector similarity search

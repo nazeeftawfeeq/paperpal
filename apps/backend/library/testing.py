@@ -291,12 +291,14 @@ class FakeLLM:
         *,
         language: Optional[str] = "en",
         duration: Optional[float] = 1.5,
+        segments: Optional[Sequence[dict[str, Any]]] = None,
     ) -> None:
         self.client.audio.transcriptions.create.side_effect = None
         self.client.audio.transcriptions.create.return_value = mock.MagicMock(
             text=text,
             language=language,
             duration=duration,
+            segments=list(segments) if segments is not None else [],
         )
 
     # -- Lifecycle ------------------------------------------------------------
