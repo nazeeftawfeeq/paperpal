@@ -121,6 +121,7 @@ export function Composer({
   quote,
   onRemoveQuote,
   maxLength = 1000,
+  disabled = false,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -137,9 +138,11 @@ export function Composer({
   quote?: string | null;
   onRemoveQuote?: () => void;
   maxLength?: number;
+  /** Nothing can be sent right now (e.g. AI is paused, or today's questions are used up). */
+  disabled?: boolean;
 }) {
   const ref = useRef<HTMLTextAreaElement>(null);
-  const canSend = !busy && (!!value.trim() || !!quote);
+  const canSend = !busy && !disabled && (!!value.trim() || !!quote);
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -170,7 +173,7 @@ export function Composer({
             maxLength={maxLength}
             aria-label={placeholder}
             placeholder={placeholder}
-            disabled={busy}
+            disabled={busy || disabled}
             onChange={(e) => onChange(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {

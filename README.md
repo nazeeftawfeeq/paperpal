@@ -316,6 +316,29 @@ The backend requires the following environment variables (see `apps/backend/.env
 | `MAX_CHAT_CONTENT_CHARS` | Max page text for the extension's page chat | `50000` |
 | `MAX_CLIP_CHARS` | Max page text for a web clip | `200000` |
 
+#### Cost Limits & Abuse Protection
+
+Every AI call is written to a `UsageEvent` ledger with its cost. Per-user quotas count it (HTTP 429 when one is used up; staff are exempt), and a site-wide circuit breaker turns AI off until 00:00 UTC once a day's spend reaches the budget (HTTP 503; reading, annotating and uploading keep working). `GET /api/v1/accounts/usage/` returns today's usage and limits, which the viewer's AI tab shows.
+
+| Variable | Description | Default |
+|----------|-------------|---------|
+| `AI_ENABLED` | Kill switch for every AI feature (`1`/`0`) | `1` |
+| `AI_DAILY_BUDGET_USD` | Site-wide spend per UTC day that turns AI off (`-1` = no breaker) | `0.10` |
+| `UPLOADS_ENABLED` | Kill switch for uploads (`1`/`0`) | `1` |
+| `MAX_TOTAL_STORAGE_MB` | All stored PDFs together; uploads pause past it | `8000` |
+| `QUOTA_AI_QUESTIONS_PER_DAY` | AI questions per user per day (viewer + extension page chat) | `30` |
+| `QUOTA_VOICE_PER_DAY` | Voice questions per user per day | `15` |
+| `QUOTA_CLIPS_PER_DAY` | New web clips per user per day | `10` |
+| `QUOTA_DEMO_AI_QUESTIONS_PER_DAY` / `QUOTA_DEMO_VOICE_PER_DAY` | The shared demo account's daily pools | `100` / `30` |
+| `QUOTA_MAX_DOCUMENTS` | Documents per user | `15` |
+| `QUOTA_MAX_STORAGE_MB` | Storage per user | `100` |
+| `QUOTA_OCR_PAGES` | Pages OCR'd per user, ever (worker CPU) | `100` |
+| `MAX_UPLOAD_MB` | Largest PDF | `20` |
+| `MAX_BULK_FILES` | Files per bulk upload | `20` |
+| `MAX_PAGES_PER_DOC` | Pages summarised and embedded per PDF (the rest stay readable) | `60` |
+| `MAX_VOICE_SECONDS` | Longest voice question | `30` |
+| `THROTTLE_AI`, `THROTTLE_VOICE`, `THROTTLE_UPLOAD`, `THROTTLE_SEARCH`, `THROTTLE_CLIP` | Per-user rate limits | `10/min`, `5/min`, `10/hour`, `30/min`, `10/min` |
+
 > [!NOTE]
 > All configuration is done via environment variables. **Never hardcode credentials in your code.** See [apps/backend/.env.example](apps/backend/.env.example) for a complete configuration template.
 

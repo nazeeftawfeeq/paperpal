@@ -6,15 +6,19 @@
  * "Explain", "Define", "Summarise this page") hand over a quoted passage or submit immediately.
  * Voice questions go through VoiceButton inside the composer. History is cached in localStorage
  * per document and refreshed from the server when the tab opens.
+ *
+ * Limits (GET /accounts/usage/): the composer says how many questions are left today, and while
+ * AI is paused (kill switch or daily budget) or today's questions are used up, a notice replaces
+ * asking. The usage is fetched again after every question and when the daily quotas reset.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, Loader2, MoreHorizontal, Sparkles, Trash2 } from "lucide-react";
+import { AlertCircle, CirclePause, Loader2, MoreHorizontal, Sparkles, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { useStageState } from "@embedpdf/react/stage";
 
 import { Button } from "../../../../components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../../../../components/ui/dropdown-menu";
-import { api, askAIStream } from "../../../../lib/api";
+import { api, askAIStream, getUsage, type UsageSummary } from "../../../../lib/api";
 import { domScrollBehavior } from "../../shell/a11y";
 import { useViewer } from "../../store";
 import { Composer, ConfirmDialog, PanelActions, PanelErrorState } from "../shared";
@@ -22,6 +26,33 @@ import { AIMessage, PaperPalMark } from "./AIMessage";
 import { MAX_QUOTE_CHARS } from "./citations";
 import { VoiceButton } from "./VoiceButton";
 import type { AIConversationData } from "./types";
+import { askBlockedReason, msUntilReset, questionsLeftText, voiceBlockedReason } from "./usage";
+
+const PRIVACY_HINT = "Answers come from this paper. Only you see them.";
+/** Longest wait before the usage is fetched again for a reset (setTimeout's own limit is ~24.8 days). */
+const MAX_RESET_WAIT_MS = 24 * 60 * 60 * 1000;
+
+/** The user's usage and limits, fetched now, on `refresh()`, and again when daily quotas reset. */
+function useUsage() {
+  const [usage, setUsage] = useState<UsageSummary | null>(null);
+  const refresh = useCallback(async () => {
+    try {
+      setUsage(await getUsage());
+    } catch {
+      /* keep the last known usage; the server still enforces every limit */
+    }
+  }, []);
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+  useEffect(() => {
+    const wait = msUntilReset(usage);
+    if (wait === null) return;
+    const timer = window.setTimeout(() => void refresh(), Math.min(wait + 5_000, MAX_RESET_WAIT_MS));
+    return () => window.clearTimeout(timer);
+  }, [usage, refresh]);
+  return { usage, refresh };
+}
 
 const PENDING_ID = -1;
 /** What a quote with no question of its own asks. */
@@ -66,6 +97,16 @@ function EmptyConversation({ onAsk, disabled }: { onAsk: (question: string) => v
   const { doc } = useViewer();
   const suggestions = useSuggestions();
   const ready = !doc.processing_status || doc.processing_status === "completed";
+  if (ready && doc.ai_skipped) {
+    return (
+      <div className="tw:flex tw:h-full tw:flex-col tw:justify-end tw:gap-4 tw:pb-2">
+        <p className="tw:rounded-xl tw:bg-muted tw:px-3 tw:py-2 tw:text-xs tw:leading-relaxed tw:text-muted-foreground">
+          PaperPal's AI was paused when this paper was processed, so it can't answer questions about it yet.
+          {doc.my_role === "owner" ? " Retry processing from your library once AI is back." : ""}
+        </p>
+      </div>
+    );
+  }
   return (
     <div className="tw:flex tw:h-full tw:flex-col tw:justify-end tw:gap-4 tw:pb-2">
       <div className="tw:space-y-1.5 tw:px-1">
@@ -122,6 +163,10 @@ export function AIPanel() {
   const mountedRef = useRef(true);
   const consumedAskRef = useRef<typeof askRequest>(null);
   const sessionIdsRef = useRef<Set<number>>(new Set());
+  const { usage, refresh: refreshUsage } = useUsage();
+  const askBlocked = askBlockedReason(usage);
+  const voiceBlocked = voiceBlockedReason(usage);
+  const questionsLeft = questionsLeftText(usage);
 
   useEffect(() => {
     try {
@@ -255,10 +300,14 @@ export function AIPanel() {
       } finally {
         if (abortRef.current === controller) abortRef.current = null;
         askingRef.current = false;
-        if (mountedRef.current) setAsking(false);
+        if (mountedRef.current) {
+          setAsking(false);
+          // A question (even a stopped or refused one) changes what's left today.
+          void refreshUsage();
+        }
       }
     },
-    [doc.id, me.first_name, me.id, me.last_name, me.username],
+    [doc.id, me.first_name, me.id, me.last_name, me.username, refreshUsage],
   );
 
   const stop = useCallback(() => {
@@ -337,7 +386,9 @@ export function AIPanel() {
         {!loading && empty && loadError && (
           <PanelErrorState title="Couldn't load your conversation" description={loadError} onRetry={() => void load()} />
         )}
-        {!loading && empty && !loadError && <EmptyConversation onAsk={(q) => void ask(q, null)} disabled={asking} />}
+        {!loading && empty && !loadError && (
+          <EmptyConversation onAsk={(q) => void ask(q, null)} disabled={asking || Boolean(askBlocked)} />
+        )}
         {conversations.map((c) => {
           const isPending = c.id === PENDING_ID;
           return (
@@ -362,12 +413,24 @@ export function AIPanel() {
         <div ref={endRef} />
       </div>
 
+      {askBlocked && (
+        <div
+          role="status"
+          data-testid="ai-paused"
+          className="tw:mx-3 tw:mt-2 tw:flex tw:items-start tw:gap-2 tw:rounded-xl tw:border tw:border-border tw:bg-muted tw:px-3 tw:py-2 tw:text-xs tw:leading-relaxed tw:text-muted-foreground"
+        >
+          <CirclePause className="tw:mt-0.5 tw:size-3.5 tw:shrink-0" aria-hidden />
+          <span>{askBlocked}</span>
+        </div>
+      )}
+
       <Composer
         value={query}
         onChange={setQuery}
         onSend={() => void ask(query, quote, null, quotePage)}
         onStop={stop}
         busy={asking}
+        disabled={Boolean(askBlocked)}
         placeholder={quote ? "Ask about this passage…" : "Ask about this paper…"}
         autoFocusKey={focusKey}
         quote={quote}
@@ -375,12 +438,14 @@ export function AIPanel() {
           setQuote(null);
           setQuotePage(null);
         }}
-        hint="Answers come from this paper. Only you see them."
+        hint={questionsLeft ? `${PRIVACY_HINT} ${questionsLeft}.` : PRIVACY_HINT}
         extra={
           <VoiceButton
             documentId={doc.id}
             currentPage={currentPage}
             disabled={asking}
+            disabledReason={voiceBlocked}
+            onUsed={() => void refreshUsage()}
             onTranscript={(text) => {
               setQuery((prev) => (prev ? `${prev} ${text}` : text));
               setFocusKey((k) => k + 1);

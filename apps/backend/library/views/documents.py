@@ -10,6 +10,7 @@ from rest_framework.decorators import action
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 
+from .. import quotas
 from ..models import (
     Annotation,
     Document,
@@ -40,7 +41,8 @@ from ..serializers import (
     WebClipSerializer,
     first_error_message,
 )
-from ..services import rag
+from ..services import llm, rag
+from ..throttling import ThrottledActionsMixin
 from ..sharing import (
     UnshareConfirmationRequired,
     inherit_shares_for_document,
@@ -56,7 +58,15 @@ from ._helpers import (
 logger = logging.getLogger(__name__)
 
 
-class DocumentViewSet(viewsets.ModelViewSet):
+class DocumentViewSet(ThrottledActionsMixin, viewsets.ModelViewSet):
+    # Rate limits for the actions that store files or spend AI money (library/throttling.py).
+    throttle_scopes = {
+        "create": "upload",
+        "bulk_upload": "upload",
+        "retry_processing": "upload",
+        "semantic_search": "search",
+        "clip_from_web": "clip",
+    }
     serializer_class = DocumentSerializer
     permission_classes = [permissions.IsAuthenticated, DocumentPermission]
     parser_classes = [MultiPartParser, FormParser, JSONParser]
@@ -135,7 +145,15 @@ class DocumentViewSet(viewsets.ModelViewSet):
 
         return qs
 
+    def create(self, request, *args, **kwargs):
+        # Before the body is read: refuse an oversized one, and anything while uploads are paused.
+        quotas.check_request_size(request, max_files=1)
+        quotas.check_uploads_open()
+        return super().create(request, *args, **kwargs)
+
     def perform_create(self, serializer):
+        # MAX_UPLOAD_MB, the user's document and storage quotas, and the site's storage.
+        quotas.UploadBudget(self.request.user).admit(serializer.validated_data.get("file"))
         document = serializer.save(owner=self.request.user)
         inherit_shares_for_document(document)
 
@@ -302,15 +320,27 @@ class DocumentViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=['post'])
     def retry_processing(self, request, pk=None):
-        """Retry processing for a failed document."""
+        """
+        Retry processing for a failed document, or for one whose AI steps were skipped
+        (``ai_skipped``: AI was off or over budget) once AI is back.
+        """
         document = self.get_object()
 
-        # Only allow retry for failed documents
-        if document.processing_status != ProcessingStatus.FAILED:
+        if document.owner_id != request.user.id:
+            return Response(
+                {'detail': 'Only the owner can retry processing'},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        ai_retry = document.processing_status == ProcessingStatus.COMPLETED and document.ai_skipped
+        if document.processing_status != ProcessingStatus.FAILED and not ai_retry:
             return Response(
                 {'detail': 'Can only retry failed documents'},
                 status=status.HTTP_400_BAD_REQUEST
             )
+        if ai_retry:
+            # Reprocessing would only skip the AI steps again.
+            quotas.ensure_ai_available()
 
         # Make sure the previous task can't run again alongside the new one
         # (e.g. a Celery retry still scheduled). Revoking a finished task is a no-op.
@@ -325,7 +355,11 @@ class DocumentViewSet(viewsets.ModelViewSet):
         document.processing_status = ProcessingStatus.PENDING
         document.processing_progress = 0
         document.processing_error = ""
-        document.save(update_fields=['processing_status', 'processing_progress', 'processing_error'])
+        document.processing_note = ""
+        document.ai_skipped = False
+        document.save(update_fields=[
+            'processing_status', 'processing_progress', 'processing_error', 'processing_note', 'ai_skipped',
+        ])
 
         # Queue processing task
         from ..tasks import process_document_task
@@ -445,6 +479,18 @@ class DocumentViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=["post"], parser_classes=[MultiPartParser, FormParser])
     def bulk_upload(self, request):
+        """
+        Upload up to ``MAX_BULK_FILES`` PDFs, recreating their folders from ``paths``.
+
+        Each PDF must fit ``MAX_UPLOAD_MB``, the user's document and storage quotas and the site's
+        storage; one that doesn't is listed in ``skipped`` with the reason. 429 when the user has
+        no document left at all, 503 while uploads are paused.
+        """
+        # Before the body is read (see quotas.check_request_size).
+        quotas.check_request_size(request, max_files=settings.MAX_BULK_FILES)
+        quotas.check_uploads_open()
+        quotas.check_quota(request.user, quotas.DOCUMENTS)
+
         files = request.FILES.getlist("files")
         paths = request.data.getlist("paths")
         root_id = request.data.get("root_folder_id")
@@ -474,16 +520,22 @@ class DocumentViewSet(viewsets.ModelViewSet):
         created = []
         skipped = []
 
-        MAX_FILES = 500
-        if len(files) > MAX_FILES:
+        max_files = settings.MAX_BULK_FILES
+        if len(files) > max_files:
             return Response(
-                {"detail": f"Too many files. Max allowed is {MAX_FILES}."},
+                {"detail": f"Too many files. Max allowed is {max_files}."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        budget = quotas.UploadBudget(request.user)
         for i, f in enumerate(files):
             if f.content_type != "application/pdf" and not str(f.name).lower().endswith(".pdf"):
                 skipped.append({"name": f.name, "reason": "Not a PDF"})
+                continue
+            try:
+                budget.admit(f)
+            except (quotas.FileTooLarge, quotas.QuotaExceeded, quotas.UploadsUnavailable) as exc:
+                skipped.append({"name": f.name, "reason": str(exc.detail), "code": exc.default_code})
                 continue
 
             rel_path = (paths[i] if i < len(paths) else f.name) or f.name
@@ -522,6 +574,7 @@ class DocumentViewSet(viewsets.ModelViewSet):
 
             except Exception:
                 logger.exception("bulk_upload: failed to save %r for user %s", f.name, request.user.id)
+                budget.release(f)
                 skipped.append({"name": f.name, "reason": "Upload failed"})
 
         if not created and skipped:
@@ -568,6 +621,8 @@ class DocumentViewSet(viewsets.ModelViewSet):
                 {'detail': 'Semantic search is disabled'},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE
             )
+        # The query is embedded, which is an AI call (kill switch and daily budget).
+        quotas.ensure_ai_available()
 
         user = request.user
 
@@ -711,6 +766,8 @@ class DocumentViewSet(viewsets.ModelViewSet):
                 'web_clips': web_clip_serializer.data
             })
 
+        except llm.AIUnavailable:
+            raise
         except Exception:
             logger.exception("Semantic search failed")
             return Response(
@@ -746,10 +803,13 @@ class DocumentViewSet(viewsets.ModelViewSet):
         data = input_serializer.validated_data
         url, title, content = data['url'], data['title'], data['content']
 
-        try:
-            # Check if this URL was already clipped by this user
-            existing_clip = WebClip.objects.filter(owner=request.user, url=url).first()
+        # Check if this URL was already clipped by this user (a duplicate is free)
+        existing_clip = WebClip.objects.filter(owner=request.user, url=url).first()
+        if existing_clip is None:
+            # A new clip queues a summary and embeddings: QUOTA_CLIPS_PER_DAY.
+            quotas.check_quota(request.user, quotas.CLIPS)
 
+        try:
             if existing_clip:
                 # Update access tracking
                 existing_clip.access_count += 1
@@ -772,6 +832,7 @@ class DocumentViewSet(viewsets.ModelViewSet):
                 domain=data['domain'],
                 extracted_text=content
             )
+            quotas.record_clip(request.user)
 
             # Summary + embeddings run in the worker; the client polls processing_status.
             _queue_web_clip_processing(web_clip)
