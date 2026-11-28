@@ -364,7 +364,7 @@ python manage.py test
 ```
 
 > [!NOTE]
-> The test suite currently covers only the annotation API (`library/tests.py`) and user-search privacy (`accounts/tests.py`). Uploads, processing, sharing, AI chat, voice and exports have no automated tests yet.
+> The backend test suite (`library/tests.py`, `accounts/tests.py`) covers annotations, comments, private notebooks, reading state, sharing/permissions, single & bulk uploads, document & web-clip processing (with OCR and fixture PDFs), RAG/AI streaming chat, voice queries, payload limits, PDF exports, settings fail-fast checks, and user-search privacy. `PaperPalTestRunner` blocks unmocked network AI calls so tests never spend API credits. GitHub Actions CI (`.github/workflows/ci.yml`) runs backend tests + migration checks against `pgvector/pgvector:pg16`, web lint/unit tests/build, and extension build + zip artifact upload.
 
 **Web App:**
 ```bash
