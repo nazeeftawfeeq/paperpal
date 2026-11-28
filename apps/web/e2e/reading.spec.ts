@@ -193,7 +193,10 @@ test.describe('reading, as the owner', () => {
     await expect(searchCount(page)).toHaveText('1 of 3')
     await page.getByRole('searchbox', { name: 'Search in document' }).press('Escape')
     // Put the theme back for the other tests.
-    await page.evaluate(() => localStorage.setItem('pp-viewer-theme', 'light'))
+    await page.evaluate(() => {
+      localStorage.setItem('pp-theme', 'light')
+      localStorage.setItem('pp-viewer-theme', 'light')
+    })
   })
 
   test('? opens the shortcuts sheet, listing what the keys do', async ({ page }) => {
@@ -229,7 +232,10 @@ test.describe('reading, as the owner', () => {
     await expect(bar(page)).not.toHaveAttribute('data-hidden')
     await page.getByRole('button', { name: 'Leave focus mode' }).click()
     await expect(page.getByTestId('left-sidebar')).toBeVisible()
-    await page.evaluate(() => localStorage.setItem('pp-viewer-theme', 'light'))
+    await page.evaluate(() => {
+      localStorage.setItem('pp-theme', 'light')
+      localStorage.setItem('pp-viewer-theme', 'light')
+    })
     expect(errors).toEqual([])
   })
 

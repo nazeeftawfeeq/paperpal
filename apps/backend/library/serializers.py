@@ -40,6 +40,20 @@ class DocumentSerializer(serializers.ModelSerializer):
         allow_null=True,
     )
     folder_path = serializers.ReadOnlyField(source="folder.path")
+
+    # Bibliographic metadata (editable by document owner via PATCH)
+    extracted_title = serializers.CharField(max_length=500, required=False, allow_blank=True)
+    author = serializers.CharField(max_length=500, required=False, allow_blank=True)
+    publication_year = serializers.IntegerField(
+        required=False, allow_null=True, min_value=1000, max_value=2100
+    )
+    doi = serializers.CharField(max_length=100, required=False, allow_blank=True)
+    journal = serializers.CharField(max_length=300, required=False, allow_blank=True)
+    volume = serializers.CharField(max_length=50, required=False, allow_blank=True)
+    issue = serializers.CharField(max_length=50, required=False, allow_blank=True)
+    pages = serializers.CharField(max_length=50, required=False, allow_blank=True)
+    url = serializers.URLField(max_length=200, required=False, allow_blank=True)
+    publisher = serializers.CharField(max_length=300, required=False, allow_blank=True)
     
     # NEW FIELDS:
     is_shared = serializers.SerializerMethodField()
@@ -70,11 +84,46 @@ class DocumentSerializer(serializers.ModelSerializer):
             # Processing fields are read-only
             "processing_status", "processing_progress", "processing_error", "processed_at",
             "processing_note", "ai_skipped",
-            "full_text", "summary", "extracted_title", "author", "publication_year", "was_ocr_processed",
-            # Citation fields are read-only (extracted via LLM)
-            "doi", "journal", "volume", "issue", "pages", "url", "publisher"
+            "full_text", "summary", "was_ocr_processed",
         ]
         validators = []
+
+    def to_internal_value(self, data):
+        # Allow empty string for publication_year to clear it to None, and normalize pasted DOI URLs.
+        if isinstance(data, dict):
+            needs_copy = False
+            if data.get("publication_year") == "":
+                needs_copy = True
+            doi_val = data.get("doi")
+            if isinstance(doi_val, str) and doi_val.strip():
+                needs_copy = True
+            if needs_copy:
+                data = data.copy()
+                if data.get("publication_year") == "":
+                    data["publication_year"] = None
+                if isinstance(data.get("doi"), str):
+                    cleaned_doi = data["doi"].strip()
+                    lower_doi = cleaned_doi.lower()
+                    for prefix in (
+                        "https://doi.org/",
+                        "http://doi.org/",
+                        "https://dx.doi.org/",
+                        "http://dx.doi.org/",
+                        "doi:",
+                    ):
+                        if lower_doi.startswith(prefix):
+                            cleaned_doi = cleaned_doi[len(prefix):].strip()
+                            break
+                    data["doi"] = cleaned_doi
+        return super().to_internal_value(data)
+
+    def validate_url(self, value: str) -> str:
+        value = value.strip()
+        if not value:
+            return ""
+        if not value.lower().startswith(("http://", "https://")):
+            raise serializers.ValidationError("URL must start with http:// or https://.")
+        return value
 
     def get_key_terms(self, obj) -> list[str]:
         terms = (obj.technical_terms or {}).get("all") or []

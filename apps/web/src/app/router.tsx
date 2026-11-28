@@ -25,7 +25,7 @@ const router = createBrowserRouter([
           {
             path: "/doc/:id",
             element: (
-              <Suspense fallback={<div className="p-3 small text-muted">Opening…</div>}>
+              <Suspense fallback={<div className="pp-ui tw:p-4 tw:text-sm tw:text-muted-foreground">Opening…</div>}>
                 <ViewerPage />
               </Suspense>
             ),

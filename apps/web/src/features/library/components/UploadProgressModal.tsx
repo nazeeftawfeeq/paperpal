@@ -1,125 +1,91 @@
-import { X, Minimize2, Maximize2 } from "lucide-react";
-import { useState, useEffect, useRef } from "react";
+import type { ReactNode } from "react";
+
+import { Popover, PopoverContent, PopoverTrigger } from "../../../components/ui/popover";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger,
+} from "../../../components/ui/sheet";
+import { useViewport } from "../../../hooks/useViewport";
 import type { UploadItem } from "../types/upload";
 import { UploadProgressItem } from "./UploadProgressItem";
 
 export type { UploadItem };
 
-interface UploadProgressModalProps {
+export interface UploadProgressModalProps {
   uploads: UploadItem[];
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** The Uploads pill/button that anchors the Popover on desktop and opens the Sheet on mobile. */
+  trigger: ReactNode;
   onRemove: (id: number) => void;
   onRetry: (id: number) => void;
   onCancel: (id: number) => void;
-  onClose: () => void;
-  anchorRef?: React.RefObject<HTMLButtonElement | null>;
+}
+
+function summarize(uploads: UploadItem[]) {
+  const active = uploads.filter((u) => u.status !== "completed" && u.status !== "failed").length;
+  const completed = uploads.filter((u) => u.status === "completed").length;
+  const failed = uploads.filter((u) => u.status === "failed").length;
+  const parts = [`${active} active`, `${completed} ready`];
+  if (failed > 0) parts.push(`${failed} failed`);
+  return parts.join(" · ");
 }
 
 export function UploadProgressModal({
   uploads,
+  open,
+  onOpenChange,
+  trigger,
   onRemove,
   onRetry,
   onCancel,
-  onClose,
-  anchorRef,
 }: UploadProgressModalProps) {
-  const [isMinimized, setIsMinimized] = useState(false);
-  const [position, setPosition] = useState({ top: 110, right: 16 });
-  const modalRef = useRef<HTMLDivElement>(null);
+  const { isPhone } = useViewport();
+  const summary = summarize(uploads);
 
-  useEffect(() => {
-    const updatePosition = () => {
-      if (anchorRef?.current && modalRef.current) {
-        const anchorRect = anchorRef.current.getBoundingClientRect();
+  const list = (
+    <div className="tw:max-h-[60dvh] tw:overflow-y-auto tw:sm:max-h-96">
+      {uploads.map((upload) => (
+        <UploadProgressItem
+          key={upload.id}
+          upload={upload}
+          onRemove={onRemove}
+          onRetry={onRetry}
+          onCancel={onCancel}
+        />
+      ))}
+    </div>
+  );
 
-        // Position modal below the anchor button, aligned to the right edge of the button
-        // Add 8px gap below the button
-        const top = anchorRect.bottom + 8;
-        const right = window.innerWidth - anchorRect.right;
-
-        setPosition({ top, right });
-      }
-    };
-
-    // Update position on mount and when window resizes
-    updatePosition();
-    window.addEventListener("resize", updatePosition);
-    window.addEventListener("scroll", updatePosition);
-
-    return () => {
-      window.removeEventListener("resize", updatePosition);
-      window.removeEventListener("scroll", updatePosition);
-    };
-  }, [anchorRef]);
-
-  if (uploads.length === 0) {
-    return null;
+  if (isPhone) {
+    return (
+      <Sheet open={open && uploads.length > 0} onOpenChange={onOpenChange}>
+        <SheetTrigger asChild>{trigger}</SheetTrigger>
+        <SheetContent side="bottom" className="tw:gap-0 tw:overflow-hidden tw:p-0">
+          <SheetHeader className="tw:border-b tw:border-border tw:px-4 tw:py-3">
+            <SheetTitle className="tw:text-sm">Uploads</SheetTitle>
+            <SheetDescription className="tw:text-xs tw:tabular-nums">{summary}</SheetDescription>
+          </SheetHeader>
+          {list}
+        </SheetContent>
+      </Sheet>
+    );
   }
 
-  const activeUploads = uploads.filter(
-    (u) => u.status !== "completed" && u.status !== "failed"
-  );
-  const completedUploads = uploads.filter((u) => u.status === "completed");
-  const failedUploads = uploads.filter((u) => u.status === "failed");
-
   return (
-    <div
-      ref={modalRef}
-      className="position-fixed bg-white border rounded shadow-lg"
-      onClick={(e) => e.stopPropagation()}
-      style={{
-        top: position.top,
-        right: position.right,
-        width: 384,
-        maxHeight: 500,
-        zIndex: 1050,
-        overflow: "hidden",
-      }}
-    >
-      {/* Header */}
-      <div className="px-3 py-2 bg-light border-bottom d-flex justify-content-between align-items-center">
-        <div className="d-flex align-items-center gap-2">
-          <h6 className="mb-0 fw-semibold" style={{ fontSize: "0.875rem" }}>
-            Uploads
-          </h6>
-          <span style={{ fontSize: "0.75rem", color: "#6c757d" }}>
-            ({activeUploads.length} active, {completedUploads.length} completed
-            {failedUploads.length > 0 && `, ${failedUploads.length} failed`})
-          </span>
+    <Popover open={open && uploads.length > 0} onOpenChange={onOpenChange}>
+      <PopoverTrigger asChild>{trigger}</PopoverTrigger>
+      <PopoverContent align="end" sideOffset={8} className="tw:w-96 tw:overflow-hidden tw:p-0">
+        <div className="tw:flex tw:items-baseline tw:justify-between tw:gap-2 tw:border-b tw:border-border tw:bg-muted/40 tw:px-3.5 tw:py-2.5">
+          <span className="tw:text-sm tw:font-semibold tw:text-foreground">Uploads</span>
+          <span className="tw:text-xs tw:tabular-nums tw:text-muted-foreground">{summary}</span>
         </div>
-        <div className="d-flex align-items-center gap-1">
-          <button
-            onClick={() => setIsMinimized(!isMinimized)}
-            className="btn btn-sm btn-light border-0 p-1"
-            title={isMinimized ? "Maximize" : "Minimize"}
-            style={{ width: 24, height: 24 }}
-          >
-            {isMinimized ? <Maximize2 size={14} /> : <Minimize2 size={14} />}
-          </button>
-          <button
-            onClick={onClose}
-            className="btn btn-sm btn-light border-0 p-1"
-            title="Close"
-            style={{ width: 24, height: 24 }}
-          >
-            <X size={14} />
-          </button>
-        </div>
-      </div>
-
-      {/* Upload list - scrollable */}
-      {!isMinimized && (
-        <div className="overflow-auto" style={{ maxHeight: 400 }}>
-          {uploads.map((upload) => (
-            <UploadProgressItem
-              key={upload.id}
-              upload={upload}
-              onRemove={onRemove}
-              onRetry={onRetry}
-              onCancel={onCancel}
-            />
-          ))}
-        </div>
-      )}
-    </div>
+        {list}
+      </PopoverContent>
+    </Popover>
   );
 }

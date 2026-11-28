@@ -4784,3 +4784,128 @@ class ApplyMetadataTestCase(TestCase):
         apply_metadata(self.doc, {"url": "arxiv.org/abs/2201.11903"})
         self.doc.refresh_from_db()
         self.assertEqual(self.doc.url, "https://arxiv.org/abs/2201.11903")
+
+
+class DocumentMetadataPatchTestCase(TestCase):
+    """Owner-only PATCH for bibliographic metadata fields and all-style citation response."""
+
+    def setUp(self):
+        from .models import DocumentShare, Folder, ShareRole
+
+        self.owner = User.objects.create_user(username="meta_owner", password="testpass123")
+        self.viewer = User.objects.create_user(username="meta_viewer", password="testpass123")
+        self.commenter = User.objects.create_user(username="meta_commenter", password="testpass123")
+        self.stranger = User.objects.create_user(username="meta_stranger", password="testpass123")
+        self.folder = Folder.objects.create(owner=self.owner, name="Shared Papers")
+        self.doc = Document.objects.create(
+            owner=self.owner,
+            folder=self.folder,
+            title="original-file",
+            file=SimpleUploadedFile("paper.pdf", tiny_pdf(), content_type="application/pdf"),
+            processing_status="completed",
+            summary="Original AI summary",
+        )
+        DocumentShare.objects.create(document=self.doc, user=self.viewer, role=ShareRole.VIEWER, created_by=self.owner)
+        DocumentShare.objects.create(document=self.doc, user=self.commenter, role=ShareRole.COMMENTER, created_by=self.owner)
+        self.url = f"/api/v1/library/documents/{self.doc.id}/"
+        self.citation_url = f"/api/v1/library/documents/{self.doc.id}/citation/"
+
+    def _client_for(self, user):
+        client = APIClient()
+        client.force_authenticate(user=user)
+        return client
+
+    def test_owner_can_patch_all_bibliographic_metadata_fields_even_when_shared(self):
+        payload = {
+            "extracted_title": "Attention Is All You Need",
+            "author": "Ashish Vaswani, Noam Shazeer",
+            "publication_year": 2017,
+            "doi": "https://doi.org/10.48550/arXiv.1706.03762",
+            "journal": "NeurIPS",
+            "volume": "30",
+            "issue": "1",
+            "pages": "5998-6008",
+            "url": "https://arxiv.org/abs/1706.03762",
+            "publisher": "Curran Associates",
+        }
+        res = self._client_for(self.owner).patch(self.url, payload, format="json")
+        self.assertEqual(res.status_code, 200, res.content)
+        self.doc.refresh_from_db()
+        self.assertEqual(self.doc.extracted_title, "Attention Is All You Need")
+        self.assertEqual(self.doc.author, "Ashish Vaswani, Noam Shazeer")
+        self.assertEqual(self.doc.publication_year, 2017)
+        self.assertEqual(self.doc.doi, "10.48550/arXiv.1706.03762")
+        self.assertEqual(self.doc.journal, "NeurIPS")
+        self.assertEqual(self.doc.volume, "30")
+        self.assertEqual(self.doc.issue, "1")
+        self.assertEqual(self.doc.pages, "5998-6008")
+        self.assertEqual(self.doc.url, "https://arxiv.org/abs/1706.03762")
+        self.assertEqual(self.doc.publisher, "Curran Associates")
+        # Shares on the document must remain untouched when editing metadata.
+        from .models import DocumentShare
+        self.assertEqual(DocumentShare.objects.filter(document=self.doc).count(), 2)
+
+        # Citation endpoint returns all 6 styles reflecting the updated metadata.
+        cit_res = self._client_for(self.owner).get(self.citation_url, {"style": "apa"})
+        self.assertEqual(cit_res.status_code, 200)
+        self.assertIn("Vaswani, A., & Shazeer, N.", cit_res.data["citation"])
+        self.assertEqual(
+            set(cit_res.data["citations"].keys()),
+            {"apa", "mla", "chicago", "ieee", "harvard", "bibtex"},
+        )
+        self.assertIn("10.48550/arXiv.1706.03762", cit_res.data["citations"]["bibtex"])
+
+    def test_owner_can_clear_metadata_fields_and_year_with_empty_string_or_null(self):
+        self.doc.extracted_title = "Some Title"
+        self.doc.publication_year = 2022
+        self.doc.doi = "10.1000/abc"
+        self.doc.save()
+
+        res = self._client_for(self.owner).patch(
+            self.url,
+            {"extracted_title": "", "publication_year": "", "doi": ""},
+            format="json",
+        )
+        self.assertEqual(res.status_code, 200, res.content)
+        self.doc.refresh_from_db()
+        self.assertEqual(self.doc.extracted_title, "")
+        self.assertIsNone(self.doc.publication_year)
+        self.assertEqual(self.doc.doi, "")
+
+    def test_metadata_validation_rejects_bad_year_url_and_lengths(self):
+        client = self._client_for(self.owner)
+        for bad_payload, field in (
+            ({"publication_year": 999}, "publication_year"),
+            ({"publication_year": 2101}, "publication_year"),
+            ({"url": "ftp://example.com/paper.pdf"}, "url"),
+            ({"url": "not-a-url"}, "url"),
+            ({"doi": "x" * 101}, "doi"),
+            ({"pages": "1" * 51}, "pages"),
+        ):
+            res = client.patch(self.url, bad_payload, format="json")
+            self.assertEqual(res.status_code, 400, f"Expected 400 for {bad_payload}")
+            self.assertIn(field, res.data)
+
+    def test_readonly_processing_fields_cannot_be_overwritten_via_patch(self):
+        res = self._client_for(self.owner).patch(
+            self.url,
+            {"summary": "Hacked summary", "processing_status": "failed", "page_count": 999},
+            format="json",
+        )
+        self.assertEqual(res.status_code, 200)
+        self.doc.refresh_from_db()
+        self.assertEqual(self.doc.summary, "Original AI summary")
+        self.assertEqual(self.doc.processing_status, "completed")
+        self.assertEqual(self.doc.page_count, 0)
+
+    def test_non_owners_cannot_patch_bibliographic_metadata(self):
+        payload = {"extracted_title": "Unauthorized Edit", "author": "Mallory"}
+        for user, expected_status in (
+            (self.viewer, 403),
+            (self.commenter, 403),
+            (self.stranger, 404),
+        ):
+            res = self._client_for(user).patch(self.url, payload, format="json")
+            self.assertEqual(res.status_code, expected_status)
+        self.doc.refresh_from_db()
+        self.assertEqual(self.doc.extracted_title, "")

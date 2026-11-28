@@ -9,6 +9,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import type { JSONContent } from "@tiptap/core";
 import type { Document } from "../../lib/api";
+import { useTheme } from "../../contexts/ThemeContext";
+import { VIEWER_THEME_STORAGE_KEY } from "../../contexts/theme";
 import type { User } from "../../contexts/UserContext";
 import type { AnnotationRow, Role } from "./annotations/sync";
 import { DEFAULT_FILTERS, type AnnotationFilters } from "./panels/annotations/model";
@@ -123,9 +125,9 @@ function stored<T extends string>(key: string, allowed: readonly T[], fallback: 
 
 export function ViewerProvider({ doc, me, children }: { doc: Document; me: User; children: ReactNode }) {
   const viewport = useViewport();
-  const [theme, setThemeState] = useState<Theme>(() =>
-    stored("pp-viewer-theme", THEMES, window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light"),
-  );
+  const { theme: appTheme, setTheme: setAppTheme, setViewerOverride } = useTheme();
+  const [sepia, setSepia] = useState<boolean>(() => localStorage.getItem(VIEWER_THEME_STORAGE_KEY) === "sepia");
+  const theme: Theme = sepia ? "sepia" : appTheme;
   const [focusMode, setFocusMode] = useState(false);
   const [barHidden, setBarHidden] = useState(false);
   // Resolve initial open panels from stored desktop state without auto-opening overlays or both panels below 1200 px.
@@ -169,26 +171,25 @@ export function ViewerProvider({ doc, me, children }: { doc: Document; me: User;
     }
   }, [viewport.canDockBoth, railOpen, panelOpen]);
 
-  // Theme tokens live on :root so dialogs and menus (portals) follow them too. The Bootstrap
-  // dialogs the viewer still opens (Share, Cite) follow through data-bs-theme and the --bs-*
-  // colours styles/viewer.css maps onto our tokens.
+  // Sepia is a Viewer-only reading theme: apply it through ThemeProvider while mounted and
+  // clear the override when leaving the viewer so Library/Login stay on the global Light/Dark theme.
   useEffect(() => {
-    const root = document.documentElement;
-    const before = { theme: root.getAttribute("data-theme"), bs: root.getAttribute("data-bs-theme") };
-    root.setAttribute("data-theme", theme);
-    root.setAttribute("data-bs-theme", theme === "dark" ? "dark" : "light");
-    return () => {
-      for (const [name, value] of [["data-theme", before.theme], ["data-bs-theme", before.bs]] as const) {
-        if (value) root.setAttribute(name, value);
-        else root.removeAttribute(name);
-      }
-    };
-  }, [theme]);
+    setViewerOverride(sepia ? "sepia" : null);
+    return () => setViewerOverride(null);
+  }, [sepia, setViewerOverride]);
 
-  const setTheme = useCallback((t: Theme) => {
-    localStorage.setItem("pp-viewer-theme", t);
-    setThemeState(t);
-  }, []);
+  const setTheme = useCallback(
+    (t: Theme) => {
+      localStorage.setItem(VIEWER_THEME_STORAGE_KEY, t);
+      if (t === "sepia") {
+        setSepia(true);
+      } else {
+        setSepia(false);
+        setAppTheme(t);
+      }
+    },
+    [setAppTheme],
+  );
   const setRailOpen = useCallback((open: boolean) => {
     const tier = viewportTierForWidth(currentViewportWidth());
     if (!isOverlayTier(tier)) localStorage.setItem("pp-viewer-rail-open", open ? "1" : "0");
