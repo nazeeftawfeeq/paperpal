@@ -268,6 +268,9 @@ test.describe('the annotation tools, as the owner', () => {
     expect(right.points[0][0]).toBeGreaterThan(470)
     await page.keyboard.press('Control+z')
     await expect.poll(async () => (await strokes())?.length).toBe(1)
+    // Dragging on the canvas auto-hid Eraser options; tapping the active Eraser button reopens them.
+    await expect(page.getByRole('toolbar', { name: 'Eraser options' })).toBeHidden()
+    await page.getByRole('button', { name: 'Eraser (E)' }).click()
     await page.getByRole('toolbar', { name: 'Eraser options' }).getByRole('radio', { name: 'Whole' }).click()
 
     await page.keyboard.press('v')

@@ -364,6 +364,44 @@ export function diffRows(known: ReadonlyMap<string, AnnotationRow>, fresh: reado
   return { added, changed, metaChanged, removed };
 }
 
+/** HTTP status from an axios-style error, if present. */
+export function httpStatus(err: unknown): number | undefined {
+  return (err as { response?: { status?: number } })?.response?.status;
+}
+
+/** True when the server answered 404 (e.g. an annotation already deleted on another device or tab). */
+export function isNotFoundError(err: unknown): boolean {
+  return httpStatus(err) === 404;
+}
+
+/**
+ * True when a poll response started before a local mutation (create/update/delete) or while one
+ * is still in flight, so applying the response could resurrect deleted annotations or revert edits.
+ */
+export function isPollStale(startGen: number, currentGen: number, inFlightCount: number): boolean {
+  return startGen !== currentGen || inFlightCount > 0;
+}
+
+/** Strip rows currently in flight locally from a poll diff so stale snapshots never overwrite local writes. */
+export function filterPollDiff(
+  diff: RowDiff,
+  inFlight: {
+    creating: ReadonlySet<string>;
+    deleting: ReadonlySet<string>;
+    updating?: ReadonlySet<string>;
+  },
+): RowDiff {
+  const updating = inFlight.updating ?? new Set<string>();
+  return {
+    added: diff.added.filter((row) => !inFlight.creating.has(row.client_id) && !inFlight.deleting.has(row.client_id)),
+    changed: diff.changed.filter(
+      (row) => !inFlight.creating.has(row.client_id) && !inFlight.deleting.has(row.client_id) && !updating.has(row.client_id),
+    ),
+    metaChanged: diff.metaChanged.filter((row) => !inFlight.deleting.has(row.client_id)),
+    removed: diff.removed.filter((clientId) => !inFlight.creating.has(clientId) && !inFlight.deleting.has(clientId)),
+  };
+}
+
 /** A new client id for an annotation the engine made without a name. */
 export function newClientId(): string {
   const c: Crypto = globalThis.crypto;

@@ -14,6 +14,7 @@ import { Button } from "../../../components/ui/button";
 import { Textarea } from "../../../components/ui/textarea";
 import { Tip } from "../../../components/ui/tooltip";
 import { cn } from "../../../lib/utils";
+import { handleRadioGroupKeyDown } from "../shell/a11y";
 import { useViewer } from "../store";
 import { MAX_QUOTE_CHARS } from "../panels/ai/citations";
 import { startAnnotationDrag } from "../panels/notes/quote";
@@ -159,7 +160,7 @@ export function AnnotationPopover() {
       </div>
 
       {editable && isTextMarkup(kind) && (
-        <div className="tw:flex tw:gap-0.5 tw:rounded-lg tw:bg-muted tw:p-0.5" role="radiogroup" aria-label="Style">
+        <div className="tw:flex tw:gap-0.5 tw:rounded-lg tw:bg-muted tw:p-0.5" role="radiogroup" aria-label="Style" onKeyDown={handleRadioGroupKeyDown}>
           {MARKUP_STYLES.map(({ kind: k, label, Icon }) => (
             <Tip key={k} label={label}>
               <button
@@ -209,7 +210,7 @@ export function AnnotationPopover() {
       )}
 
       {editable && freetext && (
-        <div className="tw:flex tw:items-center tw:gap-1" role="radiogroup" aria-label="Text size">
+        <div className="tw:flex tw:items-center tw:gap-1" role="radiogroup" aria-label="Text size" onKeyDown={handleRadioGroupKeyDown}>
           {FONT_SIZES.map((size) => (
             <button
               key={size}

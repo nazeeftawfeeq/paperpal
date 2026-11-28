@@ -5,7 +5,7 @@
  */
 import { createContext, useContext, useEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ArrowUp, Loader2, Quote, Square, X } from "lucide-react";
+import { AlertCircle, ArrowUp, Loader2, Quote, Square, X } from "lucide-react";
 
 import { Button } from "../../../components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../../../components/ui/dialog";
@@ -48,6 +48,30 @@ export function EmptyState({ icon, title, children }: { icon: ReactNode; title: 
       </div>
       <p className="tw:text-sm tw:font-medium">{title}</p>
       {children && <div className="tw:text-xs tw:text-muted-foreground">{children}</div>}
+    </div>
+  );
+}
+
+/** Standard centred error state for side panels when an initial fetch fails. */
+export function PanelErrorState({
+  title,
+  description = "Check your connection and try again.",
+  onRetry,
+}: {
+  title: string;
+  description?: string;
+  onRetry?: () => void;
+}) {
+  return (
+    <div role="alert" className="tw:flex tw:flex-1 tw:flex-col tw:items-center tw:justify-center tw:gap-2 tw:p-6 tw:text-center">
+      <AlertCircle className="tw:size-6 tw:text-destructive" aria-hidden />
+      <p className="tw:text-sm tw:font-medium">{title}</p>
+      <p className="tw:max-w-xs tw:text-xs tw:text-muted-foreground">{description}</p>
+      {onRetry && (
+        <Button size="sm" variant="outline" className="tw:mt-1" onClick={onRetry}>
+          Retry
+        </Button>
+      )}
     </div>
   );
 }
@@ -144,6 +168,7 @@ export function Composer({
             rows={1}
             value={value}
             maxLength={maxLength}
+            aria-label={placeholder}
             placeholder={placeholder}
             disabled={busy}
             onChange={(e) => onChange(e.target.value)}

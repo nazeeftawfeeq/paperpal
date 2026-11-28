@@ -5,7 +5,7 @@
  * previous on screen once the list is closed.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CaseSensitive, ChevronDown, ChevronUp, Loader2, Search, WholeWord, X } from "lucide-react";
+import { AlertCircle, CaseSensitive, ChevronDown, ChevronUp, Loader2, Search, WholeWord, X } from "lucide-react";
 import { useSearch, useSearchEvent, useSearchHits, useSearchState, type SearchHit } from "@embedpdf/react/search";
 
 import { Button } from "../../../components/ui/button";
@@ -239,6 +239,36 @@ export function SearchPanel() {
             Find words in this PDF. Matches are highlighted on the pages and counted on the thumbnails.
           </p>
         )}
+        {query?.text && status === "error" && (
+          <div role="alert" className="tw:flex tw:flex-col tw:items-center tw:gap-2 tw:px-4 tw:py-8 tw:text-center">
+            <AlertCircle className="tw:size-5 tw:text-destructive" aria-hidden />
+            <p className="tw:text-sm tw:font-medium">Search couldn't finish</p>
+            <Button size="sm" variant="outline" onClick={() => run(text)}>
+              Retry
+            </Button>
+          </div>
+        )}
+        {query?.text && status !== "searching" && status !== "error" && hits.length === 0 && (
+          <div className="tw:flex tw:flex-col tw:items-center tw:gap-2 tw:px-4 tw:py-8 tw:text-center">
+            <p className="tw:text-sm tw:font-medium">No matches for “{query.text}”</p>
+            <p className="tw:text-xs tw:text-muted-foreground">
+              {matchCase || wholeWord
+                ? "Try turning off match case or whole words, or search for a shorter phrase."
+                : "Try a different spelling or a shorter phrase."}
+            </p>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setText("");
+                run("");
+                input.current?.focus();
+              }}
+            >
+              Clear search
+            </Button>
+          </div>
+        )}
         {byPage.map((group) => (
           <section key={group.pageIndex} className="tw:mb-1">
             <h3 className="tw:sticky tw:top-0 tw:bg-background/95 tw:px-2 tw:py-1 tw:text-xs tw:font-medium tw:text-muted-foreground tw:backdrop-blur">
@@ -286,7 +316,7 @@ export function SearchPill() {
   if (hitCount === 0 || (railOpen && railTab === "search")) return null;
   return (
     <div className="pp-ui tw:pointer-events-auto tw:flex tw:items-center tw:gap-0.5 tw:rounded-full tw:border tw:border-border tw:bg-popover/95 tw:py-0.5 tw:pr-0.5 tw:pl-3 tw:text-popover-foreground tw:shadow-lg tw:backdrop-blur">
-      <button type="button" className="tw:text-xs tw:tabular-nums tw:hover:underline" onClick={() => focusSearch()}>
+      <button type="button" title="Open search results" className="tw:text-xs tw:tabular-nums tw:hover:underline" onClick={() => focusSearch()}>
         {count}
       </button>
       <Button variant="ghost" size="icon-sm" aria-label="Previous match" onClick={() => search.previousHit()}>

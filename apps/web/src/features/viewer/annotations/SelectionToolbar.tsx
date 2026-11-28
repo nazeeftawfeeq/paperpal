@@ -247,7 +247,7 @@ export function SelectionToolbar() {
               type="button"
               variant="ghost"
               size="icon-sm"
-              className="pp-compact-icon tw:w-6 tw:rounded-l-none tw:rounded-r-full tw:px-0"
+              className="pp-bar-zoom tw:w-8 tw:rounded-l-none tw:rounded-r-full tw:px-0 tw:md:w-6"
               aria-label="More AI actions"
               aria-haspopup="menu"
               aria-expanded={menuOpen}
