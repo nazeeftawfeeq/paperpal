@@ -1,14 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import axios from "axios";
-import { Navigate, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import {
   ExternalLink,
   Highlighter,
   Loader2,
-  Moon,
   NotebookPen,
   Sparkles,
-  Sun,
   type LucideIcon,
 } from "lucide-react";
 import viewerPreviewAskDark from "../../assets/viewer-preview-ask-dark.webp";
@@ -18,6 +16,7 @@ import viewerPreviewAnnotateLight from "../../assets/viewer-preview-annotate-lig
 import viewerPreviewNotebookDark from "../../assets/viewer-preview-notebook-dark.webp";
 import viewerPreviewNotebookLight from "../../assets/viewer-preview-notebook-light.webp";
 import { PaperPalLogo } from "../../components/PaperPalLogo";
+import { ThemeToggle } from "../../components/ThemeToggle";
 import { Button } from "../../components/ui/button";
 import { useTheme } from "../../contexts/ThemeContext";
 import { useUser } from "../../contexts/useUser";
@@ -275,9 +274,6 @@ export default function LoginPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { currentUser, isLoading: userLoading, setCurrentUser } = useUser();
-  const { effectiveTheme, toggleTheme } = useTheme();
-  const isDark = effectiveTheme === "dark";
-
   const nextPath = safeNextPath(searchParams.get("next"));
   const urlError = loginErrorMessage(searchParams.get("error"));
 
@@ -406,21 +402,10 @@ export default function LoginPage() {
     }
   };
 
-  const themeToggleLabel = isDark ? "Switch to light mode" : "Switch to dark mode";
-  const ThemeIcon = isDark ? Sun : Moon;
-
   return (
     <div className="relative h-full w-full overflow-y-auto bg-canvas min-[900px]:bg-background text-foreground">
       {/* Quiet light/dark toggle — desktop top-right corner */}
-      <button
-        type="button"
-        onClick={toggleTheme}
-        aria-label={themeToggleLabel}
-        title={themeToggleLabel}
-        className="fixed top-4 right-4 z-10 hidden min-[900px]:inline-flex size-8 cursor-pointer items-center justify-center rounded-lg border border-border/80 bg-background/80 text-muted-foreground shadow-xs backdrop-blur-xs transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring outline-none"
-      >
-        <ThemeIcon className="size-4" aria-hidden="true" />
-      </button>
+      <ThemeToggle className="fixed top-4 right-4 z-10 hidden min-[900px]:inline-flex bg-background/80 shadow-xs backdrop-blur-xs" />
 
       <div className="grid min-h-full grid-cols-1 min-[900px]:grid-cols-[minmax(380px,44%)_1fr]">
         {/* Left pane (desktop) / Centered card (phone & narrow tablet) */}
@@ -434,15 +419,7 @@ export default function LoginPage() {
                   PaperPal
                 </span>
               </div>
-              <button
-                type="button"
-                onClick={toggleTheme}
-                aria-label={themeToggleLabel}
-                title={themeToggleLabel}
-                className="inline-flex min-[900px]:hidden size-8 cursor-pointer items-center justify-center rounded-lg border border-border/80 bg-background/60 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring outline-none"
-              >
-                <ThemeIcon className="size-4" aria-hidden="true" />
-              </button>
+              <ThemeToggle className="inline-flex min-[900px]:hidden bg-background/60" />
             </div>
 
             {/* Editorial headline + 1-sentence pitch */}
@@ -534,7 +511,12 @@ export default function LoginPage() {
 
             {/* Quiet hairline footer */}
             <footer className="mt-8 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t border-border pt-4 text-xs text-muted-foreground">
-              <span>Private by default</span>
+              <Link
+                to="/privacy"
+                className="font-medium text-foreground/80 underline-offset-4 transition-colors hover:text-foreground hover:underline"
+              >
+                Privacy
+              </Link>
               <a
                 href={GITHUB_REPO_URL}
                 target="_blank"

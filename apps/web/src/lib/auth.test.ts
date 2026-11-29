@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  canReadApiCsrfCookie,
   displayName,
+  isCsrfFailure,
   isDemoUser,
   isUnsafeMethod,
   loginErrorMessage,
@@ -36,10 +38,31 @@ describe("isUnsafeMethod", () => {
 describe("resolveApiOrigin", () => {
   it("returns empty string for relative proxy paths and origin for absolute URLs", () => {
     expect(resolveApiOrigin("/api/v1")).toBe("");
-    expect(resolveApiOrigin("https://api.paperpal.example.com/api/v1")).toBe(
-      "https://api.paperpal.example.com",
+    expect(resolveApiOrigin("https://paperpal-api.example.com/api/v1")).toBe(
+      "https://paperpal-api.example.com",
     );
     expect(resolveApiOrigin("http://localhost:8000/api/v1")).toBe("http://localhost:8000");
+  });
+});
+
+describe("canReadApiCsrfCookie", () => {
+  it("reads the cookie only when the API shares the page's origin", () => {
+    expect(canReadApiCsrfCookie("/api/v1", "http://localhost:5173")).toBe(true);
+    expect(canReadApiCsrfCookie("https://paperpal.example.com/api/v1", "https://paperpal.example.com")).toBe(true);
+    // Another host of the same site: its cookies are host-only, and a readable csrftoken is someone else's.
+    expect(canReadApiCsrfCookie("https://paperpal-api.example.com/api/v1", "https://paperpal.example.com")).toBe(false);
+    expect(canReadApiCsrfCookie("http://localhost:8000/api/v1", "http://localhost:5173")).toBe(false);
+  });
+});
+
+describe("isCsrfFailure", () => {
+  it("recognises DRF's CSRF 403s and nothing else", () => {
+    expect(isCsrfFailure(403, { detail: "CSRF Failed: CSRF token missing." })).toBe(true);
+    expect(isCsrfFailure(403, { detail: "CSRF Failed: CSRF token from the 'X-Csrftoken' HTTP header incorrect." })).toBe(true);
+    expect(isCsrfFailure(403, { detail: "You do not have permission to perform this action." })).toBe(false);
+    expect(isCsrfFailure(401, { detail: "CSRF Failed: CSRF token missing." })).toBe(false);
+    expect(isCsrfFailure(403, "CSRF Failed")).toBe(false);
+    expect(isCsrfFailure(undefined, null)).toBe(false);
   });
 });
 

@@ -475,3 +475,30 @@ button.pp-citation::after {
     mix-blend-mode: multiply;
   }
 }
+
+/* Privacy page (features/legal/PrivacyPage.tsx): print the reading column only, black on white,
+   with external link targets spelled out. The app shell clips to the viewport (h-dvh +
+   overflow-hidden), so open it up while this page is the one printing. */
+@media print {
+  body:has([data-legal-page]) .overflow-hidden,
+  body:has([data-legal-page]) .h-dvh,
+  [data-legal-page] {
+    height: auto !important;
+    overflow: visible !important;
+  }
+  [data-legal-page] [data-print-hide] {
+    display: none !important;
+  }
+  [data-legal-page],
+  [data-legal-page] main {
+    background: #fff !important;
+    color: #000 !important;
+    border: 0 !important;
+    font-family: var(--font-serif);
+  }
+  [data-legal-page] main a[href^="http"]::after {
+    content: " (" attr(href) ")";
+    font-size: 0.85em;
+    word-break: break-all;
+  }
+}

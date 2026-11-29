@@ -39,9 +39,28 @@ export function getCsrfCookie(): string | null {
 }
 
 /**
+ * Whether the `csrftoken` cookie this page can read is the API's: only when the API is on the page's
+ * own origin (the dev proxy, or a same-host deploy). With the API on another host of the same site
+ * (`paperpal.<domain>` → `paperpal-api.<domain>`) its cookies are host-only and unreadable here, and
+ * a `csrftoken` the page *can* read belongs to some other app on the parent domain. Then the token
+ * comes from the `GET accounts/csrf/` response body instead.
+ */
+export function canReadApiCsrfCookie(apiBase: string, pageOrigin: string): boolean {
+  const apiOrigin = resolveApiOrigin(apiBase);
+  return apiOrigin === "" || apiOrigin === pageOrigin;
+}
+
+/** A 403 from Django's CSRF check (DRF: "CSRF Failed: ..."), which a fresh token can fix. */
+export function isCsrfFailure(status: number | undefined, data: unknown): boolean {
+  if (status !== 403 || !data || typeof data !== "object") return false;
+  const detail = (data as { detail?: unknown }).detail;
+  return typeof detail === "string" && /^CSRF Failed/i.test(detail);
+}
+
+/**
  * Derive the API origin from `VITE_API_BASE` so `/_allauth/...` targets the same backend host:
  * - Relative `/api/v1` (dev Vite proxy) -> `""` (same origin)
- * - Absolute `https://api.paperpal.example.com/api/v1` (prod) -> `"https://api.paperpal.example.com"`
+ * - Absolute `https://paperpal-api.example.com/api/v1` (prod) -> `"https://paperpal-api.example.com"`
  */
 export function resolveApiOrigin(apiBase: string): string {
   const trimmed = apiBase.trim();

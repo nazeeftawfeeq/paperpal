@@ -9,12 +9,22 @@ import LibraryPage from "../features/library/LibraryPage";
 
 // The viewer and its PDF engine load only when a document is opened.
 const ViewerPage = lazy(() => import("../features/viewer/ViewerPage"));
+// Public and rarely visited: kept out of the login bundle.
+const PrivacyPage = lazy(() => import("../features/legal/PrivacyPage"));
 
 const router = createBrowserRouter([
   {
     element: <App />,
     children: [
       { path: "/login", element: <LoginPage /> },
+      {
+        path: "/privacy",
+        element: (
+          <Suspense fallback={<div className="p-4 text-sm text-muted-foreground">Loading…</div>}>
+            <PrivacyPage />
+          </Suspense>
+        ),
+      },
       {
         element: <RequireAuth />,
         children: [

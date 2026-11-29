@@ -10,6 +10,7 @@ import {
   Trash2,
   User as UserIcon,
 } from "lucide-react";
+import { Link } from "react-router-dom";
 import { toast } from "sonner";
 
 import { Badge } from "../../components/ui/badge";
@@ -444,6 +445,15 @@ export function SettingsModal({
                     )}
                   </div>
                 </div>
+
+                <p className="text-xs text-muted-foreground">
+                  <Link
+                    to="/privacy"
+                    className="font-medium text-foreground/80 underline-offset-4 transition-colors hover:text-foreground hover:underline"
+                  >
+                    How PaperPal handles your data →
+                  </Link>
+                </p>
               </TabsContent>
 
               <TabsContent value="usage" className="mt-0 space-y-5">
