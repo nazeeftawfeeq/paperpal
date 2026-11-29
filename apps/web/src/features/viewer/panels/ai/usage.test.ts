@@ -28,6 +28,7 @@ function usage(overrides: Partial<UsageSummary> = {}, questions = { used: 12, li
     limits: {
       max_upload_mb: 20,
       max_bulk_files: 20,
+      max_bulk_mb: 90,
       max_pages_per_doc: 60,
       max_query_chars: 1000,
       max_voice_seconds: 30,

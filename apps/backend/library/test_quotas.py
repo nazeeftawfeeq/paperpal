@@ -413,6 +413,26 @@ class UploadLimitsTestCase(QuotaTestBase):
         self.assertEqual(bulk.status_code, 413)
         get_serializer.assert_not_called()
 
+    @override_settings(MAX_UPLOAD_MB=1, MAX_BULK_MB=0.5)
+    def test_a_bulk_body_over_max_bulk_mb_is_refused_before_it_is_read(self):
+        # 2.4 MB > max(MAX_BULK_MB, MAX_UPLOAD_MB) + 1 MB multipart overhead, well under 20 files x 1 MB
+        files = [pdf_upload(f"{i}.pdf", size=int(0.6 * MB)) for i in range(4)]
+        r = self.bulk(files)
+        self.assertEqual((r.status_code, r.data["code"]), (413, "request_too_large"))
+        self.assertIn("1 MB", r.data["detail"])  # max(MAX_BULK_MB, MAX_UPLOAD_MB)
+        self.assertFalse(Document.objects.exists())
+
+    @override_settings(MAX_UPLOAD_MB=1, MAX_BULK_MB=0.5)
+    def test_one_pdf_bigger_than_max_bulk_mb_may_still_go_alone(self):
+        r = self.bulk([pdf_upload("alone.pdf", size=int(0.9 * MB))])
+        self.assertEqual(r.status_code, 201, r.data)
+        self.assertEqual([c["title"] for c in r.data["created"]], ["alone"])
+
+    @override_settings(MAX_BULK_MB=90)
+    def test_max_bulk_mb_does_not_limit_single_uploads(self):
+        self.assertEqual(quotas.max_bulk_bytes(), 90 * MB)
+        self.assertEqual(self.upload().status_code, 201)
+
     @override_settings(QUOTA_MAX_DOCUMENTS=1)
     def test_the_document_quota_refuses_a_single_upload(self):
         self.make_document(chunks=False)
@@ -778,6 +798,7 @@ class UsageEndpointTestCase(QuotaTestBase):
         self.assertTrue(data["resets_at"].endswith("T00:00:00Z"))
         self.assertEqual(data["limits"]["max_upload_mb"], 20)
         self.assertEqual(data["limits"]["max_voice_seconds"], 30)
+        self.assertEqual(data["limits"]["max_bulk_mb"], 90)
         self.assertNotIn("budget", data)  # site-wide spend is for staff only
 
     def test_staff_are_unlimited_and_see_the_sites_spend(self):

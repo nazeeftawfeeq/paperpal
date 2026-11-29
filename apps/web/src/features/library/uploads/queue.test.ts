@@ -6,6 +6,7 @@ import {
   LEGACY_STORAGE_KEY,
   MB,
   READY_TTL_MS,
+  batchUploads,
   checkFilesBeforeUpload,
   chunk,
   countItems,
@@ -194,6 +195,43 @@ describe("polling helpers", () => {
   });
 });
 
+describe("batchUploads (folder uploads under the request size limit)", () => {
+  const size = (n: number) => n;
+
+  it("splits by file count when the files are small", () => {
+    const files = Array.from({ length: 25 }, () => 1);
+    expect(batchUploads(files, 20, 90 * MB, size).map((b) => b.length)).toEqual([20, 5]);
+  });
+
+  it("splits by total bytes, keeping the order", () => {
+    const files = [30, 30, 30, 30, 10].map((mb) => mb * MB);
+    const batches = batchUploads(files, 20, 90 * MB, size);
+    expect(batches.map((b) => b.map((f) => f / MB))).toEqual([[30, 30, 30], [30, 10]]);
+    expect(batches.flat()).toEqual(files);
+  });
+
+  it("fills a batch up to exactly the cap", () => {
+    expect(batchUploads([45 * MB, 45 * MB, 1], 20, 90 * MB, size).map((b) => b.length)).toEqual([2, 1]);
+  });
+
+  it("sends a file bigger than the cap on its own", () => {
+    const batches = batchUploads([1, 100 * MB, 1], 20, 90 * MB, size);
+    expect(batches.map((b) => b.length)).toEqual([1, 1, 1]);
+    expect(batches[1]).toEqual([100 * MB]);
+  });
+
+  it("applies both limits at once", () => {
+    const files = Array.from({ length: 7 }, () => 20 * MB);
+    expect(batchUploads(files, 3, 50 * MB, size).map((b) => b.length)).toEqual([2, 2, 2, 1]);
+  });
+
+  it("handles empty lists and nonsense limits", () => {
+    expect(batchUploads([], 20, 90 * MB, size)).toEqual([]);
+    expect(batchUploads([1, 2, 3], 0, 0, size)).toEqual([[1], [2], [3]]);
+    expect(batchUploads([1, 2, 3], 20, 0, size)).toEqual([[1, 2, 3]]);
+  });
+});
+
 describe("steps", () => {
   const at = (over: Partial<UploadItem>) => item({ key: "x", ...over });
 
@@ -327,6 +365,7 @@ function fakeUsage(over: Partial<{
     limits: {
       max_upload_mb: over.maxUploadMb ?? 20,
       max_bulk_files: 20,
+      max_bulk_mb: 90,
       max_pages_per_doc: 60,
       max_query_chars: 1000,
       max_voice_seconds: 30,

@@ -434,24 +434,37 @@ def site_storage_limit() -> int:
     return int(settings.MAX_TOTAL_STORAGE_MB * MB)
 
 
+def max_bulk_bytes() -> int:
+    """
+    The most PDF bytes one ``bulk_upload`` request may carry: ``MAX_BULK_MB``, but never less than
+    one PDF at ``MAX_UPLOAD_MB`` (the client sends a file bigger than the cap on its own). Keeps a
+    folder batch under the proxy's request limit (Cloudflare's free plan refuses bodies over 100 MB).
+    """
+    return max(int(settings.MAX_BULK_MB * MB), max_upload_bytes())
+
+
 def check_request_size(request, *, max_files: int) -> None:
     """
-    Refuse (HTTP 413) a body bigger than ``max_files`` PDFs at ``MAX_UPLOAD_MB`` each before
-    Django reads it, so an oversized upload never fills the worker's disk. Call it before the
-    first use of ``request.data`` / ``request.FILES``.
+    Refuse (HTTP 413) a body bigger than ``max_files`` PDFs at ``MAX_UPLOAD_MB`` each (and, for
+    more than one file, bigger than ``max_bulk_bytes()``) before Django reads it, so an oversized
+    upload never fills the worker's disk. Call it before the first use of ``request.data`` /
+    ``request.FILES``.
     """
     try:
         length = int(request.META.get("CONTENT_LENGTH") or 0)
     except (TypeError, ValueError):
         return
     overhead = MB  # multipart boundaries and the other form fields
-    if length > max_files * max_upload_bytes() + overhead:
+    limit = max_files * max_upload_bytes()
+    if max_files > 1:
+        limit = min(limit, max_bulk_bytes())
+    if length > limit + overhead:
         if max_files == 1:
             message = f"This file is too large. The limit is {settings.MAX_UPLOAD_MB:g} MB per PDF."
         else:
             message = (
                 f"This upload is too large. Each PDF can be at most {settings.MAX_UPLOAD_MB:g} MB, "
-                f"and one upload can hold at most {max_files} files."
+                f"and one upload can hold at most {max_files} files and {max_bulk_bytes() / MB:g} MB."
             )
         raise RequestTooLarge(detail=message)
 
@@ -538,6 +551,7 @@ def usage_summary(user) -> dict[str, Any]:
         "limits": {
             "max_upload_mb": settings.MAX_UPLOAD_MB,
             "max_bulk_files": settings.MAX_BULK_FILES,
+            "max_bulk_mb": max_bulk_bytes() / MB,
             "max_pages_per_doc": settings.MAX_PAGES_PER_DOC,
             "max_query_chars": settings.MAX_QUERY_CHARS,
             "max_voice_seconds": settings.MAX_VOICE_SECONDS,

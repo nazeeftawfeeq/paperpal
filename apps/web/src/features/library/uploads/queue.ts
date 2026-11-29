@@ -11,6 +11,8 @@ import type { SkippedUpload } from "../uploadMessages";
 
 export const MB = 1024 * 1024;
 export const DEFAULT_MAX_BULK_FILES = 20;
+/** PDF megabytes per `bulk_upload` request (`MAX_BULK_MB`), under Cloudflare's 100 MB body limit. */
+export const DEFAULT_MAX_BULK_MB = 90;
 export const MAX_CONCURRENT_UPLOADS = 3;
 
 /** The server's processing steps while a document isn't finished (`tasks.update_status`). */
@@ -667,5 +669,35 @@ export function titleFromFileName(name: string): string {
 export function chunk<T>(list: T[], size: number): T[][] {
   const out: T[][] = [];
   for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
+  return out;
+}
+
+/**
+ * Split a folder upload into `bulk_upload` requests of at most `maxFiles` files and `maxBytes`
+ * bytes each, keeping the order. A file bigger than `maxBytes` goes alone (the server allows one
+ * PDF up to `MAX_UPLOAD_MB` in a request of its own).
+ */
+export function batchUploads<T>(
+  list: T[],
+  maxFiles: number,
+  maxBytes: number,
+  sizeOf: (item: T) => number,
+): T[][] {
+  const files = Math.max(1, Math.floor(maxFiles) || 1);
+  const bytes = maxBytes > 0 ? maxBytes : Infinity;
+  const out: T[][] = [];
+  let batch: T[] = [];
+  let batchBytes = 0;
+  for (const item of list) {
+    const size = Math.max(0, sizeOf(item) || 0);
+    if (batch.length > 0 && (batch.length >= files || batchBytes + size > bytes)) {
+      out.push(batch);
+      batch = [];
+      batchBytes = 0;
+    }
+    batch.push(item);
+    batchBytes += size;
+  }
+  if (batch.length > 0) out.push(batch);
   return out;
 }

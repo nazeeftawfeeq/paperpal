@@ -160,8 +160,9 @@ SECURE_CONTENT_TYPE_NOSNIFF = True
 SECURE_REFERRER_POLICY = os.getenv("SECURE_REFERRER_POLICY", "same-origin").strip() or "same-origin"
 
 # Cookies: httpOnly session cookie, Lax SameSite, Secure outside local HTTP dev / tests.
-# In production set SESSION_COOKIE_DOMAIN (e.g. ".paperpal.example.com") so the frontend
-# and api subdomain share same-site cookies.
+# Leave SESSION_COOKIE_DOMAIN unset in production too: cookies stay host-only on the API host
+# (paperpal-api.<domain>). The web app (paperpal.<domain>) is the same site, so its credentialed
+# requests still carry them, and it reads the CSRF token from GET accounts/csrf/ (lib/api.ts).
 SESSION_COOKIE_HTTPONLY = env_bool("SESSION_COOKIE_HTTPONLY", True)
 SESSION_COOKIE_SAMESITE = os.getenv("SESSION_COOKIE_SAMESITE", "Lax").strip() or "Lax"
 SESSION_COOKIE_SECURE = env_bool("SESSION_COOKIE_SECURE", not DEBUG and not TESTING)
@@ -569,10 +570,15 @@ LLM_FALLBACK_MODELS = [
     m.strip() for m in os.getenv('LLM_FALLBACK_MODELS', 'deepseek/deepseek-v4-flash,qwen/qwen3.8-flash').split(',')
     if m.strip()
 ]
-# OpenRouter provider routing sent with every chat request (JSON object). The default sends
-# each request to the cheapest host serving the model. See https://openrouter.ai/docs (Provider Routing).
+# OpenRouter provider routing sent with every chat and embeddings request (JSON object). The
+# default sends each request to the cheapest host serving the model, among hosts that don't store
+# prompts or train on them (the privacy page promises this; specs/privacy-page.md D1).
+# See https://openrouter.ai/docs (Provider Routing).
+DEFAULT_LLM_PROVIDER_PREFERENCES = '{"sort": "price", "data_collection": "deny"}'
 try:
-    LLM_PROVIDER_PREFERENCES = json.loads(os.getenv('LLM_PROVIDER_PREFERENCES', '{"sort": "price"}') or '{}')
+    LLM_PROVIDER_PREFERENCES = json.loads(
+        os.getenv('LLM_PROVIDER_PREFERENCES', DEFAULT_LLM_PROVIDER_PREFERENCES) or '{}'
+    )
 except json.JSONDecodeError as exc:
     raise ImproperlyConfigured(f"LLM_PROVIDER_PREFERENCES must be a JSON object: {exc}") from exc
 if not isinstance(LLM_PROVIDER_PREFERENCES, dict):
@@ -642,6 +648,9 @@ QUOTA_DEMO_VOICE_PER_DAY = int(os.getenv('QUOTA_DEMO_VOICE_PER_DAY', '30'))
 # Upload and processing caps (everyone, staff included).
 MAX_UPLOAD_MB = float(os.getenv('MAX_UPLOAD_MB', '20'))  # one PDF
 MAX_BULK_FILES = int(os.getenv('MAX_BULK_FILES', '20'))  # files in one bulk_upload request
+# PDF megabytes in one bulk_upload request (the web app splits folder uploads to fit). Keep it under
+# the proxy's body limit: Cloudflare (Tunnel or orange-cloud proxy) refuses requests over 100 MB.
+MAX_BULK_MB = float(os.getenv('MAX_BULK_MB', '90'))
 MAX_PAGES_PER_DOC = max(1, int(os.getenv('MAX_PAGES_PER_DOC', '60')))  # later pages: not summarised/embedded
 
 # Site-wide switches. With AI off (or over today's budget) reading, annotating and uploading keep

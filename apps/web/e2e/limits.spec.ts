@@ -30,7 +30,7 @@ function usage({ used = 12, limit = 30, ai = true, message = null as string | nu
       storage: { ...quota(1000, 100 * 1024 * 1024), period: 'total', unit: 'bytes' },
       ocr_pages: { ...quota(0, 100), period: 'total' },
     },
-    limits: { max_upload_mb: 20, max_bulk_files: 20, max_pages_per_doc: 60, max_query_chars: 1000, max_voice_seconds: 30, max_voice_mb: 1 },
+    limits: { max_upload_mb: 20, max_bulk_files: 20, max_bulk_mb: 90, max_pages_per_doc: 60, max_query_chars: 1000, max_voice_seconds: 30, max_voice_mb: 1 },
   }
 }
 
