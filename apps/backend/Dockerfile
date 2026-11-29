@@ -39,10 +39,11 @@ USER paperpal
 EXPOSE 8000
 
 # gthread workers let concurrent SSE streams (AI chat) run without blocking the worker pool.
+# Gunicorn reads its worker count from WEB_CONCURRENCY (set it in deploy/.env.prod to change it).
+ENV WEB_CONCURRENCY=2
 CMD ["gunicorn", "config.wsgi:application", \
      "--bind", "0.0.0.0:8000", \
      "--worker-class", "gthread", \
-     "--workers", "2", \
      "--threads", "4", \
      "--timeout", "120", \
      "--graceful-timeout", "30", \

@@ -1,7 +1,20 @@
-# PaperPal production stack (Hetzner VPS: Caddy + Gunicorn + Celery worker/beat + Redis)
+# PaperPal production stack: Gunicorn API + Celery worker/beat + Redis, with one way in from the internet.
+#
+# Pick the way in with COMPOSE_PROFILES in deploy/.env.prod:
+#   home  cloudflared: a Cloudflare Tunnel from a home server (no open ports, works behind CGNAT)
+#   vps   caddy: Let's Encrypt HTTPS on a VPS with a public IP (ports 80/443 published)
+#
 # Usage:
-#   cp deploy/.env.prod.example deploy/.env.prod   # fill in real values
+#   cp deploy/.env.prod.example deploy/.env.prod   # fill in real values, including COMPOSE_PROFILES
 #   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod up -d --build
+#
+# Sizes (worker concurrency, OCR threads, memory limits) come from .env.prod; the defaults below
+# fit a 4 GB VPS. See deploy/README.md for the values a bigger home server can use.
+#
+# SECURITY: only caddy publishes ports. Ports Docker publishes skip the host firewall (ufw), so
+# never add `ports:` to the api/worker/beat/redis/cloudflared services. On the home profile
+# nothing is published at all: cloudflared reaches api over the private `paperpal` network, and
+# that is what makes trusting CF-Connecting-IP / X-Forwarded-Proto safe.
 
 x-logging: &default-logging
   driver: json-file
@@ -26,7 +39,7 @@ services:
     image: redis:7-alpine
     command: ["redis-server", "--appendonly", "no", "--maxmemory", "128mb", "--maxmemory-policy", "noeviction"]
     restart: unless-stopped
-    mem_limit: 192m
+    mem_limit: ${REDIS_MEM_LIMIT:-192m}
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 15s
@@ -42,7 +55,8 @@ services:
     depends_on:
       redis:
         condition: service_healthy
-    mem_limit: 512m
+    # Gunicorn workers come from WEB_CONCURRENCY (default 2, 4 threads each; see the Dockerfile).
+    mem_limit: ${API_MEM_LIMIT:-512m}
     healthcheck:
       test:
         [
@@ -65,16 +79,16 @@ services:
         "config",
         "worker",
         "--loglevel=info",
-        "--concurrency=2",
+        "--concurrency=${WORKER_CONCURRENCY:-2}",
         "--max-tasks-per-child=100",
       ]
     environment:
-      # Keep OCR single-threaded per task so scanned PDFs stay within the 4 GB VPS budget.
-      OCR_JOBS: "1"
+      # Tesseract threads per OCR task. Keep it at 1 on a 4 GB VPS; a bigger box can use 2.
+      OCR_JOBS: "${OCR_JOBS:-1}"
     depends_on:
       redis:
         condition: service_healthy
-    mem_limit: 1024m
+    mem_limit: ${WORKER_MEM_LIMIT:-1024m}
     healthcheck:
       test:
         [
@@ -101,17 +115,54 @@ services:
     depends_on:
       redis:
         condition: service_healthy
-    mem_limit: 256m
+    mem_limit: ${BEAT_MEM_LIMIT:-256m}
 
+  # --- profile "home": Cloudflare Tunnel --------------------------------------------------------
+  # The tunnel and its public hostname (e.g. paperpal-api.<domain> -> http://api:8000) are set up
+  # in the Cloudflare Zero Trust dashboard; this container only needs the tunnel's token. It makes
+  # outbound connections only, so the server needs no open ports and no public IP.
+  cloudflared:
+    profiles: ["home"]
+    image: cloudflare/cloudflared:${CLOUDFLARED_VERSION:-2026.11.2}
+    # The metrics server (with /ready) listens inside the container only; nothing publishes it.
+    command: ["tunnel", "--no-autoupdate", "--metrics", "127.0.0.1:20241", "run"]
+    environment:
+      # Only the token, not the whole .env.prod: the connector needs nothing else.
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    mem_limit: ${CLOUDFLARED_MEM_LIMIT:-128m}
+    healthcheck:
+      # The image is distroless (no shell, curl or wget); cloudflared checks its own /ready.
+      test: ["CMD", "cloudflared", "tunnel", "--metrics", "127.0.0.1:20241", "ready"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    logging: *default-logging
+    networks:
+      - paperpal
+
+  # --- profile "vps": Caddy with Let's Encrypt --------------------------------------------------
   caddy:
+    profiles: ["vps"]
     image: caddy:2-alpine
     restart: unless-stopped
+    # Compose checks variables for every service, active or not, so API_DOMAIN can't use `:?`
+    # here without breaking the home profile. Caddy refuses to start without it instead.
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        [ -n "$$API_DOMAIN" ] || { echo "Set API_DOMAIN in deploy/.env.prod (e.g. paperpal-api.example.com)" >&2; exit 1; };
+        exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
     ports:
       - "80:80"
       - "443:443"
       - "443:443/udp"
     environment:
-      API_DOMAIN: ${API_DOMAIN:?Set API_DOMAIN in deploy/.env.prod (e.g. api.paperpal.example.com)}
+      API_DOMAIN: ${API_DOMAIN:-}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
@@ -119,7 +170,7 @@ services:
     depends_on:
       api:
         condition: service_healthy
-    mem_limit: 128m
+    mem_limit: ${CADDY_MEM_LIMIT:-128m}
     healthcheck:
       test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:2019/config/"]
       interval: 30s

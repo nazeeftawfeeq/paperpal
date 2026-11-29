@@ -1,0 +1,46 @@
+// Tailscale tailnet policy for PaperPal's automatic deploys (deploy/README.md "Home server").
+//
+// Paste it into the Tailscale admin console -> Access controls -> (JSON editor), replacing the
+// default policy, after filling in the server's Tailscale IP. Tailscale runs the "tests" below
+// when you save and refuses a policy that fails them.
+//
+// What it allows:
+//   - your own devices (main PC, phone, the server) reach each other on every port, as before
+//   - GitHub Actions runners join as ephemeral devices tagged tag:ci (tailscale/github-action with
+//     an OAuth client) and may reach ONLY TCP port 22 on the server, nothing else in the tailnet
+{
+	// Who may give devices the tag:ci tag ([] = only the tailnet's admins and the OAuth clients
+	// they create with that tag).
+	"tagOwners": {
+		"tag:ci": [],
+	},
+
+	// A name for the server's Tailscale address (run `tailscale ip -4` on the server).
+	"hosts": {
+		"homelab": "100.64.0.1", // REPLACE with the server's 100.x.y.z address
+	},
+
+	"grants": [
+		// Your own devices: full access to each other (what the default policy allowed).
+		{
+			"src": ["autogroup:member"],
+			"dst": ["*"],
+			"ip":  ["*"],
+		},
+		// CI runners: SSH to the server only.
+		{
+			"src": ["tag:ci"],
+			"dst": ["homelab"],
+			"ip":  ["tcp:22"],
+		},
+	],
+
+	"tests": [
+		{
+			"src":    "tag:ci",
+			"proto":  "tcp",
+			"accept": ["homelab:22"],
+			"deny":   ["homelab:80", "homelab:443", "homelab:8000", "homelab:6379"],
+		},
+	],
+}

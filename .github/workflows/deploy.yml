@@ -1,4 +1,4 @@
-name: Deploy Backend (GHCR + VPS)
+name: Deploy Backend (GHCR + server)
 
 on:
   workflow_run:
@@ -60,25 +60,55 @@ jobs:
           cache-to: type=gha,mode=max
 
   deploy:
-    name: Deploy to Hetzner VPS via SSH
+    name: Deploy to the server via SSH (over Tailscale when configured)
     runs-on: ubuntu-latest
     needs: build-and-push
+    env:
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+      DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+      DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+      # Optional: the server's host key line(s) (`ssh-keyscan -H <host>` run once from a trusted
+      # machine). Without it the key is fetched on every run (trust on first use).
+      DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+      # Optional: a Tailscale OAuth client allowed to create `tag:ci` devices (auth_keys scope).
+      # Set both for a server without a public IP (home server behind CGNAT); DEPLOY_HOST is then
+      # its MagicDNS name (e.g. homelab). See deploy/README.md "Home server".
+      TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+      TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
 
     steps:
-      - name: Pull image, restart Compose stack, and run migrations
+      - name: Check deploy secrets
+        id: config
         shell: bash
-        env:
-          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
-          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+        run: |
+          if [ -z "${DEPLOY_HOST}" ] || [ -z "${DEPLOY_USER}" ] || [ -z "${DEPLOY_SSH_KEY}" ]; then
+            echo "Deploy secrets (DEPLOY_HOST / DEPLOY_USER / DEPLOY_SSH_KEY) are not configured yet; skipping SSH deploy."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+          if [ -n "${TS_OAUTH_CLIENT_ID}" ] && [ -n "${TS_OAUTH_SECRET}" ]; then
+            echo "tailscale=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "tailscale=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Join the tailnet as an ephemeral tag:ci device
+        if: steps.config.outputs.enabled == 'true' && steps.config.outputs.tailscale == 'true'
+        uses: tailscale/github-action@v4
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+          # No `ping:` here: the policy lets tag:ci reach only TCP 22, so the SSH step below
+          # retries ssh-keyscan instead while the new device's route comes up.
+
+      - name: Pull image, restart Compose stack, run migrations, prune old images
+        if: steps.config.outputs.enabled == 'true'
+        shell: bash
         run: |
           set -euo pipefail
-
-          if [ -z "${DEPLOY_HOST}" ] || [ -z "${DEPLOY_USER}" ] || [ -z "${DEPLOY_SSH_KEY}" ]; then
-            echo "VPS deploy secrets (DEPLOY_HOST / DEPLOY_USER / DEPLOY_SSH_KEY) are not configured yet; skipping SSH deploy."
-            exit 0
-          fi
 
           REMOTE_DIR="${DEPLOY_PATH:-/home/${DEPLOY_USER}/paperpal}"
 
@@ -88,14 +118,34 @@ jobs:
           chmod 600 ~/.ssh/deploy_key
           trap 'rm -f ~/.ssh/deploy_key' EXIT
 
-          ssh-keyscan -H "${DEPLOY_HOST}" >> ~/.ssh/known_hosts
+          if [ -n "${DEPLOY_KNOWN_HOSTS}" ]; then
+            printf '%s\n' "${DEPLOY_KNOWN_HOSTS}" >> ~/.ssh/known_hosts
+          else
+            # A new tailnet device can take a few seconds before the server answers.
+            host_keys=""
+            for attempt in 1 2 3 4 5 6; do
+              host_keys="$(ssh-keyscan -T 10 -H "${DEPLOY_HOST}" 2>/dev/null || true)"
+              [ -n "${host_keys}" ] && break
+              echo "Waiting for ${DEPLOY_HOST} (attempt ${attempt})..."
+              sleep 5
+            done
+            if [ -z "${host_keys}" ]; then
+              echo "Could not reach ${DEPLOY_HOST} on port 22." >&2
+              exit 1
+            fi
+            printf '%s\n' "${host_keys}" >> ~/.ssh/known_hosts
+          fi
 
-          ssh -i ~/.ssh/deploy_key -o BatchMode=yes "${DEPLOY_USER}@${DEPLOY_HOST}" bash -s -- "${REMOTE_DIR}" <<'EOF'
+          ssh -i ~/.ssh/deploy_key -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=30 \
+            "${DEPLOY_USER}@${DEPLOY_HOST}" bash -s -- "${REMOTE_DIR}" <<'EOF'
             set -euo pipefail
             cd "$1"
+            dc() { docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod "$@"; }
             git pull --ff-only origin main
-            docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod pull api worker beat
-            docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod up -d
-            docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod exec -T api python manage.py migrate --noinput
-            docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod ps
+            dc pull api worker beat
+            dc up -d
+            dc exec -T api python manage.py migrate --noinput
+            dc ps
+            # Old images pile up with every deploy; remove the ones nothing uses any more.
+            docker image prune -f
           EOF
