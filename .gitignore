@@ -30,6 +30,8 @@ celerybeat.pid
 
 # Private planning docs: specs/ is its own git repo with a private remote
 specs/
+# Personal notes and scratch docs, never committed
+dump/
 
 # ============================================
 # 🔹 Node / React (frontend)
