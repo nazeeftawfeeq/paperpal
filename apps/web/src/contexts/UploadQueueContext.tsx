@@ -1,6 +1,6 @@
 /**
  * The upload queue (specs/uploads.md §2): pre-flight checks, per-file concurrent uploads (3 at once)
- * with byte progress and AbortController cancel, sequential `max_bulk_files` folder batches,
+ * with byte progress and AbortController cancel, sequential folder batches (`max_bulk_files` / `max_bulk_mb`),
  * one-at-a-time batch status polling, retry/cancel/delete, and `beforeunload` protection.
  * Mounted in `App.tsx` (inside `UserProvider`), so it keeps running while the user is in the viewer.
  * The pure parts are in `features/library/uploads/queue.ts`.
@@ -29,7 +29,10 @@ import {
 import { apiErrorMessage } from "../lib/errors";
 import {
   DEFAULT_MAX_BULK_FILES,
+  DEFAULT_MAX_BULK_MB,
   MAX_CONCURRENT_UPLOADS,
+  MB,
+  batchUploads,
   checkFilesBeforeUpload,
   chunk,
   distributeBatchLoaded,
@@ -443,16 +446,19 @@ export function UploadQueueProvider({ children }: { children: ReactNode }) {
     [drainSingles],
   );
 
-  /** Send folder files in sequential `max_bulk_files` batches with size-weighted progress. */
+  /** Send folder files in sequential batches (at most `max_bulk_files` files and `max_bulk_mb` MB each) with size-weighted progress. */
   const runFolderBatches = useCallback(
     (entries: FolderEntry[], folderId: number | null, session: number): Promise<UploadBatchResult> => {
       const run = async (): Promise<UploadBatchResult> => {
         const live = () => session === sessionRef.current;
         const result: UploadBatchResult = { created: 0, failed: 0 };
         const allSkipped: SkippedUpload[] = [];
-        const batchSize = Math.max(1, usageRef.current?.limits.max_bulk_files ?? DEFAULT_MAX_BULK_FILES);
+        const limits = usageRef.current?.limits;
+        const maxFiles = limits?.max_bulk_files ?? DEFAULT_MAX_BULK_FILES;
+        const maxBytes = (limits?.max_bulk_mb ?? DEFAULT_MAX_BULK_MB) * MB;
+        const batches = batchUploads(entries, maxFiles, maxBytes, (entry) => entry.file.size);
 
-        for (const group of chunk(entries, batchSize)) {
+        for (const group of batches) {
           if (!live()) break;
           const active = group.filter((entry) => !cancelledKeysRef.current.has(entry.key));
           if (!active.length) continue;

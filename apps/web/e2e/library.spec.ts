@@ -34,7 +34,7 @@ function usagePayload({ aiEnabled = true, aiMessage = null as string | null } = 
       storage: { used: 1024, limit: 100 * 1024 * 1024, remaining: 100 * 1024 * 1024 - 1024, period: 'total', unit: 'bytes' },
       ocr_pages: { used: 0, limit: 100, remaining: 100, period: 'total' },
     },
-    limits: { max_upload_mb: 20, max_bulk_files: 20, max_pages_per_doc: 60, max_query_chars: 1000, max_voice_seconds: 30, max_voice_mb: 1 },
+    limits: { max_upload_mb: 20, max_bulk_files: 20, max_bulk_mb: 90, max_pages_per_doc: 60, max_query_chars: 1000, max_voice_seconds: 30, max_voice_mb: 1 },
   }
 }
 
@@ -773,6 +773,53 @@ test.describe('Uploads: queue and tray (owner, stubbed)', () => {
     await expect.poll(() => batchSizes.length, { timeout: 15_000 }).toBe(2)
     expect(batchSizes).toEqual([20, 5])
     expect(maxInFlight).toBe(1)
+    expect(errors).toEqual([])
+  })
+
+  test('a folder is also split by size so no request passes max_bulk_mb', async ({ page }) => {
+    const errors = collectErrors(page)
+    const usage = usagePayload()
+    usage.quotas.documents = { used: 0, limit: 100, remaining: 100, period: 'total' }
+    usage.limits.max_bulk_mb = 0.25 // 256 KB: two 100 KB files fit, a third doesn't
+    await page.route('**/accounts/usage/', (route: Route) => route.fulfill({ json: usage }))
+
+    const batchSizes: number[] = []
+    const bodyBytes: number[] = []
+    let nextId = 97000
+    await page.route('**/library/documents/bulk_upload/', async (route: Route) => {
+      const body = route.request().postDataBuffer() ?? Buffer.alloc(0)
+      const count = (body.toString('latin1').match(/name="files"/g) ?? []).length
+      batchSizes.push(count)
+      bodyBytes.push(body.length)
+      const created = Array.from({ length: count }, (_, index) => ({ id: nextId++, title: `s-${index}`, folder: null, index }))
+      await route.fulfill({ status: 201, json: { created, skipped: [], count } })
+    })
+    await stubStatuses(page, (ids) => ({
+      statuses: ids.map((id) => statusEntry(id, { status: 'extracting' })),
+      missing: [],
+    }))
+
+    await page.goto('/library')
+    await expect(page.getByRole('table', { name: 'Library items' })).toBeVisible()
+
+    await page.evaluate(() => {
+      const input = document.querySelector('input[webkitdirectory]') as HTMLInputElement
+      const dt = new DataTransfer()
+      for (let i = 1; i <= 5; i++) {
+        const bytes = new Uint8Array(100 * 1024).fill(0x20)
+        const file = new File([bytes], `sized-${i}.pdf`, { type: 'application/pdf' })
+        Object.defineProperty(file, 'webkitRelativePath', { value: `Sized/sized-${i}.pdf` })
+        dt.items.add(file)
+      }
+      input.files = dt.files
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+
+    await expect(tray(page).getByTestId('upload-item')).toHaveCount(5)
+    await expect.poll(() => batchSizes.length, { timeout: 15_000 }).toBe(3)
+    expect(batchSizes).toEqual([2, 2, 1])
+    // Each request carries at most 256 KB of PDFs plus a little multipart framing.
+    for (const size of bodyBytes) expect(size).toBeLessThan(256 * 1024 + 4096)
     expect(errors).toEqual([])
   })
 

@@ -313,7 +313,7 @@ The backend requires the following environment variables (see `apps/backend/.env
 | `LLM_BASE_URL` | OpenAI-compatible base URL for chat | `https://openrouter.ai/api/v1` |
 | `LLM_CHAT_MODEL` | OpenRouter model for answers, summaries, metadata and terms | `deepseek/deepseek-v4.1-flash` |
 | `LLM_FALLBACK_MODELS` | Comma-separated models tried in order when the main one fails (at most 3) | `deepseek/deepseek-v4-flash,qwen/qwen3.8-flash` |
-| `LLM_PROVIDER_PREFERENCES` | OpenRouter provider routing (JSON) sent with every chat request | `{"sort": "price"}` (cheapest host) |
+| `LLM_PROVIDER_PREFERENCES` | OpenRouter provider routing (JSON) sent with every chat and embeddings request | `{"sort": "price", "data_collection": "deny"}` (cheapest host that doesn't store or train on prompts) |
 | `LLM_REASONING_EFFORT` | Reasoning effort for thinking models (`none`, `low`, ...; empty = model default) | `none` |
 | `EMBED_MODEL` | OpenRouter embedding model (run `manage.py reembed` after changing it) | `qwen/qwen3-embedding-8b` |
 | `EMBED_DIMENSIONS` | Embedding size; must match the database columns (the app refuses to start otherwise) | `1024` |
@@ -350,6 +350,7 @@ Every AI call is written to a `UsageEvent` ledger with its cost. Per-user quotas
 | `QUOTA_OCR_PAGES` | Pages OCR'd per user, ever (worker CPU) | `100` |
 | `MAX_UPLOAD_MB` | Largest PDF | `20` |
 | `MAX_BULK_FILES` | Files per bulk upload | `20` |
+| `MAX_BULK_MB` | PDF megabytes per bulk upload request; folder uploads are split to fit (keep it under Cloudflare's 100 MB request limit) | `90` |
 | `MAX_PAGES_PER_DOC` | Pages summarised and embedded per PDF (the rest stay readable) | `60` |
 | `MAX_VOICE_SECONDS` | Longest voice question | `30` |
 | `THROTTLE_AI`, `THROTTLE_VOICE`, `THROTTLE_UPLOAD`, `THROTTLE_SEARCH`, `THROTTLE_CLIP` | Per-user rate limits | `10/min`, `5/min`, `60/hour`, `30/min`, `10/min` |
@@ -493,7 +494,7 @@ npm run build   # runs tsc, then vite build
 
 ### Building & Deploying for Production
 
-See [deploy/README.md](deploy/README.md) for the complete production deployment runbook (Hetzner VPS + Docker Compose + Caddy, Cloudflare Pages, Neon Postgres, private Cloudflare R2 with CORS & lifecycle rules, weekly `pg_dump` backups, and automated GHCR deploys).
+See [deploy/README.md](deploy/README.md) for the complete production deployment runbook (a home server behind Cloudflare Tunnel or a VPS with Caddy, Docker Compose, Cloudflare Pages, Neon Postgres, private Cloudflare R2 with CORS & lifecycle rules, weekly `pg_dump` backups, and automated GHCR deploys).
 
 **Backend (Docker):**
 ```bash
@@ -505,7 +506,7 @@ docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod up 
 **Web App (Cloudflare Pages):**
 ```bash
 cd apps/web
-VITE_API_BASE=https://api.paperpal.example.com/api/v1 npm run build
+VITE_API_BASE=https://paperpal-api.example.com/api/v1 npm run build
 ```
 The production build will be in `apps/web/dist/` (including Cloudflare Pages security headers from `public/_headers`).
 
