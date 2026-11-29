@@ -1,3 +1,7 @@
+# Caddy for the "vps" compose profile only (a server with a public IP and ports 80/443 open).
+# The "home" profile uses Cloudflare Tunnel instead and doesn't run Caddy.
+# API_DOMAIN comes from deploy/.env.prod, e.g. paperpal-api.example.com: keep it one level below
+# your domain, so it is also covered if you later put Cloudflare's free proxy in front.
 {$API_DOMAIN} {
     encode zstd gzip
 

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Weekly Neon PostgreSQL backup to Cloudflare R2 (`paperpal-backups`), keeping the newest 4 dumps.
 #
-# Prerequisites on the VPS:
-#   - postgresql-client (pg_dump)
-#   - awscli (v2) or awscli configured with a bucket-scoped R2 token for `paperpal-backups`
+# Prerequisites on the server (installed by the admin user; see deploy/README.md §3):
+#   - postgresql-client (pg_dump, the same major version as the database or newer)
+#   - the AWS CLI v2 (`sudo snap install aws-cli --classic` on Ubuntu 24.04)
 #
 # Required environment variables (store in e.g. /home/deploy/.paperpal-backup.env, chmod 600):
 #   DATABASE_URL               Direct (unpooled) or pooled Neon Postgres URL
@@ -12,8 +12,8 @@
 #   R2_BACKUP_ACCESS_KEY_ID    Bucket-scoped R2 access key for paperpal-backups
 #   R2_BACKUP_SECRET_ACCESS_KEY Bucket-scoped R2 secret key for paperpal-backups
 #
-# Example cron (Sunday 04:00 UTC):
-#   0 4 * * 0 set -a && . /home/deploy/.paperpal-backup.env && set +a && /home/deploy/paperpal/deploy/backup-db.sh >> /var/log/paperpal-backup.log 2>&1
+# Example cron for the deploy user (`crontab -e`), Sunday 21:00 UTC; pick a quiet hour for you:
+#   0 21 * * 0 set -a && . /home/deploy/.paperpal-backup.env && set +a && /home/deploy/paperpal/deploy/backup-db.sh >> /home/deploy/paperpal-backup.log 2>&1
 
 set -euo pipefail
 

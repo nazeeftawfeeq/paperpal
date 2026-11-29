@@ -5116,6 +5116,74 @@ class HealthCheckTestCase(TestCase):
         self.assertEqual(res.status_code, 200)
 
 
+class BehindCloudflareTunnelTestCase(TestCase):
+    """
+    The home server (specs/home-server.md §16.3–16.4): requests reach gunicorn only through
+    cloudflared, which forwards Cloudflare's ``X-Forwarded-Proto: https`` and ``CF-Connecting-IP``.
+    """
+
+    TUNNEL = {"HTTP_HOST": "paperpal-api.example.com", "REMOTE_ADDR": "172.18.0.5"}  # cloudflared's container
+
+    @override_settings(
+        ALLOWED_HOSTS=["paperpal-api.example.com"],
+        SECURE_PROXY_SSL_HEADER=("HTTP_X_FORWARDED_PROTO", "https"),
+        SECURE_SSL_REDIRECT=True,
+    )
+    def test_https_at_the_edge_is_not_redirected_again(self):
+        client = APIClient()
+        res = client.get("/api/v1/accounts/csrf/", HTTP_X_FORWARDED_PROTO="https", **self.TUNNEL)
+        self.assertEqual(res.status_code, 200)
+        # Without the header Django would redirect to https:// (a loop if the proxy never sent it).
+        res = client.get("/api/v1/accounts/csrf/", **self.TUNNEL)
+        self.assertEqual(res.status_code, 301)
+        self.assertEqual(res["Location"], "https://paperpal-api.example.com/api/v1/accounts/csrf/")
+
+    @override_settings(
+        ALLOWED_HOSTS=["paperpal-api.example.com"],
+        SECURE_PROXY_SSL_HEADER=("HTTP_X_FORWARDED_PROTO", "https"),
+    )
+    def test_absolute_urls_use_https_so_oauth_callbacks_match(self):
+        from django.test import RequestFactory
+
+        request = RequestFactory().get("/accounts/google/login/", HTTP_X_FORWARDED_PROTO="https", **self.TUNNEL)
+        self.assertTrue(request.is_secure())
+        self.assertEqual(
+            request.build_absolute_uri("/accounts/google/login/callback/"),
+            "https://paperpal-api.example.com/accounts/google/login/callback/",
+        )
+
+    @override_settings(ALLAUTH_TRUSTED_CLIENT_IP_HEADER="CF-Connecting-IP", ALLAUTH_TRUSTED_PROXY_COUNT=0)
+    def test_client_ip_is_cf_connecting_ip_and_ignores_a_forged_forwarded_for(self):
+        from django.test import RequestFactory
+
+        from accounts.views import get_client_ip
+
+        factory = RequestFactory()
+        request = factory.get(
+            "/", HTTP_CF_CONNECTING_IP="203.0.113.7", HTTP_X_FORWARDED_FOR="10.9.9.9, 203.0.113.7", **self.TUNNEL
+        )
+        self.assertEqual(get_client_ip(request), "203.0.113.7")
+        # No header (e.g. the container healthcheck): the direct peer.
+        self.assertEqual(get_client_ip(factory.get("/", **self.TUNNEL)), "172.18.0.5")
+
+    @override_settings(ALLAUTH_TRUSTED_CLIENT_IP_HEADER="CF-Connecting-IP", ALLAUTH_TRUSTED_PROXY_COUNT=0)
+    def test_demo_throttle_keys_each_visitor_by_their_own_ip(self):
+        from django.test import RequestFactory
+
+        from accounts.demo import get_or_create_demo_user
+        from library.throttling import UserScopedRateThrottle
+
+        demo = get_or_create_demo_user()
+        throttle = UserScopedRateThrottle()
+        throttle.scope = "ai"
+        keys = set()
+        for ip in ("203.0.113.7", "198.51.100.2"):
+            request = RequestFactory().get("/", HTTP_CF_CONNECTING_IP=ip, **self.TUNNEL)
+            request.user = demo
+            keys.add(throttle.get_cache_key(request, None))
+        self.assertEqual(len(keys), 2)
+
+
 class ProductionHardeningTestCase(TestCase):
     """Production settings, private R2 presigned URLs, check --deploy, and export re-signing."""
 
@@ -5149,6 +5217,7 @@ class ProductionHardeningTestCase(TestCase):
             "CSRF_COOKIE_DOMAIN": "",
             "DB_CONN_MAX_AGE": "",
         }
+        base_env.pop("LLM_PROVIDER_PREFERENCES", None)
         base_env.update(env)
         return subprocess.run(
             [sys.executable, "-c", code],
@@ -5179,6 +5248,8 @@ class ProductionHardeningTestCase(TestCase):
             "'csrf_trusted': s.CSRF_TRUSTED_ORIGINS,"
             "'staticfiles': s.STORAGES['staticfiles']['BACKEND'],"
             "'whitenoise': 'whitenoise.middleware.WhiteNoiseMiddleware' in s.MIDDLEWARE,"
+            "'llm_provider': s.LLM_PROVIDER_PREFERENCES,"
+            "'max_bulk_mb': s.MAX_BULK_MB,"
             "}))"
         )
         r = self._run_python(code)
@@ -5201,6 +5272,10 @@ class ProductionHardeningTestCase(TestCase):
         self.assertEqual(data["csrf_trusted"], ["https://paperpal.example.com"])
         self.assertEqual(data["staticfiles"], "whitenoise.storage.CompressedManifestStaticFilesStorage")
         self.assertTrue(data["whitenoise"])
+        # Only AI hosts that don't store or train on prompts (privacy page), cheapest first.
+        self.assertEqual(data["llm_provider"], {"sort": "price", "data_collection": "deny"})
+        # Folder uploads stay under Cloudflare's 100 MB request limit.
+        self.assertEqual(data["max_bulk_mb"], 90)
 
     def test_private_r2_presigned_urls_ignore_public_base(self):
         import json
