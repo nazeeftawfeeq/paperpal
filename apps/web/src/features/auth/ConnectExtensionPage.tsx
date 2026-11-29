@@ -512,6 +512,16 @@ export default function ConnectExtensionPage() {
                     ))}
                   </ul>
                 )}
+                <p className="mt-4 text-xs leading-relaxed text-muted-foreground">
+                  What the extension sends: see{" "}
+                  <Link
+                    to="/privacy#chrome-extension"
+                    className="font-medium text-foreground/80 underline-offset-4 transition-colors hover:text-foreground hover:underline"
+                  >
+                    Privacy
+                  </Link>
+                  .
+                </p>
               </section>
             </>
           )}

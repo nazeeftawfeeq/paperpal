@@ -3,7 +3,9 @@ import { decodeAskAIEvent, parseSseBuffer } from "../features/viewer/panels/ai/s
 import type { Source } from "../features/viewer/panels/ai/citations";
 import type { AIConversationData } from "../features/viewer/panels/ai/types";
 import {
+  canReadApiCsrfCookie,
   getCsrfCookie,
+  isCsrfFailure,
   isUnsafeMethod,
   loginRedirectUrl,
   resolveApiOrigin,
@@ -15,6 +17,8 @@ declare module "axios" {
   export interface AxiosRequestConfig {
     /** Opt out of automatic 401 -> `/login` hard redirect (used by passive session checks). */
     _skipAuthRedirect?: boolean;
+    /** Set on the one retry after a CSRF failure, so it isn't retried again. */
+    _csrfRetried?: boolean;
   }
 }
 
@@ -35,6 +39,16 @@ export const api = axios.create({
 let cachedCsrfToken: string | null = null;
 let csrfPromise: Promise<string> | null = null;
 
+const CSRF_COOKIE_READABLE = canReadApiCsrfCookie(
+  API_BASE,
+  typeof window === "undefined" ? "" : window.location.origin,
+);
+
+/** The API's `csrftoken` cookie, when this page can read it (see `canReadApiCsrfCookie`). */
+function apiCsrfCookie(): string | null {
+  return CSRF_COOKIE_READABLE ? getCsrfCookie() : null;
+}
+
 /** Clear any in-memory CSRF token cache (call after login/logout since Django rotates CSRF). */
 export function clearCsrfCache(): void {
   cachedCsrfToken = null;
@@ -48,7 +62,7 @@ export async function fetchCsrfToken(): Promise<string> {
       const r = await axios.get<{ csrfToken: string }>(`${API_BASE}/accounts/csrf/`, {
         withCredentials: true,
       });
-      const token = getCsrfCookie() || r.data.csrfToken || "";
+      const token = apiCsrfCookie() || r.data.csrfToken || "";
       cachedCsrfToken = token || null;
       return token;
     } finally {
@@ -60,7 +74,7 @@ export async function fetchCsrfToken(): Promise<string> {
 
 /** Return the current CSRF token from cookie, or fetch `/accounts/csrf/` once if absent. */
 export async function ensureCsrfToken(): Promise<string> {
-  const fromCookie = getCsrfCookie();
+  const fromCookie = apiCsrfCookie();
   if (fromCookie) {
     cachedCsrfToken = fromCookie;
     return fromCookie;
@@ -95,6 +109,14 @@ api.interceptors.response.use(
   (error: AxiosError) => {
     if (error.response?.status === 401 && !error.config?._skipAuthRedirect) {
       redirectToLogin();
+    }
+    // The cached token can go stale (e.g. signing in again in another tab rotates the cookie);
+    // fetch a fresh one and retry once.
+    const config = error.config;
+    if (config && !config._csrfRetried && isCsrfFailure(error.response?.status, error.response?.data)) {
+      config._csrfRetried = true;
+      clearCsrfCache();
+      return fetchCsrfToken().then(() => api.request(config));
     }
     return Promise.reject(error);
   },
@@ -369,6 +391,8 @@ export interface UsageSummary {
   limits: {
     max_upload_mb: number;
     max_bulk_files: number;
+    /** PDF megabytes per `bulk_upload` request (folder uploads are split to fit). */
+    max_bulk_mb: number;
     max_pages_per_doc: number;
     max_query_chars: number;
     max_voice_seconds: number;
@@ -863,10 +887,11 @@ export async function saveReadingState(documentId: number, state: ReadingState) 
 
 /**
  * The same save, for when the page is going away (tab closed, reload): `keepalive` lets the
- * request finish after the page is gone, which axios can't do. Best effort using session + CSRF cookie.
+ * request finish after the page is gone, which axios can't do. Best effort, with the session cookie
+ * and the CSRF token already known (warmed up by `UserContext`).
  */
 export function saveReadingStateOnExit(documentId: number, state: ReadingState) {
-  const csrf = getCsrfCookie() || cachedCsrfToken;
+  const csrf = apiCsrfCookie() || cachedCsrfToken;
   if (!csrf) return;
   void fetch(`${API_BASE}/library/documents/${documentId}/reading-state/`, {
     method: "PUT",
@@ -902,7 +927,7 @@ export async function saveDocumentNote(documentId: number, content: Record<strin
 
 /** Best-effort save on page hide/unload using keepalive fetch with session + CSRF cookie. */
 export function saveDocumentNoteOnExit(documentId: number, content: Record<string, unknown>) {
-  const csrf = getCsrfCookie() || cachedCsrfToken;
+  const csrf = apiCsrfCookie() || cachedCsrfToken;
   if (!csrf) return;
   void fetch(`${API_BASE}/library/documents/${documentId}/note/`, {
     method: "PUT",

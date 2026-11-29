@@ -243,7 +243,8 @@ def _chat_request(model: Optional[str], params: dict[str, Any]) -> tuple[str, di
 
     - ``models``: ``LLM_FALLBACK_MODELS``, tried in order if the main model fails. Only when the
       caller uses the default model; an explicit ``model`` (e.g. the eval) runs that model alone.
-    - ``provider``: ``LLM_PROVIDER_PREFERENCES`` (default: cheapest host first), plus
+    - ``provider``: ``LLM_PROVIDER_PREFERENCES`` (default: cheapest host first, among hosts that
+      don't store or train on prompts), plus
       ``require_parameters`` when the request asks for ``response_format``, so JSON mode only
       goes to hosts that honour it.
     - ``reasoning``: ``LLM_REASONING_EFFORT`` (default ``none``), so thinking models don't spend
