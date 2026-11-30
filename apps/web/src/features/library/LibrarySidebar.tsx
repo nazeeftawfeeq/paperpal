@@ -1,23 +1,16 @@
-import { useState } from "react";
 import { Link } from "react-router-dom";
 import {
+  AlertCircle,
+  BookOpen,
   ChevronDown,
   ChevronRight,
-  Download,
+  Clock,
   FileUp,
-  Folder as FolderIcon,
   FolderPlus,
   FolderUp,
   Globe,
   Home,
-  Library,
-  Loader2,
-  LogOut,
-  Moon,
   Plus,
-  Puzzle,
-  Settings,
-  Sun,
   Users,
 } from "lucide-react";
 
@@ -30,8 +23,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "../../components/ui/dropdown-menu";
-import { Popover, PopoverContent, PopoverTrigger } from "../../components/ui/popover";
-import { Separator } from "../../components/ui/separator";
 import {
   Sheet,
   SheetContent,
@@ -40,143 +31,25 @@ import {
   SheetTitle,
 } from "../../components/ui/sheet";
 import { Tip } from "../../components/ui/tooltip";
-import { useTheme } from "../../contexts/ThemeContext";
 import { useUsage } from "../../contexts/UsageContext";
 import { useUser } from "../../contexts/useUser";
-import { logout as apiLogout } from "../../lib/api";
-import { displayName, userInitials } from "../../lib/auth";
 import { cn } from "../../lib/utils";
-import { ExportList } from "../export/ExportList";
-import { isActive as isExportActive, type ExportItem } from "../export/useExports";
-import type { FolderTreeNode, ViewMode } from "./types";
+import { FolderTree, type FolderTreeActions } from "./FolderTree";
+import { useFolderTreeState } from "./folderTreeState";
+import type { FolderTrees, LibraryRoute } from "./libraryIndex";
 
-const NAV_VIEWS: ReadonlyArray<{
-  id: ViewMode;
-  label: string;
-  icon: typeof Library;
-}> = [
-  { id: "all", label: "All Papers", icon: Library },
-  { id: "home", label: "My Library", icon: Home },
-  { id: "shared-with-me", label: "Shared with me", icon: Users },
-  { id: "webclips", label: "Web Clips", icon: Globe },
-];
-
-export interface LibrarySidebarProps {
+export interface LibrarySidebarProps extends FolderTreeActions {
   open: boolean;
   isOverlay: boolean;
   isPhone: boolean;
   onOpenChange: (open: boolean) => void;
-  viewMode: ViewMode;
-  currentFolderId: number | null;
-  onSelectView: (mode: ViewMode) => void;
+  route: LibraryRoute;
+  trees: FolderTrees;
+  attentionCount: number;
   onSelectFolder: (folderId: number) => void;
-  folderTree: FolderTreeNode[];
-  expandedFolders: Set<number>;
-  loadingTreeIds: Set<number>;
-  onToggleFolderExpand: (folderId: number, loaded: boolean) => void;
   onUploadFilesClick: () => void;
   onUploadFolderClick: () => void;
   onNewFolderClick: () => void;
-  exports: ExportItem[];
-  exportsOpen: boolean;
-  onExportsOpenChange: (open: boolean) => void;
-  onDownloadExport: (item: ExportItem) => void;
-  onCancelExport: (id: string) => void;
-  onRemoveExport: (id: string) => void;
-  onOpenSettings: (tab?: "profile" | "usage") => void;
-}
-
-function FolderTreeItem({
-  node,
-  depth,
-  currentFolderId,
-  expandedFolders,
-  loadingTreeIds,
-  onToggleExpand,
-  onSelectFolder,
-}: {
-  node: FolderTreeNode;
-  depth: number;
-  currentFolderId: number | null;
-  expandedFolders: Set<number>;
-  loadingTreeIds: Set<number>;
-  onToggleExpand: (id: number, loaded: boolean) => void;
-  onSelectFolder: (id: number) => void;
-}) {
-  const { folder } = node;
-  const isActive = currentFolderId === folder.id;
-  const hasChildren = folder.children_count > 0 || node.children.length > 0;
-  const isExpanded = expandedFolders.has(folder.id);
-  const isLoading = loadingTreeIds.has(folder.id);
-
-  return (
-    <div>
-      <div
-        style={{ paddingLeft: `${depth * 14 + 6}px` }}
-        className={cn(
-          "group flex items-center gap-1 rounded-md pr-2 text-sm transition-colors",
-          isActive
-            ? "bg-primary/10 font-medium text-primary"
-            : "text-foreground/80 hover:bg-accent hover:text-foreground",
-        )}
-      >
-        <button
-          type="button"
-          disabled={!hasChildren}
-          onClick={() => onToggleExpand(folder.id, node.loaded)}
-          aria-label={isExpanded ? `Collapse ${folder.name}` : `Expand ${folder.name}`}
-          className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground disabled:opacity-0"
-        >
-          {isLoading ? (
-            <Loader2 className="size-3 animate-spin" aria-hidden />
-          ) : hasChildren ? (
-            isExpanded ? (
-              <ChevronDown className="size-3.5" aria-hidden />
-            ) : (
-              <ChevronRight className="size-3.5" aria-hidden />
-            )
-          ) : null}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onSelectFolder(folder.id)}
-          className="flex min-w-0 flex-1 items-center gap-2 py-1.5 text-left"
-        >
-          <FolderIcon
-            className={cn(
-              "size-3.5 shrink-0",
-              isActive ? "text-primary" : "text-muted-foreground",
-            )}
-            aria-hidden
-          />
-          <span className="min-w-0 flex-1 truncate">{folder.name}</span>
-          {folder.documents_count > 0 && (
-            <span className="text-[11px] tabular-nums text-muted-foreground">
-              {folder.documents_count}
-            </span>
-          )}
-        </button>
-      </div>
-
-      {isExpanded && node.children.length > 0 && (
-        <div>
-          {node.children.map((child) => (
-            <FolderTreeItem
-              key={child.folder.id}
-              node={child}
-              depth={depth + 1}
-              currentFolderId={currentFolderId}
-              expandedFolders={expandedFolders}
-              loadingTreeIds={loadingTreeIds}
-              onToggleExpand={onToggleExpand}
-              onSelectFolder={onSelectFolder}
-            />
-          ))}
-        </div>
-      )}
-    </div>
-  );
 }
 
 function SidebarBody({
@@ -188,39 +61,29 @@ function SidebarBody({
 }) {
   const { currentUser, isDemo } = useUser();
   const { usage } = useUsage();
-  const { theme, toggleTheme } = useTheme();
-  const [userMenuOpen, setUserMenuOpen] = useState(false);
-  const [loggingOut, setLoggingOut] = useState(false);
 
-  const name = displayName(currentUser);
+  const activeFolderId = props.route.kind === "folder" ? props.route.folderId : null;
+  const treeState = useFolderTreeState({
+    userId: currentUser?.id,
+    isPhone: props.isPhone,
+    activeFolderId,
+    trees: props.trees,
+  });
+
   const uploadsBlocked = isDemo || Boolean(usage && !usage.uploads.enabled);
   const uploadBlockReason = isDemo
     ? "Uploads and new folders are disabled in the demo account."
     : usage?.uploads.message || "Uploads are currently paused.";
 
-  const activeExportCount = props.exports.filter(isExportActive).length;
-
-  const handleLogout = async () => {
-    setLoggingOut(true);
-    try {
-      await apiLogout();
-    } catch {
-      /* session may already be expired */
-    } finally {
-      window.location.replace("/login");
-    }
-  };
-
-  const docsQuota = usage?.quotas.documents;
-  const aiQuota = usage?.quotas.ai_questions;
-  const showQuotas = Boolean(
-    usage && !usage.exempt && (docsQuota?.limit !== null || aiQuota?.limit !== null),
-  );
+  const hasOwnedFolders = props.trees.ownedRoots.length > 0;
+  const hasSharedFolders = props.trees.sharedRoots.length > 0;
+  const isMyLibraryActive = props.route.kind === "library";
+  const isSharedActive = props.route.kind === "shared";
 
   const uploadTriggerButton = (
     <Button
       type="button"
-      variant="default"
+      variant={isDemo ? "outline" : "default"}
       disabled={isDemo}
       className="h-9 w-full justify-between px-3 text-sm"
     >
@@ -232,29 +95,19 @@ function SidebarBody({
     </Button>
   );
 
-  const exportsTrigger = (
-    <button
-      type="button"
-      className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-    >
-      <span className="inline-flex items-center gap-2">
-        {activeExportCount > 0 ? (
-          <Loader2 className="size-3.5 animate-spin text-primary" aria-hidden />
-        ) : (
-          <Download className="size-3.5" aria-hidden />
-        )}
-        Exports
-      </span>
-      <Badge variant="secondary" className="h-4.5 px-1.5 text-[11px] tabular-nums">
-        {props.exports.length}
-      </Badge>
-    </button>
-  );
+  const navItemClass = (active: boolean) =>
+    cn(
+      "flex w-full items-center gap-2.5 rounded-md px-2.5 text-left text-sm transition-colors",
+      props.isOverlay ? "min-h-11 py-2" : "py-1.5",
+      active
+        ? "bg-primary/10 font-medium text-primary"
+        : "text-foreground/85 hover:bg-accent hover:text-foreground",
+    );
 
   return (
     <div className="flex h-full flex-col bg-background text-foreground">
-      {/* Primary "+ Add new" / Upload dropdown */}
-      <div className="p-3">
+      {/* Primary "+ Add new" dropdown */}
+      <div className="shrink-0 p-3">
         {isDemo ? (
           <Tip label={uploadBlockReason}>
             <span className="block w-full">{uploadTriggerButton}</span>
@@ -298,251 +151,293 @@ function SidebarBody({
         )}
       </div>
 
-      {/* Scrollable navigation: Views + Folder tree */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-3">
-        <nav aria-label="Library views" className="space-y-0.5">
-          {NAV_VIEWS.map(({ id, label, icon: Icon }) => {
-            const active = props.viewMode === id && props.currentFolderId === null;
-            return (
-              <button
-                key={id}
-                type="button"
-                aria-current={active ? "page" : undefined}
-                onClick={() => {
-                  props.onSelectView(id);
-                  onNavigateDone?.();
-                }}
+      {/* Scrollable navigation: Dual folder trees, Smart Views, parked Web Clips */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-2.5 pb-3">
+        <nav aria-label="Library navigation" className="space-y-1">
+          {/* My Library tree section */}
+          <div data-tree-section="library">
+            <div
+              className={cn(
+                "group flex items-center gap-0.5 rounded-md pl-1 pr-1.5 text-sm transition-colors",
+                isMyLibraryActive
+                  ? "bg-primary/10 font-medium text-primary"
+                  : "text-foreground/85 hover:bg-accent hover:text-foreground",
+              )}
+            >
+              {hasOwnedFolders ? (
+                <button
+                  type="button"
+                  onClick={treeState.toggleMyLibraryOpen}
+                  aria-label={
+                    treeState.myLibraryOpen
+                      ? "Collapse My Library folders"
+                      : "Expand My Library folders"
+                  }
+                  aria-expanded={treeState.myLibraryOpen}
+                  className={cn(
+                    "inline-flex shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:text-foreground",
+                    props.isOverlay ? "size-11 -my-1.5 -mx-2" : "size-5",
+                  )}
+                >
+                  {treeState.myLibraryOpen ? (
+                    <ChevronDown className="size-3.5" aria-hidden />
+                  ) : (
+                    <ChevronRight className="size-3.5" aria-hidden />
+                  )}
+                </button>
+              ) : (
+                <span
+                  aria-hidden
+                  className={cn("shrink-0", props.isOverlay ? "w-7" : "w-5")}
+                />
+              )}
+
+              <Link
+                to="/library"
+                aria-current={isMyLibraryActive ? "page" : undefined}
+                onClick={() => onNavigateDone?.()}
                 className={cn(
-                  " flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-sm transition-colors",
-                  active
-                    ? "bg-primary/10 font-medium text-primary"
-                    : "text-foreground/80 hover:bg-accent hover:text-foreground",
+                  "flex min-w-0 flex-1 items-center gap-2 text-left",
+                  props.isOverlay ? "min-h-11 py-2" : "py-1.5",
                 )}
               >
-                <Icon
+                <Home
                   className={cn(
                     "size-4 shrink-0",
-                    active ? "text-primary" : "text-muted-foreground",
+                    isMyLibraryActive ? "text-primary" : "text-muted-foreground",
                   )}
                   aria-hidden
                 />
-                <span className="truncate">{label}</span>
-              </button>
-            );
-          })}
-        </nav>
+                <span className="min-w-0 flex-1 truncate">My Library</span>
+              </Link>
 
-        {/* Collapsible Folders tree */}
-        <div className="mt-5">
-          <div className="flex items-center justify-between px-2.5 pb-1">
-            <span className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
-              Folders
-            </span>
-            {!isDemo && (
-              <Tip label="New folder">
-                <button
-                  type="button"
-                  aria-label="Create new folder"
-                  onClick={() => {
-                    onNavigateDone?.();
-                    props.onNewFolderClick();
-                  }}
-                  className="inline-flex size-5 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              {props.trees.ownedDocCount > 0 && (
+                <span
+                  className={cn(
+                    "shrink-0 pr-0.5 text-[11px] tabular-nums text-muted-foreground",
+                    !isDemo && !props.isOverlay && "group-hover:hidden group-focus-within:hidden",
+                  )}
                 >
-                  <Plus className="size-3.5" aria-hidden />
-                </button>
-              </Tip>
+                  {props.trees.ownedDocCount}
+                </span>
+              )}
+
+              {!isDemo && !props.isOverlay && (
+                <Tip label="New folder">
+                  <button
+                    type="button"
+                    aria-label="New folder in My Library"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      props.onNewFolderClick();
+                    }}
+                    className="hidden size-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-background/80 hover:text-foreground group-hover:inline-flex group-focus-within:inline-flex"
+                  >
+                    <Plus className="size-3.5" aria-hidden />
+                  </button>
+                </Tip>
+              )}
+            </div>
+
+            {treeState.myLibraryOpen && hasOwnedFolders && (
+              <FolderTree
+                nodes={props.trees.ownedRoots}
+                ariaLabel="My Library folders"
+                activeFolderId={activeFolderId}
+                expandedIds={treeState.expandedIds}
+                onToggleExpand={treeState.toggleFolderExpand}
+                onExpand={treeState.expandFolder}
+                onCollapse={treeState.collapseFolder}
+                onSelectFolder={props.onSelectFolder}
+                onNavigateDone={onNavigateDone}
+                isOverlay={props.isOverlay}
+                isDemo={isDemo}
+                onNewSubfolder={props.onNewSubfolder}
+                onRenameFolder={props.onRenameFolder}
+                onMoveFolder={props.onMoveFolder}
+                onShareFolder={props.onShareFolder}
+                onDeleteFolder={props.onDeleteFolder}
+              />
             )}
           </div>
 
-          {props.folderTree.length === 0 ? (
-            <p className="px-2.5 py-1.5 text-xs text-muted-foreground">
-              No folders yet
-            </p>
-          ) : (
-            <div role="tree" aria-label="Folders" className="space-y-0.5">
-              {props.folderTree.map((node) => (
-                <FolderTreeItem
-                  key={node.folder.id}
-                  node={node}
-                  depth={0}
-                  currentFolderId={props.currentFolderId}
-                  expandedFolders={props.expandedFolders}
-                  loadingTreeIds={props.loadingTreeIds}
-                  onToggleExpand={props.onToggleFolderExpand}
-                  onSelectFolder={(id) => {
-                    props.onSelectFolder(id);
-                    onNavigateDone?.();
-                  }}
-                />
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Bottom utility strip: Exports, Account (uploads have their own tray) */}
-      <div className="shrink-0 border-t border-border p-2.5 space-y-1">
-        {props.exports.length > 0 &&
-          (props.isPhone ? (
-            <Sheet open={props.exportsOpen} onOpenChange={props.onExportsOpenChange}>
-              <div onClick={() => props.onExportsOpenChange(true)}>{exportsTrigger}</div>
-              <SheetContent side="bottom" className="gap-0 p-0">
-                <SheetHeader className="border-b border-border px-4 py-3">
-                  <SheetTitle className="text-sm">Exports</SheetTitle>
-                  <SheetDescription className="text-xs">
-                    Annotated PDFs ready to download
-                  </SheetDescription>
-                </SheetHeader>
-                <div className="p-2">
-                  <ExportList
-                    exports={props.exports}
-                    onDownload={props.onDownloadExport}
-                    onCancel={props.onCancelExport}
-                    onRemove={props.onRemoveExport}
-                  />
-                </div>
-              </SheetContent>
-            </Sheet>
-          ) : (
-            <Popover open={props.exportsOpen} onOpenChange={props.onExportsOpenChange}>
-              <PopoverTrigger asChild>{exportsTrigger}</PopoverTrigger>
-              <PopoverContent align="start" side="right" sideOffset={8} className="w-80 p-2">
-                <div className="mb-1 px-2 pt-1 text-xs font-semibold text-foreground">
-                  Exports
-                </div>
-                <ExportList
-                  exports={props.exports}
-                  onDownload={props.onDownloadExport}
-                  onCancel={props.onCancelExport}
-                  onRemove={props.onRemoveExport}
-                />
-              </PopoverContent>
-            </Popover>
-          ))}
-
-        {/* Account popover */}
-        {currentUser && (
-          <Popover open={userMenuOpen} onOpenChange={setUserMenuOpen}>
-            <PopoverTrigger asChild>
-              <button
-                type="button"
-                aria-label="Account menu"
-                aria-expanded={userMenuOpen}
-                className="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-accent"
-              >
+          {/* Shared with me tree section */}
+          <div data-tree-section="shared">
+            <div
+              className={cn(
+                "flex items-center gap-0.5 rounded-md pl-1 pr-1.5 text-sm transition-colors",
+                isSharedActive
+                  ? "bg-primary/10 font-medium text-primary"
+                  : "text-foreground/85 hover:bg-accent hover:text-foreground",
+              )}
+            >
+              {hasSharedFolders ? (
+                <button
+                  type="button"
+                  onClick={treeState.toggleSharedOpen}
+                  aria-label={
+                    treeState.sharedOpen
+                      ? "Collapse Shared with me folders"
+                      : "Expand Shared with me folders"
+                  }
+                  aria-expanded={treeState.sharedOpen}
+                  className={cn(
+                    "inline-flex shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:text-foreground",
+                    props.isOverlay ? "size-11 -my-1.5 -mx-2" : "size-5",
+                  )}
+                >
+                  {treeState.sharedOpen ? (
+                    <ChevronDown className="size-3.5" aria-hidden />
+                  ) : (
+                    <ChevronRight className="size-3.5" aria-hidden />
+                  )}
+                </button>
+              ) : (
                 <span
                   aria-hidden
-                  className="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary/12 text-xs font-semibold text-primary"
-                >
-                  {userInitials(name)}
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-xs font-medium text-foreground">
-                    {name}
-                  </span>
-                  <span className="block truncate text-[11px] text-muted-foreground">
-                    {isDemo ? "Demo account" : currentUser.email || currentUser.username}
-                  </span>
-                </span>
-                <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-              </button>
-            </PopoverTrigger>
-            <PopoverContent align="start" side="top" sideOffset={8} className="w-64 p-1.5">
-              <div className="px-2.5 py-2">
-                <div className="text-[11px] text-muted-foreground">
-                  {isDemo ? "Signed in as (demo)" : "Signed in as"}
-                </div>
-                <div className="truncate text-sm font-medium text-foreground">
-                  {name}
-                </div>
-                {currentUser.email && (
-                  <div className="truncate text-xs text-muted-foreground">
-                    {currentUser.email}
-                  </div>
-                )}
-              </div>
-
-              {showQuotas && (
-                <>
-                  <Separator className="my-1" />
-                  <div className="space-y-1 px-2.5 py-1.5 text-xs">
-                    {docsQuota && docsQuota.limit !== null && (
-                      <div className="flex items-center justify-between text-muted-foreground">
-                        <span>Documents</span>
-                        <span className="font-medium tabular-nums text-foreground">
-                          {docsQuota.used} / {docsQuota.limit}
-                        </span>
-                      </div>
-                    )}
-                    {aiQuota && aiQuota.limit !== null && aiQuota.remaining !== null && (
-                      <div className="flex items-center justify-between text-muted-foreground">
-                        <span>{usage?.shared_pool ? "Demo AI left" : "AI questions left"}</span>
-                        <span className="font-medium tabular-nums text-foreground">
-                          {aiQuota.remaining} / {aiQuota.limit}
-                        </span>
-                      </div>
-                    )}
-                  </div>
-                </>
+                  className={cn("shrink-0", props.isOverlay ? "w-7" : "w-5")}
+                />
               )}
 
-              <Separator className="my-1" />
-
-              <div className="space-y-0.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setUserMenuOpen(false);
-                    onNavigateDone?.();
-                    props.onOpenSettings("profile");
-                  }}
-                  className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-sm text-foreground transition-colors hover:bg-accent"
-                >
-                  <Settings className="size-4 text-muted-foreground" aria-hidden />
-                  <span>Settings</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={toggleTheme}
-                  className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-sm text-foreground transition-colors hover:bg-accent"
-                >
-                  {theme === "dark" ? (
-                    <Sun className="size-4 text-muted-foreground" aria-hidden />
-                  ) : (
-                    <Moon className="size-4 text-muted-foreground" aria-hidden />
-                  )}
-                  <span>{theme === "dark" ? "Light mode" : "Dark mode"}</span>
-                </button>
-
-                <Link
-                  to="/connect-extension"
-                  onClick={() => {
-                    setUserMenuOpen(false);
-                    onNavigateDone?.();
-                  }}
-                  className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm text-foreground transition-colors hover:bg-accent"
-                >
-                  <Puzzle className="size-4 text-muted-foreground" aria-hidden />
-                  <span>Connect extension</span>
-                </Link>
-              </div>
-
-              <Separator className="my-1" />
-
-              <button
-                type="button"
-                disabled={loggingOut}
-                onClick={() => void handleLogout()}
-                className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-sm text-destructive transition-colors hover:bg-destructive/10"
+              <Link
+                to="/library/shared"
+                aria-current={isSharedActive ? "page" : undefined}
+                onClick={() => onNavigateDone?.()}
+                className={cn(
+                  "flex min-w-0 flex-1 items-center gap-2 text-left",
+                  props.isOverlay ? "min-h-11 py-2" : "py-1.5",
+                )}
               >
-                <LogOut className="size-4" aria-hidden />
-                <span>{loggingOut ? "Logging out…" : "Log out"}</span>
-              </button>
-            </PopoverContent>
-          </Popover>
-        )}
+                <Users
+                  className={cn(
+                    "size-4 shrink-0",
+                    isSharedActive ? "text-primary" : "text-muted-foreground",
+                  )}
+                  aria-hidden
+                />
+                <span className="min-w-0 flex-1 truncate">Shared with me</span>
+              </Link>
+
+              {props.trees.sharedDocCount > 0 && (
+                <span className="shrink-0 pr-0.5 text-[11px] tabular-nums text-muted-foreground">
+                  {props.trees.sharedDocCount}
+                </span>
+              )}
+            </div>
+
+            {treeState.sharedOpen && hasSharedFolders && (
+              <FolderTree
+                nodes={props.trees.sharedRoots}
+                ariaLabel="Shared folders"
+                activeFolderId={activeFolderId}
+                expandedIds={treeState.expandedIds}
+                onToggleExpand={treeState.toggleFolderExpand}
+                onExpand={treeState.expandFolder}
+                onCollapse={treeState.collapseFolder}
+                onSelectFolder={props.onSelectFolder}
+                onNavigateDone={onNavigateDone}
+                showOwnerName
+                isOverlay={props.isOverlay}
+                isDemo={isDemo}
+                onShareFolder={props.onShareFolder}
+                onRemoveSharedFolder={props.onRemoveSharedFolder}
+              />
+            )}
+          </div>
+
+          {/* Views section */}
+          <div className="pt-4">
+            <div className="px-2.5 pb-1 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+              Views
+            </div>
+            <div className="space-y-0.5">
+              <Link
+                to="/library/recent"
+                aria-current={props.route.kind === "recent" ? "page" : undefined}
+                onClick={() => onNavigateDone?.()}
+                className={navItemClass(props.route.kind === "recent")}
+              >
+                <Clock
+                  className={cn(
+                    "size-4 shrink-0",
+                    props.route.kind === "recent" ? "text-primary" : "text-muted-foreground",
+                  )}
+                  aria-hidden
+                />
+                <span className="truncate">Recently added</span>
+              </Link>
+
+              <Link
+                to="/library/reading"
+                aria-current={props.route.kind === "reading" ? "page" : undefined}
+                onClick={() => onNavigateDone?.()}
+                className={navItemClass(props.route.kind === "reading")}
+              >
+                <BookOpen
+                  className={cn(
+                    "size-4 shrink-0",
+                    props.route.kind === "reading" ? "text-primary" : "text-muted-foreground",
+                  )}
+                  aria-hidden
+                />
+                <span className="truncate">Continue reading</span>
+              </Link>
+
+              {props.attentionCount > 0 && (
+                <Link
+                  to="/library/attention"
+                  aria-current={props.route.kind === "attention" ? "page" : undefined}
+                  onClick={() => onNavigateDone?.()}
+                  className={navItemClass(props.route.kind === "attention")}
+                >
+                  <AlertCircle
+                    className={cn(
+                      "size-4 shrink-0",
+                      props.route.kind === "attention"
+                        ? "text-primary"
+                        : "text-amber-600 dark:text-amber-400",
+                    )}
+                    aria-hidden
+                  />
+                  <span className="min-w-0 flex-1 truncate">Needs attention</span>
+                  <Badge
+                    variant="secondary"
+                    className="h-4.5 px-1.5 text-[11px] tabular-nums"
+                  >
+                    {props.attentionCount}
+                  </Badge>
+                </Link>
+              )}
+            </div>
+          </div>
+        </nav>
+
+        {/* Quiet parked Web Clips entry below a hairline separator at the bottom of the scroll area */}
+        <div className="mt-auto pt-4">
+          <div className="border-t border-border/70 pt-2">
+            <Link
+              to="/library/clips"
+              aria-current={props.route.kind === "clips" ? "page" : undefined}
+              onClick={() => onNavigateDone?.()}
+              className={cn(
+                "flex w-full items-center gap-2.5 rounded-md px-2.5 text-left text-sm transition-colors",
+                props.isOverlay ? "min-h-11 py-2" : "py-1.5",
+                props.route.kind === "clips"
+                  ? "bg-primary/10 font-medium text-primary"
+                  : "text-muted-foreground hover:bg-accent hover:text-foreground",
+              )}
+            >
+              <Globe
+                className={cn(
+                  "size-4 shrink-0",
+                  props.route.kind === "clips" ? "text-primary" : "text-muted-foreground/80",
+                )}
+                aria-hidden
+              />
+              <span className="truncate">Web Clips</span>
+            </Link>
+          </div>
+        </div>
       </div>
     </div>
   );
@@ -559,7 +454,7 @@ export function LibrarySidebar(props: LibrarySidebarProps) {
         >
           <SheetHeader className="sr-only">
             <SheetTitle>Library navigation</SheetTitle>
-            <SheetDescription>Views, folders, exports, and account settings</SheetDescription>
+            <SheetDescription>Folders and library views</SheetDescription>
           </SheetHeader>
           <SidebarBody props={props} onNavigateDone={() => props.onOpenChange(false)} />
         </SheetContent>

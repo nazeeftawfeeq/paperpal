@@ -11,7 +11,7 @@
  *   dot when closed), and ⋯.
  */
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import {
   ArrowLeft,
   BookOpen,
@@ -58,6 +58,7 @@ import { isActive, type ExportItem } from "../../export/useExports";
 import { shortcutText as keys } from "../commands/keys";
 import { useOptionalAnnotationRows } from "../annotations/useAnnotationSync";
 import { useColorMeanings } from "../annotations/ColorMeanings";
+import { resolveViewerBackUrl } from "../navigation/viewerRoute";
 import { THEMES, useViewer, type Theme } from "../store";
 import { useViewport } from "./layout";
 import { PanelSwitcher } from "./PanelSwitcher";
@@ -189,12 +190,13 @@ export function TopBar({
     setPaletteOpen,
     setShortcutsOpen,
   } = useViewer();
+  const location = useLocation();
   const { openEditor: openColorMeanings } = useColorMeanings();
   const { isPhone: phone } = useViewport();
   const unreadCount = useOptionalAnnotationRows()?.unreadCount ?? 0;
   const people = useCollaborators(sharesVersion);
   const title = doc.extracted_title || doc.title;
-  const back = doc.folder && doc.my_role === "owner" ? `/library/f/${doc.folder}` : "/library";
+  const back = resolveViewerBackUrl(doc, location.state);
   const owner = role === "owner";
   const running = exports.filter(isActive).length;
   const shareLabel = owner ? "Share" : "Shared with you";

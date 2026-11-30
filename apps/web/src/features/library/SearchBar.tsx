@@ -1,6 +1,8 @@
-import type { RefObject } from "react";
+import type { KeyboardEvent, RefObject } from "react";
+import { Link } from "react-router-dom";
 import {
   ArrowLeft,
+  ArrowUpRight,
   ExternalLink,
   FileText,
   Folder as FolderIcon,
@@ -14,77 +16,37 @@ import {
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Skeleton } from "../../components/ui/skeleton";
-import { Tip } from "../../components/ui/tooltip";
-import { useUsage } from "../../contexts/UsageContext";
 import type { CombinedSearchResult } from "../../lib/api";
 import { cn } from "../../lib/utils";
-import type { SearchMode } from "./types";
 
 export interface SearchBarProps {
   inputRef: RefObject<HTMLInputElement | null>;
-  mode: SearchMode;
-  onModeChange: (mode: SearchMode) => void;
-  filterQuery: string;
-  onFilterQueryChange: (q: string) => void;
-  semanticQuery: string;
-  onSemanticQueryChange: (q: string) => void;
+  query: string;
+  onQueryChange: (q: string) => void;
+  onClear: () => void;
   semanticLoading: boolean;
-  onRunSemanticSearch: () => void;
-  onClearSemantic: () => void;
+  activeDescendantId?: string;
+  onKeyDown?: (e: KeyboardEvent<HTMLInputElement>) => void;
   compact?: boolean;
 }
 
 export function SearchBar({
   inputRef,
-  mode,
-  onModeChange,
-  filterQuery,
-  onFilterQueryChange,
-  semanticQuery,
-  onSemanticQueryChange,
+  query,
+  onQueryChange,
+  onClear,
   semanticLoading,
-  onRunSemanticSearch,
-  onClearSemantic,
+  activeDescendantId,
+  onKeyDown,
   compact = false,
 }: SearchBarProps) {
-  const { usage } = useUsage();
-  const aiPaused = Boolean(usage && !usage.ai.enabled);
-
-  const value = mode === "filter" ? filterQuery : semanticQuery;
-
-  const handleChange = (next: string) => {
-    if (mode === "filter") {
-      onFilterQueryChange(next);
-    } else {
-      onSemanticQueryChange(next);
-    }
-  };
-
-  const handleClear = () => {
-    if (mode === "filter") {
-      onFilterQueryChange("");
-    } else {
-      onSemanticQueryChange("");
-      onClearSemantic();
-    }
-    inputRef.current?.focus();
-  };
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (mode === "semantic" && !aiPaused && semanticQuery.trim()) {
-      onRunSemanticSearch();
-    }
-  };
-
   return (
-    <form
-      onSubmit={handleSubmit}
+    <div
       role="search"
       aria-label="Search library"
       className={cn(
-        "flex items-center gap-1.5 rounded-lg border border-input bg-muted/40 px-2 transition-colors focus-within:border-ring focus-within:bg-background focus-within:ring-2 focus-within:ring-ring/25",
-        compact ? "h-10 w-full" : "h-8 w-full max-w-md",
+        "flex items-center gap-1.5 rounded-lg border border-input bg-muted/40 px-2.5 transition-colors focus-within:border-ring focus-within:bg-background focus-within:ring-2 focus-within:ring-ring/25",
+        compact ? "h-10 w-full" : "h-8 w-full max-w-lg",
       )}
     >
       {semanticLoading ? (
@@ -96,24 +58,23 @@ export function SearchBar({
       <input
         ref={inputRef}
         type="search"
-        value={value}
-        onChange={(e) => handleChange(e.target.value)}
-        placeholder={
-          mode === "filter"
-            ? "Filter title, author, year…"
-            : aiPaused
-              ? "Semantic search paused"
-              : "Search passages by meaning…"
-        }
-        aria-label={mode === "filter" ? "Filter library" : "Semantic search"}
-        disabled={mode === "semantic" && aiPaused}
-        className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-60 [&::-webkit-search-cancel-button]:hidden"
+        value={query}
+        onChange={(e) => onQueryChange(e.target.value)}
+        onKeyDown={onKeyDown}
+        placeholder="Search library…"
+        aria-label="Search library"
+        aria-activedescendant={activeDescendantId}
+        autoComplete="off"
+        className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden"
       />
 
-      {value && (
+      {query && (
         <button
           type="button"
-          onClick={handleClear}
+          onClick={() => {
+            onClear();
+            inputRef.current?.focus();
+          }}
           aria-label="Clear search"
           className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground"
         >
@@ -121,59 +82,7 @@ export function SearchBar({
         </button>
       )}
 
-      {/* Segmented Filter | Semantic toggle */}
-      <div
-        role="group"
-        aria-label="Search mode"
-        className="flex shrink-0 items-center rounded-md bg-muted p-0.5"
-      >
-        <button
-          type="button"
-          aria-pressed={mode === "filter"}
-          onClick={() => {
-            onModeChange("filter");
-            onClearSemantic();
-          }}
-          className={cn(
-            " rounded px-1.5 py-0.5 text-[11px] font-medium transition-colors",
-            mode === "filter"
-              ? "bg-background text-foreground shadow-2xs"
-              : "text-muted-foreground hover:text-foreground",
-          )}
-        >
-          Filter
-        </button>
-        <Tip
-          label={
-            aiPaused
-              ? usage?.ai.message || "AI is paused right now"
-              : "Search passages across papers by meaning"
-          }
-        >
-          <button
-            type="button"
-            aria-pressed={mode === "semantic"}
-            disabled={aiPaused}
-            onClick={() => {
-              onModeChange("semantic");
-              if (!semanticQuery && filterQuery) {
-                onSemanticQueryChange(filterQuery);
-              }
-              requestAnimationFrame(() => inputRef.current?.focus());
-            }}
-            className={cn(
-              " rounded px-1.5 py-0.5 text-[11px] font-medium transition-colors disabled:opacity-45",
-              mode === "semantic"
-                ? "bg-background text-primary shadow-2xs"
-                : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            Semantic
-          </button>
-        </Tip>
-      </div>
-
-      {!compact && !value && mode === "filter" && (
+      {!compact && !query && (
         <kbd
           aria-hidden
           className="hidden h-4.5 min-w-4.5 items-center justify-center rounded border border-border bg-background px-1 text-[10px] font-medium text-muted-foreground md:inline-flex"
@@ -181,7 +90,7 @@ export function SearchBar({
           /
         </kbd>
       )}
-    </form>
+    </div>
   );
 }
 
@@ -191,9 +100,9 @@ export interface SemanticSearchResultsProps {
   loading: boolean;
   error: string | null;
   folderScopeLabel: string | null;
+  fromPath: string;
   onBack: () => void;
   onRetry: () => void;
-  onOpenDocument: (docId: number) => void;
 }
 
 export function SemanticSearchResults({
@@ -202,36 +111,38 @@ export function SemanticSearchResults({
   loading,
   error,
   folderScopeLabel,
+  fromPath,
   onBack,
   onRetry,
-  onOpenDocument,
 }: SemanticSearchResultsProps) {
   return (
     <div className="flex h-full flex-col overflow-hidden">
       {/* Header strip */}
-      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-4 py-2.5">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={onBack}
-            className="h-7 px-2 text-xs"
-          >
-            <ArrowLeft className="size-3.5" aria-hidden />
-            Back
-          </Button>
-          <div className="min-w-0">
-            <h2 className="truncate text-sm font-medium text-foreground">
-              Semantic results for &ldquo;{query}&rdquo;
-            </h2>
-            <p className="text-xs text-muted-foreground tabular-nums">
-              {loading
-                ? "Searching passages…"
-                : `${results.length} ${results.length === 1 ? "match" : "matches"}${
-                    folderScopeLabel ? ` in ${folderScopeLabel}` : ""
-                  }`}
-            </p>
+      <div className="shrink-0 border-b border-border px-3 py-2.5 @[680px]/library:px-5">
+        <div className="mx-auto flex max-w-3xl items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={onBack}
+              className="h-7 px-2 text-xs"
+            >
+              <ArrowLeft className="size-3.5" aria-hidden />
+              Back
+            </Button>
+            <div className="min-w-0">
+              <h2 className="truncate text-sm font-medium text-foreground">
+                Semantic results for &ldquo;{query}&rdquo;
+              </h2>
+              <p className="text-xs text-muted-foreground tabular-nums">
+                {loading
+                  ? "Searching passages…"
+                  : `${results.length} ${results.length === 1 ? "match" : "matches"}${
+                      folderScopeLabel ? ` in ${folderScopeLabel}` : ""
+                    }`}
+              </p>
+            </div>
           </div>
         </div>
       </div>
@@ -276,7 +187,7 @@ export function SemanticSearchResults({
               Try rephrasing your question or check that your papers have finished indexing.
             </p>
             <Button type="button" variant="outline" size="sm" onClick={onBack} className="mt-4">
-              Return to library
+              Back to search results
             </Button>
           </div>
         ) : (
@@ -284,6 +195,13 @@ export function SemanticSearchResults({
             {results.map((item) => {
               const title = item.extracted_title || item.title;
               const pct = Math.round(item.similarity_score * 100);
+              const bestPageHref =
+                item.type === "document"
+                  ? item.best_page !== undefined
+                    ? `/doc/${item.id}?page=${item.best_page + 1}`
+                    : `/doc/${item.id}`
+                  : undefined;
+
               return (
                 <article
                   key={`${item.type}-${item.id}`}
@@ -304,9 +222,21 @@ export function SemanticSearchResults({
                       )}
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
-                          <h3 className="text-sm font-medium leading-snug text-foreground">
-                            {title}
-                          </h3>
+                          {bestPageHref ? (
+                            <h3 className="text-sm font-medium leading-snug text-foreground">
+                              <Link
+                                to={bestPageHref}
+                                state={{ from: fromPath }}
+                                className="transition-colors hover:text-primary"
+                              >
+                                {title}
+                              </Link>
+                            </h3>
+                          ) : (
+                            <h3 className="text-sm font-medium leading-snug text-foreground">
+                              {title}
+                            </h3>
+                          )}
                           {item.type === "web_clip" && (
                             <Badge variant="outline" className="text-[10px]">
                               Web clip
@@ -339,31 +269,55 @@ export function SemanticSearchResults({
 
                   {item.matching_chunks.length > 0 && (
                     <div className="mt-3 space-y-2">
-                      {item.matching_chunks.map((chunk, idx) => (
-                        <div
-                          key={idx}
-                          className="rounded-md border border-border/70 bg-muted/35 px-3 py-2 text-xs leading-relaxed text-foreground/90"
-                        >
-                          {item.type === "document" && chunk.page_number !== undefined && (
-                            <span className="mr-2 inline-flex rounded bg-background px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-muted-foreground ring-1 ring-border">
-                              p. {chunk.page_number + 1}
-                            </span>
-                          )}
-                          <span>{chunk.text}</span>
-                        </div>
-                      ))}
+                      {item.matching_chunks.map((chunk, idx) => {
+                        if (item.type === "document") {
+                          const pageNum =
+                            chunk.page_number !== undefined ? chunk.page_number + 1 : null;
+                          const chunkHref =
+                            pageNum !== null ? `/doc/${item.id}?page=${pageNum}` : `/doc/${item.id}`;
+                          return (
+                            <Link
+                              key={idx}
+                              to={chunkHref}
+                              state={{ from: fromPath }}
+                              className="group/chunk block rounded-md border border-border/70 bg-muted/35 px-3 py-2 text-xs leading-relaxed text-foreground/90 transition-colors hover:border-primary/40 hover:bg-accent/55"
+                            >
+                              {pageNum !== null && (
+                                <div className="mb-1 flex items-center justify-between gap-2">
+                                  <span className="inline-flex items-center gap-1 rounded bg-background px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-muted-foreground ring-1 ring-border group-hover/chunk:text-primary">
+                                    <span>p. {pageNum}</span>
+                                    <span aria-hidden>·</span>
+                                    <span>Open at page</span>
+                                  </span>
+                                  <ArrowUpRight
+                                    className="size-3 text-muted-foreground opacity-0 transition-opacity group-hover/chunk:opacity-100"
+                                    aria-hidden
+                                  />
+                                </div>
+                              )}
+                              <span>{chunk.text}</span>
+                            </Link>
+                          );
+                        }
+
+                        return (
+                          <div
+                            key={idx}
+                            className="rounded-md border border-border/70 bg-muted/35 px-3 py-2 text-xs leading-relaxed text-foreground/90"
+                          >
+                            <span>{chunk.text}</span>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
 
                   <div className="mt-3 flex justify-end">
-                    {item.type === "document" ? (
-                      <Button
-                        type="button"
-                        size="sm"
-                        onClick={() => onOpenDocument(item.id)}
-                        className="h-7 px-2.5 text-xs"
-                      >
-                        Open paper
+                    {bestPageHref ? (
+                      <Button asChild size="sm" className="h-7 px-2.5 text-xs">
+                        <Link to={bestPageHref} state={{ from: fromPath }}>
+                          Open paper
+                        </Link>
                       </Button>
                     ) : (
                       <Button

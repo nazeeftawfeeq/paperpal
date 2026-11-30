@@ -2,13 +2,15 @@ import { useState } from "react";
 
 import { ConfirmDialog } from "../../components/ui/confirm-dialog";
 import { InputDialog } from "../../components/ui/input-dialog";
-import type { Document, Folder } from "../../lib/api";
+import type { Document, IndexDocument, IndexFolder } from "../../lib/api";
 import { CitationsModal } from "../citations/CitationsModal";
 import { ExportDialog } from "../export/ExportDialog";
 import type { ExportOptions } from "../export/useExports";
 import MoveModal from "./components/MoveModal";
 import ShareModal from "./components/ShareModal";
-import type { LibraryData } from "./useLibraryData";
+import type { FolderTrees } from "./libraryIndex";
+import type { ConfirmPrompt } from "./types";
+import type { UseLibraryActionsResult } from "./useLibraryActions";
 
 export type ShareTarget = {
   kind: "folder" | "document";
@@ -17,22 +19,27 @@ export type ShareTarget = {
   readOnly: boolean;
 };
 
+export type CreateFolderTarget = {
+  parentId: number | null;
+  parentName?: string;
+};
+
 // eslint-disable-next-line react-refresh/only-export-components
 export function useLibraryDialogState() {
-  const [createFolderOpen, setCreateFolderOpen] = useState(false);
-  const [renameFolderTarget, setRenameFolderTarget] = useState<Folder | null>(null);
-  const [renameDocTarget, setRenameDocTarget] = useState<Document | null>(null);
-  const [moveDocTarget, setMoveDocTarget] = useState<Document | null>(null);
-  const [moveFolderTarget, setMoveFolderTarget] = useState<Folder | null>(null);
+  const [createFolderTarget, setCreateFolderTarget] = useState<CreateFolderTarget | null>(null);
+  const [renameFolderTarget, setRenameFolderTarget] = useState<IndexFolder | null>(null);
+  const [renameDocTarget, setRenameDocTarget] = useState<IndexDocument | null>(null);
+  const [moveDocTarget, setMoveDocTarget] = useState<IndexDocument | null>(null);
+  const [moveFolderTarget, setMoveFolderTarget] = useState<IndexFolder | null>(null);
   const [moveBulkOpen, setMoveBulkOpen] = useState(false);
   const [shareTarget, setShareTarget] = useState<ShareTarget | null>(null);
   const [sharesVersion, setSharesVersion] = useState(0);
   const [citeDoc, setCiteDoc] = useState<Document | null>(null);
-  const [exportDoc, setExportDoc] = useState<Document | null>(null);
+  const [exportDoc, setExportDoc] = useState<IndexDocument | null>(null);
 
   return {
-    createFolderOpen,
-    setCreateFolderOpen,
+    createFolderTarget,
+    setCreateFolderTarget,
     renameFolderTarget,
     setRenameFolderTarget,
     renameDocTarget,
@@ -57,23 +64,54 @@ export function useLibraryDialogState() {
 export type LibraryDialogState = ReturnType<typeof useLibraryDialogState>;
 
 export function LibraryDialogs({
-  data,
+  actions,
   dialogs,
+  trees,
+  currentFolderId,
+  selectedOwnedDocIds,
+  selectedOwnedFolderIds,
+  confirmPrompt,
+  onDismissConfirm,
+  onIndexChanged,
   onStartExport,
+  onDocumentMetadataUpdated,
 }: {
-  data: LibraryData;
+  actions: UseLibraryActionsResult;
   dialogs: LibraryDialogState;
-  onStartExport: (doc: Document, options: ExportOptions) => Promise<void>;
+  trees: FolderTrees;
+  currentFolderId: number | null;
+  selectedOwnedDocIds: readonly number[];
+  selectedOwnedFolderIds: readonly number[];
+  confirmPrompt: ConfirmPrompt | null;
+  onDismissConfirm: () => void;
+  onIndexChanged: () => void | Promise<unknown>;
+  onStartExport: (doc: IndexDocument, options: ExportOptions) => Promise<void>;
+  onDocumentMetadataUpdated: (updated: Document) => void;
 }) {
+  const disabledMoveFolderIds = dialogs.moveFolderTarget
+    ? Array.from(trees.descendantFolderIds(dialogs.moveFolderTarget.id))
+    : [];
+
+  const disabledBulkFolderIds = selectedOwnedFolderIds.flatMap((id) =>
+    Array.from(trees.descendantFolderIds(id)),
+  );
+
   return (
     <>
       <InputDialog
-        open={dialogs.createFolderOpen}
-        onOpenChange={dialogs.setCreateFolderOpen}
-        title="New folder"
+        open={Boolean(dialogs.createFolderTarget)}
+        onOpenChange={(open) => !open && dialogs.setCreateFolderTarget(null)}
+        title={dialogs.createFolderTarget?.parentName ? "New subfolder" : "New folder"}
+        description={
+          dialogs.createFolderTarget?.parentName
+            ? `Inside "${dialogs.createFolderTarget.parentName}"`
+            : undefined
+        }
         placeholder="Folder name"
         confirmLabel="Create"
-        onConfirm={data.createNewFolder}
+        onConfirm={async (name) => {
+          await actions.createNewFolder(name, dialogs.createFolderTarget?.parentId ?? null);
+        }}
       />
 
       <InputDialog
@@ -84,7 +122,7 @@ export function LibraryDialogs({
         confirmLabel="Save"
         onConfirm={async (next) => {
           if (dialogs.renameFolderTarget) {
-            await data.renameFolderItem(dialogs.renameFolderTarget, next);
+            await actions.renameFolderItem(dialogs.renameFolderTarget.id, next);
           }
         }}
       />
@@ -97,41 +135,52 @@ export function LibraryDialogs({
         confirmLabel="Save"
         onConfirm={async (next) => {
           if (dialogs.renameDocTarget) {
-            await data.renameDocumentItem(dialogs.renameDocTarget, next);
+            await actions.renameDocumentItem(dialogs.renameDocTarget.id, next);
           }
         }}
       />
 
       <MoveModal
         open={Boolean(dialogs.moveDocTarget)}
-        currentFolderId={data.currentFolderId}
+        currentFolderId={currentFolderId}
         disabledFolderIds={[]}
         onClose={() => dialogs.setMoveDocTarget(null)}
         onConfirm={async (destId) => {
           if (dialogs.moveDocTarget) {
-            await data.moveDocumentItem(dialogs.moveDocTarget, destId);
+            await actions.moveItems({ docIds: [dialogs.moveDocTarget.id] }, destId);
           }
         }}
       />
 
       <MoveModal
         open={Boolean(dialogs.moveFolderTarget)}
-        currentFolderId={data.currentFolderId}
-        disabledFolderIds={dialogs.moveFolderTarget ? [dialogs.moveFolderTarget.id] : []}
+        currentFolderId={currentFolderId}
+        disabledFolderIds={
+          disabledMoveFolderIds.length > 0
+            ? disabledMoveFolderIds
+            : dialogs.moveFolderTarget
+              ? [dialogs.moveFolderTarget.id]
+              : []
+        }
         onClose={() => dialogs.setMoveFolderTarget(null)}
         onConfirm={async (destId) => {
           if (dialogs.moveFolderTarget) {
-            await data.moveFolderItem(dialogs.moveFolderTarget, destId);
+            await actions.moveItems({ folderIds: [dialogs.moveFolderTarget.id] }, destId);
           }
         }}
       />
 
       <MoveModal
         open={dialogs.moveBulkOpen}
-        currentFolderId={data.currentFolderId}
-        disabledFolderIds={data.selectedFolderIds}
+        currentFolderId={currentFolderId}
+        disabledFolderIds={disabledBulkFolderIds}
         onClose={() => dialogs.setMoveBulkOpen(false)}
-        onConfirm={data.bulkMoveSelected}
+        onConfirm={async (destId) => {
+          await actions.moveItems(
+            { docIds: selectedOwnedDocIds, folderIds: selectedOwnedFolderIds },
+            destId,
+          );
+        }}
       />
 
       <ShareModal
@@ -143,7 +192,7 @@ export function LibraryDialogs({
         onClose={() => dialogs.setShareTarget(null)}
         onSharesChange={() => {
           dialogs.bumpSharesVersion();
-          void data.load();
+          void onIndexChanged();
         }}
       />
 
@@ -154,7 +203,7 @@ export function LibraryDialogs({
           document={dialogs.citeDoc}
           onDocumentUpdated={(updated) => {
             dialogs.setCiteDoc(updated);
-            data.updateDocumentInState(updated);
+            onDocumentMetadataUpdated(updated);
           }}
         />
       )}
@@ -170,15 +219,15 @@ export function LibraryDialogs({
       )}
 
       <ConfirmDialog
-        open={Boolean(data.confirmPrompt)}
-        onOpenChange={(open) => !open && data.setConfirmPrompt(null)}
-        title={data.confirmPrompt?.title ?? ""}
-        description={data.confirmPrompt?.description ?? ""}
-        confirmLabel={data.confirmPrompt?.confirmLabel ?? "Confirm"}
-        variant={data.confirmPrompt?.variant ?? "destructive"}
+        open={Boolean(confirmPrompt)}
+        onOpenChange={(open) => !open && onDismissConfirm()}
+        title={confirmPrompt?.title ?? ""}
+        description={confirmPrompt?.description ?? ""}
+        confirmLabel={confirmPrompt?.confirmLabel ?? "Confirm"}
+        variant={confirmPrompt?.variant ?? "destructive"}
         onConfirm={async () => {
-          if (data.confirmPrompt) {
-            await data.confirmPrompt.onConfirm();
+          if (confirmPrompt) {
+            await confirmPrompt.onConfirm();
           }
         }}
       />

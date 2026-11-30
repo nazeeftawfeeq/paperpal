@@ -1,8 +1,9 @@
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Count, Exists, IntegerField, OuterRef, Q, Subquery, Value
+from django.db.models.functions import Coalesce
 from rest_framework import permissions, viewsets
 
-from ..models import DocumentShare, Folder, FolderShare
+from ..models import Document, DocumentShare, Folder, FolderShare, ProcessingStatus
 from ..permissions import FolderPermission
 from ..serializers import FolderSerializer
 from ..sharing import (
@@ -18,28 +19,103 @@ class FolderViewSet(viewsets.ModelViewSet):
     serializer_class = FolderSerializer
     permission_classes = [permissions.IsAuthenticated, FolderPermission]
 
+    @staticmethod
+    def _annotate_for_read(qs, user):
+        """Pre-annotate per-row counts and share metadata read by FolderSerializer."""
+        return qs.annotate(
+            _has_shares=Exists(FolderShare.objects.filter(folder=OuterRef("pk"))),
+            _share_count=Coalesce(
+                Subquery(
+                    FolderShare.objects.filter(folder=OuterRef("pk"))
+                    .values("folder")
+                    .annotate(c=Count("id"))
+                    .values("c")[:1],
+                    output_field=IntegerField(),
+                ),
+                Value(0),
+                output_field=IntegerField(),
+            ),
+            _user_share_role=Subquery(
+                FolderShare.objects.filter(folder=OuterRef("pk"), user=user).values("role")[:1]
+            ),
+            _owned_children_count=Coalesce(
+                Subquery(
+                    Folder.objects.filter(parent=OuterRef("pk"))
+                    .values("parent")
+                    .annotate(c=Count("id"))
+                    .values("c")[:1],
+                    output_field=IntegerField(),
+                ),
+                Value(0),
+                output_field=IntegerField(),
+            ),
+            _shared_children_count=Coalesce(
+                Subquery(
+                    Folder.objects.filter(parent=OuterRef("pk"), shares__user=user)
+                    .values("parent")
+                    .annotate(c=Count("id", distinct=True))
+                    .values("c")[:1],
+                    output_field=IntegerField(),
+                ),
+                Value(0),
+                output_field=IntegerField(),
+            ),
+            _owned_docs_count=Coalesce(
+                Subquery(
+                    Document.objects.filter(
+                        folder=OuterRef("pk"),
+                        processing_status=ProcessingStatus.COMPLETED,
+                    )
+                    .values("folder")
+                    .annotate(c=Count("id"))
+                    .values("c")[:1],
+                    output_field=IntegerField(),
+                ),
+                Value(0),
+                output_field=IntegerField(),
+            ),
+            _shared_docs_count=Coalesce(
+                Subquery(
+                    Document.objects.filter(
+                        folder=OuterRef("pk"),
+                        processing_status=ProcessingStatus.COMPLETED,
+                        shares__user=user,
+                    )
+                    .values("folder")
+                    .annotate(c=Count("id", distinct=True))
+                    .values("c")[:1],
+                    output_field=IntegerField(),
+                ),
+                Value(0),
+                output_field=IntegerField(),
+            ),
+        )
+
     def get_queryset(self):
         u = self.request.user
         view_mode = self.request.query_params.get("view", "home")
+        action = getattr(self, "action", None)
 
         # Owned folders
         owned = Q(owner=u)
 
-        # Directly shared folders (no more inheritance)
-        shared_ids = _shared_folder_ids_for(u)
-        direct_shared = Q(id__in=shared_ids)
-
         # For detail actions, allow owned OR shared
-        if self.action in ('retrieve', 'update', 'partial_update', 'destroy'):
+        if action in ("retrieve", "update", "partial_update", "destroy"):
+            shared_ids = _shared_folder_ids_for(u)
+            direct_shared = Q(id__in=shared_ids)
             qs = (
                 Folder.objects.select_related("owner", "parent")
                 .filter(owned | direct_shared)
                 .distinct()
             )
+            if action == "retrieve":
+                qs = self._annotate_for_read(qs, u)
             return qs
 
         # LIST: Filter based on view mode
         if view_mode == "shared-with-me":
+            shared_ids = _shared_folder_ids_for(u)
+            direct_shared = Q(id__in=shared_ids)
             # Only show shared folders (exclude owned)
             qs = (
                 Folder.objects.select_related("owner", "parent")
@@ -56,6 +132,9 @@ class FolderViewSet(viewsets.ModelViewSet):
                 .distinct()
                 .order_by("name")
             )
+
+        if action == "list":
+            qs = self._annotate_for_read(qs, u)
 
         # Parent filtering
         parent = self.request.query_params.get("parent")

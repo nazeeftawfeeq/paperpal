@@ -3,7 +3,8 @@ from pathlib import Path
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Count, Exists, IntegerField, OuterRef, Q, Subquery, Value
+from django.db.models.functions import Coalesce
 from pgvector.django import CosineDistance
 from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
@@ -17,6 +18,7 @@ from ..models import (
     DocumentNote,
     DocumentShare,
     Folder,
+    FolderShare,
     ProcessingStatus,
     ReadingState,
     WebClip,
@@ -72,32 +74,59 @@ class DocumentViewSet(ThrottledActionsMixin, viewsets.ModelViewSet):
     permission_classes = [permissions.IsAuthenticated, DocumentPermission]
     parser_classes = [MultiPartParser, FormParser, JSONParser]
 
+    @staticmethod
+    def _annotate_for_read(qs, user):
+        """Pre-annotate per-row share metadata read by DocumentSerializer to avoid N+1 queries."""
+        return qs.annotate(
+            _has_shares=Exists(DocumentShare.objects.filter(document=OuterRef("pk"))),
+            _share_count=Coalesce(
+                Subquery(
+                    DocumentShare.objects.filter(document=OuterRef("pk"))
+                    .values("document")
+                    .annotate(c=Count("id"))
+                    .values("c")[:1],
+                    output_field=IntegerField(),
+                ),
+                Value(0),
+                output_field=IntegerField(),
+            ),
+            _user_share_role=Subquery(
+                DocumentShare.objects.filter(document=OuterRef("pk"), user=user).values("role")[:1]
+            ),
+            _folder_is_shared_with_user=Exists(
+                FolderShare.objects.filter(folder_id=OuterRef("folder_id"), user=user)
+            ),
+        )
+
     def get_queryset(self):
         u = self.request.user
         view_mode = self.request.query_params.get("view", "home")
+        action = getattr(self, "action", None)
 
         # Owned
         owned = Q(owner=u)
 
-        # Direct shares only (no more inheritance)
-        direct_ids = _shared_document_ids_for(u)
-        direct_shared = Q(id__in=direct_ids)
-
         # For detail actions (including custom actions), allow owned OR shared
-        if getattr(self, "action", None) in {
+        if action in {
             "retrieve", "update", "partial_update", "destroy",
             "annotations", "processing_status", "retry_processing",
             "cancel_processing", "export", "citation", "reading_state", "note"
         }:
+            direct_ids = _shared_document_ids_for(u)
+            direct_shared = Q(id__in=direct_ids)
             qs = (
                 Document.objects.select_related("owner", "folder")
                 .filter(owned | direct_shared)
                 .distinct()
             )
+            if action == "retrieve":
+                qs = self._annotate_for_read(qs, u)
             return qs
 
         # LIST: Filter based on view mode
         if view_mode == "shared-with-me":
+            direct_ids = _shared_document_ids_for(u)
+            direct_shared = Q(id__in=direct_ids)
             # Only show shared items (exclude owned)
             qs = (
                 Document.objects.select_related("owner", "folder")
@@ -107,6 +136,8 @@ class DocumentViewSet(ThrottledActionsMixin, viewsets.ModelViewSet):
                 .order_by("-created_at")
             )
         elif view_mode == "all":
+            direct_ids = _shared_document_ids_for(u)
+            direct_shared = Q(id__in=direct_ids)
             # Show ALL documents: owned + shared-with-me
             qs = (
                 Document.objects.select_related("owner", "folder")
@@ -124,8 +155,9 @@ class DocumentViewSet(ThrottledActionsMixin, viewsets.ModelViewSet):
             )
 
         # Only show completed documents in list view
-        if self.action == 'list':
+        if action == "list":
             qs = qs.filter(processing_status=ProcessingStatus.COMPLETED)
+            qs = self._annotate_for_read(qs, u)
 
         # For "all" view mode, return all documents without folder filtering
         if view_mode == "all":

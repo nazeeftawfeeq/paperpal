@@ -4,6 +4,7 @@ from .citations import GenerateWebCitationView
 from .documents import DocumentViewSet
 from .exports import CancelExportView, DeleteExportView, ExportStatusView
 from .folders import FolderViewSet
+from .library_index import LibraryIndexView
 from .sharing import (
     DocumentShareViewSet,
     FolderShareViewSet,
@@ -26,6 +27,7 @@ __all__ = [
     "FolderShareViewSet",
     "FolderViewSet",
     "GenerateWebCitationView",
+    "LibraryIndexView",
     "SharedByMeView",
     "SharedWithMeView",
     "TagViewSet",

@@ -451,59 +451,87 @@ describe("placeholderItemsForView", () => {
   const items = [
     item({ key: "root-up", phase: "uploading", folderId: null, title: "Alpha" }),
     item({ key: "f5-proc", phase: "processing", docId: 10, folderId: 5, title: "Beta" }),
+    item({ key: "f6-proc", phase: "processing", docId: 14, folderId: 6, title: "Gamma Café" }),
     item({ key: "f5-dup", phase: "processing", docId: 11, folderId: 5, title: "Already Listed" }),
     item({ key: "f5-ready", phase: "ready", docId: 12, folderId: 5, title: "Done" }),
     item({ key: "f5-fail", phase: "failed", failedAt: "processing", docId: 13, folderId: 5, title: "Broken" }),
   ];
 
-  it("shows active items matching the folder and hides ones already in the real list", () => {
+  it("shows active items matching the folder and hides ones already terminal in the index", () => {
     const out = placeholderItemsForView(items, {
-      viewMode: "home",
-      currentFolderId: 5,
+      route: { kind: "folder", folderId: 5 },
       existingDocIds: new Set([11]),
-      filterType: "all",
-      filterQuery: "",
     });
     expect(out.map((i) => i.key)).toEqual(["f5-proc"]);
+
+    const withSubfolders = placeholderItemsForView(items, {
+      route: { kind: "folder", folderId: 5 },
+      existingDocIds: new Set([11]),
+      includeSubfolders: true,
+      descendantFolderIds: new Set([5, 6]),
+    });
+    expect(withSubfolders.map((i) => i.key)).toEqual(["f5-proc", "f6-proc"]);
   });
 
-  it("shows all active items in All Papers, none in Shared or Web Clips, and respects filters", () => {
-    const all = placeholderItemsForView(items, {
-      viewMode: "all",
-      currentFolderId: null,
-      existingDocIds: new Set([11]),
-      filterType: "all",
-      filterQuery: "",
-    });
-    expect(all.map((i) => i.key)).toEqual(["root-up", "f5-proc"]);
+  it("shows root uploads at /library, all active uploads in Recent, and none in Shared/Reading/Attention/Clips", () => {
+    expect(
+      placeholderItemsForView(items, {
+        route: { kind: "library" },
+        existingDocIds: new Set([11]),
+      }).map((i) => i.key),
+    ).toEqual(["root-up"]);
 
     expect(
       placeholderItemsForView(items, {
-        viewMode: "all",
-        currentFolderId: null,
+        route: { kind: "library" },
+        existingDocIds: new Set([11]),
+        includeSubfolders: true,
+      }).map((i) => i.key),
+    ).toEqual(["root-up", "f5-proc", "f6-proc"]);
+
+    expect(
+      placeholderItemsForView(items, {
+        route: { kind: "recent" },
+        existingDocIds: new Set([11]),
+      }).map((i) => i.key),
+    ).toEqual(["root-up", "f5-proc", "f6-proc"]);
+
+    for (const kind of ["shared", "reading", "attention", "clips"] as const) {
+      expect(
+        placeholderItemsForView(items, {
+          route: { kind },
+          existingDocIds: new Set(),
+        }),
+      ).toEqual([]);
+    }
+  });
+
+  it("matches accent-folded search queries and respects folder scope", () => {
+    expect(
+      placeholderItemsForView(items, {
+        route: { kind: "library" },
         existingDocIds: new Set(),
-        filterType: "all",
-        filterQuery: "beta",
+        query: "cafe",
+      }).map((i) => i.key),
+    ).toEqual(["f6-proc"]);
+
+    expect(
+      placeholderItemsForView(items, {
+        route: { kind: "folder", folderId: 5 },
+        existingDocIds: new Set(),
+        query: "beta",
+        inFolderScope: true,
+        descendantFolderIds: new Set([5]),
       }).map((i) => i.key),
     ).toEqual(["f5-proc"]);
 
     expect(
       placeholderItemsForView(items, {
-        viewMode: "shared-with-me",
-        currentFolderId: null,
+        route: { kind: "folder", folderId: 5 },
         existingDocIds: new Set(),
-        filterType: "all",
-        filterQuery: "",
-      }),
-    ).toEqual([]);
-
-    expect(
-      placeholderItemsForView(items, {
-        viewMode: "home",
-        currentFolderId: null,
-        existingDocIds: new Set(),
-        filterType: "shared",
-        filterQuery: "",
+        query: "alpha",
+        inFolderScope: true,
+        descendantFolderIds: new Set([5]),
       }),
     ).toEqual([]);
   });

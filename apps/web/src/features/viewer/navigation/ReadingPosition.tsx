@@ -9,9 +9,9 @@ import { useStage, useStageEvent, useStageState } from "@embedpdf/react/stage";
 
 import { saveReadingState, saveReadingStateOnExit, type ReadingState, type ZoomModeName } from "../../../lib/api";
 import { useViewer } from "../store";
+import { clampNumber as clamp, resolveInitialViewpoint } from "./viewerRoute";
 
 const SAVE_AFTER_MS = 1000;
-const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, Number.isFinite(v) ? v : lo));
 const round = (v: number, places = 4) => Math.round(v * 10 ** places) / 10 ** places;
 const same = (a: ReadingState | null, b: ReadingState) =>
   !!a &&
@@ -22,7 +22,15 @@ const same = (a: ReadingState | null, b: ReadingState) =>
   Math.abs(a.position_x - b.position_x) < 1e-3 &&
   Math.abs(a.position_y - b.position_y) < 1e-3;
 
-export function ReadingPosition({ saved }: { saved: Promise<ReadingState | null> }) {
+export function ReadingPosition({
+  saved,
+  initialPageIndex,
+  onInitialPageApplied,
+}: {
+  saved: Promise<ReadingState | null>;
+  initialPageIndex?: number;
+  onInitialPageApplied?: () => void;
+}) {
   const stage = useStage();
   const { doc } = useViewer();
   const pageCount = useStageState((s) => s.pageCount);
@@ -32,6 +40,10 @@ export function ReadingPosition({ saved }: { saved: Promise<ReadingState | null>
   const timer = useRef<number | undefined>(undefined);
   const userMoved = useRef(false);
   const saveLater = useRef<() => void>(() => undefined);
+  const onInitialPageAppliedRef = useRef(onInitialPageApplied);
+  useEffect(() => {
+    onInitialPageAppliedRef.current = onInitialPageApplied;
+  }, [onInitialPageApplied]);
 
   const current = useCallback((): ReadingState => {
     const { anchor } = stage.getViewpoint();
@@ -73,28 +85,32 @@ export function ReadingPosition({ saved }: { saved: Promise<ReadingState | null>
         ready.current = true;
         // Development only: the e2e tests wait for this before moving the view themselves.
         if (import.meta.env.DEV) (window as unknown as { __ppPositionRestored?: boolean }).__ppPositionRestored = true;
-        if (!state || userMoved.current) {
+        const target = resolveInitialViewpoint({
+          saved: state,
+          initialPageIndex,
+          pageCount,
+          isCompact: stage.matchesRule("compact"),
+        });
+        if (!target || userMoved.current) {
+          if (initialPageIndex !== undefined) onInitialPageAppliedRef.current?.();
           // Nothing to restore, or the user got there first: keep where they are (moves made
           // before now weren't saved).
           if (userMoved.current) saveLater.current();
           return;
         }
-        const pageIndex = clamp(state.page_index, 0, pageCount - 1);
-        if (stage.getViewRotation() !== state.rotation) stage.setViewRotation(state.rotation);
-        stage.goToPage(pageIndex, {
+        if (stage.getViewRotation() !== target.rotation) stage.setViewRotation(target.rotation);
+        stage.goToPage(target.pageIndex, {
           behavior: "instant",
           viewpoint: {
-            anchor: { pageIndex, fractionX: state.position_x, fractionY: state.position_y },
-            zoom:
-              state.zoom_mode !== "custom"
-                ? { mode: state.zoom_mode }
-                : // A level saved on a wide screen would overflow a phone: fit the width there instead.
-                  stage.matchesRule("compact")
-                  ? { mode: "fit-width" }
-                  : { level: state.zoom },
+            anchor: { pageIndex: target.pageIndex, fractionX: target.fractionX, fractionY: target.fractionY },
+            zoom: target.zoom,
           },
         });
-        lastSaved.current = state;
+        if (target.fromDeepLink) {
+          onInitialPageAppliedRef.current?.();
+        } else {
+          lastSaved.current = state;
+        }
       };
       apply(120);
     });
@@ -103,7 +119,7 @@ export function ReadingPosition({ saved }: { saved: Promise<ReadingState | null>
       window.cancelAnimationFrame(frame);
       if (import.meta.env.DEV) delete (window as unknown as { __ppPositionRestored?: boolean }).__ppPositionRestored;
     };
-  }, [saved, stage, pageCount]);
+  }, [saved, stage, pageCount, initialPageIndex]);
 
   const save = useCallback(
     (onExit = false) => {

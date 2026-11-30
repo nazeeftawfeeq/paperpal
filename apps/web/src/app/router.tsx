@@ -31,6 +31,11 @@ const router = createBrowserRouter([
           { path: "/", element: <Navigate to="/library" replace /> },
           { path: "/library", element: <LibraryPage /> },
           { path: "/library/f/:folderId", element: <LibraryPage /> },
+          { path: "/library/shared", element: <LibraryPage /> },
+          { path: "/library/recent", element: <LibraryPage /> },
+          { path: "/library/reading", element: <LibraryPage /> },
+          { path: "/library/attention", element: <LibraryPage /> },
+          { path: "/library/clips", element: <LibraryPage /> },
           { path: "/connect-extension", element: <ConnectExtensionPage /> },
           {
             path: "/doc/:id",

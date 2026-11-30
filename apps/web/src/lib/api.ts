@@ -318,6 +318,62 @@ export type Folder = {
   };
 };
 
+/* ---------------- Library Index (GET /library/index/) ---------------- */
+
+export type IndexRole = "owner" | "commenter" | "viewer";
+
+export interface IndexFolder {
+  id: number;
+  name: string;
+  /** `null` when top-level or when the parent folder is not visible to the requester. */
+  parent: number | null;
+  my_role: IndexRole;
+  is_shared: boolean;
+  /** `null` when owned; owner's display name otherwise. */
+  owner_name: string | null;
+  /** `Folder.created_at` when owned; `FolderShare.created_at` when shared. */
+  created_at: string;
+}
+
+export interface IndexDocument {
+  id: number;
+  title: string;
+  extracted_title: string;
+  author: string;
+  publication_year: number | null;
+  journal: string;
+  doi: string;
+  /** `null` when at root or when the folder is not visible to the requester. */
+  folder: number | null;
+  /** `Document.created_at` when owned; `DocumentShare.created_at` when shared. */
+  created_at: string;
+  updated_at: string;
+  my_role: IndexRole;
+  is_shared: boolean;
+  owner_name: string | null;
+  processing_status: NonNullable<Document["processing_status"]>;
+  ai_skipped: boolean;
+  processing_error: string;
+  page_count: number;
+  size_bytes: number;
+  last_read_at: string | null;
+  /** 1-based page number (`ReadingState.page_index + 1`), or `null` if unread. */
+  last_read_page: number | null;
+  annotation_count: number;
+  has_note: boolean;
+}
+
+export interface LibraryIndex {
+  generated_at: string;
+  folders: IndexFolder[];
+  documents: IndexDocument[];
+}
+
+export async function getLibraryIndex(signal?: AbortSignal): Promise<LibraryIndex> {
+  const r = await api.get<LibraryIndex>("/library/index/", { signal });
+  return r.data;
+}
+
 
 /* ---------------- Auth & Extension Token endpoints ---------------- */
 
@@ -515,8 +571,8 @@ export async function uploadDocumentToFolder(
   return r.data;
 }
 
-export async function getDocument(id: number) {
-  const r = await api.get<Document>(`/library/documents/${id}/`);
+export async function getDocument(id: number, signal?: AbortSignal) {
+  const r = await api.get<Document>(`/library/documents/${id}/`, { signal });
   return r.data;
 }
 
@@ -600,7 +656,8 @@ export async function moveDocument(
 export async function semanticSearch(
   query: string,
   folderId?: number | null,
-  limit?: number
+  limit?: number,
+  signal?: AbortSignal,
 ) {
   const r = await api.post<{
     count: number;
@@ -613,7 +670,8 @@ export async function semanticSearch(
       folder_id: folderId,
       limit: limit || 20,
       include_web_clips: true,
-    }
+    },
+    { signal },
   );
 
   // Transform the response into a combined array
@@ -969,12 +1027,12 @@ export type ShareRecord = {
   created_at?: string;
 };
 
-export async function listFolderShares(folderId: number): Promise<ShareRecord[]> {
-  const r = await api.get<ShareRecord[]>(`/library/folder-shares/?folder=${folderId}`);
+export async function listFolderShares(folderId: number, signal?: AbortSignal): Promise<ShareRecord[]> {
+  const r = await api.get<ShareRecord[]>(`/library/folder-shares/?folder=${folderId}`, { signal });
   return r.data;
 }
-export async function listDocumentShares(docId: number): Promise<ShareRecord[]> {
-  const r = await api.get<ShareRecord[]>(`/library/document-shares/?document=${docId}`);
+export async function listDocumentShares(docId: number, signal?: AbortSignal): Promise<ShareRecord[]> {
+  const r = await api.get<ShareRecord[]>(`/library/document-shares/?document=${docId}`, { signal });
   return r.data;
 }
 export async function createFolderShare(payload: { folder: number; user_id: number; role: string; can_reshare?: boolean; }): Promise<ShareRecord> {

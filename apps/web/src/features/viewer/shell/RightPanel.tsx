@@ -15,7 +15,7 @@ import { Tabs, TabsList, TabsTrigger } from "../../../components/ui/tabs";
 import { useAnnotationRows } from "../annotations/useAnnotationSync";
 import { useViewer, type PanelTab } from "../store";
 import { PanelActionsSlot } from "../panels/shared";
-import { effectiveRightPanelWidth, maxRightPanelWidth, useViewport } from "./layout";
+import { effectiveRightPanelWidth, maxRightPanelWidth, useViewport, useViewportWidth } from "./layout";
 import { PANELS, panelDef } from "./panels";
 
 /** The open panel under a header; `phone` adds the 4-panel tab bar below the header. */
@@ -65,7 +65,8 @@ function PanelBody({ phone }: { phone: boolean }) {
 
 export function RightPanel() {
   const { panelOpen, setPanelOpen, panelWidth, setPanelWidth, focusMode, railOpen, tab } = useViewer();
-  const { width: viewportWidth, tier, isPhone } = useViewport();
+  const { tier, isPhone } = useViewport();
+  const viewportWidth = useViewportWidth();
   const drag = useRef<{ x: number; w: number } | null>(null);
 
   // Focus mode puts the docked/drawer panel away (restoring it on exit); a phone's sheet still opens.
