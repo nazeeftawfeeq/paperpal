@@ -528,6 +528,8 @@ if SENTRY_DSN and not TESTING:
 
 REDIS_URL = os.getenv('REDIS_URL', 'redis://localhost:6379/0')
 CELERY_BROKER_URL = REDIS_URL
+# Keep retrying the broker while a worker starts (e.g. Redis still booting); also Celery 6's default.
+CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
 
 # Use Redis for throttling/caching in dev and prod; use in-memory cache during `manage.py test`
 # so tests stay isolated and don't require a live Redis server in CI.

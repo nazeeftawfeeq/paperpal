@@ -16,8 +16,8 @@ RUN apt-get update \
 WORKDIR /app
 
 # Install Python dependencies first for layer caching.
-COPY requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements.txt constraints.txt ./
+RUN pip install --no-cache-dir -r requirements.txt -c constraints.txt
 
 # Copy backend source.
 COPY . .
