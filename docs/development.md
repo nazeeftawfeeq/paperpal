@@ -46,7 +46,7 @@ Seed the demo account (optional — powers **Try the demo** on `/login`):
 python manage.py seed_demo
 ```
 
-This downloads four open-access CC-BY papers into `apps/backend/demo-papers/` (gitignored), runs the processing pipeline (~$0.01 of AI total), and creates sample annotations, notebook pages, and cited AI conversations. Re-running finishes only what is missing; `--reset-only` resets sample content with zero AI calls or downloads, and `--reprocess` re-runs the pipeline.
+This downloads four open-access CC-BY papers into `apps/backend/demo-papers/` (gitignored), runs the processing pipeline (~$0.01 of AI total), and creates sample annotations, notebook pages, cited AI conversations, a `Machine Learning` folder, and two part-read papers (so the folder tree and Continue reading strip show on the first visit). Re-running finishes only what is missing; `--reset-only` resets sample content with zero AI calls or downloads, and `--reprocess` re-runs the pipeline.
 
 ### 2. Web App (`apps/web`)
 
@@ -225,6 +225,7 @@ All REST endpoints live under `/api/v1/` (full routes in [apps/backend/library/u
 | `GET /api/v1/accounts/csrf/`, `GET/PATCH/DELETE /api/v1/accounts/me/`, `POST /api/v1/accounts/logout/` | Session auth, profile edit, account deletion |
 | `POST /api/v1/accounts/demo-login/`, `GET /api/v1/accounts/usage/` | Demo session and daily quota/usage summary |
 | `GET/POST/DELETE /api/v1/accounts/extension-token/` | Chrome extension bearer token lifecycle |
+| `GET /api/v1/library/index/` | The whole library (folders + papers, reading progress, marks) in a constant number of queries; the web library reads only this |
 | `GET/POST /api/v1/library/folders/`, `GET/POST /api/v1/library/documents/` | Folder tree and document library |
 | `POST /api/v1/library/documents/bulk_upload/`, `GET /api/v1/library/documents/processing_statuses/` | Batch uploads and processing progress |
 | `POST /api/v1/library/documents/semantic_search/` | `pgvector` semantic search |

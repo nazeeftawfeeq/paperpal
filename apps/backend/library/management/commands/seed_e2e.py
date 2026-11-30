@@ -3,10 +3,16 @@ Seed the throwaway users and documents the web end-to-end tests use (apps/web/e2
 
 Local development only: it refuses to run unless DEBUG is on. Every run puts the e2e data
 back the way the tests expect: it sets the users' password, deletes the e2e owner's
-documents and makes them again, with their shares and one annotation, and clears the
-users' tags and colour meanings. No Celery task runs,
-so seeding costs no AI money. Deleting the documents also deletes everyone's reading state
-in them, so the viewer opens them at the first page again.
+documents and seeded folders and makes them again, with their shares and annotations, and
+clears the users' tags and colour meanings. No Celery task runs, so seeding costs no AI money.
+Deleting the documents also deletes everyone's reading state in them, so the viewer opens them
+at the first page again.
+
+Besides the three viewer documents (text, JavaScript, reading), the owner gets what the library
+tests look at: a private folder "[e2e] Lab" holding a paper shared on its own with the commenter
+and a subfolder shared with the commenter (both show at the root of the commenter's Shared with
+me), a paper that failed processing (Needs attention), and a paper read to page 3 with an
+annotation (Continue reading).
 
     python manage.py seed_e2e [--password PW]   # prints what it made, as JSON
 """
@@ -27,10 +33,27 @@ from reportlab.lib.pagesizes import letter
 from reportlab.pdfgen import canvas
 
 from accounts.models import ExtensionToken
-from library.models import Annotation, ColorLabel, Document, DocumentShare, ProcessingStatus, ShareRole, Tag
+from library.models import (
+    Annotation,
+    ColorLabel,
+    Document,
+    DocumentShare,
+    Folder,
+    FolderShare,
+    ProcessingStatus,
+    ReadingState,
+    ShareRole,
+    Tag,
+)
 
 OWNER, COMMENTER, VIEWER = "e2e_owner", "e2e_commenter", "e2e_viewer"
 DEFAULT_PASSWORD = "paperpal-e2e-local"
+SEED_PREFIX = "[e2e] "  # seeded documents and folders; folders the tests make are named otherwise
+LAB_FOLDER = "[e2e] Lab"
+SHARED_SUBFOLDER = "[e2e] Shared subfolder"
+PROGRESS_PAGES = 4
+PROGRESS_PAGE = 3  # 1-based: the owner's reading position in the progress document
+FAILED_ERROR = "No text could be extracted from this PDF."
 
 # Where the seeded highlight sits, in page space (points from the top-left, y down).
 FIRST_LINE_TOP = 100
@@ -153,12 +176,14 @@ class Command(BaseCommand):
                 for doc in Document.objects.filter(owner=users["owner"]):
                     doc.file.delete(save=False)
                     doc.delete()
+                Folder.objects.filter(owner=users["owner"], parent=None, name__startswith=SEED_PREFIX).delete()
                 two_column = self._document(users["owner"], "[e2e] text.pdf", two_col_bytes, pages=2)
                 js_payload = self._document(users["owner"], "[e2e] js-payload.pdf", js_bytes, pages=1)
                 reading = self._document(users["owner"], "[e2e] reading.pdf", reading_bytes, pages=READING_PAGES)
                 for doc in (two_column, js_payload, reading):
                     DocumentShare.objects.create(document=doc, user=users["commenter"], role=ShareRole.COMMENTER, created_by=users["owner"])
                     DocumentShare.objects.create(document=doc, user=users["viewer"], role=ShareRole.VIEWER, created_by=users["owner"])
+                library = self._library_documents(users, two_col_bytes)
                 top = FIRST_LINE_TOP - 11
                 seeded = Annotation.objects.create(
                     document=two_column,
@@ -178,13 +203,50 @@ class Command(BaseCommand):
                     "users": {"owner": owner_name, "commenter": commenter_name, "viewer": viewer_name},
                     "userIds": {role: user.id for role, user in users.items()},
                     "sessions": sessions,
-                    "documents": {"text": two_column.id, "js_payload": js_payload.id, "reading": reading.id},
+                    "documents": {
+                        "text": two_column.id,
+                        "js_payload": js_payload.id,
+                        "reading": reading.id,
+                        **{key: doc.id for key, doc in library["documents"].items()},
+                    },
+                    "folders": {key: folder.id for key, folder in library["folders"].items()},
                     "annotations": {"commenter_highlight": str(seeded.client_id)},
                 })
         payload = dict(slots[0])
         if workers > 1:
             payload["workers"] = slots
         self.stdout.write(json.dumps(payload))
+
+    def _library_documents(self, users: dict[str, User], data: bytes) -> dict:
+        """The library tests' folders and papers (see the module docstring)."""
+        owner, commenter = users["owner"], users["commenter"]
+        lab = Folder.objects.create(owner=owner, name=LAB_FOLDER)
+        subfolder = Folder.objects.create(owner=owner, name=SHARED_SUBFOLDER, parent=lab)
+        nested = self._document(owner, "[e2e] nested-shared.pdf", data, pages=2, folder=lab)
+        in_subfolder = self._document(owner, "[e2e] in-subfolder.pdf", data, pages=2, folder=subfolder)
+        # Shared on their own: the commenter can't see the Lab folder that holds them.
+        DocumentShare.objects.create(document=nested, user=commenter, role=ShareRole.COMMENTER, created_by=owner)
+        FolderShare.objects.create(folder=subfolder, user=commenter, role=ShareRole.COMMENTER, created_by=owner)
+        DocumentShare.objects.create(document=in_subfolder, user=commenter, role=ShareRole.COMMENTER, created_by=owner)
+
+        failed = self._document(owner, "[e2e] failed.pdf", data, pages=0, status=ProcessingStatus.FAILED)
+        progress = self._document(owner, "[e2e] progress.pdf", text_pdf(pages=PROGRESS_PAGES), pages=PROGRESS_PAGES)
+        ReadingState.objects.create(user=owner, document=progress, page_index=PROGRESS_PAGE - 1)
+        top = FIRST_LINE_TOP - 11
+        Annotation.objects.create(
+            document=progress,
+            user=owner,
+            client_id=uuid.uuid4(),
+            kind="highlight",
+            page_index=PROGRESS_PAGE - 1,
+            rects=[[72, top, 300, top + 14]],
+            text="seeded by the owner",
+            color="#FFD54F",
+        )
+        return {
+            "folders": {"lab": lab, "shared_subfolder": subfolder},
+            "documents": {"nested_shared": nested, "in_subfolder": in_subfolder, "failed": failed, "progress": progress},
+        }
 
     def _create_session_key(self, user: User) -> str:
         """Create a real Django browser session for an e2e user (DEBUG only)."""
@@ -210,16 +272,22 @@ class Command(BaseCommand):
         user.save()
         return user
 
-    def _document(self, owner: User, title: str, data: bytes, pages: int) -> Document:
+    def _document(
+        self, owner: User, title: str, data: bytes, pages: int, *,
+        folder: Folder | None = None, status: str = ProcessingStatus.COMPLETED,
+    ) -> Document:
+        completed = status == ProcessingStatus.COMPLETED
         doc = Document(
             owner=owner,
+            folder=folder,
             title=title,
             mime="application/pdf",
             size_bytes=len(data),
             page_count=pages,
-            processing_status=ProcessingStatus.COMPLETED,
-            processing_progress=100,
-            processed_at=timezone.now(),
+            processing_status=status,
+            processing_progress=100 if completed else 0,
+            processing_error="" if completed else FAILED_ERROR,
+            processed_at=timezone.now() if completed else None,
         )
         doc.file.save(title.replace("[e2e] ", "e2e-"), ContentFile(data), save=False)
         doc.save()

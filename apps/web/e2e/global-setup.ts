@@ -91,6 +91,7 @@ export default async function globalSetup(config: FullConfig) {
           users: slot.users,
           userIds: slot.userIds,
           documents: slot.documents,
+          folders: slot.folders,
           annotations: slot.annotations,
         }
         const seedJson = JSON.stringify(seedData)

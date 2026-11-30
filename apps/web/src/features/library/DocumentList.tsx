@@ -1,4 +1,4 @@
-import { useState, type RefObject } from "react";
+import { useRef, useState, type RefObject } from "react";
 import {
   AlertCircle,
   ArrowDown,
@@ -46,11 +46,14 @@ import {
   type LibraryRoute,
   type LibrarySort,
 } from "./libraryIndex";
-import { rowKey } from "./libraryUtils";
+import { misdirectedRowClick, rowKey, type RowClick } from "./libraryUtils";
 import type { LibraryDensity, LibraryRow } from "./types";
 import { isReadable, stepOf, type UploadItem } from "./uploads/queue";
 import { StepBar } from "./uploads/UploadTray";
 import { WebClipRow } from "./WebClipRow";
+
+// Controls inside a row that handle their own clicks (the rows ignore clicks on them too).
+const ROW_CONTROL_SELECTOR = "button, a, [role=checkbox], [role=menuitem], [role=menu]";
 
 export interface DocumentListProps {
   route: LibraryRoute;
@@ -334,6 +337,38 @@ export function DocumentList(props: DocumentListProps) {
     props.sharedSelectedCount > 0;
 
   const activeSort = sortGroupOf(props.sort);
+
+  // A double-click opens the row its first click landed on, even if the rows reflowed in between
+  // (the first click can dock the inspector). The rows' own handlers do the rest.
+  const firstRowClickRef = useRef<RowClick | null>(null);
+  const rowKeyOf = (target: EventTarget | null): string | null => {
+    const el = target as HTMLElement | null;
+    if (!el?.closest || el.closest(ROW_CONTROL_SELECTOR)) return null;
+    return el.closest<HTMLElement>("[data-row-key]")?.dataset.rowKey ?? null;
+  };
+  const handleRowClickCapture = (e: React.MouseEvent) => {
+    const key = rowKeyOf(e.target);
+    if (!key) return;
+    if (e.detail <= 1) {
+      firstRowClickRef.current = { key, at: e.timeStamp };
+    } else if (misdirectedRowClick(firstRowClickRef.current, key, e.timeStamp)) {
+      e.stopPropagation(); // don't preview the neighbour
+    }
+  };
+  const handleRowDoubleClickCapture = (e: React.MouseEvent) => {
+    const key = rowKeyOf(e.target);
+    const intended = key ? misdirectedRowClick(firstRowClickRef.current, key, e.timeStamp) : null;
+    if (!intended) return;
+    e.stopPropagation();
+    const [kind, rawId] = intended.split(":");
+    const id = Number(rawId);
+    if (kind === "doc") props.onOpenDoc(id);
+    else if (kind === "folder") props.onOpenFolder(id);
+    else {
+      const clip = props.rows.find((r) => r.kind === "webclip" && r.clip.id === id);
+      if (clip?.kind === "webclip") props.onOpenWebClip(clip.clip);
+    }
+  };
 
   const handleDragOver = (e: React.DragEvent) => {
     if (uploadsBlocked) return;
@@ -763,7 +798,12 @@ export function DocumentList(props: DocumentListProps) {
                 )}
               </div>
             ) : (
-              <div role="rowgroup" className="divide-y divide-border/80">
+              <div
+                role="rowgroup"
+                className="divide-y divide-border/80"
+                onClickCapture={handleRowClickCapture}
+                onDoubleClickCapture={handleRowDoubleClickCapture}
+              >
                 {props.placeholders.map((item) => (
                   <PlaceholderRow
                     key={`upload:${item.key}`}

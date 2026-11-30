@@ -1,6 +1,6 @@
 """
 Seed the public demo account's library (library/demo/): four open-access papers, processed, with
-sample annotations, a notebook page and an AI conversation.
+sample annotations, notebook pages, AI conversations, a folder and reading positions.
 
     python manage.py seed_demo                  # download + process what's missing, then reset
     python manage.py seed_demo --reset-only     # only put the sample content back (no AI, no download)
@@ -68,7 +68,8 @@ class Command(BaseCommand):
     def _report(self, report):
         self.stdout.write(self.style.SUCCESS(
             f"Demo reset: {report.documents} papers, {report.annotations} annotations, {report.comments} replies, "
-            f"{report.notes} notebook pages, {report.conversations} AI conversations."
+            f"{report.notes} notebook pages, {report.conversations} AI conversations, {report.folders} folders, "
+            f"{report.reading_states} reading positions."
         ))
         for skipped in report.skipped:
             self.stdout.write(self.style.WARNING(f"  skipped {skipped}"))

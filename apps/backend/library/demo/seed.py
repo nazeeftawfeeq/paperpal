@@ -8,8 +8,9 @@ Run it again at any time: it only downloads and processes what is missing or unf
 
 ``reset_demo_content`` (also run nightly by ``tasks.reset_demo_account``) throws away whatever
 visitors changed (annotations, comments, tags, colour meanings, notebooks, reading positions,
-AI conversations, renamed papers) and puts the sample annotations, notebook page and AI
-conversation back. It makes no AI calls and never downloads anything.
+AI conversations, folders, renamed or moved papers) and puts the sample folder, reading
+positions, annotations, notebook pages and AI conversations back. It makes no AI calls and
+never downloads anything.
 """
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ import logging
 import math
 import uuid
 from dataclasses import dataclass, field
+from datetime import timedelta
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -47,7 +49,7 @@ from library.models import (
 )
 from library.serializers import extract_tiptap_text
 
-from .content import DEMO_PAPERS, NOTE_GAP, NOTE_SIZE, DemoPaper, Mark
+from .content import DEMO_PAPERS, NOTE_GAP, NOTE_SIZE, DemoPaper, Mark, Reading
 from .geometry import PdfText, PhraseNotFound, Rect
 
 logger = logging.getLogger(__name__)
@@ -72,6 +74,8 @@ class ResetReport:
     comments: int = 0
     conversations: int = 0
     notes: int = 0
+    folders: int = 0
+    reading_states: int = 0
     skipped: list[str] = field(default_factory=list)  # marks whose words weren't found
 
 
@@ -156,8 +160,8 @@ def needs_processing(document: Document) -> bool:
     )
 
 
-def apply_paper_metadata(document: Document, paper: DemoPaper) -> None:
-    """The paper's real title and citation (not the LLM's reading of it), out of any folder."""
+def apply_paper_metadata(document: Document, paper: DemoPaper, folder: Optional[Folder] = None) -> None:
+    """The paper's real title and citation (not the LLM's reading of it), in ``folder`` (or the root)."""
     document.title = paper.title[:255]
     document.extracted_title = paper.title[:500]
     document.author = paper.author[:500]
@@ -169,7 +173,7 @@ def apply_paper_metadata(document: Document, paper: DemoPaper) -> None:
     document.doi = paper.doi
     document.url = paper.url
     document.publisher = paper.publisher
-    document.folder = None
+    document.folder = folder
     update_fields = [
         "title", "extracted_title", "author", "publication_year", "journal", "volume", "issue",
         "pages", "doi", "url", "publisher", "folder", "updated_at",
@@ -344,6 +348,30 @@ def _verify_sources(pdf: PdfText, paper: DemoPaper, report: ResetReport) -> None
             report.skipped.append(f"{paper.key} source [{number}]: {exc}")
 
 
+def _create_folders(user, papers, report: ResetReport) -> dict[tuple[str, ...], Folder]:
+    """Every folder ``papers`` are filed in (and their parents), by path."""
+    folders: dict[tuple[str, ...], Folder] = {}
+    for paper in papers:
+        for depth in range(1, len(paper.folder) + 1):
+            path = paper.folder[:depth]
+            if path not in folders:
+                folders[path] = Folder.objects.create(owner=user, name=path[-1], parent=folders.get(path[:-1]))
+                report.folders += 1
+    return folders
+
+
+def _create_reading_state(user, document: Document, paper: DemoPaper, reading: Reading, report: ResetReport) -> None:
+    pages = document.page_count or 0
+    if pages and reading.page > pages:
+        report.skipped.append(f"{paper.key} reading position: page {reading.page} of {pages}")
+        return
+    state = ReadingState.objects.create(user=user, document=document, page_index=reading.page - 1)
+    if reading.hours_ago:
+        # updated_at is auto_now, so it is set with an update rather than on create
+        ReadingState.objects.filter(pk=state.pk).update(updated_at=timezone.now() - timedelta(hours=reading.hours_ago))
+    report.reading_states += 1
+
+
 def _clear_visitor_changes(user) -> None:
     Annotation.objects.filter(document__owner=user).delete()  # with their comment threads
     Annotation.objects.filter(user=user).delete()
@@ -374,12 +402,15 @@ def reset_demo_content(user=None) -> Optional[ResetReport]:
     documents = demo_documents(user)
     with transaction.atomic():
         _clear_visitor_changes(user)
+        folders = _create_folders(user, [p for p in DEMO_PAPERS if p.key in documents], report)
         for paper in DEMO_PAPERS:
             document = documents.get(paper.key)
             if document is None:
                 continue
             report.documents += 1
-            apply_paper_metadata(document, paper)
+            apply_paper_metadata(document, paper, folders.get(paper.folder))
+            if paper.reading:
+                _create_reading_state(user, document, paper, paper.reading, report)
             try:
                 pdf = PdfText(_document_pdf(document))
             except Exception as exc:  # a missing or unreadable file: keep the document as it is

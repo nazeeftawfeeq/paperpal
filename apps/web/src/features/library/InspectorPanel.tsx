@@ -528,7 +528,8 @@ export function DocumentInspector(props: DocumentInspectorProps) {
         <div className="flex gap-2">
           <Button type="button" size="sm" onClick={() => props.onOpen(doc)} className="flex-1">
             <BookOpen className="size-3.5" aria-hidden />
-            {hasProgress ? `Resume on p. ${lastReadPage}` : "Open PDF"}
+            {/* Resuming on page 1 is just opening it. */}
+            {hasProgress && lastReadPage > 1 ? `Resume on p. ${lastReadPage}` : "Open PDF"}
           </Button>
           <Button type="button" variant="outline" size="sm" onClick={() => props.onCite(doc)}>
             <TextQuote className="size-3.5" aria-hidden />

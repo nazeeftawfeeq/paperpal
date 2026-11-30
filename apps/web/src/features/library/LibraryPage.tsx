@@ -156,8 +156,13 @@ export default function LibraryPage() {
   const folderInputRef = useRef<HTMLInputElement>(null);
   const citeRequestSeqRef = useRef(0);
 
-  // URL-backed query parameters
-  const rawQuery = searchParams.get("q") ?? "";
+  // URL-backed query parameters. The search box shows `queryDraft` (what was just typed) until
+  // the URL catches up: `?q=` changes through an async navigation, and a controlled input bound
+  // straight to it drops keystrokes typed before that navigation lands and moves the caret.
+  const urlQuery = searchParams.get("q") ?? "";
+  const [queryDraft, setQueryDraft] = useState<string | null>(null);
+  if (queryDraft !== null && queryDraft === urlQuery) setQueryDraft(null);
+  const rawQuery = queryDraft ?? urlQuery;
   const deferredQuery = useDeferredValue(rawQuery);
   const inFolderScope = route.kind === "folder" && searchParams.get("in") === "folder";
   const includeSubfolders =
@@ -545,6 +550,7 @@ export default function LibraryPage() {
   const handleQueryChange = useCallback(
     (next: string) => {
       if (semantic.showing) semantic.clear();
+      setQueryDraft(next);
       setSearchParams(
         (prev) => {
           const p = new URLSearchParams(prev);
@@ -565,6 +571,7 @@ export default function LibraryPage() {
   const handleClearSearch = useCallback(() => {
     if (semantic.showing) semantic.clear();
     setSearchActiveIndex(-1);
+    setQueryDraft(null);
     setSearchParams(
       (prev) => {
         if (!prev.has("q") && !prev.has("in")) return prev;
@@ -879,6 +886,7 @@ export default function LibraryPage() {
       const q = (overrideQuery ?? rawQuery).trim();
       if (!q || aiPaused) return;
       if (overrideQuery !== undefined && overrideQuery !== rawQuery) {
+        setQueryDraft(null);
         setSearchParams(
           (prev) => {
             const p = new URLSearchParams(prev);

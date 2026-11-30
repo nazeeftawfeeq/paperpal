@@ -1,6 +1,7 @@
 """
 What the demo account's library holds: four well-known open-access papers from different fields,
-each laid out differently, with sample annotations, one notebook page and one AI conversation.
+each laid out differently, with sample annotations, notebook pages and AI conversations, one folder
+and two papers part-read (so the library's tree and Continue reading strip show on the first visit).
 
 Every paper is published under a Creative Commons Attribution licence, so it may be copied with
 credit (the README's "Demo account" section lists them). The PDFs are downloaded when the demo is
@@ -19,6 +20,9 @@ GREEN = "#51CF66"  # Method
 BLUE = "#4DABF7"  # Definition (also the comment pin's colour)
 PURPLE = "#B197FC"  # Follow up
 PEN_RED = "#E03131"  # a pen colour (ink and text boxes)
+
+# The demo user's one folder (the other papers stay at the library's root).
+MACHINE_LEARNING = "Machine Learning"
 
 NOTE_SIZE = 20.0  # a comment pin's box, in points
 NOTE_GAP = 8.0  # between the pin and the text it points at
@@ -60,6 +64,14 @@ class Conversation:
 
 
 @dataclass(frozen=True)
+class Reading:
+    """Where the demo user is in a paper, so the library shows it under Continue reading."""
+
+    page: int  # 1-based; past page 1 and before the last page to count as in progress
+    hours_ago: float = 0  # when it was last read, before the reset
+
+
+@dataclass(frozen=True)
 class DemoPaper:
     key: str  # stable; part of the stored file name, so the reset can find the document
     title: str
@@ -83,6 +95,10 @@ class DemoPaper:
     note: tuple[tuple, ...] = ()
     # Starter questions shown when the AI tab is empty.
     suggested_questions: tuple[str, ...] = ()
+    # The demo user's folder for it, as a path of folder names (empty: the library's root).
+    folder: tuple[str, ...] = ()
+    # The demo user's reading position in it (None: never opened).
+    reading: Optional[Reading] = None
 
 
 CHAIN_OF_THOUGHT = DemoPaper(
@@ -174,6 +190,8 @@ CHAIN_OF_THOUGHT = DemoPaper(
         "Which reasoning benchmarks improved the most?",
         "What are the main limitations of this approach?",
     ),
+    folder=(MACHINE_LEARNING,),
+    reading=Reading(page=2, hours_ago=26),
 )
 
 GRAVITATIONAL_WAVES = DemoPaper(
@@ -290,6 +308,8 @@ ALPHAFOLD = DemoPaper(
         "What role do multiple sequence alignments play?",
         "What are AlphaFold's main limitations?",
     ),
+    folder=(MACHINE_LEARNING,),
+    reading=Reading(page=4, hours_ago=2),
 )
 
 FALSE_FINDINGS = DemoPaper(

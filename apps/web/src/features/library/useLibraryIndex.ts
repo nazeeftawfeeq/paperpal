@@ -4,6 +4,7 @@ import { useUploadQueue } from "../../contexts/useUploadQueue";
 import { useUsage } from "../../contexts/UsageContext";
 import {
   getLibraryIndex,
+  readingSavesSettled,
   type IndexDocument,
   type IndexFolder,
   type LibraryIndex,
@@ -62,6 +63,9 @@ export function useLibraryIndex(): UseLibraryIndexResult {
     setError(null);
 
     try {
+      // A position saved on the way back from the viewer must land first (see readingSavesSettled).
+      await readingSavesSettled();
+      if (seq !== seqRef.current) return null;
       const data = await getLibraryIndex(controller.signal);
       if (seq !== seqRef.current) return null;
       hasLoadedRef.current = true;
