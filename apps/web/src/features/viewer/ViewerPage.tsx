@@ -22,10 +22,11 @@ import { getDocument, getReadingState, type Document, type ReadingState } from "
 import { cn } from "../../lib/utils";
 import { useUser } from "../../contexts/useUser";
 import { usePageTitle } from "../../hooks/usePageTitle";
-import { useTouchSelectionMode } from "../../hooks/useTouchSelectionMode";
+import { COARSE_POINTER_QUERY, useTouchSelectionMode } from "../../hooks/useTouchSelectionMode";
 import ShareModal from "../library/components/ShareModal";
 import { ExportDialog } from "../export/ExportDialog";
 import { useExports } from "../export/useExports";
+import { effectiveStageDpr } from "./engine/dpr";
 import { engine, PILL_ROOM, plugins, TOP_BAR_HEIGHT } from "./engine/engine";
 import { ViewerProvider, useViewer } from "./store";
 import { AnnotationSync } from "./annotations/useAnnotationSync";
@@ -104,6 +105,49 @@ function StagePaddingSync() {
       },
     ]);
   }, [stage, isPhone]);
+  return null;
+}
+
+/**
+ * Cap the main `<Stage>` render DPR on coarse-pointer (touch) devices (specs/mobile-render-dpr.md).
+ * Runs in `useEffect` (after `<Stage>`'s `useLayoutEffect` attaches `createStageSurface`) and
+ * re-applies on a microtask after `dppx` media-query changes so our cap always wins over
+ * EmbedPDF's raw `window.devicePixelRatio` listener while leaving fine-pointer desktops untouched.
+ */
+function StageDprCap() {
+  const stage = useStage() as { setDevicePixelRatio?: (ratio: number) => void };
+  useEffect(() => {
+    if (typeof stage.setDevicePixelRatio !== "function") return;
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+
+    let alive = true;
+    const coarseMq = window.matchMedia(COARSE_POINTER_QUERY);
+    const apply = () => {
+      if (!alive) return;
+      stage.setDevicePixelRatio?.(effectiveStageDpr(window.devicePixelRatio || 1, coarseMq.matches));
+    };
+
+    let dppxMq: MediaQueryList | null = null;
+    const onDppxChange = () => {
+      armDppx();
+      queueMicrotask(apply);
+    };
+    const armDppx = () => {
+      dppxMq?.removeEventListener("change", onDppxChange);
+      dppxMq = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+      dppxMq.addEventListener("change", onDppxChange);
+    };
+
+    apply();
+    coarseMq.addEventListener("change", apply);
+    armDppx();
+
+    return () => {
+      alive = false;
+      coarseMq.removeEventListener("change", apply);
+      dppxMq?.removeEventListener("change", onDppxChange);
+    };
+  }, [stage]);
   return null;
 }
 
@@ -331,6 +375,7 @@ function Layout({
               <ReadingPosition saved={readingState} />
               <AutoHideBar />
               <StagePaddingSync />
+              <StageDprCap />
               <ViewerCommands onShare={() => setShareOpen(true)} onCite={() => setCiteOpen(true)} onExport={() => setExportOpen(true)} />
               <div className="relative flex min-h-0 flex-1 flex-col">
                 <TopBar {...topBarProps} />

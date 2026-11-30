@@ -283,3 +283,147 @@ test.describe('Phase 8 polish, phone', () => {
     expect(errors).toEqual([])
   })
 })
+
+type VisiblePageTransform = {
+  deviceWidth: number
+  deviceHeight: number
+  contentWidth: number
+  contentHeight: number
+  zoom: number
+}
+
+function readFirstPageTransform(page: Page): Promise<VisiblePageTransform | null> {
+  return page.evaluate(() => {
+    type S = { listVisiblePages(): { transform: VisiblePageTransform }[] }
+    const vp = (window as unknown as { __ppTest?: { stage?: S } }).__ppTest?.stage?.listVisiblePages()?.[0]
+    if (!vp) return null
+    const { deviceWidth, deviceHeight, contentWidth, contentHeight, zoom } = vp.transform
+    return { deviceWidth, deviceHeight, contentWidth, contentHeight, zoom }
+  })
+}
+
+test.describe('Mobile render DPR cap, 3x phone', () => {
+  test.use({
+    storageState: storageState('owner'),
+    viewport: { width: 390, height: 844 },
+    deviceScaleFactor: 3,
+    hasTouch: true,
+    isMobile: true,
+  })
+
+  test('caps stage render DPR at 2x at rest and zoomed while preserving CSS layout and selection coordinates', async ({ page }) => {
+    const errors = collectErrors(page)
+    const docId = seed().documents.text
+    await openDocument(page, docId)
+    await page.waitForFunction(() => (window as unknown as { __ppPositionRestored?: boolean }).__ppPositionRestored === true)
+    await expect(page.locator('img[src^="blob:"]').first()).toBeVisible()
+
+    const env = await page.evaluate(() => ({
+      dpr: window.devicePixelRatio,
+      coarse: window.matchMedia('(pointer: coarse)').matches,
+    }))
+    expect(env.dpr).toBe(3)
+    expect(env.coarse).toBe(true)
+
+    // Stage DPR cap applies after <Stage>'s layout effect: deviceWidth matches 2x contentWidth, not 3x.
+    await expect
+      .poll(async () => {
+        const t = await readFirstPageTransform(page)
+        return t ? Math.abs(t.deviceWidth - Math.round(t.contentWidth * 2)) : 999
+      })
+      .toBeLessThanOrEqual(1)
+
+    const initial = (await readFirstPageTransform(page))!
+    expect(initial.contentWidth).toBeGreaterThan(300)
+    expect(Math.abs(initial.deviceWidth - Math.round(initial.contentWidth * 2))).toBeLessThanOrEqual(1)
+    expect(initial.deviceWidth).toBeLessThan(Math.round(initial.contentWidth * 2.5))
+
+    // Rendered DOM page width matches CSS contentWidth (unaffected by the DPR cap).
+    const imgBox = await page.locator('img[src^="blob:"]').first().boundingBox()
+    expect(imgBox).not.toBeNull()
+    expect(Math.abs(imgBox!.width - initial.contentWidth)).toBeLessThanOrEqual(2)
+
+    // Zooming in to 2x still caps deviceWidth at 2x of the zoomed CSS width (not 3x).
+    await page.evaluate(() => {
+      const s = (window as unknown as { __ppTest: { stage: { zoomTo(z: number): void } } }).__ppTest.stage
+      s.zoomTo(2)
+    })
+    await expect
+      .poll(async () => (await readFirstPageTransform(page))?.zoom ?? 0)
+      .toBeGreaterThan(1.8)
+    const zoomed = (await readFirstPageTransform(page))!
+    expect(zoomed.contentWidth).toBeGreaterThan(initial.contentWidth * 1.5)
+    expect(Math.abs(zoomed.deviceWidth - Math.round(zoomed.contentWidth * 2))).toBeLessThanOrEqual(1)
+
+    // Selection and highlight creation remain accurate under capped DPR.
+    const selectedText = await page.evaluate(async () => {
+      type T = {
+        pages: { ref: unknown }[]
+        selection: { select(input: { page: unknown; start: number; count: number }): void; readText(): Promise<string> }
+      }
+      const t = (window as unknown as { __ppTest: T }).__ppTest
+      t.selection.select({ page: t.pages[0].ref, start: 0, count: 24 })
+      return (await t.selection.readText()).trim()
+    })
+    expect(selectedText.length).toBeGreaterThan(5)
+    const beforeIds = new Set((await rows(page, docId)).map((r) => r.client_id))
+    const bar = page.getByTestId('touch-selection-bar')
+    await expect(bar).toBeVisible()
+    await bar.getByRole('button', { name: 'Highlight yellow', exact: true }).tap()
+    await expectRows(page, docId, (rs) => rs.some((r) => !beforeIds.has(r.client_id) && r.kind === 'highlight' && r.color === '#FFD54F'))
+
+    type HighlightRow = { client_id: string; kind: string; rects?: [number, number, number, number][] }
+    const created = (await api<HighlightRow[]>(page, 'GET', `/library/annotations/?document_id=${docId}`)).data.find(
+      (r) => !beforeIds.has(r.client_id) && r.kind === 'highlight',
+    )
+    expect(created?.rects?.length ?? 0).toBeGreaterThan(0)
+    for (const [x, y, width, height] of created!.rects!) {
+      expect(x).toBeGreaterThanOrEqual(0)
+      expect(y).toBeGreaterThanOrEqual(0)
+      expect(width).toBeGreaterThan(0)
+      expect(height).toBeGreaterThan(0)
+    }
+
+    // Restore automatic zoom so the owner's saved reading state returns to default.
+    await page.evaluate(() => {
+      const s = (window as unknown as { __ppTest: { stage: { zoomTo(z: { mode: string }): void } } }).__ppTest.stage
+      s.zoomTo({ mode: 'automatic' })
+    })
+    expect(errors).toEqual([])
+  })
+})
+
+test.describe('Mobile render DPR cap, 3x desktop', () => {
+  test.use({
+    storageState: storageState('owner'),
+    viewport: { width: 1280, height: 800 },
+    deviceScaleFactor: 3,
+    hasTouch: false,
+    isMobile: false,
+  })
+
+  test('passes 3x DPR through uncapped on fine-pointer desktop devices', async ({ page }) => {
+    const errors = collectErrors(page)
+    await openDocument(page, seed().documents.text)
+    await page.waitForFunction(() => (window as unknown as { __ppPositionRestored?: boolean }).__ppPositionRestored === true)
+    await expect(page.locator('img[src^="blob:"]').first()).toBeVisible()
+
+    const env = await page.evaluate(() => ({
+      dpr: window.devicePixelRatio,
+      coarse: window.matchMedia('(pointer: coarse)').matches,
+    }))
+    expect(env.dpr).toBe(3)
+    expect(env.coarse).toBe(false)
+
+    await expect
+      .poll(async () => {
+        const t = await readFirstPageTransform(page)
+        return t ? Math.abs(t.deviceWidth - Math.round(t.contentWidth * 3)) : 999
+      })
+      .toBeLessThanOrEqual(1)
+
+    const t = (await readFirstPageTransform(page))!
+    expect(Math.abs(t.deviceWidth - Math.round(t.contentWidth * 3))).toBeLessThanOrEqual(1)
+    expect(errors).toEqual([])
+  })
+})
