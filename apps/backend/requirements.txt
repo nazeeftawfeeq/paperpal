@@ -27,6 +27,14 @@ urllib3==2.5.0
 celery==5.4.0
 redis==5.0.1
 django-celery-results==2.5.1
+# Celery's own dependencies, pinned to the tested versions: unpinned, a fresh image got a newer
+# kombu whose Redis transport needs redis-py >= 6.1, and every worker and beat crashed at start.
+kombu==5.6.2
+amqp==5.3.1
+billiard==4.2.4
+vine==5.1.0
+# Pulled in by reportlab; chardet 7 makes requests warn about an unsupported version.
+chardet==5.2.0
 
 # PDF Processing
 pypdf==4.0.1
