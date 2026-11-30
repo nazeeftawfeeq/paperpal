@@ -4,14 +4,14 @@
  * focus mode and on phones), the collapsible left sidebar, the pages, the bottom pill, and the
  * collapsible right workspace panel.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Loader2 } from "lucide-react";
 import { DocumentGate, Viewer, type OpenInput } from "@embedpdf/react/runtime";
 import { Stage, useStage } from "@embedpdf/react/stage";
 import { RenderLayer } from "@embedpdf/react/render";
 import { useInteraction } from "@embedpdf/react/interaction";
-import { SelectionLayer, SelectionMenu, useSelectionState } from "@embedpdf/react/selection";
+import { SelectionClipboard, SelectionHandles, SelectionLayer, SelectionMenu, useSelectionState } from "@embedpdf/react/selection";
 import { AnnotationLayer, AnnotationMenu, type AnnotationRenderer } from "@embedpdf/react/annotation";
 import { LinkLayer } from "@embedpdf/react/link";
 import { SearchLayer, useSearch } from "@embedpdf/react/search";
@@ -22,6 +22,7 @@ import { getDocument, getReadingState, type Document, type ReadingState } from "
 import { cn } from "../../lib/utils";
 import { useUser } from "../../contexts/useUser";
 import { usePageTitle } from "../../hooks/usePageTitle";
+import { useTouchSelectionMode } from "../../hooks/useTouchSelectionMode";
 import ShareModal from "../library/components/ShareModal";
 import { ExportDialog } from "../export/ExportDialog";
 import { useExports } from "../export/useExports";
@@ -31,7 +32,10 @@ import { AnnotationSync } from "./annotations/useAnnotationSync";
 import { AnnotationPopover } from "./annotations/AnnotationPopover";
 import { CommentPinRenderer } from "./annotations/CommentPin";
 import { InkLayer, InkRenderer, InkTool } from "./annotations/InkTool";
+import { NativeTextSheet, type NativeTextSession } from "./annotations/NativeTextSheet";
 import { SelectionToolbar } from "./annotations/SelectionToolbar";
+import { TouchSelectionBar } from "./annotations/TouchSelectionBar";
+import { useTouchSelectionActive, type CapturedSelection } from "./annotations/useSelectionActions";
 import { Eraser, EraserTrail } from "./annotations/Eraser";
 import { ColorMeanings } from "./annotations/ColorMeanings";
 import { TOOLS_WITH_OPTIONS } from "./annotations/palette";
@@ -138,11 +142,19 @@ function BlendedSelectionLayer() {
   );
 }
 
-function Pages() {
+function Pages({
+  useTouchSelection,
+  onOpenNativeText,
+}: {
+  useTouchSelection: boolean;
+  onOpenNativeText: (selection: CapturedSelection) => void;
+}) {
   const search = useSearch();
   const interaction = useInteraction();
   const { focusMode, barHidden, toolOptionsOpen, setToolOptionsOpen } = useViewer();
   const { isPhone } = useViewport();
+  const touchSelectionActive = useTouchSelectionActive(useTouchSelection);
+  const showTabletTouchBar = !isPhone && touchSelectionActive;
   // In focus mode the pill shows while the mouse is near the bottom edge.
   const nearBottom = usePointerNearEdge("bottom", 140, focusMode && !isPhone);
   const floatingBarVisible = (focusMode || isPhone) && !barHidden;
@@ -163,9 +175,13 @@ function Pages() {
           style={{ position: "absolute", inset: 0 }}
           overlay={
             <>
-              <SelectionMenu placement="top">
-                <SelectionToolbar />
-              </SelectionMenu>
+              {useTouchSelection ? (
+                <SelectionHandles />
+              ) : (
+                <SelectionMenu placement="top">
+                  <SelectionToolbar />
+                </SelectionMenu>
+              )}
               <AnnotationMenu placement="bottom">
                 <AnnotationPopover />
               </AnnotationMenu>
@@ -198,13 +214,48 @@ function Pages() {
       </div>
       <div
         className={cn(
-          "pointer-events-none absolute inset-x-0 bottom-4 hidden justify-center px-2 transition-opacity duration-300 md:flex",
-          focusMode && !nearBottom && "opacity-0 focus-within:opacity-100",
+          "pointer-events-none absolute inset-x-0 bottom-4 z-10 hidden justify-center px-2 transition-opacity duration-300 md:flex",
+          focusMode && !nearBottom && !showTabletTouchBar && "opacity-0 focus-within:opacity-100",
         )}
       >
-        <BottomBar />
+        {showTabletTouchBar ? <TouchSelectionBar variant="tablet" onOpenNativeText={onOpenNativeText} /> : <BottomBar />}
       </div>
     </main>
+  );
+}
+
+/**
+ * Phone bottom chrome: BottomBar sits in flow below <Pages> (hidden in focus mode when bars hide),
+ * while TouchSelectionBar overlays the bottom edge cleanly (0 px <Stage> height reflow) and shows
+ * even in focus mode.
+ */
+function PhoneBottomArea({
+  useTouchSelection,
+  onOpenNativeText,
+}: {
+  useTouchSelection: boolean;
+  onOpenNativeText: (selection: CapturedSelection) => void;
+}) {
+  const { focusMode, barHidden } = useViewer();
+  const { isPhone } = useViewport();
+  const touchSelectionActive = useTouchSelectionActive(useTouchSelection);
+  const showPhoneTouchBar = isPhone && touchSelectionActive;
+  return (
+    <>
+      {!(focusMode && barHidden) && (
+        <div
+          className={cn("md:hidden", showPhoneTouchBar && "invisible pointer-events-none")}
+          aria-hidden={showPhoneTouchBar || undefined}
+        >
+          <BottomBar />
+        </div>
+      )}
+      {showPhoneTouchBar && (
+        <div className="md:hidden">
+          <TouchSelectionBar variant="phone" onOpenNativeText={onOpenNativeText} />
+        </div>
+      )}
+    </>
   );
 }
 
@@ -215,13 +266,21 @@ function Layout({
   readingState: Promise<ReadingState | null>;
   onDocumentUpdated: (updated: Document) => void;
 }) {
-  const { doc, role, focusMode, barHidden } = useViewer();
+  const { doc, role } = useViewer();
+  const viewerRootRef = useRef<HTMLDivElement>(null);
+  const useTouchSelection = useTouchSelectionMode(viewerRootRef);
   const { exports, start, remove, cancel, download } = useExports();
   const [shareOpen, setShareOpen] = useState(false);
   const [citeOpen, setCiteOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [exportsOpen, setExportsOpen] = useState(false);
   const [sharesVersion, setSharesVersion] = useState(0);
+  const [nativeTextSession, setNativeTextSession] = useState<NativeTextSession | null>(null);
+  const nativeTextSeqRef = useRef(0);
+  const openNativeText = useCallback((selection: CapturedSelection) => {
+    nativeTextSeqRef.current += 1;
+    setNativeTextSession({ id: nativeTextSeqRef.current, selection });
+  }, []);
   const title = doc.extracted_title || doc.title;
 
   const topBarProps = {
@@ -239,6 +298,7 @@ function Layout({
     <TooltipProvider>
       <ColorMeanings>
         <div
+          ref={viewerRootRef}
           data-viewer-root
           className="flex h-dvh flex-col overflow-hidden bg-canvas text-foreground"
         >
@@ -267,6 +327,7 @@ function Layout({
               <InkTool />
               <Eraser />
               <ToolSettings />
+              <SelectionClipboard />
               <ReadingPosition saved={readingState} />
               <AutoHideBar />
               <StagePaddingSync />
@@ -275,18 +336,14 @@ function Layout({
                 <TopBar {...topBarProps} />
                 <div className="relative flex min-h-0 flex-1">
                   <LeftRail />
-                  <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-                    <Pages />
-                    {/* Phones: the bar under the pages; focus mode puts it away with the top bar. */}
-                    {!(focusMode && barHidden) && (
-                      <div className="md:hidden">
-                        <BottomBar />
-                      </div>
-                    )}
+                  <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+                    <Pages useTouchSelection={useTouchSelection} onOpenNativeText={openNativeText} />
+                    <PhoneBottomArea useTouchSelection={useTouchSelection} onOpenNativeText={openNativeText} />
                   </div>
                   <RightPanel />
                 </div>
               </div>
+              <NativeTextSheet session={nativeTextSession} onClose={() => setNativeTextSession(null)} />
             </AnnotationSync>
           </DocumentGate>
         </div>
