@@ -13,6 +13,31 @@ export function rowKey(row: LibraryRow): string {
   return `webclip:${row.clip.id}`;
 }
 
+/** How long after a row's first click a second one still counts as its double-click. */
+export const ROW_DOUBLE_CLICK_MS = 600;
+
+export interface RowClick {
+  key: string;
+  at: number;
+}
+
+/**
+ * The row a double-click was meant for, when it isn't the row under the pointer: the first
+ * click can dock the inspector, which narrows the list and reflows the rows, so the second click
+ * lands on a neighbour. Returns the first click's row key, or null when the clicks agree (or are
+ * too far apart to be one double-click).
+ */
+export function misdirectedRowClick(
+  first: RowClick | null,
+  key: string,
+  at: number,
+  windowMs: number = ROW_DOUBLE_CLICK_MS,
+): string | null {
+  if (!first || first.key === key) return null;
+  const elapsed = at - first.at;
+  return elapsed >= 0 && elapsed < windowMs ? first.key : null;
+}
+
 export function rowsEqual(a: LibraryRow | null, b: LibraryRow | null): boolean {
   if (!a || !b) return false;
   return rowKey(a) === rowKey(b);

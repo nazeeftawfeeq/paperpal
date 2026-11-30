@@ -8,6 +8,7 @@ import {
   indexDocToDocumentStub,
   inlineMetadataFormFrom,
   inlineMetadataPatch,
+  misdirectedRowClick,
   isItemOwner,
   isItemShared,
   isPdfFile,
@@ -168,5 +169,21 @@ describe("inline metadata editor helpers", () => {
     expect(inlineMetadataPatch({ ...base, publication_year: "0999" }).ok).toBe(false);
     expect(inlineMetadataPatch({ ...base, publication_year: "2101" }).ok).toBe(false);
     expect(inlineMetadataPatch({ ...base, publication_year: "2100" }).ok).toBe(true);
+  });
+});
+
+describe("misdirectedRowClick", () => {
+  const first = { key: "doc:1", at: 1_000 };
+
+  it("returns the first click's row when the second lands on another row soon after", () => {
+    expect(misdirectedRowClick(first, "doc:2", 1_250)).toBe("doc:1");
+    expect(misdirectedRowClick(first, "folder:9", 1_599)).toBe("doc:1");
+  });
+
+  it("returns null when both clicks hit the same row, there was no first click, or they are too far apart", () => {
+    expect(misdirectedRowClick(first, "doc:1", 1_100)).toBeNull();
+    expect(misdirectedRowClick(null, "doc:2", 1_100)).toBeNull();
+    expect(misdirectedRowClick(first, "doc:2", 1_600)).toBeNull();
+    expect(misdirectedRowClick(first, "doc:2", 900)).toBeNull();
   });
 });

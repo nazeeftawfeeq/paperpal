@@ -938,9 +938,31 @@ export async function getReadingState(documentId: number): Promise<ReadingState 
   return r.status === 204 || !r.data ? null : r.data;
 }
 
+// Reading-state saves still in flight. Leaving the viewer saves the position as the library
+// mounts, so the library waits for these before it loads its index (or it would show the page
+// before the one just left until the next reload).
+const pendingReadingSaves = new Set<Promise<unknown>>();
+
 export async function saveReadingState(documentId: number, state: ReadingState) {
-  const r = await api.put<ReadingState>(`/library/documents/${documentId}/reading-state/`, state);
-  return r.data;
+  const request = api.put<ReadingState>(`/library/documents/${documentId}/reading-state/`, state);
+  pendingReadingSaves.add(request);
+  try {
+    return (await request).data;
+  } finally {
+    pendingReadingSaves.delete(request);
+  }
+}
+
+/** Resolves once every reading-state save in flight has finished (or after `maxWaitMs`). */
+export function readingSavesSettled(maxWaitMs = 2000): Promise<void> {
+  if (pendingReadingSaves.size === 0) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, maxWaitMs);
+    void Promise.allSettled([...pendingReadingSaves]).then(() => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
 }
 
 /**

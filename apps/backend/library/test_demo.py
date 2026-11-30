@@ -12,6 +12,7 @@ from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import CommandError, call_command
 from django.test import SimpleTestCase, TestCase, override_settings
+from django.utils import timezone
 from reportlab.lib.pagesizes import letter
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas
@@ -19,7 +20,7 @@ from rest_framework.test import APIClient
 
 from accounts.demo import get_or_create_demo_user
 from library.demo import content, seed
-from library.demo.content import DEMO_PAPERS, Conversation, DemoPaper, Mark, Source
+from library.demo.content import DEMO_PAPERS, Conversation, DemoPaper, Mark, Reading, Source
 from library.demo.geometry import PdfText, PhraseNotFound, merge_line_rects, normalise
 from library.models import (
     ANNOTATION_COLOR_MEANINGS,
@@ -148,6 +149,21 @@ class DemoContentTests(SimpleTestCase):
                 if item[0] == "quote":
                     self.assertLess(item[1], len(paper.marks))
 
+    def test_folders_and_reading_positions(self):
+        filed = [paper for paper in DEMO_PAPERS if paper.folder]
+        self.assertGreaterEqual(len(filed), 1)
+        self.assertTrue(any(not paper.folder for paper in DEMO_PAPERS))  # some stay at the root
+        for paper in filed:
+            for name in paper.folder:
+                self.assertTrue(name.strip())
+                self.assertLessEqual(len(name), 255)
+        reading = [paper for paper in DEMO_PAPERS if paper.reading]
+        self.assertGreaterEqual(len(reading), 1)
+        for paper in reading:
+            # Continue reading lists papers past page 1 (and not on their last page)
+            self.assertGreaterEqual(paper.reading.page, 2, paper.key)
+            self.assertGreaterEqual(paper.reading.hours_ago, 0)
+
     def test_conversations_cite_their_sources(self):
         by_key = {paper.key: paper for paper in DEMO_PAPERS}
         for key in ("chain-of-thought", "alphafold"):
@@ -190,6 +206,8 @@ TEST_PAPERS = (
             sources=(Source(1, "Retrieval augmented generation grounds answers in sources."),),
         ),
         note=(("heading", "Notes"), ("quote", 0), ("bullets", ("one", "two"))),
+        folder=("Tests", "Nested"),
+        reading=Reading(page=2, hours_ago=3),
     ),
     DemoPaper(
         key="second-paper",
@@ -207,6 +225,7 @@ TEST_PAPERS = (
             Mark("highlight", 1, "jumps over", content.YELLOW),
             Mark("highlight", 1, "words that are not in the paper", content.YELLOW),
         ),
+        folder=("Tests",),
     ),
 )
 
@@ -289,6 +308,43 @@ class SeedDemoTests(MockLLMMixin, TestCase):
         self.assertIn("second-paper mark 1", report.skipped[0])
         self.assertEqual((report.documents, report.annotations, report.comments), (2, 7, 2))
 
+        # The sample folders, with the papers filed in them, and a reading position
+        tests = Folder.objects.get(owner=demo, parent=None)
+        nested = Folder.objects.get(owner=demo, parent=tests)
+        self.assertEqual((tests.name, nested.name, nested.path), ("Tests", "Nested", "Tests/Nested"))
+        self.assertEqual((paper.folder, documents["second-paper"].folder), (nested, tests))
+        self.assertEqual(Folder.objects.filter(owner=demo).count(), 2)
+        state = ReadingState.objects.get(user=demo)
+        self.assertEqual((state.document, state.page_index), (paper, 1))
+        hours = (timezone.now() - state.updated_at).total_seconds() / 3600
+        self.assertAlmostEqual(hours, 3, delta=0.1)
+        self.assertEqual((report.folders, report.reading_states), (2, 1))
+
+    def test_the_library_index_shows_the_seeded_folders_and_reading_position(self):
+        self.seed()
+        demo = User.objects.get(username="demo")
+        client = APIClient()
+        client.force_authenticate(demo)
+        index = client.get("/api/v1/library/index/").json()
+        folders = {f["name"]: f for f in index["folders"]}
+        self.assertEqual(set(folders), {"Tests", "Nested"})
+        self.assertEqual(folders["Nested"]["parent"], folders["Tests"]["id"])
+        docs = {d["title"]: d for d in index["documents"]}
+        paper = docs["A Test Paper on Retrieval"]
+        self.assertEqual((paper["folder"], paper["last_read_page"]), (folders["Nested"]["id"], 2))
+        self.assertIsNotNone(paper["last_read_at"])
+        self.assertTrue(paper["has_note"])
+        self.assertEqual(paper["annotation_count"], 6)
+        self.assertIsNone(docs["A Second Paper"]["last_read_at"])
+
+    def test_a_reading_position_past_the_last_page_is_skipped(self):
+        papers = (replace(TEST_PAPERS[0], reading=Reading(page=9)), TEST_PAPERS[1])
+        with mock.patch("library.demo.seed.DEMO_PAPERS", papers):
+            report = self.seed()
+        self.assertEqual(report.reading_states, 0)
+        self.assertFalse(ReadingState.objects.filter(user__username="demo").exists())
+        self.assertTrue(any("reading position: page 9 of 2" in line for line in report.skipped), report.skipped)
+
     def test_seeding_again_downloads_and_processes_nothing(self):
         self.seed()
         calls = self.ai_calls()
@@ -328,7 +384,8 @@ class SeedDemoTests(MockLLMMixin, TestCase):
                                   page_index=0, rects=[[1, 1, 2, 2]], text="mine")
         Tag.objects.create(user=demo, name="visitor tag")
         ColorLabel.objects.create(user=demo, color=content.YELLOW, label="Renamed")
-        ReadingState.objects.create(user=demo, document=paper, page_index=1)
+        ReadingState.objects.filter(user=demo, document=paper).update(page_index=0, zoom=3)
+        ReadingState.objects.create(user=demo, document=seed.demo_documents(demo)["second-paper"], page_index=1)
         DocumentNote.objects.filter(user=demo).update(content={"type": "doc", "content": []}, content_text="")
         AIConversation.objects.create(document=paper, user=demo, user_question="q?", ai_response="a")
         folder = Folder.objects.create(owner=demo, name="Visitor folder")
@@ -344,11 +401,13 @@ class SeedDemoTests(MockLLMMixin, TestCase):
         self.assertEqual(self.ai_calls(), calls)
         self.assertEqual(set(Annotation.objects.filter(document__owner=demo).values_list("client_id", flat=True)), seeded)
         paper.refresh_from_db()
-        self.assertEqual((paper.title, paper.folder), ("A Test Paper on Retrieval", None))
-        self.assertFalse(Folder.objects.filter(owner=demo).exists())
+        self.assertEqual((paper.title, paper.folder.path), ("A Test Paper on Retrieval", "Tests/Nested"))
+        self.assertEqual(sorted(Folder.objects.filter(owner=demo).values_list("path", flat=True)), ["Tests", "Tests/Nested"])
         self.assertEqual(sorted(Tag.objects.filter(user=demo).values_list("name", flat=True)), ["key idea", "method"])
         self.assertFalse(ColorLabel.objects.filter(user=demo).exists())
-        self.assertFalse(ReadingState.objects.filter(user=demo).exists())
+        self.assertEqual(
+            list(ReadingState.objects.filter(user=demo).values_list("document", "page_index", "zoom")), [(paper.id, 1, 1.0)],
+        )
         self.assertEqual(AIConversation.objects.filter(user=demo).count(), 1)
         self.assertIn("brown fox", DocumentNote.objects.get(user=demo).content_text)
         self.assertFalse(DocumentShare.objects.filter(user=demo).exists())

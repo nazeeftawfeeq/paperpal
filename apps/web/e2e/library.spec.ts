@@ -1,16 +1,23 @@
 /**
- * Phase 2 UI revamp — Tri-pane Library workspace end-to-end smoke suite (specs/ui-revamp.md Phase 2):
- * - Library views (All Papers, My Library, Shared with me, Web Clips)
- * - Folder creation, navigation, breadcrumbs, sidebar tree, rename, move, and delete (zero native dialogs)
- * - Upload queue + tray (stubbed so zero AI cost; see the Uploads block at the end)
- * - Share & Cite dialogs opened from Library row actions & Inspector
- * - Unified Search bar: live Filter + inline Semantic search results (stubbed pgvector, $0 AI cost)
- * - Bulk selection + floating Bulk Action Bar + Escape to clear
- * - Command palette (Ctrl+K) + Dark mode toggle + AI-paused & Demo banners
- * - Phone (390x844) layout: overlay sidebar sheet, bottom inspector sheet, zero horizontal overflow
+ * The library workspace against the real seeded index (specs/library-revamp.md §7, Phase 8):
+ * - Canonical routes (`/library`, `/library/f/:id`, `/library/shared`, `/library/recent`,
+ *   `/library/reading`, `/library/attention`, `/library/clips`) that survive a reload
+ * - Folder create / rename / move / delete with zero native dialogs, and the sidebar folder menus
+ * - Continue reading strip (the seeded part-read paper) and the viewer's context-keeping Back
+ * - Hybrid click (title opens the PDF, row body previews the Details inspector), keyboard shortcuts
+ * - Unified search: a nested paper found from the root, the `Only in <folder>` chip, and a stubbed
+ *   semantic search whose passage opens the viewer at its page (`?page=N`)
+ * - Needs attention: the seeded failed paper with Retry and Delete (both stubbed)
+ * - Shared with me (commenter): a paper and a subfolder shared from inside the owner's private folder
+ * - Phone (390x844): navigation sheet, tap to open, Details sheet, no horizontal overflow
+ * - Upload queue + tray (stubbed; see the Uploads block at the end)
+ *
+ * The data comes from `seed_e2e` (see `Seed` in env.ts). Every AI call, retry and delete of a
+ * seeded paper is stubbed with page.route, so the suite spends no AI money and leaves the seed
+ * as it found it. The inspector, Move dialog and drag-and-drop are in library-manage.spec.ts.
  */
 import { expect, test, type Page, type Route } from '@playwright/test'
-import { apiAs, collectErrors, seed, storageState } from './env'
+import { apiAs, collectErrors, seed, shownPage, storageState } from './env'
 
 function usagePayload({ aiEnabled = true, aiMessage = null as string | null } = {}) {
   const q = (used: number, limit: number) => ({
@@ -47,7 +54,37 @@ async function trackNativeDialogs(page: Page) {
   return fired
 }
 
-test.describe('Phase 2 — Tri-pane Library workspace (owner)', () => {
+// The seeded titles (seed_e2e.py): the library shows a paper's file name until it has an extracted title.
+const TITLES = {
+  text: '[e2e] text.pdf',
+  nested: '[e2e] nested-shared.pdf',
+  inSubfolder: '[e2e] in-subfolder.pdf',
+  failed: '[e2e] failed.pdf',
+  progress: '[e2e] progress.pdf',
+  lab: '[e2e] Lab',
+  subfolder: '[e2e] Shared subfolder',
+}
+
+const sidebarOf = (page: Page) => page.getByRole('complementary', { name: 'Library sidebar' })
+const breadcrumbOf = (page: Page) => page.getByRole('navigation', { name: 'Breadcrumb' })
+const tableOf = (page: Page) => page.getByRole('table', { name: 'Library items' })
+const rowOf = (page: Page, key: string) => page.locator(`[data-row-key="${key}"]`)
+const searchOf = (page: Page) => page.getByRole('searchbox', { name: 'Search library' })
+
+/** Waits for the library's first rows (the index has loaded). */
+async function openLibrary(page: Page, path = '/library') {
+  await page.goto(path)
+  await expect(tableOf(page).locator('[data-row-key]').first()).toBeVisible()
+}
+
+/** Waits until the viewer has applied the saved (or `?page=`) position. */
+async function waitForViewer(page: Page) {
+  await page.waitForFunction(() => (window as unknown as { __ppPositionRestored?: boolean }).__ppPositionRestored === true)
+}
+
+const viewerBack = (page: Page) => page.locator('[data-topbar]').getByRole('link', { name: /back/i })
+
+test.describe('Library (owner, seeded index)', () => {
   test.use({ storageState: storageState('owner') })
 
   test.afterEach(async ({ page }) => {
@@ -56,7 +93,41 @@ test.describe('Phase 2 — Tri-pane Library workspace (owner)', () => {
     }).catch(() => undefined)
   })
 
-  test('switches views, creates/navigates/renames/moves/deletes folders with zero native dialogs', async ({ page }) => {
+  test('every library route is bookmarkable and survives a reload', async ({ page }) => {
+    const errors = collectErrors(page)
+    const s = seed()
+    const sidebar = sidebarOf(page)
+    const views: Array<{ path: string; crumb: string; link?: string; treeItem?: string; row?: string }> = [
+      { path: '/library', crumb: 'My Library', link: 'My Library', row: `folder:${s.folders.lab}` },
+      { path: `/library/f/${s.folders.lab}`, crumb: TITLES.lab, treeItem: TITLES.lab, row: `doc:${s.documents.nested_shared}` },
+      { path: '/library/shared', crumb: 'Shared with me', link: 'Shared with me' },
+      { path: '/library/recent', crumb: 'Recently added', link: 'Recently added', row: `doc:${s.documents.progress}` },
+      { path: '/library/reading', crumb: 'Continue reading', link: 'Continue reading', row: `doc:${s.documents.progress}` },
+      { path: '/library/attention', crumb: 'Needs attention', link: 'Needs attention', row: `doc:${s.documents.failed}` },
+      { path: '/library/clips', crumb: 'Web Clips', link: 'Web Clips' },
+    ]
+    for (const view of views) {
+      await page.goto(view.path)
+      for (const pass of ['first visit', 'after reload']) {
+        await expect(breadcrumbOf(page).locator('[aria-current="page"]'), `${view.path} ${pass}`).toHaveText(view.crumb)
+        if (view.link) {
+          await expect(sidebar.getByRole('link', { name: view.link, exact: false }).first()).toHaveAttribute('aria-current', 'page')
+        }
+        if (view.treeItem) {
+          await expect(sidebar.getByRole('treeitem', { name: view.treeItem })).toHaveAttribute('aria-current', 'page')
+        }
+        if (view.row) await expect(rowOf(page, view.row)).toBeVisible()
+        if (pass === 'first visit') await page.reload()
+      }
+      await expect(page).toHaveURL(new RegExp(`${view.path.replace(/\//g, '\\/')}$`))
+    }
+    // The seeded subfolder is in the Lab folder, not at the root.
+    await page.goto('/library')
+    await expect(rowOf(page, `folder:${s.folders.shared_subfolder}`)).toHaveCount(0)
+    expect(errors).toEqual([])
+  })
+
+  test('creates, navigates, renames, moves and deletes folders with zero native dialogs', async ({ page }) => {
     const errors = collectErrors(page)
     const nativeDialogs = await trackNativeDialogs(page)
     const stamp = Date.now()
@@ -66,22 +137,8 @@ test.describe('Phase 2 — Tri-pane Library workspace (owner)', () => {
 
     const cleanupIds: number[] = []
     try {
-      await page.goto('/library')
-
-      // Sidebar views switch cleanly
-      const sidebar = page.getByRole('complementary', { name: 'Library sidebar' })
-      await expect(sidebar).toBeVisible()
-      await sidebar.getByRole('button', { name: 'My Library' }).click()
-      await expect(page.getByRole('navigation', { name: 'Breadcrumb' })).toContainText('My Library')
-
-      await sidebar.getByRole('button', { name: 'Shared with me' }).click()
-      await expect(page.getByRole('navigation', { name: 'Breadcrumb' })).toContainText('Shared with me')
-
-      await sidebar.getByRole('button', { name: 'Web Clips' }).click()
-      await expect(page.getByRole('navigation', { name: 'Breadcrumb' })).toContainText('Web Clips')
-
-      // Back to My Library to create two folders
-      await sidebar.getByRole('button', { name: 'My Library' }).click()
+      await openLibrary(page)
+      const sidebar = sidebarOf(page)
 
       for (const name of [parentName, childName]) {
         await sidebar.getByRole('button', { name: /add new/i }).click()
@@ -117,16 +174,16 @@ test.describe('Phase 2 — Tri-pane Library workspace (owner)', () => {
       await moveDlg.getByRole('treeitem', { name: new RegExp(parentName) }).click()
       await moveDlg.getByRole('button', { name: 'Move here' }).click()
       await expect(moveDlg).toBeHidden()
-      await expect(page.getByText('Folder moved')).toBeVisible()
+      await expect(page.getByText(/moved to/i)).toBeVisible()
 
-      // Navigate into parent folder from sidebar tree and verify breadcrumb + moved child
-      await sidebar.getByRole('button', { name: parentName, exact: true }).click()
+      // Navigate into the parent from the sidebar tree: breadcrumb + moved child
+      await sidebar.getByRole('treeitem', { name: parentName }).getByRole('link').click()
       await expect(page).toHaveURL(/\/library\/f\/\d+$/)
-      await expect(page.getByRole('navigation', { name: 'Breadcrumb' })).toContainText(parentName)
-      await expect(page.getByRole('table', { name: 'Library items' })).toContainText(renamedChild)
+      await expect(breadcrumbOf(page)).toContainText(parentName)
+      await expect(tableOf(page)).toContainText(renamedChild)
 
-      // Navigate back to My Library via breadcrumb and delete parent folder via ConfirmDialog
-      await page.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('button', { name: 'My Library' }).click()
+      // Back to My Library via the breadcrumb, then delete the parent via ConfirmDialog
+      await breadcrumbOf(page).getByRole('link', { name: 'My Library' }).click()
       await expect(page).toHaveURL(/\/library$/)
       await page.getByRole('button', { name: `More actions for ${parentName}` }).click()
       await page.getByRole('menuitem', { name: 'Delete' }).click()
@@ -145,57 +202,114 @@ test.describe('Phase 2 — Tri-pane Library workspace (owner)', () => {
     }
   })
 
-  test('opens Inspector, Cite, and Share dialogs, runs live filter and inline semantic search, and supports bulk selection', async ({ page }) => {
+  test('sidebar folders open a menu on right-click and expand to show their subfolders', async ({ page }) => {
+    const errors = collectErrors(page)
+    await openLibrary(page)
+    const sidebar = sidebarOf(page)
+    const lab = sidebar.getByRole('treeitem', { name: TITLES.lab })
+
+    await expect(lab).toHaveAttribute('aria-expanded', 'false')
+    await sidebar.getByRole('button', { name: `Expand ${TITLES.lab}` }).click()
+    await expect(lab).toHaveAttribute('aria-expanded', 'true')
+    await expect(sidebar.getByRole('treeitem', { name: TITLES.subfolder })).toBeVisible()
+    // The expanded state is kept per user across reloads.
+    await page.reload()
+    await expect(sidebar.getByRole('treeitem', { name: TITLES.subfolder })).toBeVisible()
+
+    await lab.click({ button: 'right' })
+    const menu = page.getByRole('menu')
+    for (const item of ['New subfolder', 'Rename', 'Move', 'Share', 'Delete']) {
+      await expect(menu.getByRole('menuitem', { name: item, exact: true })).toBeVisible()
+    }
+    await menu.getByRole('menuitem', { name: 'New subfolder' }).click()
+    const dlg = page.getByRole('dialog', { name: 'New subfolder' })
+    await expect(dlg).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(dlg).toBeHidden()
+
+    // The hover ⋯ opens the same actions.
+    await lab.hover()
+    await sidebar.getByRole('button', { name: `Folder actions for ${TITLES.lab}` }).click()
+    await expect(page.getByRole('menuitem', { name: 'Rename' })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('menu')).toBeHidden()
+    expect(errors).toEqual([])
+  })
+
+  test('the Continue reading strip shows the part-read paper, follows its position and opens it', async ({ page }) => {
+    const errors = collectErrors(page)
+    const s = seed()
+    const id = s.documents.progress
+    await openLibrary(page)
+    const strip = page.getByTestId('continue-reading-strip')
+    const card = strip.getByRole('link', { name: new RegExp(TITLES.progress.replace(/[[\].]/g, '\\$&')) })
+    await expect(card).toContainText('p. 3 of 4')
+    // The row carries the same progress and the seeded highlight.
+    await expect(rowOf(page, `doc:${id}`)).toContainText('p. 3/4')
+
+    // Reading further (here: going back a page) shows on the next load.
+    const moved = await apiAs('owner', 'PUT', `/library/documents/${id}/reading-state/`, {
+      page_index: 1, position_x: 0, position_y: 0, zoom: 1, zoom_mode: 'automatic', rotation: 0,
+    })
+    expect(moved.status).toBe(200)
+    await page.reload()
+    await expect(card).toContainText('p. 2 of 4')
+
+    // The strip isn't shown inside folders or while searching.
+    await searchOf(page).fill('progress')
+    await expect(strip).toHaveCount(0)
+    await searchOf(page).fill('')
+    await expect(strip).toBeVisible()
+
+    await card.click()
+    await expect(page).toHaveURL(new RegExp(`/doc/${id}$`))
+    await waitForViewer(page)
+    expect(await shownPage(page)).toBe(2)
+
+    // Read on to page 3, then leave with the browser's Back (not the viewer's): the library shows
+    // the new page without a reload (it waits for the position saved on the way out).
+    await page.evaluate(() => {
+      type S = { goToPage(i: number, o?: { behavior?: string }): void }
+      ;(window as unknown as { __ppTest: { stage: S } }).__ppTest.stage.goToPage(2, { behavior: 'instant' })
+    })
+    await expect.poll(() => shownPage(page)).toBe(3)
+    await page.goBack()
+    await expect(page).toHaveURL(/\/library$/)
+    await expect(card).toContainText('p. 3 of 4')
+    await expect(rowOf(page, `doc:${id}`)).toContainText('p. 3/4')
+
+    await page.goto(`/library/f/${s.folders.lab}`)
+    await expect(rowOf(page, `doc:${s.documents.nested_shared}`)).toBeVisible()
+    await expect(strip).toHaveCount(0)
+    expect(errors).toEqual([])
+  })
+
+  test('row clicks preview in the inspector, the title opens the PDF, and Cite/Share/bulk selection work', async ({ page }) => {
     const errors = collectErrors(page)
     const nativeDialogs = await trackNativeDialogs(page)
-    const readingDocId = seed().documents.reading
+    const s = seed()
+    await openLibrary(page)
+    const row = rowOf(page, `doc:${s.documents.text}`)
 
-    // Stub semantic search so zero AI money is spent
-    await page.route('**/library/documents/semantic_search/', (route: Route) =>
-      route.fulfill({
-        json: {
-          count: 1,
-          documents: [
-            {
-              id: readingDocId,
-              title: 'reading.pdf',
-              extracted_title: 'Zebrafish Retrieval Study',
-              author: 'E2E Researcher',
-              publication_year: 2025,
-              page_count: 6,
-              folder_path: '',
-              created_at: new Date().toISOString(),
-              similarity_score: 0.91,
-              best_page: 2,
-              matching_chunks: [
-                { text: 'Zebrafish appear early in the gradient baseline corpus.', page_number: 2 },
-              ],
-            },
-          ],
-          web_clips: [],
-        },
-      }),
-    )
-
-    await page.goto('/library')
-    const table = page.getByRole('table', { name: 'Library items' })
-    await expect(table).toBeVisible()
-
-    // Click first document row -> Inspector docks on desktop (>= 1200px) with AI Summary & actions
-    const firstRow = table.locator('[data-row-key^="doc:"]').first()
-    await firstRow.click()
+    // Row body -> Inspector docks on desktop (>= 1200px); the page doesn't change.
+    await row.click({ position: { x: 6, y: 6 } })
     const inspector = page.getByRole('complementary', { name: 'Details inspector' })
     await expect(inspector).toBeVisible()
+    await expect(inspector.getByRole('heading', { name: TITLES.text })).toBeVisible()
     await expect(inspector.getByRole('button', { name: 'Open PDF' })).toBeVisible()
+    await expect(page).toHaveURL(/\/library$/)
 
-    // Open Cite dialog from Inspector
+    // A part-read paper offers Resume instead.
+    await rowOf(page, `doc:${s.documents.progress}`).click({ position: { x: 6, y: 6 } })
+    await expect(inspector.getByRole('button', { name: /^Resume on p\. \d$/ })).toBeVisible()
+
+    await row.click({ position: { x: 6, y: 6 } })
     await inspector.getByRole('button', { name: 'Cite' }).click()
     const citeDialog = page.getByRole('dialog', { name: 'Cite' })
     await expect(citeDialog).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(citeDialog).toBeHidden()
 
-    // Open Share dialog from Inspector
     await inspector.getByRole('button', { name: 'Share' }).click()
     const shareDialog = page.getByRole('dialog', { name: 'Share' })
     await expect(shareDialog).toBeVisible()
@@ -203,33 +317,29 @@ test.describe('Phase 2 — Tri-pane Library workspace (owner)', () => {
     await expect(shareDialog).toBeHidden()
 
     // Bulk selection -> floating bulk bar appears; Escape clears it
-    await table.getByRole('checkbox', { name: 'Select all items' }).click()
+    await page.getByRole('checkbox', { name: 'Select all items' }).click()
     const bulkBar = page.getByTestId('bulk-action-bar')
     await expect(bulkBar).toBeVisible()
     await expect(bulkBar).toContainText(/selected/i)
     await page.keyboard.press('Escape')
     await expect(bulkBar).toBeHidden()
 
-    // Quick Filter narrows rows live
-    const filterInput = page.getByRole('searchbox', { name: 'Filter library' })
-    await filterInput.fill('no-such-paper-xyz-999')
-    await expect(page.getByText('No matching items')).toBeVisible()
-    await page.getByRole('button', { name: 'Clear filters' }).click()
-    await expect(table.locator('[data-row-key^="doc:"]').first()).toBeVisible()
+    // The title is a real link: one click opens the PDF, and Back comes home.
+    await row.getByRole('link', { name: TITLES.text }).click()
+    await expect(page).toHaveURL(new RegExp(`/doc/${s.documents.text}$`))
+    await waitForViewer(page)
+    await viewerBack(page).click()
+    await expect(page).toHaveURL(/\/library$/)
 
-    // Semantic mode queries stubbed pgvector endpoint and renders inline results (no modal)
-    await page.getByRole('button', { name: 'Semantic', exact: true }).click()
-    const semanticInput = page.getByRole('searchbox', { name: 'Semantic search' })
-    await semanticInput.fill('zebrafish gradient')
-    await semanticInput.press('Enter')
-    await expect(page.getByRole('heading', { name: /semantic results for/i })).toBeVisible()
-    await expect(page.getByText('Zebrafish Retrieval Study')).toBeVisible()
-    await expect(page.getByText('91% match')).toBeVisible()
-    await expect(page.getByText('p. 3')).toBeVisible()
-    await page.getByRole('button', { name: 'Back', exact: true }).click()
-    await expect(table).toBeVisible()
+    // Double-clicking the row body opens it too (once the strip above the rows has loaded).
+    await expect(page.getByTestId('continue-reading-strip')).toBeVisible()
+    await rowOf(page, `doc:${s.documents.text}`).dblclick({ position: { x: 6, y: 6 } })
+    await expect(page).toHaveURL(new RegExp(`/doc/${s.documents.text}$`))
+    await waitForViewer(page)
+    await page.goBack()
 
     // Command palette opens with Ctrl+K and toggles Dark mode
+    await expect(tableOf(page)).toBeVisible()
     await page.keyboard.press('Control+k')
     const palette = page.getByRole('dialog', { name: 'Library commands' })
     await expect(palette).toBeVisible()
@@ -240,9 +350,203 @@ test.describe('Phase 2 — Tri-pane Library workspace (owner)', () => {
     expect(errors).toEqual([])
   })
 
+  test('keyboard: j/k move focus, Space selects, I toggles the inspector, / and Esc search, Enter opens', async ({ page }) => {
+    const errors = collectErrors(page)
+    await openLibrary(page)
+    const rows = tableOf(page).locator('[data-row-key]')
+    const focused = tableOf(page).locator('[data-row-key][data-focused="true"]')
+
+    await page.keyboard.press('j')
+    await expect(rows.nth(0)).toHaveAttribute('data-focused', 'true')
+    await page.keyboard.press('j')
+    await expect(rows.nth(1)).toHaveAttribute('data-focused', 'true')
+    await page.keyboard.press('ArrowUp')
+    await expect(rows.nth(0)).toHaveAttribute('data-focused', 'true')
+    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press('k')
+    await expect(focused).toHaveCount(1)
+    const key = (await focused.getAttribute('data-row-key'))!
+
+    await page.keyboard.press(' ')
+    const bulkBar = page.getByTestId('bulk-action-bar')
+    await expect(bulkBar).toContainText('1 selected')
+    await page.keyboard.press('Escape')
+    await expect(bulkBar).toBeHidden()
+
+    const inspector = page.getByRole('complementary', { name: 'Details inspector' })
+    await page.keyboard.press('i')
+    await expect(inspector).toBeVisible()
+    await page.keyboard.press('i')
+    await expect(inspector).toBeHidden()
+
+    // "/" focuses the search box; Esc clears the query.
+    await page.keyboard.press('/')
+    await expect(searchOf(page)).toBeFocused()
+    await page.keyboard.type('zzz-no-such-paper')
+    await expect(page.getByText('No matching titles or metadata')).toBeVisible()
+    await expect(page).toHaveURL(/q=zzz-no-such-paper/)
+    await page.keyboard.press('Escape')
+    await expect(searchOf(page)).toHaveValue('')
+    await expect(page).not.toHaveURL(/q=/)
+
+    await page.keyboard.press('Control+k')
+    await expect(page.getByRole('dialog', { name: 'Library commands' })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog', { name: 'Library commands' })).toBeHidden()
+
+    // Enter opens the focused row: a folder in the library, a paper in the viewer.
+    await expect(rowOf(page, key)).toHaveAttribute('data-focused', 'true')
+    await page.keyboard.press('Enter')
+    const [kind, id] = key.split(':')
+    await expect(page).toHaveURL(new RegExp(kind === 'folder' ? `/library/f/${id}$` : `/doc/${id}$`))
+    expect(errors).toEqual([])
+  })
+
+  test('search finds a nested paper from the root, scopes to a folder, and semantic passages open at their page', async ({ page }) => {
+    const errors = collectErrors(page)
+    const s = seed()
+    const searches: Array<Record<string, unknown>> = []
+    await page.route('**/library/documents/semantic_search/', (route: Route) => {
+      searches.push(route.request().postDataJSON() as Record<string, unknown>)
+      return route.fulfill({
+        json: {
+          count: 1,
+          documents: [
+            {
+              id: s.documents.nested_shared,
+              title: TITLES.nested,
+              extracted_title: '',
+              author: '',
+              publication_year: null,
+              page_count: 2,
+              folder_path: TITLES.lab,
+              created_at: new Date().toISOString(),
+              similarity_score: 0.87,
+              best_page: 1,
+              matching_chunks: [{ text: 'Transformer embedding gradient baseline corpus token retrieval.', page_number: 1 }],
+            },
+          ],
+          web_clips: [],
+        },
+      })
+    })
+
+    // From the root: the whole library is searched, so a paper two folders down is found.
+    await openLibrary(page)
+    await searchOf(page).fill('in-subfolder')
+    const nested = rowOf(page, `doc:${s.documents.in_subfolder}`)
+    await expect(nested).toBeVisible()
+    await expect(nested).toContainText(`${TITLES.lab} / ${TITLES.subfolder}`)
+    await expect(nested.locator('mark')).toHaveText('in-subfolder')
+    await expect(breadcrumbOf(page)).toContainText('Search')
+    await expect(page).toHaveURL(/\/library\?q=in-subfolder$/)
+
+    // Inside Lab: still global until "Only in" is pressed, then only Lab's subtree.
+    await page.goto(`/library/f/${s.folders.lab}?q=e2e`)
+    await expect(rowOf(page, `doc:${s.documents.text}`)).toBeVisible()
+    const scope = page.getByRole('button', { name: `Only in ${TITLES.lab}` })
+    await expect(scope).toHaveAttribute('aria-pressed', 'false')
+    await scope.click()
+    await expect(scope).toHaveAttribute('aria-pressed', 'true')
+    await expect(page).toHaveURL(/in=folder/)
+    await expect(rowOf(page, `doc:${s.documents.text}`)).toHaveCount(0)
+    await expect(rowOf(page, `doc:${s.documents.nested_shared}`)).toBeVisible()
+    await expect(rowOf(page, `doc:${s.documents.in_subfolder}`)).toBeVisible()
+    await expect(rowOf(page, `folder:${s.folders.shared_subfolder}`)).toBeVisible()
+    const scopedUrl = page.url()
+
+    // Enter (no row arrow-selected) searches passages by meaning, scoped to the folder.
+    await expect(page.getByTestId('semantic-search-row')).toContainText('Search passages by meaning')
+    await searchOf(page).press('Enter')
+    await expect(page.getByRole('heading', { name: /semantic results for/i })).toBeVisible()
+    expect(searches).toHaveLength(1)
+    expect(searches[0]).toMatchObject({ query: 'e2e', folder_id: s.folders.lab })
+    await expect(page.getByText('87% match')).toBeVisible()
+
+    // Back returns to the text results, and the passage opens the viewer at its page.
+    await page.getByRole('button', { name: 'Back', exact: true }).click()
+    await expect(rowOf(page, `doc:${s.documents.nested_shared}`)).toBeVisible()
+    await searchOf(page).press('Enter')
+    const passage = page.getByRole('link', { name: /Open at page/ })
+    await expect(passage).toContainText('p. 2')
+    await passage.click()
+    await expect(page).toHaveURL(new RegExp(`/doc/${s.documents.nested_shared}`))
+    await waitForViewer(page)
+    expect(await shownPage(page)).toBe(2)
+    await expect(page).not.toHaveURL(/page=/) // applied once, then dropped so a reload resumes normally
+
+    // Viewer Back restores the exact library URL, query and scope included.
+    await viewerBack(page).click()
+    await expect(page).toHaveURL(scopedUrl)
+    await expect(searchOf(page)).toHaveValue('e2e')
+    await expect(page.getByRole('button', { name: `Only in ${TITLES.lab}` })).toHaveAttribute('aria-pressed', 'true')
+    expect(errors).toEqual([])
+  })
+
+  test('Needs attention lists the failed paper with Retry and Delete', async ({ page }) => {
+    const errors = collectErrors(page)
+    const s = seed()
+    const id = s.documents.failed
+    let retries = 0
+    let deletes = 0
+    await page.route(`**/library/documents/${id}/retry_processing/`, (route: Route) => {
+      retries += 1
+      return route.fulfill({ json: { status: 'pending', progress: 0, message: 'Processing restarted' } })
+    })
+    await page.route('**/library/documents/processing_statuses/**', (route: Route) =>
+      route.fulfill({ json: { statuses: [{ id, status: 'extracting', progress: 0, error: '', note: '', ai_skipped: false, title: '' }], missing: [] } }),
+    )
+    await page.route(`**/library/documents/${id}/`, (route: Route) => {
+      if (route.request().method() !== 'DELETE') return route.continue()
+      deletes += 1
+      return route.fulfill({ status: 204, body: '' })
+    })
+
+    await openLibrary(page)
+    const link = sidebarOf(page).getByRole('link', { name: /Needs attention/ })
+    await expect(link).toContainText('1')
+    await link.click()
+    await expect(page).toHaveURL(/\/library\/attention$/)
+
+    const row = rowOf(page, `doc:${id}`)
+    await expect(row).toContainText('Failed')
+    await expect(row).toContainText('No text could be extracted from this PDF.')
+    await expect(tableOf(page).locator('[data-row-key]')).toHaveCount(1)
+    await expect(page.getByRole('button', { name: 'Retry all' })).toBeVisible()
+
+    await row.getByRole('button', { name: `Retry processing ${TITLES.failed}` }).click()
+    await expect.poll(() => retries).toBe(1)
+    await expect(page.getByRole('region', { name: 'Uploads' }).getByTestId('upload-item')).toBeVisible()
+
+    await row.getByRole('button', { name: `More actions for ${TITLES.failed}` }).click()
+    await page.getByRole('menuitem', { name: 'Delete' }).click()
+    const confirm = page.getByRole('dialog', { name: 'Delete document' })
+    await confirm.getByRole('button', { name: 'Delete' }).click()
+    await expect(confirm).toBeHidden()
+    await expect(page.getByText('Document deleted')).toBeVisible()
+    expect(deletes).toBe(1)
+    expect(errors).toEqual([])
+  })
+
+  test('the AI-paused banner shows and the semantic search row is disabled', async ({ page }) => {
+    const errors = collectErrors(page)
+    const msg = "PaperPal's AI has reached today's spending limit and is paused until 00:00 UTC."
+    await page.route('**/accounts/usage/', (route: Route) =>
+      route.fulfill({ json: usagePayload({ aiEnabled: false, aiMessage: msg }) }),
+    )
+
+    await openLibrary(page)
+    await expect(page.getByTestId('ai-paused-banner')).toContainText('spending limit')
+    await searchOf(page).fill('zebrafish')
+    const semanticRow = page.getByTestId('semantic-search-row')
+    await expect(semanticRow).toBeDisabled()
+    await expect(semanticRow).toContainText('AI paused')
+    expect(errors).toEqual([])
+  })
+
   test('row hover actions hide after the ⋯ menu is closed with the mouse, but stay for keyboard focus', async ({ page }) => {
     await page.setViewportSize({ width: 1400, height: 900 })
-    await page.goto('/library')
+    await openLibrary(page)
     const trigger = page.locator('[role="row"] button[aria-label^="More actions for"]').first()
     const actions = trigger.locator('xpath=..')
     await trigger.locator('xpath=ancestor::*[@role="row"][1]').hover()
@@ -266,64 +570,112 @@ test.describe('Phase 2 — Tri-pane Library workspace (owner)', () => {
     await expect(actions).toHaveCSS('opacity', '1')
   })
 
-  test('shows site-wide AI-paused banner and disables Semantic search when AI budget is exhausted', async ({ page }) => {
+  test('phone (390x844): navigation sheet, tap to open, Details sheet and no horizontal overflow', async ({ page }) => {
     const errors = collectErrors(page)
-    const msg = "PaperPal's AI has reached today's spending limit and is paused until 00:00 UTC."
-    await page.route('**/accounts/usage/', (route: Route) =>
-      route.fulfill({ json: usagePayload({ aiEnabled: false, aiMessage: msg }) }),
-    )
-
-    await page.goto('/library')
-    await expect(page.getByTestId('ai-paused-banner')).toContainText('spending limit')
-    await expect(page.getByRole('button', { name: 'Semantic', exact: true })).toBeDisabled()
-    expect(errors).toEqual([])
-  })
-
-  test('renders phone (390x844) layout with sidebar drawer, bottom inspector sheet, and no horizontal overflow', async ({ page }) => {
-    const errors = collectErrors(page)
+    const s = seed()
     await page.setViewportSize({ width: 390, height: 844 })
-    await page.goto('/library')
+    await openLibrary(page)
 
-    // No horizontal overflow on phone
     const overflow = await page.evaluate(() => ({
       scrollWidth: document.documentElement.scrollWidth,
       clientWidth: document.documentElement.clientWidth,
     }))
     expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.clientWidth)
 
-    // Sidebar opens as overlay Sheet drawer on phone
-    await page.getByRole('button', { name: 'Toggle sidebar' }).click()
-    const navDialog = page.getByRole('dialog', { name: 'Library navigation' })
-    await expect(navDialog).toBeVisible()
-    await navDialog.getByRole('button', { name: 'My Library' }).click()
-    await expect(navDialog).toBeHidden()
+    // The breadcrumb fits in the top bar, down to a 360 px phone (Galaxy S25), without clipping or scrolling.
+    for (const width of [390, 360]) {
+      await page.setViewportSize({ width, height: 844 })
+      const crumb = breadcrumbOf(page)
+      await expect(crumb.locator('[aria-current="page"]')).toHaveText('My Library')
+      const fit = await crumb.evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth }))
+      expect(fit.scroll, `breadcrumb at ${width}px`).toBeLessThanOrEqual(fit.client)
+    }
+    await page.setViewportSize({ width: 390, height: 844 })
 
-    // Picking an action from the row's 3-dot menu opens that dialog without also opening Item details
+    // The sidebar is a left sheet; picking a destination closes it.
     await page.getByRole('button', { name: 'Toggle sidebar' }).click()
-    await page.getByRole('dialog', { name: 'Library navigation' }).getByRole('button', { name: 'All Papers' }).click()
-    const firstDoc = page.locator('[data-row-key^="doc:"]').first()
-    await expect(firstDoc).toBeVisible()
+    let nav = page.getByRole('dialog', { name: 'Library navigation' })
+    await expect(nav).toBeVisible()
+    await nav.getByRole('link', { name: 'Shared with me' }).click()
+    await expect(nav).toBeHidden()
+    await expect(page).toHaveURL(/\/library\/shared$/)
+    await page.getByRole('button', { name: 'Toggle sidebar' }).click()
+    nav = page.getByRole('dialog', { name: 'Library navigation' })
+    await nav.getByRole('link', { name: 'My Library' }).click()
+    await expect(nav).toBeHidden()
+    await expect(page).toHaveURL(/\/library$/)
 
-    await firstDoc.getByRole('button', { name: /^More actions for/ }).click()
+    // Picking an action from a row's ⋯ menu opens that dialog without also opening Item details
+    const doc = rowOf(page, `doc:${s.documents.text}`)
+    await doc.getByRole('button', { name: /^More actions for/ }).click()
     await page.getByRole('menuitem', { name: 'Share' }).click()
     await expect(page.getByRole('dialog', { name: 'Share' })).toBeVisible()
     await expect(page.getByRole('dialog', { name: 'Item details' })).toHaveCount(0)
     await page.keyboard.press('Escape')
     await expect(page.getByRole('dialog', { name: 'Share' })).toBeHidden()
 
-    await firstDoc.getByRole('button', { name: /^More actions for/ }).click()
-    await page.getByRole('menuitem', { name: 'Rename' }).click()
-    await expect(page.getByRole('dialog', { name: /rename/i })).toBeVisible()
-    await expect(page.getByRole('dialog', { name: 'Item details' })).toHaveCount(0)
+    // ⋯ → Details opens the bottom sheet.
+    await doc.getByRole('button', { name: /^More actions for/ }).click()
+    await page.getByRole('menuitem', { name: 'Details' }).click()
+    const sheet = page.getByRole('dialog', { name: 'Item details' })
+    await expect(sheet).toBeVisible()
+    await expect(sheet.getByRole('button', { name: 'Open PDF' })).toBeVisible()
     await page.keyboard.press('Escape')
-    await expect(page.getByRole('dialog', { name: /rename/i })).toBeHidden()
+    await expect(sheet).toBeHidden()
 
-    // Tapping the document row itself still opens the bottom Sheet inspector
-    await firstDoc.click()
-    const inspectorSheet = page.getByRole('dialog', { name: 'Item details' })
-    await expect(inspectorSheet).toBeVisible()
-    await expect(inspectorSheet.getByRole('button', { name: 'Open PDF' })).toBeVisible()
+    // Tapping the row itself opens the PDF directly.
+    await doc.click({ position: { x: 6, y: 6 } })
+    await expect(page).toHaveURL(new RegExp(`/doc/${s.documents.text}$`))
+    expect(errors).toEqual([])
+  })
+})
 
+test.describe('Library (commenter): Shared with me', () => {
+  test.use({ storageState: storageState('commenter') })
+
+  test("shows a paper and a subfolder shared from inside the owner's private folder at its root", async ({ page }) => {
+    const errors = collectErrors(page)
+    const s = seed()
+
+    // The index never names the owner's private folder.
+    const index = await apiAs<{ folders: Array<{ id: number; parent: number | null }>; documents: Array<{ id: number; folder: number | null }> }>(
+      'commenter', 'GET', '/library/index/',
+    )
+    expect(index.data.folders.some((f) => f.id === s.folders.lab)).toBe(false)
+    expect(index.data.folders.find((f) => f.id === s.folders.shared_subfolder)?.parent).toBeNull()
+    expect(index.data.documents.find((d) => d.id === s.documents.nested_shared)?.folder).toBeNull()
+    expect(index.data.documents.some((d) => d.id === s.documents.failed)).toBe(false)
+
+    await openLibrary(page, '/library/shared')
+    const nested = rowOf(page, `doc:${s.documents.nested_shared}`)
+    await expect(nested).toBeVisible()
+    await expect(nested).toContainText('by Owner')
+    await expect(rowOf(page, `folder:${s.folders.shared_subfolder}`)).toBeVisible()
+    await expect(rowOf(page, `doc:${s.documents.text}`)).toBeVisible()
+    await expect(page.getByText(TITLES.lab)).toHaveCount(0)
+
+    // The sidebar's Shared tree lists the subfolder with its owner's name, and its menu is the shared one.
+    const sidebar = sidebarOf(page)
+    const expandShared = sidebar.getByRole('button', { name: 'Expand Shared with me folders' })
+    if (await expandShared.count()) await expandShared.click()
+    const treeItem = sidebar.getByRole('treeitem', { name: TITLES.subfolder })
+    await expect(treeItem).toContainText('Owner')
+    await treeItem.click({ button: 'right' })
+    for (const item of ['Open', 'Shared with', 'Remove from shared']) {
+      await expect(page.getByRole('menu').getByRole('menuitem', { name: item, exact: true })).toBeVisible()
+    }
+    await page.getByRole('menuitem', { name: 'Open', exact: true }).click()
+    await expect(page).toHaveURL(new RegExp(`/library/f/${s.folders.shared_subfolder}$`))
+    await expect(breadcrumbOf(page)).toContainText('Shared with me')
+    await expect(breadcrumbOf(page).locator('[aria-current="page"]')).toHaveText(TITLES.subfolder)
+    await expect(rowOf(page, `doc:${s.documents.in_subfolder}`)).toBeVisible()
+
+    // Opening a shared paper and coming Back returns to Shared with me's folder.
+    await rowOf(page, `doc:${s.documents.in_subfolder}`).getByRole('link', { name: TITLES.inSubfolder }).click()
+    await expect(page).toHaveURL(new RegExp(`/doc/${s.documents.in_subfolder}$`))
+    await waitForViewer(page)
+    await viewerBack(page).click()
+    await expect(page).toHaveURL(new RegExp(`/library/f/${s.folders.shared_subfolder}$`))
     expect(errors).toEqual([])
   })
 })
@@ -889,32 +1241,38 @@ test.describe('Uploads: queue and tray (owner, stubbed)', () => {
     let completed = false
 
     await stubSingleUpload(page, id, 'graduating')
-    await page.route('**/library/documents/?*', async (route: Route) => {
-      if (route.request().method() !== 'GET') return route.continue()
+    // The library lists papers from the index: add the stub paper to it once it has completed.
+    await page.route('**/library/index/', async (route: Route) => {
       const res = await route.fetch()
-      const list = (await res.json()) as Array<Record<string, unknown>>
-      if (completed && !list.some((d) => d.id === id)) {
-        list.unshift({
+      const index = (await res.json()) as { documents: Array<Record<string, unknown>> }
+      if (completed && !index.documents.some((d) => d.id === id)) {
+        const now = new Date().toISOString()
+        index.documents.unshift({
           id,
           title: 'graduating',
           extracted_title: 'Placeholder Graduated Paper',
           author: 'Test Author',
           publication_year: 2026,
+          journal: '',
+          doi: '',
           folder: null,
-          file: '/media/graduating.pdf',
-          file_url: '/media/graduating.pdf',
-          mime: 'application/pdf',
-          size_bytes: 15,
-          page_count: 4,
-          owner: 'e2e_owner',
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-          processing_status: 'completed',
-          processing_progress: 100,
+          created_at: now,
+          updated_at: now,
           my_role: 'owner',
+          is_shared: false,
+          owner_name: null,
+          processing_status: 'completed',
+          ai_skipped: false,
+          processing_error: '',
+          page_count: 4,
+          size_bytes: 15,
+          last_read_at: null,
+          last_read_page: null,
+          annotation_count: 0,
+          has_note: false,
         })
       }
-      await route.fulfill({ response: res, json: list })
+      await route.fulfill({ response: res, json: index })
     })
 
     let polls = 0

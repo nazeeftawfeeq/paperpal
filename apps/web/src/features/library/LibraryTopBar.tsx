@@ -457,8 +457,15 @@ export function LibraryTopBar({
           </div>
         )}
 
-        {/* Right utility cluster: Palette, conditional Exports pill, Inspector, Account */}
-        <div className="flex min-w-0 flex-1 items-center justify-end gap-1">
+        {/* Right utility cluster: Palette, conditional Exports pill, Inspector, Account. It
+            mirrors the left side's flex-1 to keep the search centred; on phones (search on its own
+            row) it takes only its buttons' width so the breadcrumb isn't squeezed into half the bar. */}
+        <div
+          className={cn(
+            "flex items-center justify-end gap-1",
+            isPhone ? "shrink-0" : "min-w-0 flex-1",
+          )}
+        >
           {!isPhone && (
             <Tip label={`Command palette (${shortcutText("Mod+K")})`}>
               <Button

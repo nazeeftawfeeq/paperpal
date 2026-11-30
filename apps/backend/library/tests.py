@@ -5,7 +5,7 @@ from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from rest_framework.test import APIClient
 from rest_framework import status
-from .models import EMBEDDING_DIMENSIONS, Document, Annotation, DocumentShare, ReadingState, Tag, ColorLabel
+from .models import EMBEDDING_DIMENSIONS, Document, Annotation, DocumentShare, Folder, ReadingState, Tag, ColorLabel
 
 User = get_user_model()
 
@@ -2564,8 +2564,43 @@ class SeedE2ECommandTestCase(TestCase):
         first = self.run_seed()
         second = self.run_seed()
         self.assertFalse(Document.objects.filter(id=first["documents"]["text"]).exists())
-        self.assertEqual(Document.objects.filter(owner__username="e2e_owner").count(), 3)
+        self.assertEqual(Document.objects.filter(owner__username="e2e_owner").count(), 7)
+        self.assertEqual(Folder.objects.filter(owner__username="e2e_owner").count(), 2)
         self.assertEqual(Annotation.objects.filter(document_id=second["documents"]["text"]).count(), 1)
+
+    def test_seeds_the_library_folders_and_papers(self):
+        from .models import FolderShare, ReadingState
+        seeded = self.run_seed()
+        docs, folders = seeded["documents"], seeded["folders"]
+        owner = get_user_model().objects.get(username="e2e_owner")
+        commenter = get_user_model().objects.get(username="e2e_commenter")
+        lab = Folder.objects.get(id=folders["lab"])
+        sub = Folder.objects.get(id=folders["shared_subfolder"])
+        self.assertEqual((lab.owner, lab.parent, sub.parent), (owner, None, lab))
+        self.assertFalse(FolderShare.objects.filter(folder=lab).exists())
+        self.assertEqual(list(FolderShare.objects.filter(folder=sub).values_list("user", "role")), [(commenter.id, "commenter")])
+        self.assertEqual(Document.objects.get(id=docs["nested_shared"]).folder, lab)
+        self.assertEqual(Document.objects.get(id=docs["in_subfolder"]).folder, sub)
+        for key in ("nested_shared", "in_subfolder"):
+            self.assertTrue(DocumentShare.objects.filter(document_id=docs[key], user=commenter).exists(), key)
+        failed = Document.objects.get(id=docs["failed"])
+        self.assertEqual(failed.processing_status, "failed")
+        self.assertTrue(failed.processing_error)
+        state = ReadingState.objects.get(user=owner)
+        self.assertEqual((state.document_id, state.page_index), (docs["progress"], 2))
+        self.assertEqual(Annotation.objects.filter(document_id=docs["progress"], user=owner).count(), 1)
+
+        # As the commenter sees it: the private Lab folder never shows; what's inside it is at the root.
+        client = APIClient()
+        client.force_authenticate(commenter)
+        index = client.get("/api/v1/library/index/").json()
+        by_folder = {f["id"]: f for f in index["folders"]}
+        by_doc = {d["id"]: d for d in index["documents"]}
+        self.assertNotIn(lab.id, by_folder)
+        self.assertIsNone(by_folder[sub.id]["parent"])
+        self.assertIsNone(by_doc[docs["nested_shared"]]["folder"])
+        self.assertEqual(by_doc[docs["in_subfolder"]]["folder"], sub.id)
+        self.assertNotIn(docs["failed"], by_doc)
 
     def test_reading_document_has_an_outline_and_the_search_word(self):
         import io
@@ -2595,8 +2630,12 @@ class SeedE2ECommandTestCase(TestCase):
             user=owner, document_id=seeded["documents"]["reading"],
             content={"type": "doc", "content": []}, content_text="old note",
         )
-        self.run_seed()
-        self.assertFalse(ReadingState.objects.filter(user=owner).exists())
+        reseeded = self.run_seed()
+        # Only the reading position the seed itself writes (on the progress paper) is left.
+        self.assertEqual(
+            list(ReadingState.objects.filter(user=owner).values_list("document_id", flat=True)),
+            [reseeded["documents"]["progress"]],
+        )
         self.assertFalse(DocumentNote.objects.filter(user=owner).exists())
 
 

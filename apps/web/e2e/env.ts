@@ -13,7 +13,20 @@ export type Role = (typeof ROLES)[number]
 export interface Seed {
   users: Record<Role, string>
   userIds: Record<Role, number>
-  documents: { text: number; js_payload: number; reading: number }
+  documents: {
+    text: number
+    js_payload: number
+    reading: number
+    /** In the owner's private "[e2e] Lab" folder, shared on its own with the commenter. */
+    nested_shared: number
+    /** In "[e2e] Shared subfolder" (inside Lab), which is shared with the commenter. */
+    in_subfolder: number
+    /** The owner's paper that failed processing (Needs attention). */
+    failed: number
+    /** Four pages; the owner has read to page 3 and highlighted it (Continue reading). */
+    progress: number
+  }
+  folders: { lab: number; shared_subfolder: number }
   annotations: { commenter_highlight: string }
 }
 
