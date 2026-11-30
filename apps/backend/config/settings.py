@@ -507,7 +507,18 @@ if SENTRY_DSN and not TESTING:
         environment=SENTRY_ENVIRONMENT,
         release=SENTRY_RELEASE,
         traces_sample_rate=SENTRY_TRACES_SAMPLE_RATE,
-        send_default_pii=False,
+        # sentry-sdk 3 replaced `send_default_pii` with `data_collection`, which by default
+        # collects user details and IPs, request bodies and AI prompts. The privacy page promises
+        # error reports without name, email or IP, so turn those off (and cookies, SQL values).
+        # Headers and query strings keep the SDK's denylist (auth, cookie, csrf, token... are
+        # replaced with "[Filtered]").
+        data_collection={
+            "user_info": False,
+            "cookies": {"mode": "off"},
+            "http_bodies": [],
+            "gen_ai": {"inputs": False, "outputs": False},
+            "database_query_data": False,
+        },
     )
 
 

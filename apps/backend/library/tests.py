@@ -5277,6 +5277,28 @@ class ProductionHardeningTestCase(TestCase):
         # Folder uploads stay under Cloudflare's 100 MB request limit.
         self.assertEqual(data["max_bulk_mb"], 90)
 
+    def test_sentry_starts_and_collects_no_personal_data(self):
+        # Settings only call sentry_sdk.init() when SENTRY_DSN is set outside tests, so the suite
+        # never ran it; an option the SDK no longer knows then broke every process on the server.
+        import json
+
+        code = (
+            "import json, config.settings as s, sentry_sdk; "
+            "c = sentry_sdk.get_client(); dc = c.options['data_collection']; "
+            "print(json.dumps({'active': c.is_active(), 'user_info': dc['user_info'], "
+            "'cookies': dc['cookies']['mode'], 'bodies': dc['http_bodies'], "
+            "'gen_ai': dc['gen_ai'], 'sql': dc['database_query_data']}))"
+        )
+        r = self._run_python(code, SENTRY_DSN="https://public@o0.ingest.sentry.io/0")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        data = json.loads(r.stdout.strip().splitlines()[-1])
+        self.assertTrue(data["active"])
+        self.assertFalse(data["user_info"])  # no user id, email, username or IP address
+        self.assertEqual(data["cookies"], "off")
+        self.assertEqual(data["bodies"], [])
+        self.assertEqual(data["gen_ai"], {"inputs": False, "outputs": False})
+        self.assertFalse(data["sql"])
+
     def test_private_r2_presigned_urls_ignore_public_base(self):
         import json
 
