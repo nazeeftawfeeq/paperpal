@@ -53,6 +53,7 @@ import {
 import { useStage, useStageState } from "@embedpdf/react/stage";
 import { useSearch, useSearchState } from "@embedpdf/react/search";
 import { useInteraction } from "@embedpdf/react/interaction";
+import { useSelection } from "@embedpdf/react/selection";
 import { useAnnotation, useAnnotationState } from "@embedpdf/react/annotation";
 import { useOptionalCapability } from "@embedpdf/react/runtime";
 import { HistoryToken, useHistoryState } from "@embedpdf/react/history";
@@ -104,6 +105,7 @@ export function useViewerCommands({ onShare, onCite, onExport }: DocumentActions
   const stage = useStage();
   const search = useSearch();
   const interaction = useInteraction();
+  const selection = useSelection();
   const annotation = useAnnotation();
   const history = useOptionalCapability(HistoryToken);
   const navigate = useNavigate();
@@ -264,6 +266,7 @@ export function useViewerCommands({ onShare, onCite, onExport }: DocumentActions
         }
         interaction.activateTool("pointer");
         annotation.selection.clear();
+        if (selection.hasSelection()) selection.clear();
       },
     });
 
@@ -271,7 +274,7 @@ export function useViewerCommands({ onShare, onCite, onExport }: DocumentActions
     if (pageCount === 0) return list.map((c) => (c.group === "Navigate" ? { ...c, enabled: false } : c));
     return list;
   }, [
-    stage, search, interaction, annotation, history, navigate, doc.folder, doc.my_role, doc.processing_status, theme, setTheme, focusMode, setFocusMode,
+    stage, search, interaction, selection, annotation, history, navigate, doc.folder, doc.my_role, doc.processing_status, theme, setTheme, focusMode, setFocusMode,
     railOpen, railTab, openRail, setRailOpen, focusSearch, panelOpen, tab, openPanel, setPanelOpen, setPaletteOpen, setShortcutsOpen,
     highlightTool, canUndo, canRedo, hitCount, pageCount, editable, role, onShare, onCite, onExport, openColorMeanings, sync, deletable,
     selected, activeAnnotationId, stepList, jumpToAnnotation, runAIAction,

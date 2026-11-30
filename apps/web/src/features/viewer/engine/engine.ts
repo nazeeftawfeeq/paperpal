@@ -10,7 +10,7 @@ import { localEngine } from "@embedpdf/engine";
 import { createCapabilityToken } from "@embedpdf/react/runtime";
 import { stagePlugin, type StageCapability } from "@embedpdf/react/stage";
 import { renderPlugin } from "@embedpdf/react/render";
-import { interactionPlugin } from "@embedpdf/react/interaction";
+import { feedbackPlugin, interactionPlugin, vibrationFeedback } from "@embedpdf/react/interaction";
 import { selectionPlugin } from "@embedpdf/react/selection";
 import { annotationPlugin } from "@embedpdf/react/annotation";
 import { linkPlugin } from "@embedpdf/react/link";
@@ -74,6 +74,8 @@ export const plugins = [
   // Uncompressed local fast path: skips worker PNG compression and main-thread PNG decode on
   // high-DPR zoomed tiles while keeping EmbedPDF's default 640 px base & tile tuning (specs/viewer.md Phase 8).
   renderPlugin({ format: "bmp" }),
+  // Subtle 8 ms haptic tick on Android when long-press locks onto a word (no-op on iOS/desktop).
+  feedbackPlugin({ provider: vibrationFeedback }),
   interactionPlugin(),
   selectionPlugin({ color: TEXT_SELECTION_COLOR }),
   annotationPlugin({
