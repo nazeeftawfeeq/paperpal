@@ -1,4 +1,5 @@
 import { memo, useState } from "react";
+import { useMouseCloseNoRefocus } from "./useMouseCloseNoRefocus";
 import { Ellipsis, ExternalLink, Globe, Info } from "lucide-react";
 
 import { Button } from "../../components/ui/button";
@@ -55,6 +56,7 @@ export const WebClipRow = memo(function WebClipRow({
   onDelete,
 }: WebClipRowProps) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const menuFocus = useMouseCloseNoRefocus();
   const key = `webclip:${clip.id}`;
   const title = clip.title || clip.domain;
 
@@ -122,7 +124,7 @@ export const WebClipRow = memo(function WebClipRow({
                 "flex shrink-0 items-center justify-center transition-opacity",
                 selected || hasSelection
                   ? "opacity-100"
-                  : "opacity-70 @[680px]/library:opacity-0 @[680px]/library:group-hover:opacity-100 @[680px]/library:group-focus-within:opacity-100",
+                  : "opacity-70 @[680px]/library:opacity-0 @[680px]/library:group-hover:opacity-100 @[680px]/library:group-has-[:focus-visible]:opacity-100",
               )}
             >
               <Checkbox
@@ -174,7 +176,7 @@ export const WebClipRow = memo(function WebClipRow({
                     "truncate text-xs tabular-nums text-muted-foreground transition-opacity",
                     menuOpen
                       ? "opacity-0"
-                      : "group-hover:opacity-0 group-focus-within:opacity-0",
+                      : "group-hover:opacity-0 group-has-[:focus-visible]:opacity-0",
                   )}
                 >
                   {formatRelativeDate(clip.created_at)}
@@ -188,7 +190,7 @@ export const WebClipRow = memo(function WebClipRow({
                   !isPhone &&
                     (menuOpen
                       ? "opacity-100"
-                      : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"),
+                      : "opacity-0 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100"),
                 )}
               >
                 {!isPhone && (
@@ -235,6 +237,7 @@ export const WebClipRow = memo(function WebClipRow({
                   </DropdownMenuTrigger>
                   <DropdownMenuContent
                     align="end"
+                    {...menuFocus}
                     onClick={(e) => e.stopPropagation()}
                     onDoubleClick={(e) => e.stopPropagation()}
                   >

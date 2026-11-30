@@ -37,6 +37,7 @@ import { cn } from "../../lib/utils";
 import { FolderTree, type FolderTreeActions } from "./FolderTree";
 import { useFolderTreeState } from "./folderTreeState";
 import type { FolderTrees, LibraryRoute } from "./libraryIndex";
+import { DROP_TARGET_CLASS, useFolderDropTarget } from "./useLibraryDnd";
 
 export interface LibrarySidebarProps extends FolderTreeActions {
   open: boolean;
@@ -79,6 +80,13 @@ function SidebarBody({
   const hasSharedFolders = props.trees.sharedRoots.length > 0;
   const isMyLibraryActive = props.route.kind === "library";
   const isSharedActive = props.route.kind === "shared";
+
+  // The My Library header takes drops to the root (moves, and OS files to upload there).
+  const rootDrop = useFolderDropTarget(props.isOverlay ? undefined : null, {
+    acceptFiles: true,
+    onAutoExpand:
+      hasOwnedFolders && !treeState.myLibraryOpen ? treeState.openMyLibrary : undefined,
+  });
 
   const uploadTriggerButton = (
     <Button
@@ -157,11 +165,15 @@ function SidebarBody({
           {/* My Library tree section */}
           <div data-tree-section="library">
             <div
+              data-testid="sidebar-my-library"
+              data-drop-target={rootDrop.handlers ? (rootDrop.dropMode ?? "idle") : undefined}
+              {...(rootDrop.handlers ?? {})}
               className={cn(
                 "group flex items-center gap-0.5 rounded-md pl-1 pr-1.5 text-sm transition-colors",
                 isMyLibraryActive
                   ? "bg-primary/10 font-medium text-primary"
                   : "text-foreground/85 hover:bg-accent hover:text-foreground",
+                rootDrop.dropMode && DROP_TARGET_CLASS,
               )}
             >
               {hasOwnedFolders ? (
@@ -208,14 +220,16 @@ function SidebarBody({
                   )}
                   aria-hidden
                 />
-                <span className="min-w-0 flex-1 truncate">My Library</span>
+                <span className="min-w-0 flex-1 truncate">
+                  {rootDrop.dropMode === "upload" ? "Upload into My Library" : "My Library"}
+                </span>
               </Link>
 
               {props.trees.ownedDocCount > 0 && (
                 <span
                   className={cn(
                     "shrink-0 pr-0.5 text-[11px] tabular-nums text-muted-foreground",
-                    !isDemo && !props.isOverlay && "group-hover:hidden group-focus-within:hidden",
+                    !isDemo && !props.isOverlay && "group-hover:hidden group-has-[:focus-visible]:hidden",
                   )}
                 >
                   {props.trees.ownedDocCount}
@@ -231,7 +245,7 @@ function SidebarBody({
                       e.stopPropagation();
                       props.onNewFolderClick();
                     }}
-                    className="hidden size-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-background/80 hover:text-foreground group-hover:inline-flex group-focus-within:inline-flex"
+                    className="hidden size-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-background/80 hover:text-foreground group-hover:inline-flex group-has-[:focus-visible]:inline-flex"
                   >
                     <Plus className="size-3.5" aria-hidden />
                   </button>
@@ -252,6 +266,7 @@ function SidebarBody({
                 onNavigateDone={onNavigateDone}
                 isOverlay={props.isOverlay}
                 isDemo={isDemo}
+                dropTargets={!props.isOverlay}
                 onNewSubfolder={props.onNewSubfolder}
                 onRenameFolder={props.onRenameFolder}
                 onMoveFolder={props.onMoveFolder}

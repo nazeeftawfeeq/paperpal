@@ -1,6 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronRight, Folder as FolderIcon, FolderPlus, Loader2, Plus, Search } from "lucide-react";
-import { toast } from "sonner";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  ChevronDown,
+  ChevronRight,
+  Folder as FolderIcon,
+  FolderPlus,
+  Home,
+  Loader2,
+  Plus,
+  Search,
+} from "lucide-react";
 
 import { Button } from "../../../components/ui/button";
 import {
@@ -12,70 +20,72 @@ import {
   DialogTitle,
 } from "../../../components/ui/dialog";
 import { Input } from "../../../components/ui/input";
-import { Skeleton } from "../../../components/ui/skeleton";
-import { createFolder, listFolders } from "../../../lib/api";
 import { apiErrorMessage } from "../../../lib/errors";
 import { cn } from "../../../lib/utils";
+import { foldForSearch, type FolderTrees, type IndexFolderNode } from "../libraryIndex";
 
 export type MoveModalProps = {
   open: boolean;
-  /** The folder that currently contains the item (or null for root). */
-  currentFolderId: number | null;
-  /** Folders that cannot be chosen as destinations (e.g. a folder being moved). */
-  disabledFolderIds?: number[];
+  /** "Move to folder" by default; e.g. `Move 3 items` for a bulk move. */
+  title?: string;
+  /** The user's folders, straight from the library index: opening makes no request. */
+  trees: FolderTrees;
+  /** Where the item(s) are now (null = My Library root), preselected when the dialog opens.
+   *  `undefined` when a bulk selection spans several folders. */
+  sourceFolderId?: number | null;
+  /** Folders that cannot be chosen (a moved folder and its subfolders). */
+  disabledFolderIds?: readonly number[];
   onClose: () => void;
-  onConfirm: (destFolderId: number | null) => Promise<void> | void;
+  onConfirm: (destFolderId: number | null) => Promise<unknown> | void;
+  /** Creates a folder (refreshing the index) and resolves with it. */
+  onCreateFolder: (name: string, parentId: number | null) => Promise<{ id: number; name: string }>;
 };
 
-type TreeNode = {
-  id: number | null;
-  name: string;
-  parent: number | null;
-  children: TreeNode[];
-  loaded: boolean;
-};
+const ROOT_KEY = "root" as const;
+type ExpandedKey = number | typeof ROOT_KEY;
 
-type ExpandedKey = number | "root";
-
-function updateNode(node: TreeNode, targetId: number, fn: (n: TreeNode) => TreeNode): TreeNode {
-  if (node.id === targetId) return fn(node);
-  if (!node.children.length) return node;
-  return {
-    ...node,
-    children: node.children.map((c) => updateNode(c, targetId, fn)),
-  };
+interface VisibleNode {
+  node: IndexFolderNode;
+  children: VisibleNode[];
 }
 
-function findNodeInTree(id: number | null, node: TreeNode): TreeNode | null {
-  if (node.id === id) return node;
-  for (const c of node.children) {
-    const got = findNodeInTree(id, c);
-    if (got) return got;
+function allFolderIds(nodes: readonly IndexFolderNode[], out: Set<ExpandedKey>): Set<ExpandedKey> {
+  for (const n of nodes) {
+    out.add(n.folder.id);
+    allFolderIds(n.children, out);
   }
-  return null;
+  return out;
+}
+
+/** Keeps folders whose name matches (with their ancestors), or everything when `q` is empty. */
+function filterNodes(nodes: readonly IndexFolderNode[], q: string): VisibleNode[] {
+  const out: VisibleNode[] = [];
+  for (const node of nodes) {
+    const children = filterNodes(node.children, q);
+    if (!q || foldForSearch(node.folder.name).includes(q) || children.length > 0) {
+      out.push({ node, children });
+    }
+  }
+  return out;
 }
 
 export default function MoveModal({
   open,
-  currentFolderId,
+  title = "Move to folder",
+  trees,
+  sourceFolderId,
   disabledFolderIds = [],
   onClose,
   onConfirm,
+  onCreateFolder,
 }: MoveModalProps) {
-  const [root, setRoot] = useState<TreeNode>({
-    id: null,
-    name: "My Library",
-    parent: null,
-    loaded: false,
-    children: [],
-  });
-  const [loadingTree, setLoadingTree] = useState(false);
-  const [expanded, setExpanded] = useState<Set<ExpandedKey>>(() => new Set(["root"]));
-  const [selected, setSelected] = useState<number | null>(currentFolderId ?? null);
+  const initialSelection = sourceFolderId ?? null;
+  const [expanded, setExpanded] = useState<Set<ExpandedKey>>(() => new Set([ROOT_KEY]));
+  const [selected, setSelected] = useState<number | null>(initialSelection);
   const [busy, setBusy] = useState(false);
   const [query, setQuery] = useState("");
 
-  // Inline "+ New folder" form state (replaces window.prompt).
+  // Inline "+ New folder" form (no native prompt).
   const [creatingParentId, setCreatingParentId] = useState<number | null | undefined>(undefined);
   const [newFolderName, setNewFolderName] = useState("");
   const [creatingFolder, setCreatingFolder] = useState(false);
@@ -83,63 +93,44 @@ export default function MoveModal({
 
   const searchRef = useRef<HTMLInputElement>(null);
   const newFolderInputRef = useRef<HTMLInputElement>(null);
+  const treesRef = useRef(trees);
+  useEffect(() => {
+    treesRef.current = trees;
+  });
 
-  const loadSubtree = useCallback(async (parentId: number | null): Promise<TreeNode[]> => {
-    const items = await listFolders(parentId);
-    const nodes: TreeNode[] = await Promise.all(
-      items.map(async (f) => ({
-        id: f.id,
-        name: f.name,
-        parent: f.parent ?? null,
-        loaded: true,
-        children: await loadSubtree(f.id),
-      })),
-    );
-    return nodes;
-  }, []);
-
-  const refreshTree = useCallback(async () => {
-    setLoadingTree(true);
-    try {
-      const children = await loadSubtree(null);
-      setRoot({ id: null, name: "My Library", parent: null, loaded: true, children });
-      const allKeys = new Set<ExpandedKey>(["root"]);
-      const collect = (nodes: TreeNode[]) => {
-        for (const n of nodes) {
-          if (n.id !== null) allKeys.add(n.id);
-          collect(n.children);
-        }
-      };
-      collect(children);
-      setExpanded(allKeys);
-    } catch (err) {
-      toast.error(apiErrorMessage(err, "Couldn't load folders."));
-    } finally {
-      setLoadingTree(false);
-    }
-  }, [loadSubtree]);
-
+  // Reset each time the dialog opens; every folder starts expanded (the tree is already in memory).
   useEffect(() => {
     if (!open) return;
-    setSelected(currentFolderId ?? null);
+    setSelected(initialSelection);
     setQuery("");
     setCreatingParentId(undefined);
     setNewFolderName("");
     setCreateError(null);
-    void refreshTree();
+    setExpanded(allFolderIds(treesRef.current.ownedRoots, new Set<ExpandedKey>([ROOT_KEY])));
     const frame = requestAnimationFrame(() => searchRef.current?.focus());
     return () => cancelAnimationFrame(frame);
-  }, [open, currentFolderId, refreshTree]);
+  }, [open, initialSelection]);
 
   useEffect(() => {
-    if (creatingParentId !== undefined) {
-      const frame = requestAnimationFrame(() => newFolderInputRef.current?.focus());
-      return () => cancelAnimationFrame(frame);
-    }
+    if (creatingParentId === undefined) return;
+    const frame = requestAnimationFrame(() => newFolderInputRef.current?.focus());
+    return () => cancelAnimationFrame(frame);
   }, [creatingParentId]);
 
-  const toggleExpand = (id: number | null) => {
-    const key: ExpandedKey = id === null ? "root" : id;
+  // A folder deleted elsewhere while the dialog is open falls back to the root.
+  const selectedFolder = selected === null ? null : (trees.byId.get(selected) ?? null);
+  const effectiveSelected =
+    selectedFolder && selectedFolder.my_role === "owner" ? selectedFolder.id : null;
+
+  const disabledSet = useMemo(() => new Set(disabledFolderIds), [disabledFolderIds]);
+  const q = foldForSearch(query.trim());
+  const visible = useMemo(() => filterNodes(trees.ownedRoots, q), [trees.ownedRoots, q]);
+
+  const nameOf = (id: number | null) =>
+    id === null ? "My Library" : (trees.byId.get(id)?.name ?? "Folder");
+  const alreadyHere = sourceFolderId !== undefined && effectiveSelected === (sourceFolderId ?? null);
+
+  const toggleExpand = (key: ExpandedKey) => {
     setExpanded((prev) => {
       const next = new Set(prev);
       if (next.has(key)) next.delete(key);
@@ -163,33 +154,12 @@ export default function MoveModal({
     setCreatingFolder(true);
     setCreateError(null);
     try {
-      const created = await createFolder(trimmed, creatingParentId);
-      const newNode: TreeNode = {
-        id: created.id,
-        name: created.name,
-        parent: creatingParentId,
-        loaded: true,
-        children: [],
-      };
-      if (creatingParentId === null) {
-        setRoot((prev) => ({
-          ...prev,
-          children: [...prev.children, newNode].sort((a, b) => a.name.localeCompare(b.name)),
-        }));
-      } else {
-        setRoot((prev) =>
-          updateNode(prev, creatingParentId, (node) => ({
-            ...node,
-            children: [...node.children, newNode].sort((a, b) => a.name.localeCompare(b.name)),
-          })),
-        );
-      }
-      const parentKey: ExpandedKey = creatingParentId === null ? "root" : creatingParentId;
+      const created = await onCreateFolder(trimmed, creatingParentId);
+      const parentKey: ExpandedKey = creatingParentId === null ? ROOT_KEY : creatingParentId;
       setExpanded((prev) => new Set(prev).add(parentKey));
       setSelected(created.id);
       setCreatingParentId(undefined);
       setNewFolderName("");
-      toast.success(`Created folder "${created.name}"`);
     } catch (err) {
       setCreateError(apiErrorMessage(err, "Couldn't create folder."));
     } finally {
@@ -197,125 +167,117 @@ export default function MoveModal({
     }
   };
 
-  const filteredTree = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return root;
-
-    const filterNode = (n: TreeNode): TreeNode | null => {
-      const selfMatch = n.name.toLowerCase().includes(q) || n.id === null;
-      const childMatches = n.children.map(filterNode).filter(Boolean) as TreeNode[];
-      if (selfMatch || childMatches.length) {
-        return { ...n, children: childMatches };
-      }
-      return null;
-    };
-
-    return filterNode(root) ?? { ...root, children: [] };
-  }, [root, query]);
-
-  const disabledSet = useMemo(() => new Set(disabledFolderIds), [disabledFolderIds]);
-  const selectedName = selected === null ? root.name : findNodeInTree(selected, root)?.name ?? "Folder";
-  const creatingParentName =
-    creatingParentId === undefined
-      ? ""
-      : creatingParentId === null
-        ? root.name
-        : findNodeInTree(creatingParentId, root)?.name ?? "Folder";
-
   const handleSubmit = async () => {
     setBusy(true);
     try {
-      await onConfirm(selected ?? null);
+      await onConfirm(effectiveSelected);
       onClose();
     } finally {
       setBusy(false);
     }
   };
 
-  const renderNode = (node: TreeNode, depth = 0, ancestorDisabled = false) => {
-    const isRoot = node.id === null;
-    const key: ExpandedKey = isRoot ? "root" : node.id!;
-    const isExpanded = expanded.has(key) || !!query.trim();
-    const hasChildren = node.children.length > 0;
-    const isSelected = selected === node.id;
-    const disabled = ancestorDisabled || (!isRoot && disabledSet.has(node.id!));
+  const itemKeyDown = (e: React.KeyboardEvent, select: () => void) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      select();
+    }
+  };
+
+  const renderNode = ({ node, children }: VisibleNode, depth: number) => {
+    const { folder } = node;
+    const isExpanded = expanded.has(folder.id) || Boolean(q);
+    const hasChildren = children.length > 0;
+    const isSelected = effectiveSelected === folder.id;
+    const disabled = disabledSet.has(folder.id);
+    const isSource = sourceFolderId !== undefined && sourceFolderId === folder.id;
 
     return (
-      <div key={String(key)}>
+      <div key={folder.id} role="none">
         <div
           role="treeitem"
+          aria-level={depth + 1}
           aria-selected={isSelected}
+          aria-expanded={hasChildren ? isExpanded : undefined}
           aria-disabled={disabled || undefined}
-          onClick={() => !disabled && setSelected(node.id)}
-          title={disabled ? "Can't move into this folder" : undefined}
+          aria-label={folder.name}
+          tabIndex={disabled ? -1 : 0}
+          data-folder-id={folder.id}
+          onClick={() => !disabled && setSelected(folder.id)}
+          onKeyDown={(e) => !disabled && itemKeyDown(e, () => setSelected(folder.id))}
+          title={disabled ? "Can't move a folder into itself" : undefined}
           style={{ paddingLeft: `${depth * 18 + 6}px` }}
           className={cn(
-            "group flex items-center gap-1.5 rounded-md py-1.5 pr-1.5 text-sm transition-colors",
-            disabled
-              ? "cursor-not-allowed opacity-45"
-              : "cursor-pointer hover:bg-accent/70",
+            "group flex items-center gap-1.5 rounded-md py-1.5 pr-1.5 text-sm transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            disabled ? "cursor-not-allowed opacity-45" : "cursor-pointer hover:bg-accent/70",
             isSelected && !disabled && "bg-primary/10 font-medium text-primary hover:bg-primary/15",
           )}
         >
           <button
             type="button"
-            disabled={disabled || (!hasChildren && !isRoot)}
+            tabIndex={-1}
+            disabled={!hasChildren || Boolean(q)}
             onClick={(e) => {
               e.stopPropagation();
-              toggleExpand(node.id);
+              toggleExpand(folder.id);
             }}
-            aria-label={isExpanded ? "Collapse" : "Expand"}
+            aria-label={isExpanded ? `Collapse ${folder.name}` : `Expand ${folder.name}`}
             className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground disabled:opacity-0"
           >
-            {hasChildren || isRoot ? (
-              isExpanded ? (
+            {hasChildren &&
+              (isExpanded ? (
                 <ChevronDown className="size-3.5" aria-hidden />
               ) : (
                 <ChevronRight className="size-3.5" aria-hidden />
-              )
-            ) : null}
+              ))}
           </button>
 
           <FolderIcon
             className={cn(
               "size-4 shrink-0",
-              isSelected && !disabled ? "text-primary" : "text-muted-foreground",
+              isSelected && !disabled ? "text-primary" : "text-amber-600/80 dark:text-amber-400/80",
             )}
             aria-hidden
           />
-          <span className="min-w-0 flex-1 truncate">{node.name}</span>
+          <span className="min-w-0 flex-1 truncate">{folder.name}</span>
+          {isSource && (
+            <span className="shrink-0 text-[11px] font-normal text-muted-foreground">Current</span>
+          )}
 
           {!disabled && (
             <button
               type="button"
+              tabIndex={-1}
               onClick={(e) => {
                 e.stopPropagation();
-                startNewFolder(node.id);
+                startNewFolder(folder.id);
               }}
-              title={`New folder in ${node.name}`}
-              aria-label={`New folder in ${node.name}`}
-              className="inline-flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:bg-background hover:text-foreground"
+              title={`New folder in ${folder.name}`}
+              aria-label={`New folder in ${folder.name}`}
+              className="inline-flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 hover:bg-background hover:text-foreground"
             >
               <Plus className="size-3.5" aria-hidden />
             </button>
           )}
         </div>
 
-        {isExpanded &&
-          !disabled &&
-          node.children.map((child) => renderNode(child, depth + 1, disabled))}
+        {isExpanded && !disabled && hasChildren && (
+          <div role="group">{children.map((child) => renderNode(child, depth + 1))}</div>
+        )}
       </div>
     );
   };
+
+  const rootSelected = effectiveSelected === null;
+  const rootExpanded = expanded.has(ROOT_KEY) || Boolean(q);
+  const rootIsSource = sourceFolderId === null;
 
   return (
     <Dialog open={open} onOpenChange={(next) => !next && !busy && onClose()}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Move to folder</DialogTitle>
-          <DialogDescription>
-            Choose a destination folder or create a new one below.
-          </DialogDescription>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>Choose a destination folder or create a new one below.</DialogDescription>
         </DialogHeader>
 
         {/* Search + inline New folder button */}
@@ -338,8 +300,12 @@ export default function MoveModal({
             type="button"
             variant="outline"
             size="sm"
-            onClick={() => startNewFolder(selected)}
-            disabled={busy || creatingFolder || (selected !== null && disabledSet.has(selected))}
+            onClick={() => startNewFolder(effectiveSelected)}
+            disabled={
+              busy ||
+              creatingFolder ||
+              (effectiveSelected !== null && disabledSet.has(effectiveSelected))
+            }
             className="h-9 shrink-0"
           >
             <FolderPlus className="size-4" aria-hidden />
@@ -367,7 +333,7 @@ export default function MoveModal({
                     setCreatingParentId(undefined);
                   }
                 }}
-                placeholder={`New folder in ${creatingParentName}…`}
+                placeholder={`New folder in ${nameOf(creatingParentId)}…`}
                 aria-label="New folder name"
                 disabled={creatingFolder}
                 className="h-8 flex-1 text-xs"
@@ -394,40 +360,98 @@ export default function MoveModal({
           </form>
         )}
 
-        {/* Folder tree */}
+        {/* Folder tree, read from the library index */}
         <div
           role="tree"
           aria-label="Destination folders"
           className="max-h-64 min-h-44 overflow-y-auto rounded-lg border border-border bg-muted/25 p-1.5"
         >
-          {loadingTree && !root.loaded ? (
-            <div className="space-y-2 p-2" aria-busy aria-label="Loading folders">
-              <Skeleton className="h-6 w-36" />
-              <Skeleton className="ml-4 h-6 w-44" />
-              <Skeleton className="ml-4 h-6 w-32" />
-            </div>
-          ) : (
-            <>
-              {renderNode(filteredTree)}
-              {!filteredTree.children.length && query.trim() && (
-                <p className="py-6 text-center text-xs text-muted-foreground">
-                  No folders match &ldquo;{query.trim()}&rdquo;.
-                </p>
-              )}
-            </>
+          <div
+            role="treeitem"
+            aria-level={1}
+            aria-selected={rootSelected}
+            aria-expanded={visible.length > 0 ? rootExpanded : undefined}
+            aria-label="My Library"
+            tabIndex={0}
+            onClick={() => setSelected(null)}
+            onKeyDown={(e) => itemKeyDown(e, () => setSelected(null))}
+            className={cn(
+              "group flex cursor-pointer items-center gap-1.5 rounded-md py-1.5 pr-1.5 pl-1.5 text-sm transition-colors outline-none hover:bg-accent/70 focus-visible:ring-2 focus-visible:ring-ring",
+              rootSelected && "bg-primary/10 font-medium text-primary hover:bg-primary/15",
+            )}
+          >
+            <button
+              type="button"
+              tabIndex={-1}
+              disabled={visible.length === 0 || Boolean(q)}
+              onClick={(e) => {
+                e.stopPropagation();
+                toggleExpand(ROOT_KEY);
+              }}
+              aria-label={rootExpanded ? "Collapse My Library" : "Expand My Library"}
+              className="inline-flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground disabled:opacity-0"
+            >
+              {visible.length > 0 &&
+                (rootExpanded ? (
+                  <ChevronDown className="size-3.5" aria-hidden />
+                ) : (
+                  <ChevronRight className="size-3.5" aria-hidden />
+                ))}
+            </button>
+            <Home
+              className={cn("size-4 shrink-0", rootSelected ? "text-primary" : "text-muted-foreground")}
+              aria-hidden
+            />
+            <span className="min-w-0 flex-1 truncate">My Library</span>
+            {rootIsSource && (
+              <span className="shrink-0 text-[11px] font-normal text-muted-foreground">Current</span>
+            )}
+            <button
+              type="button"
+              tabIndex={-1}
+              onClick={(e) => {
+                e.stopPropagation();
+                startNewFolder(null);
+              }}
+              title="New folder in My Library"
+              aria-label="New folder in My Library"
+              className="inline-flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100 hover:bg-background hover:text-foreground"
+            >
+              <Plus className="size-3.5" aria-hidden />
+            </button>
+          </div>
+
+          {rootExpanded && visible.length > 0 && (
+            <div role="group">{visible.map((v) => renderNode(v, 1))}</div>
+          )}
+
+          {visible.length === 0 && q && (
+            <p className="py-6 text-center text-xs text-muted-foreground">
+              No folders match &ldquo;{query.trim()}&rdquo;.
+            </p>
           )}
         </div>
 
         <DialogFooter className="sm:items-center sm:justify-between">
-          <p className="truncate text-xs text-muted-foreground">
-            Destination:{" "}
-            <span className="font-medium text-foreground">{selectedName}</span>
+          <p className="truncate text-xs text-muted-foreground" aria-live="polite">
+            {alreadyHere ? (
+              "Already in this folder"
+            ) : (
+              <>
+                Destination:{" "}
+                <span className="font-medium text-foreground">{nameOf(effectiveSelected)}</span>
+              </>
+            )}
           </p>
           <div className="flex flex-col-reverse gap-2 sm:flex-row">
             <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
               Cancel
             </Button>
-            <Button type="button" disabled={busy} onClick={() => void handleSubmit()}>
+            <Button
+              type="button"
+              disabled={busy || alreadyHere}
+              onClick={() => void handleSubmit()}
+            >
               {busy && <Loader2 className="size-4 animate-spin" aria-hidden />}
               {busy ? "Moving…" : "Move here"}
             </Button>

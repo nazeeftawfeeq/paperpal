@@ -24,6 +24,7 @@ import {
 } from "../../lib/api";
 import { apiErrorMessage } from "../../lib/errors";
 import { buildFolderTrees } from "./libraryIndex";
+import { movedLabel, startMoveProgressToast } from "./moveProgress";
 import { isPdfFile } from "./libraryUtils";
 import type { ConfirmPrompt } from "./types";
 
@@ -236,9 +237,15 @@ export function useLibraryActions({
 
       if (docIds.length === 0 && folderIds.length === 0) return false;
 
+      const destName =
+        destFolderId === null ? "My Library" : (trees?.byId.get(destFolderId)?.name ?? "folder");
+      const counts = { docs: docIds.length, folders: folderIds.length };
+      const progress = startMoveProgressToast(counts, destName);
+      const tracked = <T>(promise: Promise<T>) => promise.finally(progress.tick);
+
       const [docResults, folderResults] = await Promise.all([
-        Promise.allSettled(docIds.map((id) => moveDocument(id, destFolderId))),
-        Promise.allSettled(folderIds.map((id) => moveFolder(id, destFolderId))),
+        Promise.allSettled(docIds.map((id) => tracked(moveDocument(id, destFolderId)))),
+        Promise.allSettled(folderIds.map((id) => tracked(moveFolder(id, destFolderId)))),
       ]);
 
       const pendingUnshareDocs: number[] = [];
@@ -275,7 +282,20 @@ export function useLibraryActions({
         }
       });
 
-      if (firstError) toast.error(firstError);
+      // The toast turns into the result once the list has refreshed, so both change together.
+      if (movedCount > 0) {
+        onClearSelection?.();
+        await refresh();
+      }
+      if (firstError) {
+        progress.error(
+          movedCount > 0 ? `${movedLabel(counts, movedCount, destName)}. ${firstError}` : firstError,
+        );
+      } else if (movedCount > 0) {
+        progress.success(movedLabel(counts, movedCount, destName));
+      } else {
+        progress.dismiss();
+      }
 
       const pendingTotal = pendingUnshareDocs.length + pendingUnshareFolders.length;
       if (pendingTotal > 0) {
@@ -305,39 +325,39 @@ export function useLibraryActions({
           confirmLabel: "Move and unshare",
           variant: "destructive",
           onConfirm: async () => {
+            const confirmCounts = {
+              docs: pendingUnshareDocs.length,
+              folders: pendingUnshareFolders.length,
+            };
+            const confirmProgress = startMoveProgressToast(confirmCounts, destName);
             const settled = await Promise.allSettled([
               ...pendingUnshareDocs.map((id) =>
-                moveDocument(id, destFolderId, { confirm_unshare: true }),
+                moveDocument(id, destFolderId, { confirm_unshare: true }).finally(
+                  confirmProgress.tick,
+                ),
               ),
               ...pendingUnshareFolders.map((id) =>
-                moveFolder(id, destFolderId, { confirm_unshare: true }),
+                moveFolder(id, destFolderId, { confirm_unshare: true }).finally(
+                  confirmProgress.tick,
+                ),
               ),
             ]);
-            const failed = settled.find((r) => r.status === "rejected");
-            if (failed && failed.status === "rejected") {
-              toast.error(apiErrorMessage(failed.reason, "Some items couldn't be moved."));
-            } else {
-              toast.success(isSingle ? (singleIsFolder ? "Folder moved" : "Document moved") : "Items moved");
-            }
+            const moved = settled.filter((r) => r.status === "fulfilled").length;
             onClearSelection?.();
             await refresh();
+            const failed = settled.find((r) => r.status === "rejected");
+            if (failed && failed.status === "rejected") {
+              const reason = apiErrorMessage(failed.reason, "Some items couldn't be moved.");
+              confirmProgress.error(
+                moved > 0 ? `${movedLabel(confirmCounts, moved, destName)}. ${reason}` : reason,
+              );
+            } else {
+              confirmProgress.success(movedLabel(confirmCounts, moved, destName));
+            }
           },
         });
-
-        if (movedCount > 0) await refresh();
-        return movedCount > 0;
       }
 
-      if (movedCount > 0) {
-        onClearSelection?.();
-        await refresh();
-        const isSingle = docIds.length + folderIds.length === 1;
-        if (isSingle) {
-          toast.success(folderIds.length === 1 ? "Folder moved" : "Document moved");
-        } else {
-          toast.success(`Moved ${movedCount} ${movedCount === 1 ? "item" : "items"}`);
-        }
-      }
       return movedCount > 0;
     },
     [index, onClearSelection, refresh],
