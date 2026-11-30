@@ -104,12 +104,25 @@ test.describe('Privacy page, logged out', () => {
     expect(foreign).toEqual([])
   })
 
-  test('the contact address is the configured one', async ({ page }) => {
+  test('the contact address is the configured one and scrolling to the bottom leaves no extra space below the footer', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
     await page.goto('/privacy#contact')
     const links = page.locator(`main a[href="mailto:${CONTACT}"]`)
     await expect(links.first()).toBeVisible()
     expect(await links.count()).toBeGreaterThanOrEqual(2) // "Your choices" and "Contact"
     await expect(page.getByRole('button', { name: `Copy ${CONTACT}` }).first()).toBeVisible()
+
+    // Positioned .sr-only spans must stay inside [data-legal-page] and never inflate documentElement.
+    const layout = await page.evaluate(() => ({
+      docScrollH: document.documentElement.scrollHeight,
+      docScrollTop: document.documentElement.scrollTop,
+      winH: window.innerHeight,
+      footerBottom: Math.round(document.querySelector('footer')!.getBoundingClientRect().bottom),
+    }))
+    expect(layout.docScrollH).toBeLessThanOrEqual(layout.winH)
+    expect(layout.docScrollTop).toBe(0)
+    expect(layout.footerBottom).toBeGreaterThanOrEqual(layout.winH - 2)
+    await expect(page.getByRole('banner')).toBeVisible()
   })
 
   test.describe('at phone size', () => {

@@ -109,9 +109,9 @@ export default function App() {
     <UsageProvider>
       <UploadQueueProvider>
         <TooltipProvider delayDuration={300}>
-          <div className="flex h-dvh flex-col overflow-hidden bg-background text-foreground">
+          <div className="relative flex h-dvh flex-col overflow-hidden bg-background text-foreground">
             <ShellBanners />
-            <div className="min-h-0 flex-1 overflow-hidden">
+            <div className="relative min-h-0 flex-1 overflow-hidden">
               <Outlet />
             </div>
             <Toaster theme={effectiveTheme === "dark" ? "dark" : "light"} />
