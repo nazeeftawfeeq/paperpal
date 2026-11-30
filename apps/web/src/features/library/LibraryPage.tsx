@@ -1,48 +1,471 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import {
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
+import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 
+import { useUploadQueue } from "../../contexts/useUploadQueue";
+import { useUsage } from "../../contexts/UsageContext";
+import { useUser } from "../../contexts/useUser";
 import { usePageTitle } from "../../hooks/usePageTitle";
 import { useViewport, type ViewportTier } from "../../hooks/useViewport";
-import type { Document } from "../../lib/api";
+import {
+  getDocument,
+  type Document,
+  type IndexDocument,
+  type IndexFolder,
+  type WebClip,
+} from "../../lib/api";
 import { useExports, type ExportOptions } from "../export/useExports";
 import { SettingsModal, type SettingsTab } from "../settings/SettingsModal";
 import { DocumentList } from "./DocumentList";
 import { InspectorPanel } from "./InspectorPanel";
 import { LibraryCommandPalette } from "./LibraryCommandPalette";
 import { LibraryDialogs, useLibraryDialogState } from "./LibraryDialogs";
+import {
+  buildFolderTrees,
+  folderAncestors,
+  folderPathLabel,
+  isNeedsAttention,
+  libraryRouteLabel,
+  parseLibraryRoute,
+  parseLibrarySort,
+  searchIndex,
+  selectContinueReading,
+  selectViewItems,
+  sortRows,
+  type HighlightRange,
+  type LibrarySort,
+} from "./libraryIndex";
+import {
+  readLibraryDensity,
+  readLibrarySort,
+  writeLibraryDensity,
+  writeLibrarySort,
+} from "./libraryPrefs";
 import { LibrarySidebar } from "./LibrarySidebar";
 import { LibraryTopBar } from "./LibraryTopBar";
-import { SemanticSearchResults } from "./SearchBar";
+import { indexDocToDocumentStub, rowKey } from "./libraryUtils";
+import { SearchBar, SemanticSearchResults } from "./SearchBar";
+import type { LibraryDensity, LibraryRow } from "./types";
+import { placeholderItemsForView } from "./uploads/queue";
 import { UploadTray } from "./uploads/UploadTray";
-import { VIEW_LABELS } from "./libraryUtils";
-import type { Row } from "./types";
-import { useLibraryData } from "./useLibraryData";
+import { useDocumentDetail } from "./useDocumentDetail";
+import { useLibraryActions } from "./useLibraryActions";
+import { useLibraryIndex } from "./useLibraryIndex";
+import { useLibrarySelection } from "./useLibrarySelection";
+import { useLibraryShortcuts } from "./useLibraryShortcuts";
+import { useSemanticSearch } from "./useSemanticSearch";
+import { useWebClips } from "./useWebClips";
+
+function sortWebClips(clips: readonly WebClip[], sort: LibrarySort): WebClip[] {
+  const ts = (iso: string) => {
+    const t = Date.parse(iso);
+    return Number.isFinite(t) ? t : 0;
+  };
+  const cmpStr = (a: string, b: string) =>
+    a.localeCompare(b, undefined, { sensitivity: "base", numeric: true });
+  return [...clips].sort((a, b) => {
+    switch (sort) {
+      case "added":
+        return ts(a.created_at) - ts(b.created_at);
+      case "title":
+        return cmpStr(a.title || a.domain, b.title || b.domain);
+      case "-title":
+        return cmpStr(b.title || b.domain, a.title || a.domain);
+      case "author":
+        return cmpStr(a.author || a.domain, b.author || b.domain);
+      case "-author":
+        return cmpStr(b.author || b.domain, a.author || a.domain);
+      case "-added":
+      default:
+        return ts(b.created_at) - ts(a.created_at);
+    }
+  });
+}
 
 export default function LibraryPage() {
   const navigate = useNavigate();
+  const location = useLocation();
+  const { folderId } = useParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+
   const viewport = useViewport();
-  const data = useLibraryData();
+  const { currentUser } = useUser();
+  const { usage } = useUsage();
+  const uploadQueue = useUploadQueue();
+
+  const libraryIndex = useLibraryIndex();
+  const semantic = useSemanticSearch();
   const dialogs = useLibraryDialogState();
   const exportsState = useExports();
 
+  const route = useMemo(
+    () => parseLibraryRoute(location.pathname, folderId),
+    [location.pathname, folderId],
+  );
+  const currentFolderId = route.kind === "folder" ? route.folderId : null;
+  const fromPath = `${location.pathname}${location.search}`;
+
+  const webClips = useWebClips(route.kind === "clips");
+
+  // Layout chrome state
   const [sidebarOpen, setSidebarOpen] = useState(() => !viewport.isOverlay);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [exportsOpen, setExportsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("profile");
+  const [density, setDensity] = useState<LibraryDensity>(() => readLibraryDensity());
+  const [searchActiveIndex, setSearchActiveIndex] = useState(-1);
 
   const openSettings = useCallback((tab: SettingsTab = "profile") => {
     setSettingsTab(tab);
     setSettingsOpen(true);
   }, []);
 
+  const handleDensityChange = useCallback((next: LibraryDensity) => {
+    setDensity(next);
+    writeLibraryDensity(next);
+  }, []);
+
   const prevTierRef = useRef<ViewportTier>(viewport.tier);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const listContainerRef = useRef<HTMLDivElement>(null);
   const filesInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
+  const citeRequestSeqRef = useRef(0);
 
+  // URL-backed query parameters
+  const rawQuery = searchParams.get("q") ?? "";
+  const deferredQuery = useDeferredValue(rawQuery);
+  const inFolderScope = route.kind === "folder" && searchParams.get("in") === "folder";
+  const includeSubfolders =
+    (route.kind === "library" || route.kind === "folder") &&
+    searchParams.get("subfolders") === "1";
+
+  const savedSort = useMemo(
+    () => readLibrarySort(currentUser?.id),
+    [currentUser?.id],
+  );
+  const defaultSort: LibrarySort =
+    route.kind === "reading" ? "-read" : (savedSort ?? "-added");
+  const effectiveSort = parseLibrarySort(searchParams.get("sort"), defaultSort);
+
+  const aiPaused = Boolean(usage && !usage.ai.enabled);
+  const isTextSearching = deferredQuery.trim().length > 0 && !semantic.showing;
+  const isSearching = rawQuery.trim().length > 0 || semantic.showing;
+
+  // Derived folder trees, breadcrumbs & counts from the single library index
+  const trees = useMemo(
+    () =>
+      buildFolderTrees(
+        libraryIndex.index?.folders ?? [],
+        libraryIndex.index?.documents ?? [],
+      ),
+    [libraryIndex.index],
+  );
+
+  const crumbs = useMemo(
+    () =>
+      route.kind === "folder" ? folderAncestors(route.folderId, trees.byId) : [],
+    [route, trees.byId],
+  );
+
+  const currentFolder =
+    route.kind === "folder" ? (trees.byId.get(route.folderId) ?? null) : null;
+
+  const attentionCount = useMemo(
+    () => (libraryIndex.index?.documents ?? []).filter((d) => isNeedsAttention(d)).length,
+    [libraryIndex.index],
+  );
+
+  const continueReading = useMemo(() => {
+    if (route.kind !== "library" || !libraryIndex.index || isSearching) return null;
+    const result = selectContinueReading(libraryIndex.index, 3);
+    return result.items.length > 0 ? result : null;
+  }, [isSearching, libraryIndex.index, route.kind]);
+
+  const hasSubfolders = useMemo(() => {
+    if (route.kind === "library") return trees.ownedRoots.length > 0;
+    if (route.kind === "folder") {
+      return (trees.nodeById.get(route.folderId)?.children.length ?? 0) > 0;
+    }
+    return false;
+  }, [route, trees]);
+
+  // Compute rows (global search vs clips vs route view) + placeholder deduplication
+  const { visibleRows, placeholders, searchFolderRanges, searchDocRanges } = useMemo(() => {
+    const idx = libraryIndex.index;
+    const scopeFolderIds =
+      inFolderScope && route.kind === "folder"
+        ? trees.descendantFolderIds(route.folderId)
+        : null;
+
+    let rawRows: LibraryRow[] = [];
+    let folderRanges: Map<number, readonly HighlightRange[]> | undefined;
+    let docRanges:
+      | Map<number, { title: readonly HighlightRange[]; author: readonly HighlightRange[] }>
+      | undefined;
+
+    if (isTextSearching && idx) {
+      const result = searchIndex(idx, deferredQuery, scopeFolderIds);
+      folderRanges = new Map();
+      docRanges = new Map();
+      rawRows = [
+        ...result.folders.map((m): LibraryRow => {
+          folderRanges!.set(m.folder.id, m.nameRanges);
+          return { kind: "folder", folder: m.folder };
+        }),
+        ...result.documents.map((m): LibraryRow => {
+          docRanges!.set(m.doc.id, {
+            title: m.titleRanges,
+            author: m.authorRanges,
+          });
+          return { kind: "doc", doc: m.doc };
+        }),
+      ];
+    } else if (route.kind === "clips") {
+      rawRows = sortWebClips(webClips.clips, effectiveSort).map(
+        (clip): LibraryRow => ({ kind: "webclip", clip }),
+      );
+    } else if (idx) {
+      const items = selectViewItems(idx, route, { includeSubfolders, trees });
+      const sorted = sortRows(items.folders, items.documents, effectiveSort);
+      rawRows = [
+        ...sorted.folders.map((folder): LibraryRow => ({ kind: "folder", folder })),
+        ...sorted.documents.map((doc): LibraryRow => ({ kind: "doc", doc })),
+      ];
+    }
+
+    // Active upload placeholders disappear once the real document reaches a terminal state
+    // (`completed` or `failed`) in the index; while still non-terminal, suppress the duplicate
+    // DocumentRow so the live 4-step StepBar renders once.
+    const terminalDocIds = new Set<number>();
+    if (idx) {
+      for (const d of idx.documents) {
+        if (d.processing_status === "completed" || d.processing_status === "failed") {
+          terminalDocIds.add(d.id);
+        }
+      }
+    }
+
+    const activePlaceholders = placeholderItemsForView(uploadQueue.items, {
+      route,
+      existingDocIds: terminalDocIds,
+      query: isTextSearching ? deferredQuery : "",
+      includeSubfolders,
+      descendantFolderIds:
+        route.kind === "folder" ? trees.descendantFolderIds(route.folderId) : null,
+      inFolderScope,
+    });
+
+    const activePlaceholderDocIds = new Set<number>();
+    for (const p of activePlaceholders) {
+      if (p.docId !== null) activePlaceholderDocIds.add(p.docId);
+    }
+
+    const dedupedRows =
+      activePlaceholderDocIds.size === 0
+        ? rawRows
+        : rawRows.filter(
+            (r) =>
+              !(
+                r.kind === "doc" &&
+                activePlaceholderDocIds.has(r.doc.id) &&
+                r.doc.processing_status !== "completed" &&
+                r.doc.processing_status !== "failed"
+              ),
+          );
+
+    return {
+      visibleRows: dedupedRows,
+      placeholders: activePlaceholders,
+      searchFolderRanges: folderRanges,
+      searchDocRanges: docRanges,
+    };
+  }, [
+    deferredQuery,
+    effectiveSort,
+    inFolderScope,
+    includeSubfolders,
+    isTextSearching,
+    libraryIndex.index,
+    route,
+    trees,
+    uploadQueue.items,
+    webClips.clips,
+  ]);
+
+  const orderedKeys = useMemo(() => visibleRows.map(rowKey), [visibleRows]);
+  const selection = useLibrarySelection(orderedKeys);
+
+  const rowByKey = useMemo(() => {
+    const map = new Map<string, LibraryRow>();
+    for (const r of visibleRows) map.set(rowKey(r), r);
+    return map;
+  }, [visibleRows]);
+
+  const focusedRow = selection.focusedKey ? (rowByKey.get(selection.focusedKey) ?? null) : null;
+  const focusedIndexDoc = focusedRow?.kind === "doc" ? focusedRow.doc : null;
+  const focusedWebClip = focusedRow?.kind === "webclip" ? focusedRow.clip : null;
+
+  // Lazy detail cache for InspectorPanel
+  const docDetail = useDocumentDetail(focusedIndexDoc, {
+    enabled: inspectorOpen && Boolean(focusedIndexDoc),
+    generatedAt: libraryIndex.index?.generated_at ?? "",
+    sharesVersion: dialogs.sharesVersion,
+  });
+
+  const inspectorDoc: Document | null = useMemo(() => {
+    if (!focusedIndexDoc) return null;
+    if (docDetail.doc && docDetail.doc.id === focusedIndexDoc.id) return docDetail.doc;
+    return indexDocToDocumentStub(
+      focusedIndexDoc,
+      folderPathLabel(focusedIndexDoc.folder, trees.byId),
+    );
+  }, [docDetail.doc, focusedIndexDoc, trees.byId]);
+
+  // Actions hook
+  const actions = useLibraryActions({
+    index: libraryIndex.index,
+    refresh: libraryIndex.refresh,
+    patchDocument: libraryIndex.patchDocument,
+    patchFolder: libraryIndex.patchFolder,
+    onClearSelection: selection.clearSelection,
+  });
+
+  // Bulk selection breakdown
+  const selectionSummary = useMemo(() => {
+    const docIds: number[] = [];
+    const folderIds: number[] = [];
+    const ownedDocIds: number[] = [];
+    const ownedFolderIds: number[] = [];
+    const clipIds: number[] = [];
+    let ownedCount = 0;
+    let sharedCount = 0;
+
+    for (const key of selection.selectedKeys) {
+      const row = rowByKey.get(key);
+      if (!row) continue;
+      if (row.kind === "doc") {
+        docIds.push(row.doc.id);
+        if (row.doc.my_role === "owner") {
+          ownedDocIds.push(row.doc.id);
+          ownedCount += 1;
+        } else {
+          sharedCount += 1;
+        }
+      } else if (row.kind === "folder") {
+        folderIds.push(row.folder.id);
+        if (row.folder.my_role === "owner") {
+          ownedFolderIds.push(row.folder.id);
+          ownedCount += 1;
+        } else {
+          sharedCount += 1;
+        }
+      } else {
+        clipIds.push(row.clip.id);
+        ownedCount += 1;
+      }
+    }
+
+    return {
+      docIds,
+      folderIds,
+      ownedDocIds,
+      ownedFolderIds,
+      clipIds,
+      ownedCount,
+      sharedCount,
+    };
+  }, [rowByKey, selection.selectedKeys]);
+
+  // Attention retryable docs
+  const retryableAttentionDocIds = useMemo(() => {
+    if (route.kind !== "attention") return [];
+    const ids: number[] = [];
+    for (const row of visibleRows) {
+      if (
+        row.kind === "doc" &&
+        row.doc.my_role === "owner" &&
+        (row.doc.processing_status === "failed" ||
+          (row.doc.processing_status === "completed" && row.doc.ai_skipped))
+      ) {
+        ids.push(row.doc.id);
+      }
+    }
+    return ids;
+  }, [route.kind, visibleRows]);
+
+  const {
+    focusedKey,
+    selectedKeys,
+    focusKey,
+    toggleSelect,
+    selectRange,
+    selectAll,
+    toggleSelectAll,
+    clearSelection,
+    moveFocus,
+  } = selection;
+  const { clear: clearSemantic, run: runSemantic } = semantic;
+  const {
+    setCreateFolderTarget,
+    setRenameFolderTarget,
+    setRenameDocTarget,
+    setMoveFolderTarget,
+    setMoveDocTarget,
+    setMoveBulkOpen,
+    setShareTarget,
+    setCiteDoc,
+    setExportDoc,
+  } = dialogs;
+  const { setCachedDoc } = docDetail;
+  const { patchDocument, refresh: refreshIndex } = libraryIndex;
+  const {
+    uploadFiles,
+    uploadFolderFiles,
+    deleteItems,
+    removeShared,
+    retryProcessing,
+    retryAllAttention,
+    cancelProcessing,
+    trackRetriedDocument,
+    dismissConfirm: dismissActionConfirm,
+  } = actions;
+  const {
+    requestDeleteClip,
+    requestBulkDeleteClips,
+    dismissConfirm: dismissClipConfirm,
+  } = webClips;
+
+  const docDetailDocRef = useRef<Document | null>(docDetail.doc);
+  docDetailDocRef.current = docDetail.doc;
+
+  // Reset transient view state when navigating between routes
+  const prevPathRef = useRef(location.pathname);
+  useEffect(() => {
+    if (prevPathRef.current === location.pathname) return;
+    prevPathRef.current = location.pathname;
+    clearSelection();
+    focusKey(null);
+    clearSemantic();
+    setSearchActiveIndex(-1);
+  }, [clearSelection, clearSemantic, focusKey, location.pathname]);
+
+  // Reset search active highlight whenever the query text or folder scope changes
+  useEffect(() => {
+    setSearchActiveIndex(-1);
+  }, [inFolderScope, rawQuery]);
+
+  // Responsive tier transitions: on 900–1199px Inspector is a right overlay Sheet so it NEVER slams Sidebar shut
   useEffect(() => {
     const prev = prevTierRef.current;
     if (prev === viewport.tier) return;
@@ -53,40 +476,575 @@ export default function LibraryPage() {
     } else if (prev === "phone" || prev === "tablet-narrow") {
       setSidebarOpen(true);
       setInspectorOpen(false);
-    } else if (!viewport.canDockBoth) {
-      setSidebarOpen((open) => (inspectorOpen ? false : open));
     }
-  }, [viewport.tier, viewport.isOverlay, viewport.canDockBoth, inspectorOpen]);
+  }, [viewport.tier, viewport.isOverlay]);
 
-  const setSidebar = useCallback((next: boolean) => {
-    setSidebarOpen(next);
-    if (next && !viewport.canDockBoth) setInspectorOpen(false);
-  }, [viewport.canDockBoth]);
+  const setSidebar = useCallback(
+    (next: boolean) => {
+      setSidebarOpen(next);
+      if (next && viewport.isOverlay) setInspectorOpen(false);
+    },
+    [viewport.isOverlay],
+  );
 
-  const setInspector = useCallback((next: boolean) => {
-    setInspectorOpen(next);
-    if (next && !viewport.canDockBoth) setSidebarOpen(false);
-  }, [viewport.canDockBoth]);
+  const setInspector = useCallback(
+    (next: boolean) => {
+      setInspectorOpen(next);
+      if (next && viewport.isOverlay) setSidebarOpen(false);
+    },
+    [viewport.isOverlay],
+  );
 
-  const handleInspectRow = useCallback((row: Row) => {
-    data.focusRow(row);
-    setInspector(true);
-  }, [data, setInspector]);
+  // URL param mutators (replace history so typing/toggling never pollutes back stack)
+  const handleQueryChange = useCallback(
+    (next: string) => {
+      if (semantic.showing) semantic.clear();
+      setSearchParams(
+        (prev) => {
+          const p = new URLSearchParams(prev);
+          if (next.length > 0) {
+            p.set("q", next);
+          } else {
+            p.delete("q");
+            p.delete("in");
+          }
+          return p;
+        },
+        { replace: true },
+      );
+    },
+    [semantic, setSearchParams],
+  );
 
+  const handleClearSearch = useCallback(() => {
+    if (semantic.showing) semantic.clear();
+    setSearchActiveIndex(-1);
+    setSearchParams(
+      (prev) => {
+        if (!prev.has("q") && !prev.has("in")) return prev;
+        const p = new URLSearchParams(prev);
+        p.delete("q");
+        p.delete("in");
+        return p;
+      },
+      { replace: true },
+    );
+  }, [semantic, setSearchParams]);
+
+  const handleToggleFolderScope = useCallback(() => {
+    setSearchParams(
+      (prev) => {
+        const p = new URLSearchParams(prev);
+        if (p.get("in") === "folder") p.delete("in");
+        else p.set("in", "folder");
+        return p;
+      },
+      { replace: true },
+    );
+  }, [setSearchParams]);
+
+  const handleToggleSubfolders = useCallback(() => {
+    setSearchParams(
+      (prev) => {
+        const p = new URLSearchParams(prev);
+        if (p.get("subfolders") === "1") p.delete("subfolders");
+        else p.set("subfolders", "1");
+        return p;
+      },
+      { replace: true },
+    );
+  }, [setSearchParams]);
+
+  const handleSortChange = useCallback(
+    (next: LibrarySort) => {
+      if (next !== "-read") {
+        writeLibrarySort(currentUser?.id, next);
+      }
+      setSearchParams(
+        (prev) => {
+          const p = new URLSearchParams(prev);
+          p.set("sort", next);
+          return p;
+        },
+        { replace: true },
+      );
+    },
+    [currentUser?.id, setSearchParams],
+  );
+
+  // Navigation helpers
+  const openFolder = useCallback(
+    (targetFolderId: number) => {
+      navigate(`/library/f/${targetFolderId}`);
+    },
+    [navigate],
+  );
+
+  const openDocument = useCallback(
+    (docId: number) => {
+      navigate(`/doc/${docId}`, { state: { from: fromPath } });
+    },
+    [fromPath, navigate],
+  );
+
+  const openWebClip = useCallback((clip: WebClip) => {
+    window.open(clip.url, "_blank", "noopener,noreferrer");
+  }, []);
+
+  const openRow = useCallback(
+    (row: LibraryRow) => {
+      if (row.kind === "folder") openFolder(row.folder.id);
+      else if (row.kind === "doc") openDocument(row.doc.id);
+      else openWebClip(row.clip);
+    },
+    [openDocument, openFolder, openWebClip],
+  );
+
+  // Hybrid click preview: auto-opens docked Inspector on desktop (>= 1200px), updates live if already open
+  const handlePreviewRow = useCallback(
+    (key: string) => {
+      focusKey(key);
+      if (viewport.canDockBoth) {
+        setInspectorOpen(true);
+      }
+    },
+    [focusKey, viewport.canDockBoth],
+  );
+
+  const handleInspectFolder = useCallback(
+    (folder: IndexFolder) => {
+      focusKey(`folder:${folder.id}`);
+      setInspector(true);
+    },
+    [focusKey, setInspector],
+  );
+
+  const handleInspectDoc = useCallback(
+    (doc: IndexDocument) => {
+      focusKey(`doc:${doc.id}`);
+      setInspector(true);
+    },
+    [focusKey, setInspector],
+  );
+
+  const handleInspectWebClip = useCallback(
+    (clip: WebClip) => {
+      focusKey(`webclip:${clip.id}`);
+      setInspector(true);
+    },
+    [focusKey, setInspector],
+  );
+
+  // Cite dialog: open immediately with stub/cached doc and hydrate full metadata in background
+  const handleOpenCite = useCallback(
+    (doc: IndexDocument) => {
+      const seq = ++citeRequestSeqRef.current;
+      const cached = docDetailDocRef.current;
+      const initial =
+        cached && cached.id === doc.id
+          ? cached
+          : indexDocToDocumentStub(doc, folderPathLabel(doc.folder, trees.byId));
+      setCiteDoc(initial);
+
+      if (!cached || cached.id !== doc.id) {
+        void getDocument(doc.id)
+          .then((full) => {
+            if (seq !== citeRequestSeqRef.current) return;
+            setCachedDoc(full);
+            setCiteDoc((cur) => (cur && cur.id === full.id ? full : cur));
+          })
+          .catch(() => {
+            /* CitationsModal still loads citations by doc.id cleanly */
+          });
+      }
+    },
+    [setCachedDoc, setCiteDoc, trees.byId],
+  );
+
+  const handleOpenCiteFromDocument = useCallback(
+    (doc: Document) => {
+      citeRequestSeqRef.current += 1;
+      setCiteDoc(doc);
+    },
+    [setCiteDoc],
+  );
+
+  const handleDocumentMetadataUpdated = useCallback(
+    (updated: Document) => {
+      setCachedDoc(updated);
+      patchDocument(updated.id, {
+        extracted_title: updated.extracted_title ?? "",
+        author: updated.author ?? "",
+        publication_year: updated.publication_year ?? null,
+        journal: updated.journal ?? "",
+        doi: updated.doi ?? "",
+        updated_at: updated.updated_at,
+      });
+    },
+    [patchDocument, setCachedDoc],
+  );
+
+  const handleStartExport = useCallback(
+    async (doc: IndexDocument, options: ExportOptions) => {
+      await exportsState.start(doc.id, doc.extracted_title || doc.title, options);
+      setExportsOpen(true);
+      toast.success("Export started");
+    },
+    [exportsState],
+  );
+
+  const handleExportFromDocument = useCallback(
+    (doc: Document) => {
+      const idxDoc = libraryIndex.index?.documents.find((d) => d.id === doc.id);
+      if (idxDoc) {
+        setExportDoc(idxDoc);
+      } else {
+        setExportDoc({
+          id: doc.id,
+          title: doc.title,
+          extracted_title: doc.extracted_title ?? "",
+          author: doc.author ?? "",
+          publication_year: doc.publication_year ?? null,
+          journal: doc.journal ?? "",
+          doi: doc.doi ?? "",
+          folder: doc.folder ?? null,
+          created_at: doc.created_at,
+          updated_at: doc.updated_at,
+          my_role: doc.my_role === "commenter" || doc.my_role === "viewer" ? doc.my_role : "owner",
+          is_shared: Boolean(doc.is_shared),
+          owner_name: doc.owner_display_name ?? null,
+          processing_status: doc.processing_status ?? "completed",
+          ai_skipped: Boolean(doc.ai_skipped),
+          processing_error: doc.processing_error ?? "",
+          page_count: doc.page_count,
+          size_bytes: doc.size_bytes,
+          last_read_at: null,
+          last_read_page: null,
+          annotation_count: 0,
+          has_note: false,
+        });
+      }
+    },
+    [libraryIndex.index, setExportDoc],
+  );
+
+  // Upload target resolution
+  const uploadTargetFolderId =
+    route.kind === "folder" && currentFolder?.my_role === "owner" ? currentFolder.id : null;
+  const redirectOnUploadAccepted = useMemo(
+    () =>
+      route.kind === "shared" ||
+      route.kind === "clips" ||
+      (route.kind === "folder" && currentFolder?.my_role !== "owner")
+        ? () => navigate("/library")
+        : undefined,
+    [currentFolder?.my_role, navigate, route.kind],
+  );
+
+  const handleUploadFiles = useCallback(
+    async (files: File[]) => {
+      await uploadFiles(files, uploadTargetFolderId, {
+        onAccepted: redirectOnUploadAccepted,
+      });
+    },
+    [redirectOnUploadAccepted, uploadFiles, uploadTargetFolderId],
+  );
+
+  const handleUploadFolderFiles = useCallback(
+    async (files: File[]) => {
+      await uploadFolderFiles(files, uploadTargetFolderId, {
+        onAccepted: redirectOnUploadAccepted,
+      });
+    },
+    [redirectOnUploadAccepted, uploadFolderFiles, uploadTargetFolderId],
+  );
+
+  // Folder & item action handlers
+  const handleNewFolderAtCurrent = useCallback(() => {
+    const ownedCurrent =
+      route.kind === "folder" && currentFolder?.my_role === "owner" ? currentFolder : null;
+    setCreateFolderTarget({
+      parentId: ownedCurrent?.id ?? null,
+      parentName: ownedCurrent?.name,
+    });
+  }, [currentFolder, route.kind, setCreateFolderTarget]);
+
+  const handleNewSubfolder = useCallback(
+    (folder: IndexFolder) => {
+      setCreateFolderTarget({
+        parentId: folder.id,
+        parentName: folder.name,
+      });
+    },
+    [setCreateFolderTarget],
+  );
+
+  const handleShareFolder = useCallback(
+    (folder: IndexFolder) => {
+      setShareTarget({
+        kind: "folder",
+        id: folder.id,
+        name: folder.name,
+        readOnly: folder.my_role !== "owner",
+      });
+    },
+    [setShareTarget],
+  );
+
+  const handleDeleteFolder = useCallback(
+    (folder: IndexFolder) => {
+      deleteItems(
+        { folderIds: [folder.id] },
+        {
+          currentFolderId,
+          onCurrentFolderDeleted: () => navigate("/library"),
+        },
+      );
+    },
+    [currentFolderId, deleteItems, navigate],
+  );
+
+  const handleDeleteDoc = useCallback(
+    (doc: Pick<IndexDocument | Document, "id">) => {
+      deleteItems({ docIds: [doc.id] });
+    },
+    [deleteItems],
+  );
+
+  const handleRemoveShared = useCallback(
+    (kind: "folder" | "document", id: number, label: string) => {
+      removeShared(kind, id, label, () => {
+        if (kind === "folder" && currentFolderId === id) {
+          navigate("/library/shared");
+        }
+      });
+    },
+    [currentFolderId, navigate, removeShared],
+  );
+
+  const handleDeleteWebClip = useCallback(
+    (clip: WebClip) => {
+      requestDeleteClip(clip, () => {
+        focusKey(null);
+      });
+    },
+    [focusKey, requestDeleteClip],
+  );
+
+  const handleRetryProcessing = useCallback(
+    (id: number) => {
+      void retryProcessing(id);
+    },
+    [retryProcessing],
+  );
+
+  const handleCancelProcessing = useCallback(
+    (id: number) => {
+      void cancelProcessing(id);
+    },
+    [cancelProcessing],
+  );
+
+  const handleBulkDelete = useCallback(() => {
+    if (
+      selectionSummary.clipIds.length > 0 &&
+      selectionSummary.docIds.length === 0 &&
+      selectionSummary.folderIds.length === 0
+    ) {
+      requestBulkDeleteClips(selectionSummary.clipIds, clearSelection);
+      return;
+    }
+    deleteItems(
+      { docIds: selectionSummary.docIds, folderIds: selectionSummary.folderIds },
+      {
+        currentFolderId,
+        onCurrentFolderDeleted: () => navigate("/library"),
+      },
+    );
+  }, [
+    clearSelection,
+    currentFolderId,
+    deleteItems,
+    navigate,
+    requestBulkDeleteClips,
+    selectionSummary,
+  ]);
+
+  // Semantic search runner
+  const runSemanticForCurrentQuery = useCallback(
+    (overrideQuery?: string) => {
+      const q = (overrideQuery ?? rawQuery).trim();
+      if (!q || aiPaused) return;
+      if (overrideQuery !== undefined && overrideQuery !== rawQuery) {
+        setSearchParams(
+          (prev) => {
+            const p = new URLSearchParams(prev);
+            p.set("q", q);
+            return p;
+          },
+          { replace: true },
+        );
+      }
+      const scopeId = inFolderScope && route.kind === "folder" ? route.folderId : null;
+      void runSemantic(q, scopeId);
+    },
+    [aiPaused, inFolderScope, rawQuery, route, runSemantic, setSearchParams],
+  );
+
+  // Input-attached keyboard navigation inside SearchBar (aria-activedescendant)
+  const activeDescendantId = useMemo(() => {
+    if (!isTextSearching || searchActiveIndex < 0) return undefined;
+    if (searchActiveIndex === 0) return "search-option-semantic";
+    return `search-option-${searchActiveIndex}`;
+  }, [isTextSearching, searchActiveIndex]);
+
+  const scrollSearchOptionIntoView = useCallback((idx: number) => {
+    const id = idx === 0 ? "search-option-semantic" : `search-option-${idx}`;
+    const el = listContainerRef.current?.querySelector<HTMLElement>(`#${id}`);
+    el?.scrollIntoView({ block: "nearest" });
+  }, []);
+
+  const handleSearchKeyDown = useCallback(
+    (e: KeyboardEvent<HTMLInputElement>) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        if (semantic.showing || rawQuery.length > 0) {
+          handleClearSearch();
+        } else {
+          searchInputRef.current?.blur();
+        }
+        return;
+      }
+
+      if (!rawQuery.trim()) return;
+
+      if (e.key === "ArrowDown" && isTextSearching) {
+        e.preventDefault();
+        const maxIdx = visibleRows.length;
+        setSearchActiveIndex((prev) => {
+          const minIdx = aiPaused && maxIdx > 0 ? 1 : 0;
+          const next = prev < 0 ? minIdx : Math.min(maxIdx, prev + 1);
+          window.requestAnimationFrame(() => scrollSearchOptionIntoView(next));
+          return next;
+        });
+        return;
+      }
+
+      if (e.key === "ArrowUp" && isTextSearching) {
+        e.preventDefault();
+        setSearchActiveIndex((prev) => {
+          const minIdx = aiPaused ? 1 : 0;
+          const next = prev <= minIdx ? -1 : prev - 1;
+          if (next >= 0) window.requestAnimationFrame(() => scrollSearchOptionIntoView(next));
+          return next;
+        });
+        return;
+      }
+
+      if (e.key === "Enter") {
+        e.preventDefault();
+        if (isTextSearching && searchActiveIndex > 0) {
+          const target = visibleRows[searchActiveIndex - 1];
+          if (target) openRow(target);
+          return;
+        }
+        if (!aiPaused) {
+          runSemanticForCurrentQuery();
+        }
+      }
+    },
+    [
+      aiPaused,
+      handleClearSearch,
+      isTextSearching,
+      openRow,
+      rawQuery,
+      runSemanticForCurrentQuery,
+      scrollSearchOptionIntoView,
+      searchActiveIndex,
+      semantic.showing,
+      visibleRows,
+    ],
+  );
+
+  // Global keyboard shortcuts (§5.9)
   const handleEscape = useCallback(() => {
-    if (data.selectedItems.length > 0) data.clearSelection();
-    else if (data.showingSemantic) data.clearSemanticSearch();
+    if (selectedKeys.size > 0) clearSelection();
+    else if (semantic.showing) clearSemantic();
+    else if (rawQuery.trim().length > 0) handleClearSearch();
     else if (inspectorOpen) setInspectorOpen(false);
-  }, [data, inspectorOpen]);
+  }, [clearSelection, clearSemantic, handleClearSearch, inspectorOpen, rawQuery, selectedKeys.size, semantic.showing]);
 
-  const handleStartExport = useCallback(async (doc: Document, options: ExportOptions) => {
-    await exportsState.start(doc.id, doc.extracted_title || doc.title, options);
-    setExportsOpen(true);
-    toast.success("Export started");
-  }, [exportsState]);
+  const handleMoveFocus = useCallback(
+    (delta: 1 | -1) => {
+      moveFocus(delta, listContainerRef.current);
+    },
+    [moveFocus],
+  );
 
-  const folderLabel = data.crumbs[data.crumbs.length - 1]?.name || VIEW_LABELS[data.viewMode];
+  const handleToggleSelectFocused = useCallback(() => {
+    if (!focusedKey) return;
+    const idx = orderedKeys.indexOf(focusedKey);
+    toggleSelect(focusedKey, idx >= 0 ? idx : undefined);
+  }, [focusedKey, orderedKeys, toggleSelect]);
+
+  const handleOpenFocused = useCallback(() => {
+    if (focusedRow) openRow(focusedRow);
+  }, [focusedRow, openRow]);
+
+  const handleCiteFocused = useCallback(() => {
+    if (focusedIndexDoc) handleOpenCite(focusedIndexDoc);
+  }, [focusedIndexDoc, handleOpenCite]);
+
+  useLibraryShortcuts({
+    paletteOpen,
+    onPaletteOpenChange: setPaletteOpen,
+    onFocusSearch: () => searchInputRef.current?.focus(),
+    onMoveFocus: handleMoveFocus,
+    onOpenFocused: handleOpenFocused,
+    onToggleSelectFocused: handleToggleSelectFocused,
+    onSelectAll: selectAll,
+    onToggleInspector: () => setInspector(!inspectorOpen),
+    onCiteFocused: handleCiteFocused,
+    onEscape: handleEscape,
+    hasFocusedRow: Boolean(focusedRow),
+  });
+
+  // Page title & folder label
+  const folderLabel =
+    crumbs[crumbs.length - 1]?.name || libraryRouteLabel(route);
   usePageTitle(folderLabel);
+
+  const listLoading = route.kind === "clips" ? webClips.loading : libraryIndex.loading;
+  const listError = route.kind === "clips" ? webClips.error : libraryIndex.error;
+  const retryLoad = useCallback(() => {
+    if (route.kind === "clips") void webClips.refresh();
+    else void refreshIndex();
+  }, [refreshIndex, route.kind, webClips]);
+
+  const semanticScopeLabel =
+    semantic.activeFolderId !== null
+      ? (trees.byId.get(semantic.activeFolderId)?.name ?? null)
+      : null;
+
+  const activeConfirm = actions.confirmPrompt ?? webClips.confirmPrompt;
+  const dismissActiveConfirm = useCallback(() => {
+    if (actions.confirmPrompt) dismissActionConfirm();
+    else dismissClipConfirm();
+  }, [actions.confirmPrompt, dismissActionConfirm, dismissClipConfirm]);
+
+  const searchSlot = (
+    <SearchBar
+      compact={viewport.isPhone}
+      inputRef={searchInputRef}
+      query={rawQuery}
+      onQueryChange={handleQueryChange}
+      onClear={handleClearSearch}
+      semanticLoading={semantic.loading}
+      activeDescendantId={activeDescendantId}
+      onKeyDown={handleSearchKeyDown}
+    />
+  );
 
   return (
     <div className="flex h-full flex-col overflow-hidden bg-background text-foreground">
@@ -99,7 +1057,7 @@ export default function LibraryPage() {
         onChange={async (e) => {
           const files = Array.from(e.target.files || []);
           e.target.value = "";
-          await data.uploadFiles(files);
+          await handleUploadFiles(files);
         }}
       />
       <input
@@ -112,19 +1070,29 @@ export default function LibraryPage() {
         onChange={async (e) => {
           const files = Array.from(e.target.files || []);
           e.target.value = "";
-          await data.uploadFolderFiles(files);
+          await handleUploadFolderFiles(files);
         }}
       />
 
       <LibraryTopBar
-        data={data}
+        route={route}
+        crumbs={crumbs}
+        isSearching={isSearching}
+        onClearSearch={handleClearSearch}
+        searchSlot={searchSlot}
         isPhone={viewport.isPhone}
         sidebarOpen={sidebarOpen}
         onToggleSidebar={() => setSidebar(!sidebarOpen)}
         inspectorOpen={inspectorOpen}
         onToggleInspector={() => setInspector(!inspectorOpen)}
         onOpenPalette={() => setPaletteOpen(true)}
-        searchInputRef={searchInputRef}
+        exports={exportsState.exports}
+        exportsOpen={exportsOpen}
+        onExportsOpenChange={setExportsOpen}
+        onDownloadExport={exportsState.download}
+        onCancelExport={(id) => void exportsState.cancel(id)}
+        onRemoveExport={(id) => void exportsState.remove(id)}
+        onOpenSettings={openSettings}
       />
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -133,81 +1101,146 @@ export default function LibraryPage() {
           isOverlay={viewport.isOverlay}
           isPhone={viewport.isPhone}
           onOpenChange={setSidebar}
-          viewMode={data.viewMode}
-          currentFolderId={data.currentFolderId}
-          onSelectView={data.switchView}
-          onSelectFolder={(id) => data.openFolder(id, "home")}
-          folderTree={data.folderTree}
-          expandedFolders={data.expandedFolders}
-          loadingTreeIds={data.loadingTreeIds}
-          onToggleFolderExpand={data.toggleFolderExpanded}
+          route={route}
+          trees={trees}
+          attentionCount={attentionCount}
+          onSelectFolder={openFolder}
           onUploadFilesClick={() => filesInputRef.current?.click()}
           onUploadFolderClick={() => folderInputRef.current?.click()}
-          onNewFolderClick={() => dialogs.setCreateFolderOpen(true)}
-          exports={exportsState.exports}
-          exportsOpen={exportsOpen}
-          onExportsOpenChange={setExportsOpen}
-          onDownloadExport={exportsState.download}
-          onCancelExport={(id) => void exportsState.cancel(id)}
-          onRemoveExport={(id) => void exportsState.remove(id)}
-          onOpenSettings={openSettings}
+          onNewFolderClick={handleNewFolderAtCurrent}
+          onNewSubfolder={handleNewSubfolder}
+          onRenameFolder={setRenameFolderTarget}
+          onMoveFolder={setMoveFolderTarget}
+          onShareFolder={handleShareFolder}
+          onDeleteFolder={handleDeleteFolder}
+          onRemoveSharedFolder={(folder) =>
+            handleRemoveShared("folder", folder.id, folder.name)
+          }
         />
 
-        <main className="relative min-w-0 flex-1 overflow-hidden bg-background">
-          {data.showingSemantic ? (
+        <main className="@container/library relative min-w-0 flex-1 overflow-hidden bg-background">
+          {semantic.showing ? (
             <SemanticSearchResults
-              query={data.submittedSemanticQuery}
-              results={data.semanticResults}
-              loading={data.semanticLoading}
-              error={data.semanticError}
-              folderScopeLabel={data.crumbs[data.crumbs.length - 1]?.name ?? null}
-              onBack={data.clearSemanticSearch}
-              onRetry={() => void data.runSemanticSearch(data.submittedSemanticQuery)}
-              onOpenDocument={data.openDocument}
+              query={semantic.activeQuery}
+              results={semantic.results}
+              loading={semantic.loading}
+              error={semantic.error}
+              folderScopeLabel={semanticScopeLabel}
+              fromPath={fromPath}
+              onBack={clearSemantic}
+              onRetry={() => void runSemantic(semantic.activeQuery, semantic.activeFolderId)}
             />
           ) : (
             <DocumentList
-              rows={data.rows} loading={data.loading} loadError={data.loadError}
-              onRetryLoad={() => void data.load()} viewMode={data.viewMode}
-              currentFolderId={data.currentFolderId}
-              filterType={data.filterType} onFilterTypeChange={data.setFilterType}
-              filterQuery={data.filterQuery} onClearFilterQuery={() => data.setFilterQuery("")}
-              sortField={data.sortField} sortDirection={data.sortDirection} onToggleSort={data.toggleSort}
-              focusedRow={data.focusedRow} onFocusRow={data.focusRow}
-              onOpenRow={data.openRow} onOpenDocId={data.openDocument} onInspectRow={handleInspectRow}
-              selectedItems={data.selectedItems} isSelected={data.isSelected}
-              onToggleSelect={data.toggleSelect} onSelectRange={data.selectRange}
-              onToggleSelectAll={data.toggleSelectAll} onClearSelection={data.clearSelection}
-              onRenameFolder={dialogs.setRenameFolderTarget} onRenameDoc={dialogs.setRenameDocTarget}
-              onMoveFolder={dialogs.setMoveFolderTarget} onMoveDoc={dialogs.setMoveDocTarget}
-              onBulkMove={() => dialogs.setMoveBulkOpen(true)} onBulkDelete={data.requestBulkDelete}
-              onDeleteFolder={data.requestDeleteFolder} onDeleteDoc={data.requestDeleteDocument}
-              onDeleteWebClip={data.requestDeleteWebClip} onRemoveShared={data.requestRemoveFromShared}
-              onShare={dialogs.setShareTarget} onCite={dialogs.setCiteDoc} onExport={dialogs.setExportDoc}
-              onRetryProcessing={(id) => void data.retryUploadById(id)}
-              onCancelProcessing={(id) => void data.cancelUploadById(id)}
-              onDropFiles={(files) => void data.uploadFiles(files)}
+              route={route}
+              rows={visibleRows}
+              placeholders={placeholders}
+              trees={trees}
+              loading={listLoading}
+              loadError={listError}
+              onRetryLoad={retryLoad}
+              continueReading={continueReading}
+              sort={effectiveSort}
+              onSortChange={handleSortChange}
+              density={density}
+              onDensityChange={handleDensityChange}
+              includeSubfolders={includeSubfolders}
+              hasSubfolders={hasSubfolders}
+              onToggleSubfolders={handleToggleSubfolders}
+              retryableAttentionCount={retryableAttentionDocIds.length}
+              onRetryAllAttention={() => void retryAllAttention(retryableAttentionDocIds)}
+              searchQuery={rawQuery}
+              isSearching={isTextSearching}
+              searchFolderRanges={searchFolderRanges}
+              searchDocRanges={searchDocRanges}
+              scopeFolderName={currentFolder?.name ?? null}
+              inFolderScope={inFolderScope}
+              onToggleFolderScope={handleToggleFolderScope}
+              searchActiveIndex={searchActiveIndex}
+              onRunSemanticSearch={() => runSemanticForCurrentQuery()}
+              onClearSearch={handleClearSearch}
+              listContainerRef={listContainerRef}
+              focusedKey={focusedKey}
+              selectedKeys={selectedKeys}
+              ownedSelectedCount={selectionSummary.ownedCount}
+              sharedSelectedCount={selectionSummary.sharedCount}
+              onFocusRow={focusKey}
+              onPreviewRow={handlePreviewRow}
+              onToggleSelect={toggleSelect}
+              onSelectRange={selectRange}
+              onToggleSelectAll={toggleSelectAll}
+              onClearSelection={clearSelection}
+              fromPath={fromPath}
+              onOpenFolder={openFolder}
+              onOpenDoc={openDocument}
+              onOpenWebClip={openWebClip}
+              onInspectFolder={handleInspectFolder}
+              onInspectDoc={handleInspectDoc}
+              onInspectWebClip={handleInspectWebClip}
+              onNewSubfolder={handleNewSubfolder}
+              onRenameFolder={setRenameFolderTarget}
+              onRenameDoc={setRenameDocTarget}
+              onMoveFolder={setMoveFolderTarget}
+              onMoveDoc={setMoveDocTarget}
+              onBulkMove={() => setMoveBulkOpen(true)}
+              onBulkDelete={handleBulkDelete}
+              onDeleteFolder={handleDeleteFolder}
+              onDeleteDoc={handleDeleteDoc}
+              onDeleteWebClip={handleDeleteWebClip}
+              onRemoveShared={handleRemoveShared}
+              onShare={setShareTarget}
+              onCite={handleOpenCite}
+              onExport={setExportDoc}
+              onRetryProcessing={handleRetryProcessing}
+              onCancelProcessing={handleCancelProcessing}
+              onDropFiles={(files) => void handleUploadFiles(files)}
               onUploadClick={() => filesInputRef.current?.click()}
-              currentFolderLabel={folderLabel} isPhone={viewport.isPhone}
+              currentFolderLabel={folderLabel}
+              isPhone={viewport.isPhone}
             />
           )}
-          <UploadTray isPhone={viewport.isPhone} lifted={data.selectedItems.length > 0 && !data.showingSemantic} />
+          <UploadTray
+            isPhone={viewport.isPhone}
+            lifted={selectedKeys.size > 0 && !semantic.showing}
+          />
         </main>
 
         <InspectorPanel
-          open={inspectorOpen} isOverlay={viewport.isOverlay} isPhone={viewport.isPhone}
-          onOpenChange={setInspector} doc={data.selectedDoc} webclip={data.selectedWebClip}
-          onOpenDocument={data.openDocument} onCite={dialogs.setCiteDoc} onExport={dialogs.setExportDoc}
-          onShare={dialogs.setShareTarget} onDeleteDoc={data.requestDeleteDocument}
-          onRemoveSharedDoc={(doc) => data.requestRemoveFromShared("document", doc.id, doc.extracted_title || doc.title)}
-          onDeleteWebClip={data.requestDeleteWebClip} onRetriedDocument={data.trackRetriedDocument}
-          onRetryProcessing={(id) => void data.retryUploadById(id)}
-          onCancelProcessing={(id) => void data.cancelUploadById(id)}
+          open={inspectorOpen}
+          isOverlay={!viewport.canDockBoth}
+          isPhone={viewport.isPhone}
+          onOpenChange={setInspector}
+          doc={inspectorDoc}
+          webclip={focusedWebClip}
+          onOpenDocument={openDocument}
+          onCite={handleOpenCiteFromDocument}
+          onExport={handleExportFromDocument}
+          onShare={setShareTarget}
+          onDeleteDoc={handleDeleteDoc}
+          onRemoveSharedDoc={(doc) =>
+            handleRemoveShared("document", doc.id, doc.extracted_title || doc.title)
+          }
+          onDeleteWebClip={handleDeleteWebClip}
+          onRetriedDocument={trackRetriedDocument}
+          onRetryProcessing={handleRetryProcessing}
+          onCancelProcessing={handleCancelProcessing}
           sharesVersion={dialogs.sharesVersion}
         />
       </div>
 
-      <LibraryDialogs data={data} dialogs={dialogs} onStartExport={handleStartExport} />
+      <LibraryDialogs
+        actions={actions}
+        dialogs={dialogs}
+        trees={trees}
+        currentFolderId={currentFolderId}
+        selectedOwnedDocIds={selectionSummary.ownedDocIds}
+        selectedOwnedFolderIds={selectionSummary.ownedFolderIds}
+        confirmPrompt={activeConfirm}
+        onDismissConfirm={dismissActiveConfirm}
+        onIndexChanged={refreshIndex}
+        onStartExport={handleStartExport}
+        onDocumentMetadataUpdated={handleDocumentMetadataUpdated}
+      />
 
       <SettingsModal
         open={settingsOpen}
@@ -216,17 +1249,23 @@ export default function LibraryPage() {
       />
 
       <LibraryCommandPalette
-        open={paletteOpen} onOpenChange={setPaletteOpen} folders={data.allTreeFolders}
-        onSwitchView={data.switchView} onOpenFolder={(id) => data.openFolder(id, "home")}
-        onUploadFiles={() => filesInputRef.current?.click()} onUploadFolder={() => folderInputRef.current?.click()}
-        onNewFolder={() => dialogs.setCreateFolderOpen(true)}
-        onSemanticSearch={(q) => void data.runSemanticSearch(q)}
+        open={paletteOpen}
+        onOpenChange={setPaletteOpen}
+        index={libraryIndex.index}
+        trees={trees}
+        attentionCount={attentionCount}
+        onNavigatePath={(path) => navigate(path)}
+        onOpenFolder={openFolder}
+        onOpenDocument={openDocument}
+        onUploadFiles={() => filesInputRef.current?.click()}
+        onUploadFolder={() => folderInputRef.current?.click()}
+        onNewFolder={handleNewFolderAtCurrent}
+        onSemanticSearch={(q) => runSemanticForCurrentQuery(q)}
         onFocusSearch={() => searchInputRef.current?.focus()}
-        onToggleSidebar={() => setSidebar(!sidebarOpen)} onToggleInspector={() => setInspector(!inspectorOpen)}
+        onToggleSidebar={() => setSidebar(!sidebarOpen)}
+        onToggleInspector={() => setInspector(!inspectorOpen)}
         onOpenSettings={() => openSettings("profile")}
         onConnectExtension={() => navigate("/connect-extension")}
-        focusedRow={data.focusedRow} onMoveFocus={data.moveFocus}
-        onOpenFocusedRow={() => data.focusedRow && data.openRow(data.focusedRow)} onEscape={handleEscape}
       />
     </div>
   );

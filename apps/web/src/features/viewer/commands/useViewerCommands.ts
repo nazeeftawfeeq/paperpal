@@ -5,7 +5,7 @@
  * viewer store.
  */
 import { useMemo } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import {
   ArrowDownToLine,
   ArrowLeft,
@@ -68,6 +68,7 @@ import { useAnnotationRows } from "../annotations/useAnnotationSync";
 import { filterAnnotations, stepAnnotation } from "../panels/annotations/model";
 import { useJumpToAnnotation } from "../panels/annotations/useJumpToAnnotation";
 import { buildSummarisePageAction } from "../panels/ai/actions";
+import { resolveViewerBackUrl } from "../navigation/viewerRoute";
 
 export type CommandGroup = "Navigate" | "Zoom & view" | "Search" | "Tools" | "Panels" | "Appearance" | "Document";
 export const COMMAND_GROUPS: CommandGroup[] = ["Navigate", "Zoom & view", "Search", "Tools", "Panels", "Appearance", "Document"];
@@ -109,6 +110,7 @@ export function useViewerCommands({ onShare, onCite, onExport }: DocumentActions
   const annotation = useAnnotation();
   const history = useOptionalCapability(HistoryToken);
   const navigate = useNavigate();
+  const location = useLocation();
   const viewer = useViewer();
   const { doc, role, theme, setTheme, focusMode, setFocusMode, railOpen, railTab, openRail, setRailOpen, focusSearch } = viewer;
   const { panelOpen, tab, openPanel, setPanelOpen, setPaletteOpen, setShortcutsOpen, highlightTool, activeAnnotationId, annotationFilters, runAIAction } = viewer;
@@ -138,7 +140,7 @@ export function useViewerCommands({ onShare, onCite, onExport }: DocumentActions
     };
     const toggleRail = (t: typeof railTab) => () => (railOpen && railTab === t ? setRailOpen(false) : openRail(t));
     const togglePanel = (t: typeof tab) => () => (panelOpen && tab === t ? setPanelOpen(false) : openPanel(t));
-    const back = doc.folder && doc.my_role === "owner" ? `/library/f/${doc.folder}` : "/library";
+    const back = resolveViewerBackUrl({ folder: doc.folder, my_role: doc.my_role }, location.state);
     const stepAnn = (dir: 1 | -1) => () => {
       const currentId = (selected.length === 1 ? selected[0].nm : null) ?? activeAnnotationId;
       const target = stepAnnotation(stepList, currentId, stage.getCurrentPageIndex(), dir);
@@ -274,7 +276,7 @@ export function useViewerCommands({ onShare, onCite, onExport }: DocumentActions
     if (pageCount === 0) return list.map((c) => (c.group === "Navigate" ? { ...c, enabled: false } : c));
     return list;
   }, [
-    stage, search, interaction, selection, annotation, history, navigate, doc.folder, doc.my_role, doc.processing_status, theme, setTheme, focusMode, setFocusMode,
+    stage, search, interaction, selection, annotation, history, navigate, location.state, doc.folder, doc.my_role, doc.processing_status, theme, setTheme, focusMode, setFocusMode,
     railOpen, railTab, openRail, setRailOpen, focusSearch, panelOpen, tab, openPanel, setPanelOpen, setPaletteOpen, setShortcutsOpen,
     highlightTool, canUndo, canRedo, hitCount, pageCount, editable, role, onShare, onCite, onExport, openColorMeanings, sync, deletable,
     selected, activeAnnotationId, stepList, jumpToAnnotation, runAIAction,

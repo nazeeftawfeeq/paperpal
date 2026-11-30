@@ -15,6 +15,7 @@ from .views import (
     DeleteExportView,
     CancelExportView,
     GenerateWebCitationView,
+    LibraryIndexView,
     VoiceQueryView,
     TagViewSet,
     ColorLabelsView,
@@ -32,6 +33,7 @@ router.register(r"web-clips", WebClipViewSet, basename="web-clip")
 
 urlpatterns = [
     path("", include(router.urls)),
+    path("index/", LibraryIndexView.as_view(), name="library-index"),
     path("shared/with-me/", SharedWithMeView.as_view(), name="shared-with-me"),
     path("shared/by-me/", SharedByMeView.as_view(), name="shared-by-me"),
     path("exports/<str:task_id>/", ExportStatusView.as_view(), name="export-status"),

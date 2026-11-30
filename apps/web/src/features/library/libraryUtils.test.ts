@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
-import type { Document, Folder, WebClip } from "../../lib/api";
+import type { IndexDocument } from "../../lib/api";
 import {
-  filterAndSortRows,
   formatFileSize,
   formatRelativeDate,
+  formatShortAuthors,
+  formatShortRelativeTime,
+  indexDocToDocumentStub,
   isItemOwner,
   isItemShared,
   isPdfFile,
@@ -11,54 +13,6 @@ import {
 } from "./libraryUtils";
 
 const NOW = Date.parse("2026-11-28T12:00:00Z");
-
-const makeFolder = (overrides: Partial<Folder> = {}): Folder => ({
-  id: 1,
-  name: "Transformers",
-  parent: null,
-  path: "Transformers",
-  children_count: 0,
-  documents_count: 2,
-  created_at: "2026-11-26T12:00:00Z",
-  my_role: "owner",
-  is_shared: false,
-  ...overrides,
-});
-
-const makeDoc = (overrides: Partial<Document> = {}): Document => ({
-  id: 10,
-  title: "attention.pdf",
-  extracted_title: "Attention Is All You Need",
-  author: "Vaswani et al.",
-  publication_year: 2017,
-  file: "attention.pdf",
-  file_url: "/media/attention.pdf",
-  mime: "application/pdf",
-  size_bytes: 1024 * 1024,
-  page_count: 15,
-  owner: "alice",
-  created_at: "2026-11-27T10:00:00Z",
-  updated_at: "2026-11-27T10:00:00Z",
-  my_role: "owner",
-  is_shared: false,
-  ...overrides,
-});
-
-const makeClip = (overrides: Partial<WebClip> = {}): WebClip => ({
-  id: 100,
-  owner: "alice",
-  url: "https://distill.pub/2016/augmented-rnns/",
-  title: "Attention and Augmented Recurrent Neural Networks",
-  author: "Olah & Carter",
-  domain: "distill.pub",
-  extracted_text: "Attention mechanisms...",
-  summary: "Visual guide to attention.",
-  created_at: "2026-11-10T10:00:00Z",
-  last_accessed: "2026-11-10T10:00:00Z",
-  access_count: 1,
-  has_embeddings: true,
-  ...overrides,
-});
 
 describe("libraryUtils", () => {
   it("formats file sizes and relative dates cleanly", () => {
@@ -70,6 +24,32 @@ describe("libraryUtils", () => {
     expect(formatRelativeDate("2026-11-28T08:00:00Z", NOW)).toBe("Today");
     expect(formatRelativeDate("2026-11-27T08:00:00Z", NOW)).toBe("Yesterday");
     expect(formatRelativeDate("2026-11-25T08:00:00Z", NOW)).toBe("3d ago");
+  });
+
+  it("formats short relative reading times cleanly", () => {
+    expect(formatShortRelativeTime("2026-11-28T11:59:35Z", NOW)).toBe("Just now");
+    expect(formatShortRelativeTime("2026-11-28T11:35:00Z", NOW)).toBe("25m ago");
+    expect(formatShortRelativeTime("2026-11-28T10:00:00Z", NOW)).toBe("2h ago");
+    expect(formatShortRelativeTime("2026-11-27T09:00:00Z", NOW)).toBe("Yesterday");
+    expect(formatShortRelativeTime("2026-11-25T09:00:00Z", NOW)).toBe("3d ago");
+  });
+
+  it("shortens long author lists cleanly while keeping short or et al. strings intact", () => {
+    expect(formatShortAuthors("")).toBe("");
+    expect(formatShortAuthors("John P. A. Ioannidis")).toBe("John P. A. Ioannidis");
+    expect(formatShortAuthors("Alice Smith, Bob Jones")).toBe("Alice Smith, Bob Jones");
+    expect(
+      formatShortAuthors("John Jumper, Richard Evans, Alexander Pritzel, Tim Green"),
+    ).toBe("John Jumper, Richard Evans et al.");
+    expect(
+      formatShortAuthors("John Jumper, Richard Evans, Alexander Pritzel, Demis Hassabis et al."),
+    ).toBe("John Jumper, Richard Evans et al.");
+    expect(
+      formatShortAuthors("Alice Smith; Bob Jones; Carol Lee"),
+    ).toBe("Alice Smith, Bob Jones et al.");
+    expect(formatShortAuthors("B. P. Abbott et al. (LIGO Collaboration)")).toBe(
+      "B. P. Abbott et al. (LIGO Collaboration)",
+    );
   });
 
   it("identifies PDFs by MIME type or extension", () => {
@@ -119,121 +99,37 @@ describe("libraryUtils", () => {
     expect(ownerDisplayName({ my_role: "viewer", owner: "nazeef6" })).toBe("nazeef6");
   });
 
-  it("filters across title, filename, author, and year and keeps folders in home view", () => {
-    const folders = [makeFolder({ id: 1, name: "Systems" })];
-    const docs = [
-      makeDoc({ id: 1, title: "resnet_2015.pdf", extracted_title: "Deep Residual Learning", author: "He et al.", publication_year: 2015 }),
-      makeDoc({ id: 2, title: "lora.pdf", extracted_title: "LoRA: Low-Rank Adaptation", author: "Hu et al.", publication_year: 2021 }),
-    ];
+  it("adapts an IndexDocument into a fallback Document stub cleanly", () => {
+    const idxDoc: IndexDocument = {
+      id: 42,
+      title: "attention.pdf",
+      extracted_title: "Attention Is All You Need",
+      author: "Vaswani et al.",
+      publication_year: 2017,
+      journal: "NeurIPS",
+      doi: "10.48550/arXiv.1706.03762",
+      folder: 3,
+      created_at: "2026-11-27T10:00:00Z",
+      updated_at: "2026-11-27T10:05:00Z",
+      my_role: "owner",
+      is_shared: false,
+      owner_name: null,
+      processing_status: "completed",
+      ai_skipped: false,
+      processing_error: "",
+      page_count: 15,
+      size_bytes: 2_000_000,
+      last_read_at: "2026-11-28T10:00:00Z",
+      last_read_page: 4,
+      annotation_count: 3,
+      has_note: true,
+    };
 
-    const byYear = filterAndSortRows({
-      folders,
-      docs,
-      webclips: [],
-      query: "2021",
-      filterType: "all",
-      sortField: "title",
-      sortDirection: "asc",
-      viewMode: "home",
-      nowMs: NOW,
-    });
-    expect(byYear).toHaveLength(1);
-    expect(byYear[0].kind === "doc" && byYear[0].doc.id).toBe(2);
-
-    const byFilename = filterAndSortRows({
-      folders,
-      docs,
-      webclips: [],
-      query: "resnet_2015",
-      filterType: "all",
-      sortField: "title",
-      sortDirection: "asc",
-      viewMode: "home",
-      nowMs: NOW,
-    });
-    expect(byFilename).toHaveLength(1);
-    expect(byFilename[0].kind === "doc" && byFilename[0].doc.id).toBe(1);
-  });
-
-  it("hides folders in All Papers view and mixes docs + clips sorted by field", () => {
-    const folders = [makeFolder()];
-    const docs = [makeDoc({ id: 1, extracted_title: "Zebra Paper", publication_year: 2020 })];
-    const webclips = [makeClip({ id: 2, title: "Alpha Clip" })];
-
-    const rows = filterAndSortRows({
-      folders,
-      docs,
-      webclips,
-      query: "",
-      filterType: "all",
-      sortField: "title",
-      sortDirection: "asc",
-      viewMode: "all",
-      nowMs: NOW,
-    });
-    expect(rows.map((r) => r.kind)).toEqual(["webclip", "doc"]);
-
-    const descRows = filterAndSortRows({
-      folders,
-      docs,
-      webclips,
-      query: "",
-      filterType: "all",
-      sortField: "title",
-      sortDirection: "desc",
-      viewMode: "all",
-      nowMs: NOW,
-    });
-    expect(descRows.map((r) => r.kind)).toEqual(["doc", "webclip"]);
-  });
-
-  it("applies Recent, Shared, PDFs, and Web Clips filter pills accurately", () => {
-    const docs = [
-      makeDoc({ id: 1, created_at: "2026-11-27T10:00:00Z", is_shared: true }),
-      makeDoc({ id: 2, created_at: "2026-10-01T10:00:00Z", is_shared: false }),
-    ];
-    const webclips = [makeClip({ id: 3, created_at: "2026-11-10T10:00:00Z" })];
-
-    const recent = filterAndSortRows({
-      folders: [],
-      docs,
-      webclips,
-      query: "",
-      filterType: "recent",
-      sortField: "title",
-      sortDirection: "asc",
-      viewMode: "all",
-      nowMs: NOW,
-    });
-    expect(recent).toHaveLength(1);
-    expect(recent[0].kind === "doc" && recent[0].doc.id).toBe(1);
-
-    const shared = filterAndSortRows({
-      folders: [],
-      docs,
-      webclips,
-      query: "",
-      filterType: "shared",
-      sortField: "title",
-      sortDirection: "asc",
-      viewMode: "all",
-      nowMs: NOW,
-    });
-    expect(shared).toHaveLength(1);
-    expect(shared[0].kind === "doc" && shared[0].doc.id).toBe(1);
-
-    const onlyClips = filterAndSortRows({
-      folders: [],
-      docs,
-      webclips,
-      query: "",
-      filterType: "webclips",
-      sortField: "title",
-      sortDirection: "asc",
-      viewMode: "all",
-      nowMs: NOW,
-    });
-    expect(onlyClips).toHaveLength(1);
-    expect(onlyClips[0].kind).toBe("webclip");
+    const stub = indexDocToDocumentStub(idxDoc, "ML / Transformers");
+    expect(stub.id).toBe(42);
+    expect(stub.extracted_title).toBe("Attention Is All You Need");
+    expect(stub.folder_path).toBe("ML / Transformers");
+    expect(stub.publication_year).toBe(2017);
+    expect(stub.my_role).toBe("owner");
   });
 });

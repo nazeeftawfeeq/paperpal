@@ -1,59 +1,333 @@
-import type { RefObject } from "react";
-import { ChevronRight, Command, Menu, PanelLeft, PanelRight } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { Link } from "react-router-dom";
+import {
+  ChevronRight,
+  Command,
+  Download,
+  Loader2,
+  LogOut,
+  Menu,
+  Moon,
+  PanelLeft,
+  PanelRight,
+  Puzzle,
+  Settings,
+  Sun,
+} from "lucide-react";
 
 import { PaperPalLogo } from "../../components/PaperPalLogo";
 import { Button } from "../../components/ui/button";
+import { Popover, PopoverContent, PopoverTrigger } from "../../components/ui/popover";
+import { Separator } from "../../components/ui/separator";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger,
+} from "../../components/ui/sheet";
 import { Tip } from "../../components/ui/tooltip";
+import { useTheme } from "../../contexts/ThemeContext";
+import { useUsage } from "../../contexts/UsageContext";
+import { useUser } from "../../contexts/useUser";
+import { logout as apiLogout, type IndexFolder } from "../../lib/api";
+import { displayName, userInitials } from "../../lib/auth";
 import { cn } from "../../lib/utils";
+import { ExportList } from "../export/ExportList";
+import { isActive as isExportActive, type ExportItem } from "../export/useExports";
+import type { SettingsTab } from "../settings/SettingsModal";
 import { shortcutText } from "../viewer/commands/keys";
-import { VIEW_LABELS } from "./libraryUtils";
-import { SearchBar } from "./SearchBar";
-import type { LibraryData } from "./useLibraryData";
+import {
+  libraryRouteLabel,
+  libraryRoutePath,
+  type LibraryRoute,
+} from "./libraryIndex";
 
 export interface LibraryTopBarProps {
-  data: LibraryData;
+  route: LibraryRoute;
+  crumbs: readonly IndexFolder[];
+  isSearching: boolean;
+  onClearSearch: () => void;
+  searchSlot: ReactNode;
   isPhone: boolean;
   sidebarOpen: boolean;
   onToggleSidebar: () => void;
   inspectorOpen: boolean;
   onToggleInspector: () => void;
   onOpenPalette: () => void;
-  searchInputRef: RefObject<HTMLInputElement | null>;
+  exports: ExportItem[];
+  exportsOpen: boolean;
+  onExportsOpenChange: (open: boolean) => void;
+  onDownloadExport: (item: ExportItem) => void;
+  onCancelExport: (id: string) => void;
+  onRemoveExport: (id: string) => void;
+  onOpenSettings: (tab?: SettingsTab) => void;
+}
+
+function ExportsTrigger({
+  exports,
+  isPhone,
+  open,
+  onOpenChange,
+  onDownload,
+  onCancel,
+  onRemove,
+}: {
+  exports: ExportItem[];
+  isPhone: boolean;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onDownload: (item: ExportItem) => void;
+  onCancel: (id: string) => void;
+  onRemove: (id: string) => void;
+}) {
+  if (exports.length === 0) return null;
+
+  const activeCount = exports.filter(isExportActive).length;
+  const triggerBtn = (
+    <button
+      type="button"
+      aria-label={`Exports (${exports.length})`}
+      aria-expanded={open}
+      className={cn(
+        "pp-top-btn inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-full border border-border bg-muted/60 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent",
+        open && "bg-accent",
+      )}
+    >
+      {activeCount > 0 ? (
+        <Loader2 className="size-3.5 animate-spin text-primary" aria-hidden />
+      ) : (
+        <Download className="size-3.5 text-muted-foreground" aria-hidden />
+      )}
+      <span className="tabular-nums">{exports.length}</span>
+    </button>
+  );
+
+  if (isPhone) {
+    return (
+      <Sheet open={open} onOpenChange={onOpenChange}>
+        <SheetTrigger asChild>{triggerBtn}</SheetTrigger>
+        <SheetContent side="bottom" className="gap-0 p-0">
+          <SheetHeader className="border-b border-border px-4 py-3">
+            <SheetTitle className="text-sm">Exports</SheetTitle>
+            <SheetDescription className="text-xs">
+              Annotated PDFs ready to download
+            </SheetDescription>
+          </SheetHeader>
+          <div className="p-2">
+            <ExportList
+              exports={exports}
+              onDownload={onDownload}
+              onCancel={onCancel}
+              onRemove={onRemove}
+            />
+          </div>
+        </SheetContent>
+      </Sheet>
+    );
+  }
+
+  return (
+    <Popover open={open} onOpenChange={onOpenChange}>
+      <Tip label="Exports">
+        <PopoverTrigger asChild>{triggerBtn}</PopoverTrigger>
+      </Tip>
+      <PopoverContent align="end" sideOffset={8} className="w-80 p-2">
+        <div className="mb-1 px-2 pt-1 text-xs font-semibold text-foreground">
+          Exports
+        </div>
+        <ExportList
+          exports={exports}
+          onDownload={onDownload}
+          onCancel={onCancel}
+          onRemove={onRemove}
+        />
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+function AccountMenu({
+  onOpenSettings,
+}: {
+  onOpenSettings: (tab?: SettingsTab) => void;
+}) {
+  const { currentUser, isDemo } = useUser();
+  const { usage } = useUsage();
+  const { theme, toggleTheme } = useTheme();
+  const [open, setOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+
+  if (!currentUser) return null;
+
+  const name = displayName(currentUser);
+  const docsQuota = usage?.quotas.documents;
+  const aiQuota = usage?.quotas.ai_questions;
+  const showQuotas = Boolean(
+    usage && !usage.exempt && (docsQuota?.limit !== null || aiQuota?.limit !== null),
+  );
+
+  const handleLogout = async () => {
+    setLoggingOut(true);
+    try {
+      await apiLogout();
+    } catch {
+      /* session may already be expired */
+    } finally {
+      window.location.replace("/login");
+    }
+  };
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <Tip label={name}>
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            aria-label="Account menu"
+            aria-expanded={open}
+            className="pp-top-btn relative inline-flex size-8 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-accent"
+          >
+            <span
+              aria-hidden
+              className="flex size-7 items-center justify-center rounded-full bg-primary/12 text-xs font-semibold text-primary"
+            >
+              {userInitials(name)}
+            </span>
+            <span className="sr-only">{name}</span>
+          </button>
+        </PopoverTrigger>
+      </Tip>
+
+      <PopoverContent align="end" side="bottom" sideOffset={8} className="w-64 p-1.5">
+        <div className="px-2.5 py-2">
+          <div className="text-[11px] text-muted-foreground">
+            {isDemo ? "Signed in as (demo)" : "Signed in as"}
+          </div>
+          <div className="truncate text-sm font-medium text-foreground">{name}</div>
+          {currentUser.email && (
+            <div className="truncate text-xs text-muted-foreground">
+              {currentUser.email}
+            </div>
+          )}
+        </div>
+
+        {showQuotas && (
+          <>
+            <Separator className="my-1" />
+            <div className="space-y-1 px-2.5 py-1.5 text-xs">
+              {docsQuota && docsQuota.limit !== null && (
+                <div className="flex items-center justify-between text-muted-foreground">
+                  <span>Documents</span>
+                  <span className="font-medium tabular-nums text-foreground">
+                    {docsQuota.used} / {docsQuota.limit}
+                  </span>
+                </div>
+              )}
+              {aiQuota && aiQuota.limit !== null && aiQuota.remaining !== null && (
+                <div className="flex items-center justify-between text-muted-foreground">
+                  <span>{usage?.shared_pool ? "Demo AI left" : "AI questions left"}</span>
+                  <span className="font-medium tabular-nums text-foreground">
+                    {aiQuota.remaining} / {aiQuota.limit}
+                  </span>
+                </div>
+              )}
+            </div>
+          </>
+        )}
+
+        <Separator className="my-1" />
+
+        <div className="space-y-0.5">
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(false);
+              onOpenSettings("profile");
+            }}
+            className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-sm text-foreground transition-colors hover:bg-accent"
+          >
+            <Settings className="size-4 text-muted-foreground" aria-hidden />
+            <span>Settings</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleTheme}
+            className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-sm text-foreground transition-colors hover:bg-accent"
+          >
+            {theme === "dark" ? (
+              <Sun className="size-4 text-muted-foreground" aria-hidden />
+            ) : (
+              <Moon className="size-4 text-muted-foreground" aria-hidden />
+            )}
+            <span>{theme === "dark" ? "Light mode" : "Dark mode"}</span>
+          </button>
+
+          <Link
+            to="/connect-extension"
+            onClick={() => setOpen(false)}
+            className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm text-foreground transition-colors hover:bg-accent"
+          >
+            <Puzzle className="size-4 text-muted-foreground" aria-hidden />
+            <span>Connect extension</span>
+          </Link>
+        </div>
+
+        <Separator className="my-1" />
+
+        <button
+          type="button"
+          disabled={loggingOut}
+          onClick={() => void handleLogout()}
+          className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-sm text-destructive transition-colors hover:bg-destructive/10"
+        >
+          <LogOut className="size-4" aria-hidden />
+          <span>{loggingOut ? "Logging out…" : "Log out"}</span>
+        </button>
+      </PopoverContent>
+    </Popover>
+  );
 }
 
 export function LibraryTopBar({
-  data,
+  route,
+  crumbs,
+  isSearching,
+  onClearSearch,
+  searchSlot,
   isPhone,
   sidebarOpen,
   onToggleSidebar,
   inspectorOpen,
   onToggleInspector,
   onOpenPalette,
-  searchInputRef,
+  exports,
+  exportsOpen,
+  onExportsOpenChange,
+  onDownloadExport,
+  onCancelExport,
+  onRemoveExport,
+  onOpenSettings,
 }: LibraryTopBarProps) {
-  const viewLabel = VIEW_LABELS[data.viewMode];
+  const isSharedFolderRoute =
+    route.kind === "folder" && crumbs.length > 0 && crumbs[0].my_role !== "owner";
 
-  const searchBar = (
-    <SearchBar
-      compact={isPhone}
-      inputRef={searchInputRef}
-      mode={data.searchMode}
-      onModeChange={data.setSearchMode}
-      filterQuery={data.filterQuery}
-      onFilterQueryChange={data.setFilterQuery}
-      semanticQuery={data.semanticQuery}
-      onSemanticQueryChange={data.setSemanticQuery}
-      semanticLoading={data.semanticLoading}
-      onRunSemanticSearch={() => void data.runSemanticSearch()}
-      onClearSemantic={data.clearSemanticSearch}
-    />
-  );
+  const rootLabel = isSharedFolderRoute ? "Shared with me" : libraryRouteLabel(route);
+  const rootTo = isSharedFolderRoute
+    ? "/library/shared"
+    : route.kind === "folder"
+      ? "/library"
+      : libraryRoutePath(route);
+
+  const rootIsCurrent = crumbs.length === 0 && !isSearching;
 
   return (
     <header className="shrink-0 border-b border-border bg-background">
       {/* 48 px static top bar (matches viewer TopBar) */}
       <div className="flex h-12 items-center justify-between gap-2 px-3">
-        {/* Left: sidebar toggle + PaperPal mark + clickable breadcrumbs */}
+        {/* Left: sidebar toggle + PaperPal mark + instant index-derived breadcrumbs */}
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
           <Tip label={sidebarOpen ? "Hide sidebar" : "Show sidebar"}>
             <Button
@@ -73,37 +347,49 @@ export function LibraryTopBar({
             </Button>
           </Tip>
 
-          <button
-            type="button"
-            onClick={() => data.switchView("all")}
+          <Link
+            to="/library"
+            aria-label="PaperPal"
+            onClick={() => {
+              if (isSearching) onClearSearch();
+            }}
             className="flex shrink-0 items-center gap-1.5 rounded-md px-1.5 py-1 transition-colors hover:bg-accent"
           >
             <PaperPalLogo className="size-6" />
-            <span className="text-sm font-semibold tracking-tight text-foreground">
+            <span className="hidden text-sm font-semibold tracking-tight text-foreground sm:inline">
               PaperPal
             </span>
-          </button>
+          </Link>
 
           <nav
             aria-label="Breadcrumb"
             className="flex min-w-0 items-center gap-1 overflow-x-auto text-xs"
           >
             <ChevronRight className="size-3.5 shrink-0 text-muted-foreground/60" aria-hidden />
-            <button
-              type="button"
-              onClick={() => data.switchView(data.viewMode)}
-              className={cn(
-                " shrink-0 rounded px-1.5 py-0.5 transition-colors hover:bg-accent",
-                data.crumbs.length === 0
-                  ? "font-medium text-foreground"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              {viewLabel}
-            </button>
 
-            {data.crumbs.map((crumb, idx) => {
-              const isLast = idx === data.crumbs.length - 1;
+            {rootIsCurrent ? (
+              <span
+                aria-current="page"
+                data-breadcrumb-root={route.kind}
+                className="shrink-0 px-1.5 py-0.5 font-medium text-foreground"
+              >
+                {rootLabel}
+              </span>
+            ) : (
+              <Link
+                to={rootTo}
+                data-breadcrumb-root={isSharedFolderRoute ? "shared" : route.kind === "folder" ? "library" : route.kind}
+                onClick={() => {
+                  if (isSearching) onClearSearch();
+                }}
+                className="shrink-0 rounded px-1.5 py-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+              >
+                {rootLabel}
+              </Link>
+            )}
+
+            {crumbs.map((crumb, idx) => {
+              const isLast = idx === crumbs.length - 1 && !isSearching;
               return (
                 <span key={crumb.id} className="flex min-w-0 items-center gap-1">
                   <ChevronRight
@@ -113,32 +399,53 @@ export function LibraryTopBar({
                   {isLast ? (
                     <span
                       aria-current="page"
+                      data-breadcrumb-folder-id={crumb.id}
                       className="max-w-[160px] truncate px-1 font-medium text-foreground sm:max-w-[220px]"
                     >
                       {crumb.name}
                     </span>
                   ) : (
-                    <button
-                      type="button"
-                      onClick={() => data.openFolder(crumb.id)}
+                    <Link
+                      to={`/library/f/${crumb.id}`}
+                      data-breadcrumb-folder-id={crumb.id}
+                      onClick={() => {
+                        if (isSearching) onClearSearch();
+                      }}
                       className="max-w-[140px] truncate rounded px-1.5 py-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
                     >
                       {crumb.name}
-                    </button>
+                    </Link>
                   )}
                 </span>
               );
             })}
+
+            {isSearching && (
+              <span className="flex shrink-0 items-center gap-1">
+                <ChevronRight
+                  className="size-3.5 shrink-0 text-muted-foreground/60"
+                  aria-hidden
+                />
+                <span
+                  aria-current="page"
+                  className="px-1 font-medium text-foreground"
+                >
+                  Search
+                </span>
+              </span>
+            )}
           </nav>
         </div>
 
-        {/* Center/Right search bar on tablet & desktop */}
+        {/* Centered search bar on tablet & desktop */}
         {!isPhone && (
-          <div className="flex flex-1 justify-end">{searchBar}</div>
+          <div className="flex w-full max-w-sm shrink-0 justify-center lg:max-w-md xl:max-w-lg">
+            {searchSlot}
+          </div>
         )}
 
-        {/* Right utility buttons */}
-        <div className="flex shrink-0 items-center gap-1">
+        {/* Right utility cluster: Palette, conditional Exports pill, Inspector, Account */}
+        <div className="flex min-w-0 flex-1 items-center justify-end gap-1">
           {!isPhone && (
             <Tip label={`Command palette (${shortcutText("Mod+K")})`}>
               <Button
@@ -153,6 +460,16 @@ export function LibraryTopBar({
               </Button>
             </Tip>
           )}
+
+          <ExportsTrigger
+            exports={exports}
+            isPhone={isPhone}
+            open={exportsOpen}
+            onOpenChange={onExportsOpenChange}
+            onDownload={onDownloadExport}
+            onCancel={onCancelExport}
+            onRemove={onRemoveExport}
+          />
 
           <Tip label={inspectorOpen ? "Hide details" : "Show details"}>
             <Button
@@ -172,12 +489,14 @@ export function LibraryTopBar({
               <PanelRight className="size-4" aria-hidden />
             </Button>
           </Tip>
+
+          <AccountMenu onOpenSettings={onOpenSettings} />
         </div>
       </div>
 
       {/* Compact search row below top bar on phones (< 768px) */}
       {isPhone && (
-        <div className="border-t border-border/70 px-3 py-1.5">{searchBar}</div>
+        <div className="border-t border-border/70 px-3 py-1.5">{searchSlot}</div>
       )}
     </header>
   );

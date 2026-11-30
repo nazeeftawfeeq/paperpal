@@ -263,7 +263,8 @@ export function UploadTray({ isPhone, lifted }: { isPhone: boolean; lifted: bool
 
   const open = (item: UploadItem) => {
     if (item.docId === null) return;
-    navigate(`/doc/${item.docId}`, { state: { folderId: item.folderId, viewMode: "home" } });
+    const from = item.folderId !== null ? `/library/f/${item.folderId}` : "/library";
+    navigate(`/doc/${item.docId}`, { state: { from } });
   };
 
   const list = (

@@ -5,7 +5,7 @@
  * collapsible right workspace panel.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
 import { Loader2 } from "lucide-react";
 import { DocumentGate, Viewer, type OpenInput } from "@embedpdf/react/runtime";
 import { Stage, useStage } from "@embedpdf/react/stage";
@@ -46,6 +46,7 @@ import { FlashLayer } from "./navigation/FlashLayer";
 import { LeftRail } from "./navigation/LeftRail";
 import { PageSkeleton, PageTint, SkeletonLines } from "./navigation/PageLayers";
 import { ReadingPosition } from "./navigation/ReadingPosition";
+import { parsePageQueryParam, resolveViewerBackUrl } from "./navigation/viewerRoute";
 import { SearchPill } from "./navigation/SearchPanel";
 import { ViewerCommands } from "./commands/ViewerCommands";
 import { AutoHideBar, usePointerNearEdge } from "./shell/AutoHideBar";
@@ -305,10 +306,16 @@ function PhoneBottomArea({
 
 function Layout({
   readingState,
+  initialPageIndex,
+  onInitialPageApplied,
   onDocumentUpdated,
+  backUrl,
 }: {
   readingState: Promise<ReadingState | null>;
+  initialPageIndex?: number;
+  onInitialPageApplied: () => void;
   onDocumentUpdated: (updated: Document) => void;
+  backUrl: string;
 }) {
   const { doc, role } = useViewer();
   const viewerRootRef = useRef<HTMLDivElement>(null);
@@ -360,7 +367,7 @@ function Layout({
                   <Button size="sm" variant="outline" onClick={() => window.location.reload()}>
                     Reload
                   </Button>
-                  <Link to="/library" className="text-primary underline">
+                  <Link to={backUrl} className="text-primary underline">
                     Back to the library
                   </Link>
                 </div>
@@ -372,7 +379,11 @@ function Layout({
               <Eraser />
               <ToolSettings />
               <SelectionClipboard />
-              <ReadingPosition saved={readingState} />
+              <ReadingPosition
+                saved={readingState}
+                initialPageIndex={initialPageIndex}
+                onInitialPageApplied={onInitialPageApplied}
+              />
               <AutoHideBar />
               <StagePaddingSync />
               <StageDprCap />
@@ -431,6 +442,8 @@ function Layout({
 
 export default function ViewerPage() {
   const { id } = useParams();
+  const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
   const documentId = Number(id);
   const { currentUser, isLoading: userLoading } = useUser();
   const [doc, setDoc] = useState<Document | null>(null);
@@ -438,6 +451,15 @@ export default function ViewerPage() {
   const [retryTick, setRetryTick] = useState(0);
   // Asked for together with the document, so it's there by the time the pages are laid out.
   const readingState = useMemo(() => getReadingState(documentId).catch(() => null), [documentId]);
+  const initialPageIndex = useMemo(() => parsePageQueryParam(searchParams.get("page")), [searchParams]);
+  const handleInitialPageApplied = useCallback(() => {
+    if (!searchParams.has("page")) return;
+    const next = new URLSearchParams(searchParams);
+    next.delete("page");
+    // Preserve location.state so Back keeps its library return URL after stripping ?page=.
+    setSearchParams(next, { replace: true, state: location.state });
+  }, [location.state, searchParams, setSearchParams]);
+  const backUrl = resolveViewerBackUrl(doc, location.state);
 
   useEffect(() => {
     let alive = true;
@@ -484,7 +506,7 @@ export default function ViewerPage() {
               Retry
             </Button>
           )}
-          <Link to="/library" className="text-primary underline">
+          <Link to={backUrl} className="text-primary underline">
             Back to the library
           </Link>
         </div>
@@ -508,7 +530,13 @@ export default function ViewerPage() {
         identity={{ userId: String(currentUser.id), displayName: currentUser.first_name || currentUser.username }}
         renderError={() => <Centered>The PDF engine couldn't start. Reload the page to try again.</Centered>}
       >
-        <Layout readingState={readingState} onDocumentUpdated={setDoc} />
+        <Layout
+          readingState={readingState}
+          initialPageIndex={initialPageIndex}
+          onInitialPageApplied={handleInitialPageApplied}
+          onDocumentUpdated={setDoc}
+          backUrl={backUrl}
+        />
       </Viewer>
     </ViewerProvider>
   );

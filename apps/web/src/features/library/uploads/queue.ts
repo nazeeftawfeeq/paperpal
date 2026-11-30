@@ -5,8 +5,8 @@
  * `contexts/UploadQueueContext.tsx` runs it (sending, polling, retry and cancel).
  */
 import type { UsageSummary } from "../../../lib/api";
+import { foldForSearch, type LibraryRoute } from "../libraryIndex";
 import { isPdfFile } from "../libraryUtils";
-import type { FilterType, ViewMode } from "../types";
 import type { SkippedUpload } from "../uploadMessages";
 
 export const MB = 1024 * 1024;
@@ -492,30 +492,72 @@ export function checkFilesBeforeUpload<T extends { file: File }>(
 
 /**
  * Active uploads that should appear as placeholder rows at the top of `DocumentList` for the
- * current view/folder. Disappears automatically once the real document appears (`existingDocIds`).
+ * current route/folder. Disappears automatically once the real document reaches a terminal
+ * state in the library index (`existingDocIds`).
  */
 export function placeholderItemsForView(
   items: UploadItem[],
   opts: {
-    viewMode: ViewMode;
-    currentFolderId: number | null;
+    route: LibraryRoute;
     existingDocIds: ReadonlySet<number>;
-    filterType: FilterType;
-    filterQuery: string;
+    query?: string;
+    includeSubfolders?: boolean;
+    descendantFolderIds?: ReadonlySet<number> | null;
+    inFolderScope?: boolean;
   },
 ): UploadItem[] {
-  const { viewMode, currentFolderId, existingDocIds, filterType, filterQuery } = opts;
-  if (viewMode === "shared-with-me" || viewMode === "webclips") return [];
-  if (filterType === "webclips" || filterType === "shared") return [];
-  const q = filterQuery.trim().toLowerCase();
+  const {
+    route,
+    existingDocIds,
+    query = "",
+    includeSubfolders = false,
+    descendantFolderIds = null,
+    inFolderScope = false,
+  } = opts;
+  const q = foldForSearch(query).trim();
+  const isSearching = q.length > 0;
+
+  if (
+    !isSearching &&
+    (route.kind === "shared" ||
+      route.kind === "reading" ||
+      route.kind === "attention" ||
+      route.kind === "clips")
+  ) {
+    return [];
+  }
+
   return items.filter((item) => {
     if (!isActive(item)) return false;
     if (item.docId !== null && existingDocIds.has(item.docId)) return false;
-    if (viewMode === "home" && item.folderId !== currentFolderId) return false;
-    if (q && !item.title.toLowerCase().includes(q) && !item.fileName.toLowerCase().includes(q)) {
-      return false;
+
+    if (isSearching) {
+      if (inFolderScope && route.kind === "folder") {
+        if (descendantFolderIds) {
+          if (item.folderId === null || !descendantFolderIds.has(item.folderId)) return false;
+        } else if (item.folderId !== route.folderId) {
+          return false;
+        }
+      }
+      const haystack = `${foldForSearch(item.title)} ${foldForSearch(item.fileName)}`;
+      if (!q.split(/\s+/).every((tok) => haystack.includes(tok))) return false;
+      return true;
     }
-    return true;
+
+    if (route.kind === "recent") return true;
+
+    if (route.kind === "library") {
+      return includeSubfolders ? true : item.folderId === null;
+    }
+
+    if (route.kind === "folder") {
+      if (includeSubfolders && descendantFolderIds) {
+        return item.folderId !== null && descendantFolderIds.has(item.folderId);
+      }
+      return item.folderId === route.folderId;
+    }
+
+    return false;
   });
 }
 

@@ -167,34 +167,47 @@ class DocumentSerializer(serializers.ModelSerializer):
     
     def get_is_shared(self, obj):
         """Check if directly shared"""
+        annotated = getattr(obj, "_has_shares", None)
+        if annotated is not None:
+            return bool(annotated)
         return DocumentShare.objects.filter(document=obj).exists()
-    
+
     def get_share_count(self, obj):
         """Count direct shares only"""
+        annotated = getattr(obj, "_share_count", None)
+        if annotated is not None:
+            return int(annotated)
         return DocumentShare.objects.filter(document=obj).count()
-    
+
     def get_my_role(self, obj):
         """Get current user's role on this document"""
         request = self.context.get('request')
         if not request or not request.user or not request.user.is_authenticated:
             return None
-        
+
         # If I'm the owner
         if obj.owner_id == request.user.id:
             return 'owner'
-        
+
+        if hasattr(obj, "_user_share_role"):
+            return obj._user_share_role
+
         # Check my permission (includes inherited from folder)
         return effective_role_for_document(request.user, obj)
-    
+
     def get_is_in_shared_folder(self, obj):
         """Check if document is in a shared folder"""
         request = self.context.get('request')
-        if not request or not request.user or not request.user.is_authenticated or not obj.folder:
+        if not request or not request.user or not request.user.is_authenticated or not obj.folder_id:
             return False
-        
+
         if obj.owner_id == request.user.id:
             return False  # Owner doesn't see this
-        
+
+        annotated = getattr(obj, "_folder_is_shared_with_user", None)
+        if annotated is not None:
+            return bool(annotated)
+
         # Check if folder is shared with me
         folder_role = effective_role_for_folder(request.user, obj.folder)
         return folder_role is not None
@@ -661,13 +674,20 @@ class FolderSerializer(serializers.ModelSerializer):
             return 0
 
         user = request.user
-        children = obj.children.all()
 
         # If user is owner, they can see all children
         if obj.owner_id == user.id:
-            return children.count()
+            annotated = getattr(obj, "_owned_children_count", None)
+            if annotated is not None:
+                return int(annotated)
+            return obj.children.count()
+
+        annotated = getattr(obj, "_shared_children_count", None)
+        if annotated is not None:
+            return int(annotated)
 
         # Otherwise, only count children they have access to
+        children = obj.children.all()
         accessible_count = 0
         for child in children:
             if effective_role_for_folder(user, child):
@@ -681,35 +701,50 @@ class FolderSerializer(serializers.ModelSerializer):
             return 0
 
         user = request.user
-        documents = obj.documents.filter(processing_status='completed')
 
         # If user is owner, they can see all documents
         if obj.owner_id == user.id:
-            return documents.count()
+            annotated = getattr(obj, "_owned_docs_count", None)
+            if annotated is not None:
+                return int(annotated)
+            return obj.documents.filter(processing_status='completed').count()
+
+        annotated = getattr(obj, "_shared_docs_count", None)
+        if annotated is not None:
+            return int(annotated)
 
         # Otherwise, only count documents they have access to (via DocumentShare)
-        from .models import DocumentShare
+        documents = obj.documents.filter(processing_status='completed')
         shared_doc_ids = DocumentShare.objects.filter(user=user).values_list('document_id', flat=True)
         return documents.filter(id__in=shared_doc_ids).count()
-    
+
     def get_is_shared(self, obj):
         """Check if this folder has any shares"""
+        annotated = getattr(obj, "_has_shares", None)
+        if annotated is not None:
+            return bool(annotated)
         return FolderShare.objects.filter(folder=obj).exists()
-    
+
     def get_share_count(self, obj):
         """Count how many people it's shared with"""
+        annotated = getattr(obj, "_share_count", None)
+        if annotated is not None:
+            return int(annotated)
         return FolderShare.objects.filter(folder=obj).count()
-    
+
     def get_my_role(self, obj):
         """Get current user's role on this folder"""
         request = self.context.get('request')
         if not request or not request.user or not request.user.is_authenticated:
             return None
-        
+
         # If I'm the owner
         if obj.owner_id == request.user.id:
             return 'owner'
-        
+
+        if hasattr(obj, "_user_share_role"):
+            return obj._user_share_role
+
         # Check my permission
         return effective_role_for_folder(request.user, obj)
 

@@ -1,18 +1,22 @@
-import { useEffect, useState } from "react";
+import { useMemo, useState } from "react";
 import {
+  AlertCircle,
+  BookOpen,
+  Clock,
+  FileText,
   FileUp,
   Folder as FolderIcon,
   FolderPlus,
   FolderUp,
   Globe,
   Home,
-  Library,
   Moon,
   PanelLeft,
   PanelRight,
   Puzzle,
   Search,
   Settings,
+  Sparkles,
   Sun,
   Users,
 } from "lucide-react";
@@ -29,22 +33,25 @@ import {
 import { useTheme } from "../../contexts/ThemeContext";
 import { useUsage } from "../../contexts/UsageContext";
 import { useUser } from "../../contexts/useUser";
-import type { Folder } from "../../lib/api";
+import type { LibraryIndex } from "../../lib/api";
+import { commandScore, keyLabels } from "../viewer/commands/keys";
 import {
-  commandScore,
-  isMac,
-  isTypingTarget,
-  keyLabels,
-  matchesKey,
-} from "../viewer/commands/keys";
-import type { Row, ViewMode } from "./types";
+  displayTitle,
+  folderPathLabel,
+  searchIndex,
+  sortRows,
+  type FolderTrees,
+} from "./libraryIndex";
 
 export interface LibraryCommandPaletteProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  folders: Folder[];
-  onSwitchView: (mode: ViewMode) => void;
+  index: LibraryIndex | null;
+  trees: FolderTrees;
+  attentionCount: number;
+  onNavigatePath: (path: string) => void;
   onOpenFolder: (folderId: number) => void;
+  onOpenDocument: (docId: number) => void;
   onUploadFiles: () => void;
   onUploadFolder: () => void;
   onNewFolder: () => void;
@@ -54,11 +61,6 @@ export interface LibraryCommandPaletteProps {
   onToggleInspector: () => void;
   onOpenSettings: () => void;
   onConnectExtension: () => void;
-  // Keyboard navigation hooks
-  focusedRow: Row | null;
-  onMoveFocus: (delta: 1 | -1) => void;
-  onOpenFocusedRow: () => void;
-  onEscape: () => void;
 }
 
 function Keys({ spec }: { spec: string }) {
@@ -79,9 +81,12 @@ function Keys({ spec }: { spec: string }) {
 export function LibraryCommandPalette({
   open,
   onOpenChange,
-  folders,
-  onSwitchView,
+  index,
+  trees,
+  attentionCount,
+  onNavigatePath,
   onOpenFolder,
+  onOpenDocument,
   onUploadFiles,
   onUploadFolder,
   onNewFolder,
@@ -91,10 +96,6 @@ export function LibraryCommandPalette({
   onToggleInspector,
   onOpenSettings,
   onConnectExtension,
-  focusedRow,
-  onMoveFocus,
-  onOpenFocusedRow,
-  onEscape,
 }: LibraryCommandPaletteProps) {
   const { theme, toggleTheme } = useTheme();
   const { isDemo } = useUser();
@@ -104,73 +105,18 @@ export function LibraryCommandPalette({
   const aiPaused = Boolean(usage && !usage.ai.enabled);
   const uploadsBlocked = isDemo || Boolean(usage && !usage.uploads.enabled);
   const trimmed = query.trim();
+  const folders = index?.folders ?? [];
 
-  // Global library keyboard shortcuts: Cmd/Ctrl+K, /, ↑, ↓, Enter, Esc
-  useEffect(() => {
-    const mac = isMac();
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing) return;
-      const target = e.target as HTMLElement | null;
-
-      // Toggle palette with Mod+K even inside the palette
-      if (matchesKey(e, "Mod+K", mac)) {
-        const inPalette = target?.closest?.("[role=dialog]:has([cmdk-root])");
-        e.preventDefault();
-        if (inPalette) {
-          onOpenChange(inPalette.getAttribute("data-state") === "closed");
-        } else {
-          onOpenChange(!open);
-        }
-        return;
-      }
-
-      // Skip other shortcuts while any dialog/menu/sheet is open
-      const overlay = target?.closest?.(
-        "[role=dialog], [role=alertdialog], [role=menu], [role=listbox]",
-      );
-      if (overlay && overlay.getAttribute("data-state") !== "closed") return;
-
-      const typing = !overlay && isTypingTarget(target);
-
-      if (e.key === "Escape") {
-        if (typing) {
-          target?.blur?.();
-        }
-        onEscape();
-        return;
-      }
-
-      if (typing) return;
-
-      if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        e.preventDefault();
-        onFocusSearch();
-        return;
-      }
-
-      const inInteractive = Boolean(
-        target?.closest?.("button, a[href], [role=button], [role=menuitem], [role=treeitem]"),
-      );
-
-      if (e.key === "ArrowDown" && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        e.preventDefault();
-        onMoveFocus(1);
-        return;
-      }
-      if (e.key === "ArrowUp" && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        e.preventDefault();
-        onMoveFocus(-1);
-        return;
-      }
-      if (e.key === "Enter" && focusedRow && !inInteractive) {
-        e.preventDefault();
-        onOpenFocusedRow();
-      }
-    };
-
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [focusedRow, onEscape, onFocusSearch, onMoveFocus, onOpenChange, onOpenFocusedRow, open]);
+  // Top 8 matching papers from the library index (accent-folded when querying, recent when empty).
+  const topPapers = useMemo(() => {
+    if (!index || index.documents.length === 0) return [];
+    if (trimmed) {
+      return searchIndex(index, trimmed)
+        .documents.slice(0, 8)
+        .map((m) => m.doc);
+    }
+    return sortRows([], index.documents, "-added").documents.slice(0, 8);
+  }, [index, trimmed]);
 
   const run = (fn: () => void) => {
     onOpenChange(false);
@@ -186,31 +132,65 @@ export function LibraryCommandPalette({
         if (!next) setQuery("");
       }}
       title="Library commands"
-      description="Jump to views or folders, run actions, or search semantically"
+      description="Jump to views, folders, or papers, run actions, or search semantically"
       commandProps={{ loop: true, filter: commandScore, vimBindings: false }}
     >
       <CommandInput
-        placeholder="Jump to a view, folder, action, or semantic search…"
+        placeholder="Jump to a view, folder, paper, action, or semantic search…"
         value={query}
         onValueChange={setQuery}
       />
       <CommandList>
-        {!trimmed && <CommandEmpty>No matching command.</CommandEmpty>}
+        {(!trimmed || aiPaused) && <CommandEmpty>No matching command.</CommandEmpty>}
 
-        <CommandGroup heading="Views">
-          <CommandItem value="All Papers" keywords={["all", "papers", "library"]} onSelect={() => run(() => onSwitchView("all"))}>
-            <Library />
-            <span>All Papers</span>
-          </CommandItem>
-          <CommandItem value="My Library" keywords={["home", "folders", "mine"]} onSelect={() => run(() => onSwitchView("home"))}>
+        <CommandGroup heading="Go to">
+          <CommandItem
+            value="My Library"
+            keywords={["home", "folders", "mine", "root"]}
+            onSelect={() => run(() => onNavigatePath("/library"))}
+          >
             <Home />
             <span>My Library</span>
           </CommandItem>
-          <CommandItem value="Shared with me" keywords={["shared", "collaborators"]} onSelect={() => run(() => onSwitchView("shared-with-me"))}>
+          <CommandItem
+            value="Shared with me"
+            keywords={["shared", "collaborators"]}
+            onSelect={() => run(() => onNavigatePath("/library/shared"))}
+          >
             <Users />
             <span>Shared with me</span>
           </CommandItem>
-          <CommandItem value="Web Clips" keywords={["clips", "extension", "web"]} onSelect={() => run(() => onSwitchView("webclips"))}>
+          <CommandItem
+            value="Recently added"
+            keywords={["recent", "new", "latest"]}
+            onSelect={() => run(() => onNavigatePath("/library/recent"))}
+          >
+            <Clock />
+            <span>Recently added</span>
+          </CommandItem>
+          <CommandItem
+            value="Continue reading"
+            keywords={["reading", "progress", "resume"]}
+            onSelect={() => run(() => onNavigatePath("/library/reading"))}
+          >
+            <BookOpen />
+            <span>Continue reading</span>
+          </CommandItem>
+          {attentionCount > 0 && (
+            <CommandItem
+              value="Needs attention"
+              keywords={["failed", "error", "stuck", "retry", "attention"]}
+              onSelect={() => run(() => onNavigatePath("/library/attention"))}
+            >
+              <AlertCircle />
+              <span>Needs attention</span>
+            </CommandItem>
+          )}
+          <CommandItem
+            value="Web Clips"
+            keywords={["clips", "extension", "web"]}
+            onSelect={() => run(() => onNavigatePath("/library/clips"))}
+          >
             <Globe />
             <span>Web Clips</span>
           </CommandItem>
@@ -218,22 +198,51 @@ export function LibraryCommandPalette({
 
         {folders.length > 0 && (
           <CommandGroup heading="Folders">
-            {folders.map((folder) => (
-              <CommandItem
-                key={folder.id}
-                value={`folder ${folder.name} ${folder.path}`}
-                keywords={[folder.name, folder.path]}
-                onSelect={() => run(() => onOpenFolder(folder.id))}
-              >
-                <FolderIcon />
-                <span className="truncate">{folder.name}</span>
-                {folder.path && folder.path !== folder.name && (
-                  <span className="ml-auto truncate text-xs text-muted-foreground">
-                    {folder.path}
-                  </span>
-                )}
-              </CommandItem>
-            ))}
+            {folders.map((folder) => {
+              const path = folderPathLabel(folder.id, trees.byId);
+              return (
+                <CommandItem
+                  key={folder.id}
+                  value={`folder ${folder.name} ${path}`}
+                  keywords={[folder.name, path, folder.owner_name ?? ""]}
+                  onSelect={() => run(() => onOpenFolder(folder.id))}
+                >
+                  <FolderIcon />
+                  <span className="truncate">{folder.name}</span>
+                  {path && path !== folder.name && (
+                    <span className="ml-auto truncate text-xs text-muted-foreground">
+                      {path}
+                    </span>
+                  )}
+                </CommandItem>
+              );
+            })}
+          </CommandGroup>
+        )}
+
+        {topPapers.length > 0 && (
+          <CommandGroup heading="Papers" forceMount>
+            {topPapers.map((doc) => {
+              const title = displayTitle(doc);
+              const meta = [doc.author, doc.publication_year].filter(Boolean).join(" · ");
+              return (
+                <CommandItem
+                  key={doc.id}
+                  value={`paper ${doc.id} ${title}`}
+                  keywords={[title, doc.title, doc.author, String(doc.publication_year ?? "")]}
+                  forceMount
+                  onSelect={() => run(() => onOpenDocument(doc.id))}
+                >
+                  <FileText />
+                  <span className="truncate">{title}</span>
+                  {meta && (
+                    <span className="ml-auto max-w-[180px] shrink-0 truncate text-xs text-muted-foreground tabular-nums">
+                      {meta}
+                    </span>
+                  )}
+                </CommandItem>
+              );
+            })}
           </CommandGroup>
         )}
 
@@ -291,6 +300,9 @@ export function LibraryCommandPalette({
           >
             <PanelRight />
             <span>Toggle details inspector</span>
+            <CommandShortcut>
+              <Keys spec="I" />
+            </CommandShortcut>
           </CommandItem>
           <CommandItem
             value={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
@@ -326,7 +338,7 @@ export function LibraryCommandPalette({
               forceMount
               onSelect={() => run(() => onSemanticSearch(trimmed))}
             >
-              <Search />
+              <Sparkles />
               <span>Semantic search for &ldquo;{trimmed}&rdquo;</span>
             </CommandItem>
           </CommandGroup>

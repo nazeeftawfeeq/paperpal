@@ -36,7 +36,7 @@ import { Separator } from "../../../components/ui/separator";
 import { Tip } from "../../../components/ui/tooltip";
 import { cn } from "../../../lib/utils";
 import { useViewer } from "../store";
-import { useViewport } from "../shell/layout";
+import { useMediaQuery } from "../shell/layout";
 import { canAnnotate } from "../annotations/sync";
 import { TOOLS_WITH_OPTIONS } from "../annotations/palette";
 import { ERASER_TOOL } from "../annotations/eraserGeometry";
@@ -303,7 +303,7 @@ function AddMenu({
 
 function ToolPalette() {
   const { role, highlightTool, toolOptionsOpen, setToolOptionsOpen } = useViewer();
-  const { width } = useViewport();
+  const ultraNarrow = useMediaQuery("(max-width: 359.98px)");
   const interaction = useInteraction();
   const active = useInteractionState((s) => s.activeToolId);
   const highlightDefaults = useAnnotationDefaults("highlight") as { color?: string };
@@ -313,7 +313,6 @@ function ToolPalette() {
   const textDefaults = useAnnotationDefaults("free-text") as { fontColor?: string };
   if (!canAnnotate(role)) return null;
 
-  const ultraNarrow = width < 360;
   const highlighting = active === "highlight" || active === "ink-highlight";
   /** Pick a tool. On the active tool: show or hide its options, or go back to Select. */
   const use = (tool: string, isActive = active === tool) => {
