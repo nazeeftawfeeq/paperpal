@@ -162,6 +162,7 @@ export interface FolderTreeStateResult {
   myLibraryOpen: boolean;
   sharedOpen: boolean;
   toggleMyLibraryOpen: () => void;
+  openMyLibrary: () => void;
   toggleSharedOpen: () => void;
   toggleFolderExpand: (folderId: number) => void;
   expandFolder: (folderId: number) => void;
@@ -239,6 +240,10 @@ export function useFolderTreeState({
     setState((prev) => ({ ...prev, myLibrary: !prev.myLibrary }));
   }, []);
 
+  const openMyLibrary = useCallback(() => {
+    setState((prev) => (prev.myLibrary ? prev : { ...prev, myLibrary: true }));
+  }, []);
+
   const toggleSharedOpen = useCallback(() => {
     setState((prev) => ({ ...prev, shared: !prev.shared }));
   }, []);
@@ -274,6 +279,7 @@ export function useFolderTreeState({
     myLibraryOpen: state.myLibrary,
     sharedOpen: state.shared,
     toggleMyLibraryOpen,
+    openMyLibrary,
     toggleSharedOpen,
     toggleFolderExpand,
     expandFolder,

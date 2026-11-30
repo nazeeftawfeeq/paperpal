@@ -67,9 +67,9 @@ export function LibraryDialogs({
   actions,
   dialogs,
   trees,
-  currentFolderId,
   selectedOwnedDocIds,
   selectedOwnedFolderIds,
+  bulkSourceFolderId,
   confirmPrompt,
   onDismissConfirm,
   onIndexChanged,
@@ -79,9 +79,10 @@ export function LibraryDialogs({
   actions: UseLibraryActionsResult;
   dialogs: LibraryDialogState;
   trees: FolderTrees;
-  currentFolderId: number | null;
   selectedOwnedDocIds: readonly number[];
   selectedOwnedFolderIds: readonly number[];
+  /** The one folder every selected owned item is in, or `undefined` when they differ. */
+  bulkSourceFolderId: number | null | undefined;
   confirmPrompt: ConfirmPrompt | null;
   onDismissConfirm: () => void;
   onIndexChanged: () => void | Promise<unknown>;
@@ -89,8 +90,11 @@ export function LibraryDialogs({
   onDocumentMetadataUpdated: (updated: Document) => void;
 }) {
   const disabledMoveFolderIds = dialogs.moveFolderTarget
-    ? Array.from(trees.descendantFolderIds(dialogs.moveFolderTarget.id))
+    ? Array.from(trees.descendantFolderIds(dialogs.moveFolderTarget.id)).concat(
+        dialogs.moveFolderTarget.id,
+      )
     : [];
+  const bulkCount = selectedOwnedDocIds.length + selectedOwnedFolderIds.length;
 
   const disabledBulkFolderIds = selectedOwnedFolderIds.flatMap((id) =>
     Array.from(trees.descendantFolderIds(id)),
@@ -142,8 +146,9 @@ export function LibraryDialogs({
 
       <MoveModal
         open={Boolean(dialogs.moveDocTarget)}
-        currentFolderId={currentFolderId}
-        disabledFolderIds={[]}
+        trees={trees}
+        sourceFolderId={dialogs.moveDocTarget ? dialogs.moveDocTarget.folder : undefined}
+        onCreateFolder={actions.createNewFolder}
         onClose={() => dialogs.setMoveDocTarget(null)}
         onConfirm={async (destId) => {
           if (dialogs.moveDocTarget) {
@@ -154,14 +159,10 @@ export function LibraryDialogs({
 
       <MoveModal
         open={Boolean(dialogs.moveFolderTarget)}
-        currentFolderId={currentFolderId}
-        disabledFolderIds={
-          disabledMoveFolderIds.length > 0
-            ? disabledMoveFolderIds
-            : dialogs.moveFolderTarget
-              ? [dialogs.moveFolderTarget.id]
-              : []
-        }
+        trees={trees}
+        sourceFolderId={dialogs.moveFolderTarget ? dialogs.moveFolderTarget.parent : undefined}
+        disabledFolderIds={disabledMoveFolderIds}
+        onCreateFolder={actions.createNewFolder}
         onClose={() => dialogs.setMoveFolderTarget(null)}
         onConfirm={async (destId) => {
           if (dialogs.moveFolderTarget) {
@@ -172,8 +173,11 @@ export function LibraryDialogs({
 
       <MoveModal
         open={dialogs.moveBulkOpen}
-        currentFolderId={currentFolderId}
+        title={`Move ${bulkCount} ${bulkCount === 1 ? "item" : "items"}`}
+        trees={trees}
+        sourceFolderId={bulkSourceFolderId}
         disabledFolderIds={disabledBulkFolderIds}
+        onCreateFolder={actions.createNewFolder}
         onClose={() => dialogs.setMoveBulkOpen(false)}
         onConfirm={async (destId) => {
           await actions.moveItems(

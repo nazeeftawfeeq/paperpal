@@ -1,4 +1,5 @@
 import { memo, useState } from "react";
+import { useMouseCloseNoRefocus } from "./useMouseCloseNoRefocus";
 import { Link } from "react-router-dom";
 import { Ellipsis, Folder as FolderIcon, Info } from "lucide-react";
 
@@ -21,6 +22,7 @@ import { HighlightedText } from "./HighlightedText";
 import type { HighlightRange } from "./libraryIndex";
 import { formatRelativeDate, isItemShared } from "./libraryUtils";
 import { FolderRowMenuItems } from "./RowMenuItems";
+import { DROP_TARGET_CLASS, useFolderDropTarget, useLibraryDnd } from "./useLibraryDnd";
 import type { LibraryDensity } from "./types";
 
 export interface FolderRowProps {
@@ -95,9 +97,15 @@ export const FolderRow = memo(function FolderRow({
   onRemoveShared,
 }: FolderRowProps) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const menuFocus = useMouseCloseNoRefocus();
   const key = `folder:${folder.id}`;
   const shared = isItemShared(folder);
   const countText = formatFolderCounts(subfoldersCount, directDocCount, totalDocCount);
+  const owned = folder.my_role === "owner";
+  const dnd = useLibraryDnd();
+  const canDrag = Boolean(dnd?.enabled && owned && !isPhone);
+  const isDragSource = Boolean(dnd?.active?.folders.includes(folder.id));
+  const drop = useFolderDropTarget(dnd?.enabled && owned ? folder.id : undefined);
 
   return (
     <ContextMenu>
@@ -107,7 +115,12 @@ export const FolderRow = memo(function FolderRow({
           role="row"
           data-row-key={key}
           data-focused={focused || searchActive ? "true" : undefined}
+          data-drop-target={drop.handlers ? (drop.dropMode ?? "idle") : undefined}
           aria-selected={selected || focused || searchActive}
+          draggable={canDrag || undefined}
+          onDragStart={canDrag ? (e) => dnd?.startRowDrag(key, e) : undefined}
+          onDragEnd={canDrag ? () => dnd?.endDrag() : undefined}
+          {...(drop.handlers ?? {})}
           onClick={(e) => {
             if (!e.currentTarget.contains(e.target as Node)) return;
             if (
@@ -144,12 +157,14 @@ export const FolderRow = memo(function FolderRow({
             onOpenFolder(folder.id);
           }}
           className={cn(
-            "group cursor-pointer transition-colors",
+            "group cursor-pointer transition-[background-color,opacity]",
+            isDragSource && "opacity-50",
             selected
               ? "bg-primary/[0.08]"
               : focused || searchActive
                 ? "bg-accent/70"
                 : "hover:bg-accent/45",
+            drop.dropMode && DROP_TARGET_CLASS,
           )}
         >
           <div
@@ -165,7 +180,7 @@ export const FolderRow = memo(function FolderRow({
                 "flex shrink-0 items-center justify-center transition-opacity",
                 selected || hasSelection
                   ? "opacity-100"
-                  : "opacity-70 @[680px]/library:opacity-0 @[680px]/library:group-hover:opacity-100 @[680px]/library:group-focus-within:opacity-100",
+                  : "opacity-70 @[680px]/library:opacity-0 @[680px]/library:group-hover:opacity-100 @[680px]/library:group-has-[:focus-visible]:opacity-100",
               )}
             >
               <Checkbox
@@ -223,7 +238,7 @@ export const FolderRow = memo(function FolderRow({
                     "truncate text-xs tabular-nums text-muted-foreground transition-opacity",
                     menuOpen
                       ? "opacity-0"
-                      : "group-hover:opacity-0 group-focus-within:opacity-0",
+                      : "group-hover:opacity-0 group-has-[:focus-visible]:opacity-0",
                   )}
                 >
                   {formatRelativeDate(folder.created_at)}
@@ -238,7 +253,7 @@ export const FolderRow = memo(function FolderRow({
                   !isPhone &&
                     (menuOpen
                       ? "opacity-100"
-                      : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"),
+                      : "opacity-0 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100"),
                 )}
               >
                 {!isPhone && (
@@ -272,6 +287,7 @@ export const FolderRow = memo(function FolderRow({
                   </DropdownMenuTrigger>
                   <DropdownMenuContent
                     align="end"
+                    {...menuFocus}
                     onClick={(e) => e.stopPropagation()}
                     onDoubleClick={(e) => e.stopPropagation()}
                   >

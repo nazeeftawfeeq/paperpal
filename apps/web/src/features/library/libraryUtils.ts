@@ -1,4 +1,10 @@
-import type { Document, Folder, IndexDocument, IndexFolder } from "../../lib/api";
+import type {
+  Document,
+  DocumentMetadataPatch,
+  Folder,
+  IndexDocument,
+  IndexFolder,
+} from "../../lib/api";
 import type { LibraryRow } from "./types";
 
 export function rowKey(row: LibraryRow): string {
@@ -163,5 +169,59 @@ export function indexDocToDocumentStub(doc: IndexDocument, folderPath = ""): Doc
     processing_status: doc.processing_status,
     ai_skipped: doc.ai_skipped,
     processing_error: doc.processing_error || undefined,
+  };
+}
+
+/** The five fields the Inspector's inline metadata editor changes (all strings while editing). */
+export interface InlineMetadataForm {
+  extracted_title: string;
+  author: string;
+  publication_year: string;
+  journal: string;
+  doi: string;
+}
+
+export function inlineMetadataFormFrom(
+  doc: Pick<IndexDocument, "extracted_title" | "author" | "publication_year" | "journal" | "doi">,
+): InlineMetadataForm {
+  return {
+    extracted_title: doc.extracted_title ?? "",
+    author: doc.author ?? "",
+    publication_year: doc.publication_year != null ? String(doc.publication_year) : "",
+    journal: doc.journal ?? "",
+    doi: doc.doi ?? "",
+  };
+}
+
+/**
+ * Validates the inline metadata form and builds the `PATCH /documents/<id>/` body.
+ * The year is optional but, when given, must be a 4-digit year between 1000 and 2100
+ * (the same rule as the citations metadata editor and the backend model).
+ */
+export function inlineMetadataPatch(
+  form: InlineMetadataForm,
+):
+  | { ok: true; patch: Pick<DocumentMetadataPatch, "extracted_title" | "author" | "publication_year" | "journal" | "doi"> }
+  | { ok: false; error: string } {
+  const yearRaw = form.publication_year.trim();
+  let year: number | null = null;
+  if (yearRaw) {
+    if (!/^\d{4}$/.test(yearRaw)) {
+      return { ok: false, error: "Year must be a 4-digit year (1000–2100)." };
+    }
+    year = Number(yearRaw);
+    if (year < 1000 || year > 2100) {
+      return { ok: false, error: "Year must be between 1000 and 2100." };
+    }
+  }
+  return {
+    ok: true,
+    patch: {
+      extracted_title: form.extracted_title.trim(),
+      author: form.author.trim(),
+      publication_year: year,
+      journal: form.journal.trim(),
+      doi: form.doi.trim(),
+    },
   };
 }

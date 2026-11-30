@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useMouseCloseNoRefocus } from "./useMouseCloseNoRefocus";
 import { Link } from "react-router-dom";
 import {
   ChevronDown,
@@ -39,6 +40,7 @@ import {
   type VisibleTreeItem,
 } from "./folderTreeState";
 import type { IndexFolderNode } from "./libraryIndex";
+import { DROP_TARGET_CLASS, useFolderDropTarget } from "./useLibraryDnd";
 
 export interface FolderTreeActions {
   onNewSubfolder?: (folder: IndexFolder) => void;
@@ -64,6 +66,8 @@ export interface FolderTreeProps extends FolderTreeActions {
   /** True inside the mobile / tablet-narrow overlay sheet (enforces 44 px chevron targets). */
   isOverlay?: boolean;
   isDemo?: boolean;
+  /** Folders accept dragged library items and OS files (the owned tree on desktop). */
+  dropTargets?: boolean;
 }
 
 /**
@@ -196,9 +200,11 @@ interface TreeBranchProps extends FolderTreeActions {
   showOwnerName?: boolean;
   isOverlay?: boolean;
   isDemo?: boolean;
+  dropTargets?: boolean;
   onFocusItem: (folderId: number) => void;
   onKeyDownItem: (e: React.KeyboardEvent, folderId: number) => void;
   onToggleExpand: (folderId: number) => void;
+  onExpand: (folderId: number) => void;
   onSelectFolder: (folderId: number) => void;
   onNavigateDone?: () => void;
 }
@@ -212,9 +218,11 @@ const FolderTreeBranch = memo(function FolderTreeBranch({
   showOwnerName,
   isOverlay,
   isDemo,
+  dropTargets,
   onFocusItem,
   onKeyDownItem,
   onToggleExpand,
+  onExpand,
   onSelectFolder,
   onNavigateDone,
   onNewSubfolder,
@@ -225,6 +233,7 @@ const FolderTreeBranch = memo(function FolderTreeBranch({
   onRemoveSharedFolder,
 }: TreeBranchProps) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const menuFocus = useMouseCloseNoRefocus();
   const { folder } = node;
   const owned = folder.my_role === "owner";
   const isActive = activeFolderId === folder.id;
@@ -232,6 +241,10 @@ const FolderTreeBranch = memo(function FolderTreeBranch({
   const isExpanded = hasChildren && expandedIds.has(folder.id);
   const isTabbable = tabbableId === folder.id;
   const showOwner = Boolean(showOwnerName && depth === 0 && folder.owner_name);
+  const drop = useFolderDropTarget(dropTargets && owned ? folder.id : undefined, {
+    acceptFiles: true,
+    onAutoExpand: hasChildren && !isExpanded ? () => onExpand(folder.id) : undefined,
+  });
 
   return (
     <div>
@@ -246,6 +259,8 @@ const FolderTreeBranch = memo(function FolderTreeBranch({
             aria-label={folder.name}
             tabIndex={isTabbable ? 0 : -1}
             data-folder-id={folder.id}
+            data-drop-target={drop.handlers ? (drop.dropMode ?? "idle") : undefined}
+            {...(drop.handlers ?? {})}
             onFocus={() => onFocusItem(folder.id)}
             onKeyDown={(e) => onKeyDownItem(e, folder.id)}
             style={{ paddingLeft: `${depth * 14 + (isOverlay ? 14 : 12)}px` }}
@@ -255,6 +270,7 @@ const FolderTreeBranch = memo(function FolderTreeBranch({
                 ? "bg-primary/10 font-medium text-primary"
                 : "text-foreground/85 hover:bg-accent hover:text-foreground",
               menuOpen && !isActive && "bg-accent text-foreground",
+              drop.dropMode && DROP_TARGET_CLASS,
             )}
           >
             {hasChildren ? (
@@ -302,7 +318,9 @@ const FolderTreeBranch = memo(function FolderTreeBranch({
                 )}
                 aria-hidden
               />
-              <span className="min-w-0 flex-1 truncate">{folder.name}</span>
+              <span className="min-w-0 flex-1 truncate">
+                {drop.dropMode === "upload" ? `Upload into ${folder.name}` : folder.name}
+              </span>
 
               {/* Right metadata (owner name on shared roots, or paper count); yields to hover actions on desktop */}
               {(showOwner || node.totalDocCount > 0) && (
@@ -310,7 +328,7 @@ const FolderTreeBranch = memo(function FolderTreeBranch({
                   className={cn(
                     "shrink-0 pr-0.5 text-[11px] text-muted-foreground",
                     showOwner ? "max-w-[74px] truncate" : "tabular-nums",
-                    !isOverlay && "group-hover:hidden group-focus-within:hidden",
+                    !isOverlay && "group-hover:hidden group-focus-visible:hidden group-has-[:focus-visible]:hidden",
                     menuOpen && !isOverlay && "hidden",
                   )}
                 >
@@ -327,7 +345,7 @@ const FolderTreeBranch = memo(function FolderTreeBranch({
                   ? "flex"
                   : menuOpen
                     ? "flex"
-                    : "hidden group-hover:flex group-focus-within:flex",
+                    : "hidden group-hover:flex group-focus-visible:flex group-has-[:focus-visible]:flex",
               )}
             >
               {owned && !isDemo && !isOverlay && onNewSubfolder && (
@@ -362,7 +380,7 @@ const FolderTreeBranch = memo(function FolderTreeBranch({
                     <MoreHorizontal className="size-3.5" aria-hidden />
                   </button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" sideOffset={4} className="w-44">
+                <DropdownMenuContent {...menuFocus} align="end" sideOffset={4} className="w-44">
                   <FolderTreeMenuItems
                     mode="dropdown"
                     folder={folder}
@@ -412,9 +430,11 @@ const FolderTreeBranch = memo(function FolderTreeBranch({
               showOwnerName={showOwnerName}
               isOverlay={isOverlay}
               isDemo={isDemo}
+              dropTargets={dropTargets}
               onFocusItem={onFocusItem}
               onKeyDownItem={onKeyDownItem}
               onToggleExpand={onToggleExpand}
+              onExpand={onExpand}
               onSelectFolder={onSelectFolder}
               onNavigateDone={onNavigateDone}
               onNewSubfolder={onNewSubfolder}
@@ -444,6 +464,7 @@ export function FolderTree({
   showOwnerName,
   isOverlay,
   isDemo,
+  dropTargets,
   onNewSubfolder,
   onRenameFolder,
   onMoveFolder,
@@ -532,9 +553,11 @@ export function FolderTree({
           showOwnerName={showOwnerName}
           isOverlay={isOverlay}
           isDemo={isDemo}
+          dropTargets={dropTargets}
           onFocusItem={setFocusedId}
           onKeyDownItem={handleKeyDownItem}
           onToggleExpand={onToggleExpand}
+          onExpand={onExpand}
           onSelectFolder={onSelectFolder}
           onNavigateDone={onNavigateDone}
           onNewSubfolder={onNewSubfolder}

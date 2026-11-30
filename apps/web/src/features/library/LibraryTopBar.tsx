@@ -43,6 +43,7 @@ import {
   libraryRoutePath,
   type LibraryRoute,
 } from "./libraryIndex";
+import { FolderDropZone } from "./FolderDropZone";
 
 export interface LibraryTopBarProps {
   route: LibraryRoute;
@@ -322,6 +323,11 @@ export function LibraryTopBar({
       : libraryRoutePath(route);
 
   const rootIsCurrent = crumbs.length === 0 && !isSearching;
+  // Drag-and-drop: "My Library" (root) and owned folder segments accept moved items.
+  const rootDropDest =
+    route.kind === "library" || (route.kind === "folder" && !isSharedFolderRoute)
+      ? null
+      : undefined;
 
   return (
     <header className="shrink-0 border-b border-border bg-background">
@@ -367,26 +373,28 @@ export function LibraryTopBar({
           >
             <ChevronRight className="size-3.5 shrink-0 text-muted-foreground/60" aria-hidden />
 
-            {rootIsCurrent ? (
-              <span
-                aria-current="page"
-                data-breadcrumb-root={route.kind}
-                className="shrink-0 px-1.5 py-0.5 font-medium text-foreground"
-              >
-                {rootLabel}
-              </span>
-            ) : (
-              <Link
-                to={rootTo}
-                data-breadcrumb-root={isSharedFolderRoute ? "shared" : route.kind === "folder" ? "library" : route.kind}
-                onClick={() => {
-                  if (isSearching) onClearSearch();
-                }}
-                className="shrink-0 rounded px-1.5 py-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-              >
-                {rootLabel}
-              </Link>
-            )}
+            <FolderDropZone dest={rootDropDest} className="shrink-0 rounded">
+              {rootIsCurrent ? (
+                <span
+                  aria-current="page"
+                  data-breadcrumb-root={route.kind}
+                  className="block shrink-0 px-1.5 py-0.5 font-medium text-foreground"
+                >
+                  {rootLabel}
+                </span>
+              ) : (
+                <Link
+                  to={rootTo}
+                  data-breadcrumb-root={isSharedFolderRoute ? "shared" : route.kind === "folder" ? "library" : route.kind}
+                  onClick={() => {
+                    if (isSearching) onClearSearch();
+                  }}
+                  className="block shrink-0 rounded px-1.5 py-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                >
+                  {rootLabel}
+                </Link>
+              )}
+            </FolderDropZone>
 
             {crumbs.map((crumb, idx) => {
               const isLast = idx === crumbs.length - 1 && !isSearching;
@@ -396,26 +404,31 @@ export function LibraryTopBar({
                     className="size-3.5 shrink-0 text-muted-foreground/60"
                     aria-hidden
                   />
-                  {isLast ? (
-                    <span
-                      aria-current="page"
-                      data-breadcrumb-folder-id={crumb.id}
-                      className="max-w-[160px] truncate px-1 font-medium text-foreground sm:max-w-[220px]"
-                    >
-                      {crumb.name}
-                    </span>
-                  ) : (
-                    <Link
-                      to={`/library/f/${crumb.id}`}
-                      data-breadcrumb-folder-id={crumb.id}
-                      onClick={() => {
-                        if (isSearching) onClearSearch();
-                      }}
-                      className="max-w-[140px] truncate rounded px-1.5 py-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-                    >
-                      {crumb.name}
-                    </Link>
-                  )}
+                  <FolderDropZone
+                    dest={crumb.my_role === "owner" ? crumb.id : undefined}
+                    className="flex min-w-0 rounded"
+                  >
+                    {isLast ? (
+                      <span
+                        aria-current="page"
+                        data-breadcrumb-folder-id={crumb.id}
+                        className="max-w-[160px] truncate px-1 font-medium text-foreground sm:max-w-[220px]"
+                      >
+                        {crumb.name}
+                      </span>
+                    ) : (
+                      <Link
+                        to={`/library/f/${crumb.id}`}
+                        data-breadcrumb-folder-id={crumb.id}
+                        onClick={() => {
+                          if (isSearching) onClearSearch();
+                        }}
+                        className="max-w-[140px] truncate rounded px-1.5 py-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                      >
+                        {crumb.name}
+                      </Link>
+                    )}
+                  </FolderDropZone>
                 </span>
               );
             })}

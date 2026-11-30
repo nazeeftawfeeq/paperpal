@@ -240,6 +240,32 @@ test.describe('Phase 2 — Tri-pane Library workspace (owner)', () => {
     expect(errors).toEqual([])
   })
 
+  test('row hover actions hide after the ⋯ menu is closed with the mouse, but stay for keyboard focus', async ({ page }) => {
+    await page.setViewportSize({ width: 1400, height: 900 })
+    await page.goto('/library')
+    const trigger = page.locator('[role="row"] button[aria-label^="More actions for"]').first()
+    const actions = trigger.locator('xpath=..')
+    await trigger.locator('xpath=ancestor::*[@role="row"][1]').hover()
+    await expect(actions).toHaveCSS('opacity', '1')
+
+    // Mouse: open the menu, click empty space, move away: the actions hide.
+    await trigger.click()
+    await expect(page.getByRole('menu')).toBeVisible()
+    await page.mouse.click(5, 880)
+    await expect(page.getByRole('menu')).toBeHidden()
+    await page.mouse.move(5, 880)
+    await expect(actions).toHaveCSS('opacity', '0')
+
+    // Keyboard: Escape gives focus back to ⋯ and the actions stay visible.
+    await trigger.focus()
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('menu')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('menu')).toBeHidden()
+    await expect(trigger).toBeFocused()
+    await expect(actions).toHaveCSS('opacity', '1')
+  })
+
   test('shows site-wide AI-paused banner and disables Semantic search when AI budget is exhausted', async ({ page }) => {
     const errors = collectErrors(page)
     const msg = "PaperPal's AI has reached today's spending limit and is paused until 00:00 UTC."

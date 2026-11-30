@@ -1,4 +1,5 @@
 import { memo, useState } from "react";
+import { useMouseCloseNoRefocus } from "./useMouseCloseNoRefocus";
 import { Link } from "react-router-dom";
 import {
   AlertCircle,
@@ -40,6 +41,7 @@ import {
   processingStatusLabel,
 } from "./libraryUtils";
 import { DocumentRowMenuItems } from "./RowMenuItems";
+import { useLibraryDnd } from "./useLibraryDnd";
 import type { LibraryDensity } from "./types";
 
 export interface DocumentRowProps {
@@ -114,10 +116,14 @@ export const DocumentRow = memo(function DocumentRow({
   onCancelProcessing,
 }: DocumentRowProps) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const menuFocus = useMouseCloseNoRefocus();
   const key = `doc:${doc.id}`;
   const title = displayTitle(doc);
   const owned = isItemOwner(doc);
   const shared = isItemShared(doc);
+  const dnd = useLibraryDnd();
+  const canDrag = Boolean(dnd?.enabled && owned && !isPhone);
+  const isDragSource = Boolean(dnd?.active?.docs.includes(doc.id));
 
   const isProcessing =
     doc.processing_status !== "completed" && doc.processing_status !== "failed";
@@ -159,6 +165,9 @@ export const DocumentRow = memo(function DocumentRow({
           data-row-key={key}
           data-focused={focused || searchActive ? "true" : undefined}
           aria-selected={selected || focused || searchActive}
+          draggable={canDrag || undefined}
+          onDragStart={canDrag ? (e) => dnd?.startRowDrag(key, e) : undefined}
+          onDragEnd={canDrag ? () => dnd?.endDrag() : undefined}
           onClick={(e) => {
             if (!e.currentTarget.contains(e.target as Node)) return;
             if (
@@ -195,7 +204,8 @@ export const DocumentRow = memo(function DocumentRow({
             onOpenDoc(doc.id);
           }}
           className={cn(
-            "group cursor-pointer transition-colors",
+            "group cursor-pointer transition-[background-color,opacity]",
+            isDragSource && "opacity-50",
             selected
               ? "bg-primary/[0.08]"
               : focused || searchActive
@@ -216,7 +226,7 @@ export const DocumentRow = memo(function DocumentRow({
                 "flex shrink-0 items-center justify-center transition-opacity",
                 selected || hasSelection
                   ? "opacity-100"
-                  : "opacity-70 @[680px]/library:opacity-0 @[680px]/library:group-hover:opacity-100 @[680px]/library:group-focus-within:opacity-100",
+                  : "opacity-70 @[680px]/library:opacity-0 @[680px]/library:group-hover:opacity-100 @[680px]/library:group-has-[:focus-visible]:opacity-100",
               )}
             >
               <Checkbox
@@ -499,7 +509,7 @@ export const DocumentRow = memo(function DocumentRow({
                     "truncate text-xs tabular-nums text-muted-foreground transition-opacity",
                     menuOpen
                       ? "opacity-0"
-                      : "group-hover:opacity-0 group-focus-within:opacity-0",
+                      : "group-hover:opacity-0 group-has-[:focus-visible]:opacity-0",
                   )}
                 >
                   {showLastReadDate && doc.last_read_at
@@ -515,7 +525,7 @@ export const DocumentRow = memo(function DocumentRow({
                   !isPhone &&
                     (menuOpen
                       ? "opacity-100"
-                      : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"),
+                      : "opacity-0 group-hover:opacity-100 group-has-[:focus-visible]:opacity-100"),
                 )}
               >
                 {!isPhone && (
@@ -587,6 +597,7 @@ export const DocumentRow = memo(function DocumentRow({
                   </DropdownMenuTrigger>
                   <DropdownMenuContent
                     align="end"
+                    {...menuFocus}
                     onClick={(e) => e.stopPropagation()}
                     onDoubleClick={(e) => e.stopPropagation()}
                   >

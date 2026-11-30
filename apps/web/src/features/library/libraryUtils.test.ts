@@ -6,6 +6,8 @@ import {
   formatShortAuthors,
   formatShortRelativeTime,
   indexDocToDocumentStub,
+  inlineMetadataFormFrom,
+  inlineMetadataPatch,
   isItemOwner,
   isItemShared,
   isPdfFile,
@@ -131,5 +133,40 @@ describe("libraryUtils", () => {
     expect(stub.folder_path).toBe("ML / Transformers");
     expect(stub.publication_year).toBe(2017);
     expect(stub.my_role).toBe("owner");
+  });
+});
+
+describe("inline metadata editor helpers", () => {
+  it("builds the form from index fields with an empty year when unknown", () => {
+    expect(
+      inlineMetadataFormFrom({
+        extracted_title: "Attention",
+        author: "Vaswani",
+        publication_year: null,
+        journal: "",
+        doi: "10.1/x",
+      }),
+    ).toEqual({ extracted_title: "Attention", author: "Vaswani", publication_year: "", journal: "", doi: "10.1/x" });
+  });
+
+  it("trims fields and parses a valid year (or clears it)", () => {
+    const form = { extracted_title: "  T  ", author: " A ", publication_year: " 2017 ", journal: " NeurIPS ", doi: " d " };
+    expect(inlineMetadataPatch(form)).toEqual({
+      ok: true,
+      patch: { extracted_title: "T", author: "A", publication_year: 2017, journal: "NeurIPS", doi: "d" },
+    });
+    expect(inlineMetadataPatch({ ...form, publication_year: "" })).toMatchObject({
+      ok: true,
+      patch: { publication_year: null },
+    });
+  });
+
+  it("rejects malformed or out-of-range years", () => {
+    const base = { extracted_title: "", author: "", journal: "", doi: "" };
+    expect(inlineMetadataPatch({ ...base, publication_year: "17" }).ok).toBe(false);
+    expect(inlineMetadataPatch({ ...base, publication_year: "20x7" }).ok).toBe(false);
+    expect(inlineMetadataPatch({ ...base, publication_year: "0999" }).ok).toBe(false);
+    expect(inlineMetadataPatch({ ...base, publication_year: "2101" }).ok).toBe(false);
+    expect(inlineMetadataPatch({ ...base, publication_year: "2100" }).ok).toBe(true);
   });
 });
