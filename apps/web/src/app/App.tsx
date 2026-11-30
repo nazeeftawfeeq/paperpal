@@ -56,7 +56,7 @@ function ShellBanners() {
               <span className="font-medium">Demo mode</span>
               <span className="text-muted-foreground">
                 {" "}
-                — exploring pre-loaded papers (resets nightly). Uploads, deletes, and sharing are disabled.
+                — open AlphaFold or Chain-of-Thought to try annotations, notes &amp; cited AI (resets nightly; uploads &amp; sharing disabled).
               </span>
             </p>
           </div>

@@ -21,6 +21,7 @@ import { TooltipProvider } from "../../components/ui/tooltip";
 import { getDocument, getReadingState, type Document, type ReadingState } from "../../lib/api";
 import { cn } from "../../lib/utils";
 import { useUser } from "../../contexts/useUser";
+import { usePageTitle } from "../../hooks/usePageTitle";
 import ShareModal from "../library/components/ShareModal";
 import { ExportDialog } from "../export/ExportDialog";
 import { useExports } from "../export/useExports";
@@ -359,6 +360,7 @@ export default function ViewerPage() {
   const docId = doc?.id;
   const docFile = doc?.file;
   const docTitle = doc?.title;
+  usePageTitle(doc?.extracted_title || doc?.title || null);
   const initialDocuments = useMemo(() => {
     if (!docId || !docFile || !docTitle) return null;
     const source = async (): Promise<OpenInput> => {

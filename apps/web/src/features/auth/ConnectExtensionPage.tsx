@@ -18,6 +18,7 @@ import {
 import { PaperPalLogo } from "../../components/PaperPalLogo";
 import { Button } from "../../components/ui/button";
 import { useUser } from "../../contexts/useUser";
+import { usePageTitle } from "../../hooks/usePageTitle";
 import {
   API_BASE,
   listExtensionTokens,
@@ -93,6 +94,7 @@ function formatRelative(iso: string | null): string {
 }
 
 export default function ConnectExtensionPage() {
+  usePageTitle("Connect Extension");
   const navigate = useNavigate();
   const { currentUser, isDemo, setCurrentUser } = useUser();
 

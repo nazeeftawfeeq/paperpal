@@ -149,8 +149,12 @@ class DemoContentTests(SimpleTestCase):
                     self.assertLess(item[1], len(paper.marks))
 
     def test_conversations_cite_their_sources(self):
+        by_key = {paper.key: paper for paper in DEMO_PAPERS}
+        for key in ("chain-of-thought", "alphafold"):
+            self.assertIsNotNone(by_key[key].conversation, key)
+            self.assertTrue(by_key[key].note, key)
         conversations = [paper.conversation for paper in DEMO_PAPERS if paper.conversation]
-        self.assertTrue(conversations)
+        self.assertGreaterEqual(len(conversations), 2)
         for conversation in conversations:
             cited = {int(n) for n in re.findall(r"\[(\d+)\]", conversation.answer)}
             self.assertEqual(cited, set(range(1, len(conversation.sources) + 1)))

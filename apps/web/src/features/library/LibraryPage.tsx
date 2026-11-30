@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 
+import { usePageTitle } from "../../hooks/usePageTitle";
 import { useViewport, type ViewportTier } from "../../hooks/useViewport";
 import type { Document } from "../../lib/api";
 import { useExports, type ExportOptions } from "../export/useExports";
@@ -85,6 +86,7 @@ export default function LibraryPage() {
   }, [exportsState]);
 
   const folderLabel = data.crumbs[data.crumbs.length - 1]?.name || VIEW_LABELS[data.viewMode];
+  usePageTitle(folderLabel);
 
   return (
     <div className="flex h-full flex-col overflow-hidden bg-background text-foreground">
