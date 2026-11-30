@@ -4,7 +4,7 @@
 
 **A quieter place to read, annotate, and question research papers.**
 
-[Try Live Demo](https://paperpal.nazeef.dev) · [Chrome Extension Releases](https://github.com/nazeeftawfeeq/paperpal/releases) · [Privacy](https://paperpal.nazeef.dev/privacy) · [Self-Hosting Guide](deploy/README.md)
+[Try Live Demo](https://paperpal.nazeef.dev) · [Chrome Extension (build from source)](docs/development.md#3-chrome-extension-appsextension) · [Privacy](https://paperpal.nazeef.dev/privacy) · [Self-Hosting Guide](deploy/README.md)
 
 [![CI](https://github.com/nazeeftawfeeq/paperpal/actions/workflows/ci.yml/badge.svg)](https://github.com/nazeeftawfeeq/paperpal/actions/workflows/ci.yml)
 ![Django 5.2](https://img.shields.io/badge/Django-5.2-092E20?logo=django&logoColor=white)
@@ -112,7 +112,7 @@ The static React SPA runs on Cloudflare Pages; the Django API, Celery worker/bea
 ## Getting Started
 
 - **Try it live:** Visit [paperpal.nazeef.dev](https://paperpal.nazeef.dev) and click **Try the demo** (or sign in with Google/GitHub).
-- **Install the Chrome Extension:** Download `paperpal-extension-v*.zip` from [GitHub Releases](https://github.com/nazeeftawfeeq/paperpal/releases), unzip, enable **Developer mode** at `chrome://extensions/`, click **Load unpacked**, and click **Connect to PaperPal**.
+- **Install the Chrome Extension:** A packaged release is coming soon. For now, build it from source (see [docs/development.md](docs/development.md#3-chrome-extension-appsextension)), enable **Developer mode** at `chrome://extensions/`, click **Load unpacked** on `apps/extension/dist`, and click **Connect to PaperPal**.
 - **Local Development & Configuration:** See **[docs/development.md](docs/development.md)** for prerequisites, backend/web/extension setup, management commands (`seed_demo`, `eval_models`, `reembed`), environment variables, test suites, API overview, and troubleshooting.
 - **Production Deployment:** See **[deploy/README.md](deploy/README.md)** for the full Docker Compose, Cloudflare Tunnel/Caddy, Cloudflare Pages, R2, and backup runbook.
 

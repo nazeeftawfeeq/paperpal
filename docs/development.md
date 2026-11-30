@@ -59,7 +59,7 @@ npm run dev                        # http://localhost:5173
 
 ### 3. Chrome Extension (`apps/extension`)
 
-The extension is distributed as a zip on [GitHub Releases](https://github.com/nazeeftawfeeq/paperpal/releases) rather than the Chrome Web Store. Its `manifest.json` pins a public RSA `key` so every unpacked install receives the deterministic Extension ID `mmiklkblpnbgbfefbgdlojnmfmnbblip`, which enables strict CORS allowlisting and one-click token handoff from `/connect-extension`.
+The extension will be distributed as a zip on [GitHub Releases](https://github.com/nazeeftawfeeq/paperpal/releases) rather than the Chrome Web Store (the first release is coming soon; until then, build it from source below). Its `manifest.json` pins a public RSA `key` so every unpacked install receives the deterministic Extension ID `mmiklkblpnbgbfefbgdlojnmfmnbblip`, which enables strict CORS allowlisting and one-click token handoff from `/connect-extension`.
 
 **Build from source:**
 
@@ -71,6 +71,13 @@ npm run build
 ```
 
 Then open `chrome://extensions/`, enable **Developer mode**, click **Load unpacked**, select `apps/extension/dist`, and choose **Connect to PaperPal** from the toolbar popup.
+
+A plain build talks to a local backend (`http://127.0.0.1:8000`). To use it with the live site instead, put these in `apps/extension/.env.local` before `npm run build`:
+
+```bash
+VITE_API_BASE=https://paperpal-api.nazeef.dev/api/v1
+VITE_WEB_URL=https://paperpal.nazeef.dev
+```
 
 <details>
 <summary>How the pinned <code>manifest.json</code> <code>key</code> and Extension ID were generated</summary>
