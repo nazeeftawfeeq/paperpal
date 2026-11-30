@@ -53,7 +53,7 @@ test.describe('Auth — unauthenticated, login & demo flows', () => {
     expect(unexpectedErrors(errors)).toEqual([])
   })
 
-  test('renders centered card without showcase on phone viewport (390x844)', async ({ page }) => {
+  test('renders centered card with viewer preview below on phone viewport (390x844)', async ({ page }) => {
     const errors = collectErrors(page)
     await page.setViewportSize({ width: 390, height: 844 })
     await page.goto('/login')
@@ -61,7 +61,11 @@ test.describe('Auth — unauthenticated, login & demo flows', () => {
     await expect(page.getByRole('button', { name: /continue with google/i })).toBeVisible()
     await expect(page.getByRole('button', { name: /continue with github/i })).toBeVisible()
     await expect(page.getByRole('button', { name: /try the demo/i })).toBeVisible()
-    await expect(page.getByLabel('PaperPal viewer preview')).toBeHidden()
+
+    const preview = page.getByLabel('PaperPal viewer preview')
+    await expect(preview).toBeVisible()
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)
+    expect(overflow).toBe(false)
 
     expect(unexpectedErrors(errors)).toEqual([])
   })

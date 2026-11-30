@@ -20,6 +20,7 @@ import { ThemeToggle } from "../../components/ThemeToggle";
 import { Button } from "../../components/ui/button";
 import { useTheme } from "../../contexts/ThemeContext";
 import { useUser } from "../../contexts/useUser";
+import { usePageTitle } from "../../hooks/usePageTitle";
 import {
   demoLogin,
   getAllauthConfig,
@@ -217,6 +218,7 @@ function ViewerShowcase() {
                 aria-hidden={!selected}
                 width={1200}
                 height={780}
+                loading={selected ? "eager" : "lazy"}
                 decoding="async"
                 className={cn(
                   "absolute inset-0 block h-full w-full select-none object-cover transition-opacity duration-500 ease-out motion-reduce:transition-none",
@@ -271,6 +273,7 @@ function ViewerShowcase() {
 }
 
 export default function LoginPage() {
+  usePageTitle(null);
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { currentUser, isLoading: userLoading, setCurrentUser } = useUser();
@@ -531,11 +534,14 @@ export default function LoginPage() {
           </div>
         </main>
 
-        {/* Right pane: framed viewer showcase on desktop (>= 900px) */}
+        {/* Right pane (desktop >= 900px) / Compact preview below card (phone & narrow tablet) */}
         <aside
           aria-label="PaperPal viewer preview"
-          className="hidden min-[900px]:flex items-center justify-center bg-canvas p-8 lg:p-12"
+          className="flex min-w-0 flex-col items-center justify-center bg-canvas px-5 pt-2 pb-10 sm:px-8 min-[900px]:p-8 lg:p-12"
         >
+          <p className="mb-3 text-xs font-medium tracking-wide text-muted-foreground uppercase min-[900px]:hidden">
+            Inside the viewer
+          </p>
           <ViewerShowcase />
         </aside>
       </div>

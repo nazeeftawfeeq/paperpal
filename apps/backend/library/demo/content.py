@@ -246,6 +246,44 @@ ALPHAFOLD = DemoPaper(
             comment="A sense of scale: the median error is smaller than the width of a carbon atom.",
         ),
     ),
+    conversation=Conversation(
+        question="How accurate was AlphaFold on CASP14 compared to prior methods?",
+        answer=(
+            "AlphaFold outperformed all competing CASP14 methods by a wide margin, reaching a median "
+            "backbone accuracy of 0.96 Å r.m.s.d.95 versus 2.8 Å for the next best method [1]. For context, "
+            "that median error is smaller than the ~1.4 Å width of a carbon atom [2].\n\n"
+            "All-atom accuracy followed the same gap — 1.5 Å r.m.s.d.95 compared with 3.5 Å for competing "
+            "approaches [3] — with accurate side chains whenever the backbone was well predicted [2]."
+        ),
+        sources=(
+            Source(2, (
+                "AlphaFold structures had a median backbone accuracy of 0.96 Å r.m.s.d.95 "
+                "(Cα root-mean-square deviation at 95% residue coverage) (95% confidence interval = 0.85–1.16 Å) "
+                "whereas the next best performing method had a median backbone accuracy of 2.8 Å r.m.s.d.95 "
+                "(95% confidence interval = 2.7–4.0 Å)"
+            )),
+            Source(2, (
+                "As a comparison point for this accuracy, the width of a carbon atom is approximately 1.4 Å. "
+                "In addition to very accurate domain structures (Fig. 1b), AlphaFold is able to produce "
+                "highly accurate side chains (Fig. 1c) when the backbone is highly accurate"
+            )),
+            Source(2, (
+                "The all-atom accuracy of AlphaFold was 1.5 Å r.m.s.d.95 (95% confidence interval = 1.2–1.6 Å) "
+                "compared with the 3.5 Å r.m.s.d.95 (95% confidence interval = 3.1–4.2 Å) of the best alternative method."
+            )),
+        ),
+    ),
+    note=(
+        ("heading", "AlphaFold on CASP14"),
+        ("paragraph", "Predicts 3D protein structure directly from amino acid sequence at near-experimental accuracy."),
+        ("quote", 0),
+        ("paragraph", "Key takeaways"),
+        ("bullets", (
+            "Median backbone accuracy: 0.96 Å r.m.s.d.95 vs 2.8 Å for the next best method (smaller than a 1.4 Å carbon atom).",
+            "All-atom accuracy: 1.5 Å r.m.s.d.95 vs 3.5 Å for competing methods, with accurate side chains.",
+            "Per-residue confidence (pLDDT) reliably tracks actual local accuracy (lDDT-Cα).",
+        )),
+    ),
     suggested_questions=(
         "How does the Evoformer architecture predict 3D structure?",
         "How accurate was AlphaFold on CASP14 compared to prior methods?",
