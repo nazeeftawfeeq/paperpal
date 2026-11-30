@@ -262,7 +262,7 @@ Configure two free **UptimeRobot** HTTP(S) monitors (5-minute interval):
 Install the tools once as the admin user (`sudo apt install -y postgresql-client` and
 `sudo snap install aws-cli --classic` on Ubuntu 24.04), create `/home/deploy/.paperpal-backup.env`
 (`chmod 600`) with `DATABASE_URL` (Neon's **direct**/unpooled URL) and the `paperpal-backups` R2
-token (see the variables at the top of [backup-db.sh](backup-db.sh)), then add a weekly cron job for
+token (see the variables at the top of [backup-db.sh](backup-db.sh); the shell reads this file, so put each value in single quotes, e.g. `DATABASE_URL='postgresql://...&channel_binding=require'`), then add a weekly cron job for
 the `deploy` user (`crontab -e`). Times are UTC; pick an hour when nobody needs the network, e.g.
 Sunday 21:00 UTC:
 ```cron

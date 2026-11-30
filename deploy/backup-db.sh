@@ -11,11 +11,20 @@
 #   R2_BACKUP_BUCKET           paperpal-backups
 #   R2_BACKUP_ACCESS_KEY_ID    Bucket-scoped R2 access key for paperpal-backups
 #   R2_BACKUP_SECRET_ACCESS_KEY Bucket-scoped R2 secret key for paperpal-backups
+# The file is read by the shell (`. file`), so put every value in single quotes: a Neon URL's
+# `&channel_binding=...` would otherwise split the line.
 #
 # Example cron for the deploy user (`crontab -e`), Sunday 21:00 UTC; pick a quiet hour for you:
 #   0 21 * * 0 set -a && . /home/deploy/.paperpal-backup.env && set +a && /home/deploy/paperpal/deploy/backup-db.sh >> /home/deploy/paperpal-backup.log 2>&1
 
 set -euo pipefail
+
+# cron's PATH is only /usr/bin:/bin; the AWS CLI snap lives in /snap/bin.
+export PATH="${PATH}:/usr/local/bin:/snap/bin"
+# Newer AWS CLI versions add checksums by default that R2 has rejected; send them only when an
+# operation requires one (Cloudflare's recommended setting for R2).
+export AWS_REQUEST_CHECKSUM_CALCULATION="${AWS_REQUEST_CHECKSUM_CALCULATION:-when_required}"
+export AWS_RESPONSE_CHECKSUM_VALIDATION="${AWS_RESPONSE_CHECKSUM_VALIDATION:-when_required}"
 
 KEEP_COUNT="${BACKUP_KEEP_COUNT:-4}"
 PREFIX="${BACKUP_PREFIX:-postgres}"
