@@ -420,7 +420,7 @@ export default function PrivacyPage() {
     <div
       ref={scrollRef}
       data-legal-page
-      className="h-full w-full overflow-y-auto bg-canvas text-foreground"
+      className="relative h-full w-full overflow-y-auto bg-canvas text-foreground"
     >
       <a
         href="#privacy-main"
@@ -454,7 +454,7 @@ export default function PrivacyPage() {
         </div>
       </header>
 
-      <div className="mx-auto max-w-[1120px] px-0 pb-12 sm:px-8 sm:pt-10 min-[1200px]:grid min-[1200px]:grid-cols-[220px_minmax(0,calc(68ch+5rem))] min-[1200px]:justify-center min-[1200px]:gap-12">
+      <div className="mx-auto max-w-[1120px] px-0 sm:px-8 sm:pt-10 sm:pb-12 min-[1200px]:grid min-[1200px]:grid-cols-[220px_minmax(0,calc(68ch+5rem))] min-[1200px]:justify-center min-[1200px]:gap-12">
         <nav aria-label="On this page" data-print-hide className="hidden min-[1200px]:block">
           <div className="sticky top-24">
             <p className="mb-2 pl-3 text-xs font-medium uppercase tracking-wide text-muted-foreground">On this page</p>
