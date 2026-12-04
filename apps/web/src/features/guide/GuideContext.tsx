@@ -15,18 +15,24 @@ import { toast } from "sonner";
 import { useUser } from "../../contexts/useUser";
 import { shortcutText } from "../viewer/commands/keys";
 import {
+  clampTrackStep,
+  computeNextGuideStep,
+  computePrevGuideStep,
   consumePendingDemoGuide,
+  nextRealUserStateAfterComplete,
+  nextRealUserStateAfterDismiss,
+  nextRealUserStateAfterRestart,
   readDemoGuideState,
   readRealUserGuideState,
+  resolveManualGuideStart,
   shouldAutoStartNewUserLibrary,
   shouldAutoStartNewUserViewer,
+  syncDemoStepForRoute,
   writeDemoGuideState,
   writeRealUserGuideState,
 } from "./storage";
 import {
-  DEMO_VIEWER_START_STEP,
   INITIAL_RUNTIME_INFO,
-  TRACK_STEP_COUNTS,
   type GuideActionsMap,
   type GuideEventListener,
   type GuideEventMap,
@@ -184,12 +190,12 @@ export function GuideProvider({ children }: { children: ReactNode }) {
 
       if (activeTrack === "demo") {
         // Returned to Library from Chapter 2 (Viewer): bring the demo tour back to Beat 3 (open a paper).
-        if (stepIndex >= DEMO_VIEWER_START_STEP) {
-          const libraryEndStep = DEMO_VIEWER_START_STEP - 1;
-          setStepIndex(libraryEndStep);
+        const synced = syncDemoStepForRoute(stepIndex, "library");
+        if (synced !== stepIndex) {
+          setStepIndex(synced);
           writeDemoGuideState({
             active: true,
-            stepIndex: libraryEndStep,
+            stepIndex: synced,
             completed: false,
             dismissed: false,
           });
@@ -201,9 +207,8 @@ export function GuideProvider({ children }: { children: ReactNode }) {
       if (activeTrack === null) {
         const saved = readDemoGuideState();
         if (saved.active && !saved.dismissed && !saved.completed) {
-          const clamped = Math.min(saved.stepIndex, DEMO_VIEWER_START_STEP - 1);
           setActiveTrack("demo");
-          setStepIndex(clamped);
+          setStepIndex(syncDemoStepForRoute(saved.stepIndex, "library"));
         }
       }
       return;
@@ -212,11 +217,12 @@ export function GuideProvider({ children }: { children: ReactNode }) {
     if (onViewer) {
       if (activeTrack === "demo") {
         // Seamless Library -> Viewer chapter transition!
-        if (stepIndex < DEMO_VIEWER_START_STEP) {
-          setStepIndex(DEMO_VIEWER_START_STEP);
+        const synced = syncDemoStepForRoute(stepIndex, "viewer");
+        if (synced !== stepIndex) {
+          setStepIndex(synced);
           writeDemoGuideState({
             active: true,
-            stepIndex: DEMO_VIEWER_START_STEP,
+            stepIndex: synced,
             completed: false,
             dismissed: false,
           });
@@ -227,9 +233,8 @@ export function GuideProvider({ children }: { children: ReactNode }) {
       if (activeTrack === null) {
         const saved = readDemoGuideState();
         if (saved.active && !saved.dismissed && !saved.completed) {
-          const viewerStep = Math.max(saved.stepIndex, DEMO_VIEWER_START_STEP);
           setActiveTrack("demo");
-          setStepIndex(viewerStep);
+          setStepIndex(syncDemoStepForRoute(saved.stepIndex, "viewer"));
         }
       }
     }
@@ -308,27 +313,27 @@ export function GuideProvider({ children }: { children: ReactNode }) {
     (preferredScope?: GuideScope) => {
       if (!currentUser) return;
       const scope: GuideScope = preferredScope ?? (onViewer ? "viewer" : "library");
+      const next = resolveManualGuideStart(isDemo, scope);
 
       if (isDemo) {
-        const startStep = scope === "viewer" ? DEMO_VIEWER_START_STEP : 0;
-        setActiveTrack("demo");
-        setStepIndex(startStep);
+        setActiveTrack(next.track);
+        setStepIndex(next.stepIndex);
         writeDemoGuideState({
           active: true,
-          stepIndex: startStep,
+          stepIndex: next.stepIndex,
           completed: false,
           dismissed: false,
         });
         return;
       }
 
-      const track: GuideTrackId = scope === "viewer" ? "new-user-viewer" : "new-user-library";
       const existing = readRealUserGuideState(currentUser.id);
-      if (existing.dismissed) {
-        writeRealUserGuideState(currentUser.id, { ...existing, dismissed: false });
+      const updated = nextRealUserStateAfterRestart(existing);
+      if (updated !== existing) {
+        writeRealUserGuideState(currentUser.id, updated);
       }
-      setActiveTrack(track);
-      setStepIndex(0);
+      setActiveTrack(next.track);
+      setStepIndex(next.stepIndex);
     },
     [currentUser, isDemo, onViewer],
   );
@@ -345,10 +350,9 @@ export function GuideProvider({ children }: { children: ReactNode }) {
     }
 
     const existing = readRealUserGuideState(currentUser.id);
-    if (finishedTrack === "new-user-library") {
-      writeRealUserGuideState(currentUser.id, { ...existing, libraryDone: true });
-    } else if (finishedTrack === "new-user-viewer") {
-      writeRealUserGuideState(currentUser.id, { ...existing, viewerDone: true });
+    const updated = nextRealUserStateAfterComplete(existing, finishedTrack);
+    if (updated !== existing) {
+      writeRealUserGuideState(currentUser.id, updated);
     }
   }, [activeTrack, currentUser, isDemo]);
 
@@ -363,7 +367,7 @@ export function GuideProvider({ children }: { children: ReactNode }) {
           writeDemoGuideState({ active: false, stepIndex: 0, completed: false, dismissed: true });
         } else {
           const existing = readRealUserGuideState(currentUser.id);
-          writeRealUserGuideState(currentUser.id, { ...existing, dismissed: true });
+          writeRealUserGuideState(currentUser.id, nextRealUserStateAfterDismiss(existing));
         }
       }
 
@@ -377,8 +381,7 @@ export function GuideProvider({ children }: { children: ReactNode }) {
   const goToStep = useCallback(
     (nextIdx: number) => {
       if (!activeTrack) return;
-      const total = TRACK_STEP_COUNTS[activeTrack];
-      const clamped = Math.max(0, Math.min(total - 1, nextIdx));
+      const clamped = clampTrackStep(activeTrack, nextIdx);
       setStepIndex(clamped);
       if (isDemo && activeTrack === "demo") {
         writeDemoGuideState({
@@ -394,24 +397,25 @@ export function GuideProvider({ children }: { children: ReactNode }) {
 
   const nextStep = useCallback(() => {
     if (!activeTrack) return;
-    const total = TRACK_STEP_COUNTS[activeTrack];
-    // On Demo Chapter 1 Beat 3 (index 2), advancing opens the flagship paper into Chapter 2.
-    if (activeTrack === "demo" && onLibrary && stepIndex === DEMO_VIEWER_START_STEP - 1) {
+    const outcome = computeNextGuideStep(activeTrack, stepIndex, onLibrary);
+    if (outcome.kind === "open-flagship") {
       const opened = getGuideActions("library")?.openFlagshipPaper();
       if (opened) return;
+      goToStep(stepIndex + 1);
+      return;
     }
-    if (stepIndex >= total - 1) {
+    if (outcome.kind === "complete") {
       completeGuide();
       return;
     }
-    goToStep(stepIndex + 1);
+    goToStep(outcome.stepIndex);
   }, [activeTrack, completeGuide, goToStep, onLibrary, stepIndex]);
 
   const prevStep = useCallback(() => {
     if (!activeTrack) return;
-    const minStep = activeTrack === "demo" && onViewer ? DEMO_VIEWER_START_STEP : 0;
-    if (stepIndex <= minStep) return;
-    goToStep(stepIndex - 1);
+    const prev = computePrevGuideStep(activeTrack, stepIndex, onViewer);
+    if (prev === null) return;
+    goToStep(prev);
   }, [activeTrack, goToStep, onViewer, stepIndex]);
 
   const overlayVisible = Boolean(

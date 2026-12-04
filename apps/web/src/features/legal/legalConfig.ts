@@ -7,7 +7,7 @@
 import { EyeOff, Lock, LogIn, Sparkles, Trash2, type LucideIcon } from "lucide-react";
 
 /** ISO date shown as "Last updated …". */
-export const PRIVACY_LAST_UPDATED = "2026-12-01";
+export const PRIVACY_LAST_UPDATED = "2026-12-05";
 
 export const CONTACT_EMAIL = (import.meta.env.VITE_CONTACT_EMAIL || "hello@nazeef.dev").trim();
 
