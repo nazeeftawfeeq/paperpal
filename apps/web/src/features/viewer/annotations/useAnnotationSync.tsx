@@ -52,6 +52,7 @@ import {
 } from "../panels/comments/model";
 import {
   bundleFromRows,
+  canAnnotate,
   canDeleteRow,
   canEditRow,
   changedFields,
@@ -141,7 +142,13 @@ export function useOptionalAnnotationRows(): AnnotationSyncApi | null {
   return useContext(SyncContext);
 }
 
-export function AnnotationSync({ children }: { children: ReactNode }) {
+export function AnnotationSync({
+  initialLoad,
+  children,
+}: {
+  initialLoad?: Promise<AnnotationRow[]>;
+  children: ReactNode;
+}) {
   const { doc, me, role } = useViewer();
   const annotation = useAnnotation();
   const selection = useSelection();
@@ -291,7 +298,7 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
       }
       // Locking them was a change of ours: it must not be an undo step.
       history?.clear();
-      const fresh = await listAnnotations(doc.id);
+      const fresh = await (loadAttempt === 0 && initialLoad ? initialLoad : listAnnotations(doc.id));
       for (const row of fresh) rows.current.set(row.client_id, row);
       await addToEngine(fresh);
       setLoadError(null);
@@ -303,7 +310,7 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
       setIsLoaded(true);
       toast.error("Couldn't load annotations", { description: msg });
     });
-  }, [status, pages, annotation, doc.id, addToEngine, history, bump, loadAttempt]);
+  }, [status, pages, annotation, doc.id, addToEngine, history, bump, loadAttempt, initialLoad]);
 
   // 2. Poll for others' changes while the tab is visible.
   const pollNow = useCallback(async () => {
@@ -374,8 +381,10 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
         if (!body) return null;
         try {
           const saved = await createAnnotation(body);
-          rows.current.set(clientId, saved);
-          bump();
+          if (!deleting.current.has(clientId)) {
+            rows.current.set(clientId, saved);
+            bump();
+          }
           return saved;
         } catch (e) {
           toast.error("Couldn't save the annotation", { description: apiError(e) });
@@ -417,7 +426,10 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
     async (a: EngineAnnotation, clientId: string) => {
       track(a, clientId);
       const row = await serverRow(clientId);
-      const patch = patchFromEngine(a);
+      if (deleting.current.has(clientId)) return;
+      // Read the latest engine state in case rapid edits queued while the initial create was in flight.
+      const latest = annotation.get(a.ref) ?? a;
+      const patch = patchFromEngine(latest);
       if (!row || !patch || !canEditRow(row, me.id, role)) return;
       const changed = changedFields(row, patch);
       if (!changed) return;
@@ -434,7 +446,7 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
         markLocalMutation();
       }
     },
-    [track, serverRow, me.id, role, markLocalMutation, bump, replaceInEngine],
+    [track, serverRow, annotation, me.id, role, markLocalMutation, bump, replaceInEngine],
   );
 
   const deleteRemote = useCallback(
@@ -811,11 +823,19 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
       engineFor,
       canEdit: (a) => {
         const row = rowFor(a);
-        return !!row && canEditRow(row, me.id, role);
+        if (row) return canEditRow(row, me.id, role);
+        // A freshly drawn annotation whose POST is still in flight belongs to this user;
+        // `updateRemote` / `deleteRemote` already await `serverRow(clientId)`.
+        if (!a || !canAnnotate(role)) return false;
+        const clientId = a.nm ?? nmByRef.current.get(refKey(a.ref));
+        return Boolean(clientId && creating.current.has(clientId));
       },
       canDelete: (a) => {
         const row = rowFor(a);
-        return !!row && canDeleteRow(row, me.id, role);
+        if (row) return canDeleteRow(row, me.id, role);
+        if (!a || !canAnnotate(role)) return false;
+        const clientId = a.nm ?? nmByRef.current.get(refKey(a.ref));
+        return Boolean(clientId && creating.current.has(clientId));
       },
       canEditRow: (row) => canEditRow(row, me.id, role),
       canDeleteRow: (row) => canDeleteRow(row, me.id, role),

@@ -129,6 +129,11 @@ function useCollaborators(sharesVersion: number) {
   const { doc, me } = useViewer();
   const [people, setPeople] = useState<Collaborator[]>([]);
   useEffect(() => {
+    // Unshared owned documents have no collaborators; skip the round-trip unless shares changed.
+    if (doc.my_role === "owner" && !doc.is_shared && sharesVersion === 0) {
+      setPeople([]);
+      return;
+    }
     let alive = true;
     listDocumentShares(doc.id)
       .then((shares: Collaborator[]) => {
@@ -143,7 +148,7 @@ function useCollaborators(sharesVersion: number) {
     return () => {
       alive = false;
     };
-  }, [doc.id, doc.my_role, doc.owner, doc.owner_display_name, me, sharesVersion]);
+  }, [doc.id, doc.is_shared, doc.my_role, doc.owner, doc.owner_display_name, me, sharesVersion]);
   return people;
 }
 

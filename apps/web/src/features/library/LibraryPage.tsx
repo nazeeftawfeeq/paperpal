@@ -79,6 +79,8 @@ import { useLibraryShortcuts } from "./useLibraryShortcuts";
 import { useSemanticSearch } from "./useSemanticSearch";
 import { useWebClips } from "./useWebClips";
 
+let viewerChunkPrefetched = false;
+
 function sortWebClips(clips: readonly WebClip[], sort: LibrarySort): WebClip[] {
   const ts = (iso: string) => {
     const t = Date.parse(iso);
@@ -534,6 +536,29 @@ export default function LibraryPage() {
       }
     };
   }, [semantic.showing]);
+
+  // Warm up the lazy ViewerPage JS chunk once the library has loaded and the browser is idle.
+  // Does not start PDFium WASM or allocate engine memory (engine.ts allocates on first open).
+  const hasLibraryIndex = libraryIndex.index !== null;
+  useEffect(() => {
+    if (!hasLibraryIndex || viewerChunkPrefetched) return;
+    const prefetch = () => {
+      viewerChunkPrefetched = true;
+      void import("../viewer/ViewerPage").catch(() => {
+        viewerChunkPrefetched = false;
+      });
+    };
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof w.requestIdleCallback === "function") {
+      const id = w.requestIdleCallback(prefetch, { timeout: 1500 });
+      return () => w.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(prefetch, 400);
+    return () => window.clearTimeout(timer);
+  }, [hasLibraryIndex]);
 
   // Reset transient view state when navigating between routes
   const prevPathRef = useRef(location.pathname);

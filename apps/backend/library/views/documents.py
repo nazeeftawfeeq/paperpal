@@ -120,7 +120,9 @@ class DocumentViewSet(ThrottledActionsMixin, viewsets.ModelViewSet):
                 .distinct()
             )
             if action == "retrieve":
-                qs = self._annotate_for_read(qs, u)
+                qs = self._annotate_for_read(qs, u).defer("full_text")
+            elif action in {"reading_state", "note", "processing_status", "annotations", "export", "citation"}:
+                qs = qs.defer("full_text", "summary", "technical_terms", "suggested_questions")
             return qs
 
         # LIST: Filter based on view mode
@@ -157,7 +159,7 @@ class DocumentViewSet(ThrottledActionsMixin, viewsets.ModelViewSet):
         # Only show completed documents in list view
         if action == "list":
             qs = qs.filter(processing_status=ProcessingStatus.COMPLETED)
-            qs = self._annotate_for_read(qs, u)
+            qs = self._annotate_for_read(qs, u).defer("full_text")
 
         # For "all" view mode, return all documents without folder filtering
         if view_mode == "all":

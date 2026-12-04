@@ -14,6 +14,7 @@ import { apiErrorMessage } from "../../lib/errors";
 interface CachedDocEntry {
   generatedAt: string;
   sharesVersion: number;
+  fetchedAt: number;
   doc: Document;
   shares: ShareRecord[];
 }
@@ -24,10 +25,62 @@ interface CachedFolderSharesEntry {
   shares: ShareRecord[];
 }
 
-/** Per-session detail cache for InspectorPanel, keyed by document ID. */
+/** R2 presigned file URLs live for 60 min; reuse cached `Document`s safely within 45 min. */
+export const DOC_FILE_URL_TTL_MS = 45 * 60 * 1000;
+
+/** Per-session detail cache for InspectorPanel and ViewerPage, keyed by document ID. */
 const docDetailCache = new Map<number, CachedDocEntry>();
 /** Per-session folder share cache for Folder Inspector, keyed by folder ID. */
 const folderSharesCache = new Map<number, CachedFolderSharesEntry>();
+
+/**
+ * Returns a fresh cached `Document` for instant ViewerPage open (skipping `GET /documents/:id/`
+ * and preserving the R2 presigned URL for native browser HTTP cache hits on repeat opens).
+ * Skips non-completed docs so a paper that just finished processing always fetches fresh.
+ */
+export function readCachedDocument(
+  docId: number,
+  indexDoc?: IndexDocument | null,
+  maxAgeMs: number = DOC_FILE_URL_TTL_MS,
+): Document | null {
+  const hit = docDetailCache.get(docId);
+  if (!hit) return null;
+  if (!hit.doc.file || hit.doc.processing_status !== "completed" || hit.doc.ai_skipped) {
+    return null;
+  }
+  if (Date.now() - hit.fetchedAt >= maxAgeMs) return null;
+  // Cross-check against the latest library index so renames, moves, shares, retries, or
+  // background refreshes automatically invalidate a stale detail entry.
+  if (
+    indexDoc &&
+    (hit.doc.updated_at !== indexDoc.updated_at ||
+      Boolean(hit.doc.is_shared) !== indexDoc.is_shared ||
+      hit.doc.folder !== indexDoc.folder ||
+      hit.doc.my_role !== indexDoc.my_role ||
+      hit.doc.processing_status !== indexDoc.processing_status ||
+      Boolean(hit.doc.ai_skipped) !== indexDoc.ai_skipped)
+  ) {
+    docDetailCache.delete(docId);
+    return null;
+  }
+  return hit.doc;
+}
+
+/** Stores or refreshes a full `Document` in the session detail cache (called by ViewerPage too). */
+export function cacheDocumentDetail(doc: Document): void {
+  const existing = docDetailCache.get(doc.id);
+  docDetailCache.set(doc.id, {
+    generatedAt: existing?.generatedAt ?? "",
+    sharesVersion: existing?.sharesVersion ?? 0,
+    fetchedAt: Date.now(),
+    doc,
+    shares: existing?.shares ?? [],
+  });
+}
+
+export function invalidateCachedDocument(docId: number): void {
+  docDetailCache.delete(docId);
+}
 
 export function clearDocumentDetailCache(): void {
   docDetailCache.clear();
@@ -133,6 +186,7 @@ export function useDocumentDetail(
         docDetailCache.set(docId, {
           generatedAt,
           sharesVersion,
+          fetchedAt: Date.now(),
           doc: fullDoc,
           shares: shareList,
         });
@@ -158,6 +212,7 @@ export function useDocumentDetail(
       docDetailCache.set(updated.id, {
         generatedAt,
         sharesVersion,
+        fetchedAt: existing?.fetchedAt ?? Date.now(),
         doc: updated,
         shares: existing?.shares ?? [],
       });

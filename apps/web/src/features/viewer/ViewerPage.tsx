@@ -6,7 +6,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
-import { Loader2 } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import { DocumentGate, Viewer, type OpenInput } from "@embedpdf/react/runtime";
 import { Stage, useStage } from "@embedpdf/react/stage";
 import { RenderLayer } from "@embedpdf/react/render";
@@ -18,13 +18,14 @@ import { SearchLayer, useSearch } from "@embedpdf/react/search";
 
 import { Button } from "../../components/ui/button";
 import { TooltipProvider } from "../../components/ui/tooltip";
-import { getDocument, getReadingState, type Document, type ReadingState } from "../../lib/api";
+import { getDocument, getReadingState, listAnnotations, type Annotation, type Document, type ReadingState } from "../../lib/api";
 import { cn } from "../../lib/utils";
 import { useUser } from "../../contexts/useUser";
 import { usePageTitle } from "../../hooks/usePageTitle";
 import { COARSE_POINTER_QUERY, useTouchSelectionMode } from "../../hooks/useTouchSelectionMode";
 import ShareModal from "../library/components/ShareModal";
-import { patchCachedLibraryDocument } from "../library/libraryCache";
+import { patchCachedLibraryDocument, readCachedLibraryIndex } from "../library/libraryCache";
+import { cacheDocumentDetail, invalidateCachedDocument, readCachedDocument } from "../library/useDocumentDetail";
 import { ExportDialog } from "../export/ExportDialog";
 import { useExports } from "../export/useExports";
 import { effectiveStageDpr } from "./engine/dpr";
@@ -307,12 +308,14 @@ function PhoneBottomArea({
 
 function Layout({
   readingState,
+  initialAnnotations,
   initialPageIndex,
   onInitialPageApplied,
   onDocumentUpdated,
   backUrl,
 }: {
   readingState: Promise<ReadingState | null>;
+  initialAnnotations: Promise<Annotation[]>;
   initialPageIndex?: number;
   onInitialPageApplied: () => void;
   onDocumentUpdated: (updated: Document) => void;
@@ -375,7 +378,7 @@ function Layout({
               </Centered>
             )}
           >
-            <AnnotationSync>
+            <AnnotationSync initialLoad={initialAnnotations}>
               <InkTool />
               <Eraser />
               <ToolSettings />
@@ -425,7 +428,10 @@ function Layout({
             isOpen={shareOpen}
             onClose={() => setShareOpen(false)}
             readOnly={role !== "owner"}
-            onSharesChange={() => setSharesVersion((v) => v + 1)}
+            onSharesChange={() => {
+              invalidateCachedDocument(doc.id);
+              setSharesVersion((v) => v + 1);
+            }}
           />
         )}
         {citeOpen && (
@@ -447,11 +453,29 @@ export default function ViewerPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const documentId = Number(id);
   const { currentUser, isLoading: userLoading } = useUser();
-  const [doc, setDoc] = useState<Document | null>(null);
-  const [error, setError] = useState<{ message: string; retryable: boolean } | null>(null);
   const [retryTick, setRetryTick] = useState(0);
-  // Asked for together with the document, so it's there by the time the pages are laid out.
-  const readingState = useMemo(() => getReadingState(documentId).catch(() => null), [documentId]);
+  const indexDoc = useMemo(
+    () => readCachedLibraryIndex(currentUser?.id)?.documents.find((d) => d.id === documentId) ?? null,
+    [currentUser?.id, documentId],
+  );
+  const cachedOnMount = useMemo(
+    () => (retryTick === 0 ? readCachedDocument(documentId, indexDoc) : null),
+    [documentId, indexDoc, retryTick],
+  );
+  const [doc, setDoc] = useState<Document | null>(cachedOnMount);
+  const [error, setError] = useState<{ message: string; retryable: boolean } | null>(null);
+  // Asked for together with the document, so both are ready by the time PDFium lays out the pages.
+  const readingState = useMemo(() => {
+    void retryTick;
+    return getReadingState(documentId).catch(() => null);
+  }, [documentId, retryTick]);
+  const initialAnnotations = useMemo(() => {
+    void retryTick;
+    const req = listAnnotations(documentId);
+    // Avoid unhandled rejection if ViewerPage unmounts or errors before <AnnotationSync> consumes it.
+    req.catch(() => undefined);
+    return req;
+  }, [documentId, retryTick]);
   const initialPageIndex = useMemo(() => parsePageQueryParam(searchParams.get("page")), [searchParams]);
   const handleInitialPageApplied = useCallback(() => {
     if (!searchParams.has("page")) return;
@@ -463,11 +487,20 @@ export default function ViewerPage() {
   const backUrl = resolveViewerBackUrl(doc, location.state);
 
   useEffect(() => {
+    if (cachedOnMount) {
+      setDoc(cachedOnMount);
+      setError(null);
+      return;
+    }
     let alive = true;
     setDoc(null);
     setError(null);
     getDocument(documentId)
-      .then((d) => alive && setDoc(d))
+      .then((d) => {
+        if (!alive) return;
+        cacheDocumentDetail(d);
+        setDoc(d);
+      })
       .catch((e) => {
         if (!alive) return;
         const status = (e as { response?: { status?: number } })?.response?.status;
@@ -480,27 +513,42 @@ export default function ViewerPage() {
     return () => {
       alive = false;
     };
-  }, [documentId, retryTick]);
+  }, [documentId, retryTick, cachedOnMount]);
 
   const docId = doc?.id;
   const docFile = doc?.file;
   const docTitle = doc?.title;
-  usePageTitle(doc?.extracted_title || doc?.title || null);
+  const fromCache = Boolean(cachedOnMount && doc?.id === cachedOnMount.id);
+  const previewTitle = doc
+    ? doc.extracted_title || doc.title
+    : indexDoc
+      ? indexDoc.extracted_title || indexDoc.title
+      : null;
+  usePageTitle(previewTitle);
   const initialDocuments = useMemo(() => {
     if (!docId || !docFile || !docTitle) return null;
     const source = async (): Promise<OpenInput> => {
       // `file` is absolute; `file_url` is relative on localhost, which the Vite dev server can't serve.
       const r = await fetch(docFile);
-      if (!r.ok) throw new Error(`PDF download failed (${r.status})`);
-      return { kind: "bytes", id: `doc-${docId}`, bytes: new Uint8Array(await r.arrayBuffer()) };
+      if (r.ok) return { kind: "bytes", id: `doc-${docId}`, bytes: new Uint8Array(await r.arrayBuffer()) };
+      // A cached R2 presigned URL may have expired; fetch a fresh URL once and retry.
+      if (fromCache && (r.status === 400 || r.status === 403)) {
+        const fresh = await getDocument(docId);
+        cacheDocumentDetail(fresh);
+        const retry = await fetch(fresh.file);
+        if (retry.ok) return { kind: "bytes", id: `doc-${docId}`, bytes: new Uint8Array(await retry.arrayBuffer()) };
+        throw new Error(`PDF download failed (${retry.status})`);
+      }
+      throw new Error(`PDF download failed (${r.status})`);
     };
     return [{ name: docTitle, source }];
-  }, [docId, docFile, docTitle]);
+  }, [docId, docFile, docTitle, fromCache]);
 
   const currentUserId = currentUser?.id ?? null;
   const handleDocumentUpdated = useCallback(
     (updated: Document) => {
       setDoc(updated);
+      cacheDocumentDetail(updated);
       if (currentUserId !== null) {
         patchCachedLibraryDocument(currentUserId, updated.id, {
           extracted_title: updated.extracted_title ?? "",
@@ -534,9 +582,21 @@ export default function ViewerPage() {
   }
   if (!doc || !initialDocuments || userLoading || !currentUser) {
     return (
-      <Centered>
-        <Loader2 className="size-6 animate-spin" aria-label="Loading document" />
-      </Centered>
+      <div className="flex h-dvh flex-col overflow-hidden bg-canvas text-foreground">
+        <header data-topbar className="relative z-30 flex h-12 shrink-0 items-center gap-1 border-b border-border bg-background px-2">
+          <Button variant="ghost" size="icon-sm" className="pp-top-btn" asChild>
+            <Link to={backUrl} aria-label="Back to library">
+              <ArrowLeft />
+            </Link>
+          </Button>
+          {previewTitle && (
+            <h1 className="min-w-0 flex-1 truncate px-1 text-sm font-semibold" title={previewTitle}>
+              {previewTitle}
+            </h1>
+          )}
+        </header>
+        <OpeningPages />
+      </div>
     );
   }
 
@@ -551,6 +611,7 @@ export default function ViewerPage() {
       >
         <Layout
           readingState={readingState}
+          initialAnnotations={initialAnnotations}
           initialPageIndex={initialPageIndex}
           onInitialPageApplied={handleInitialPageApplied}
           onDocumentUpdated={handleDocumentUpdated}
