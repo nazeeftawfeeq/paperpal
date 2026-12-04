@@ -62,6 +62,7 @@ export interface DocumentRowProps {
   /** Show relative `last_read_at` instead of `created_at` in the right date column (Continue reading). */
   showLastReadDate?: boolean;
   showAiSkippedBadge?: boolean;
+  isFlagship?: boolean;
   titleRanges?: readonly HighlightRange[];
   authorRanges?: readonly HighlightRange[];
   onFocusRow: (key: string) => void;
@@ -97,6 +98,7 @@ export const DocumentRow = memo(function DocumentRow({
   locationLabel,
   showLastReadDate = false,
   showAiSkippedBadge = false,
+  isFlagship = false,
   titleRanges,
   authorRanges,
   onFocusRow,
@@ -248,6 +250,7 @@ export const DocumentRow = memo(function DocumentRow({
                   <Link
                     to={`/doc/${doc.id}`}
                     state={{ from: fromPath }}
+                    data-guide={isFlagship ? "flagship-paper" : undefined}
                     onClick={(e) => e.stopPropagation()}
                     className={cn(
                       "min-w-0 text-sm font-medium leading-snug text-foreground transition-colors hover:text-primary",

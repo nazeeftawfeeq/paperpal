@@ -19,7 +19,7 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/viewer-preview-ask-dark.webp" />
   <source media="(prefers-color-scheme: light)" srcset="docs/assets/viewer-preview-ask-light.webp" />
-  <img alt="PaperPal PDF viewer displaying the AlphaFold Nature paper with color-coded highlights and a grounded AI answer with clickable numbered citations" src="docs/assets/viewer-preview-ask-light.webp" width="100%" />
+  <img alt="PaperPal PDF viewer displaying the GameNGen paper with highlights, hand-drawn ink, DOOM gameplay frames, and a grounded AI answer with clickable numbered citations" src="docs/assets/viewer-preview-ask-light.webp" width="100%" />
 </picture>
 
 <p align="center">

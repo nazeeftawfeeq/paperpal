@@ -1,7 +1,7 @@
 // src/app/App.tsx
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { Outlet, useLocation } from "react-router-dom";
-import { CirclePause, Info, X } from "lucide-react";
+import { CirclePause, Compass, Info, X } from "lucide-react";
 
 import { Button } from "../components/ui/button";
 import { Toaster } from "../components/ui/sonner";
@@ -10,12 +10,27 @@ import { useTheme } from "../contexts/ThemeContext";
 import { UploadQueueProvider } from "../contexts/UploadQueueContext";
 import { UsageProvider, useUsage } from "../contexts/UsageContext";
 import { useUser } from "../contexts/useUser";
+import { GuideProvider, useGuide } from "../features/guide/GuideContext";
 import { logout as apiLogout } from "../lib/api";
+
+// Lazy-loaded only when a guide is actively running (0 kB loaded for returning users).
+const GuideOverlay = lazy(() => import("../features/guide/GuideOverlay"));
+
+function GuideHost() {
+  const { overlayVisible } = useGuide();
+  if (!overlayVisible) return null;
+  return (
+    <Suspense fallback={null}>
+      <GuideOverlay />
+    </Suspense>
+  );
+}
 
 function ShellBanners() {
   const location = useLocation();
   const { currentUser, isDemo } = useUser();
   const { usage } = useUsage();
+  const { activeTrack, startGuide } = useGuide();
   const [demoDismissed, setDemoDismissed] = useState(false);
   const [switchingAccount, setSwitchingAccount] = useState(false);
 
@@ -56,11 +71,23 @@ function ShellBanners() {
               <span className="font-medium">Demo mode</span>
               <span className="text-muted-foreground">
                 {" "}
-                — open AlphaFold or Chain-of-Thought to try annotations, notes &amp; cited AI (resets nightly; uploads &amp; sharing disabled).
+                — 9 pre-loaded reads on the history, craft &amp; future of video games (resets nightly; uploads &amp; sharing disabled).
               </span>
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
+            {activeTrack === null && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => startGuide("library")}
+                className="h-6 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+              >
+                <Compass className="size-3" aria-hidden />
+                Replay tour
+              </Button>
+            )}
             <Button
               type="button"
               variant="outline"
@@ -108,15 +135,18 @@ export default function App() {
   return (
     <UsageProvider>
       <UploadQueueProvider>
-        <TooltipProvider delayDuration={300}>
-          <div className="relative flex h-dvh flex-col overflow-hidden bg-background text-foreground">
-            <ShellBanners />
-            <div className="relative min-h-0 flex-1 overflow-hidden">
-              <Outlet />
+        <GuideProvider>
+          <TooltipProvider delayDuration={300}>
+            <div className="relative flex h-dvh flex-col overflow-hidden bg-background text-foreground">
+              <ShellBanners />
+              <div className="relative min-h-0 flex-1 overflow-hidden">
+                <Outlet />
+              </div>
+              <GuideHost />
+              <Toaster theme={effectiveTheme === "dark" ? "dark" : "light"} />
             </div>
-            <Toaster theme={effectiveTheme === "dark" ? "dark" : "light"} />
-          </div>
-        </TooltipProvider>
+          </TooltipProvider>
+        </GuideProvider>
       </UploadQueueProvider>
     </UsageProvider>
   );

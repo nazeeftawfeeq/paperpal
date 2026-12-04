@@ -45,7 +45,7 @@ test.describe('Privacy page, logged out', () => {
 
   test('the /login footer links to it', async ({ page }) => {
     await page.goto('/login')
-    await page.getByRole('link', { name: 'Privacy' }).click()
+    await page.getByRole('contentinfo').getByRole('link', { name: 'Privacy' }).click()
     await expect(page).toHaveURL(/\/privacy$/)
     await expect(page.getByRole('heading', { level: 1, name: 'Privacy' })).toBeVisible()
   })

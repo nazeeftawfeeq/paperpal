@@ -12,6 +12,7 @@ import type { Document } from "../../lib/api";
 import { useTheme } from "../../contexts/ThemeContext";
 import { VIEWER_THEME_STORAGE_KEY } from "../../contexts/theme";
 import type { User } from "../../contexts/UserContext";
+import { emitGuideEvent } from "../guide/GuideContext";
 import type { AnnotationRow, Role } from "./annotations/sync";
 import { DEFAULT_ERASER_SIZE, ERASER_SIZE_IDS, type EraserSize } from "./annotations/palette";
 import { DEFAULT_FILTERS, type AnnotationFilters } from "./panels/annotations/model";
@@ -187,6 +188,7 @@ export function ViewerProvider({ doc, me, children }: { doc: Document; me: User;
   const setTheme = useCallback(
     (t: Theme) => {
       localStorage.setItem(VIEWER_THEME_STORAGE_KEY, t);
+      emitGuideEvent("theme-changed", { theme: t });
       if (t === "sepia") {
         setSepia(true);
       } else {
@@ -228,6 +230,7 @@ export function ViewerProvider({ doc, me, children }: { doc: Document; me: User;
   const openPanel = useCallback(
     (t: PanelTab) => {
       localStorage.setItem("pp-viewer-tab", t);
+      emitGuideEvent("panel-switched", { tab: t });
       setTab(t);
       setPanelOpen(true);
       setFocusMode(false);

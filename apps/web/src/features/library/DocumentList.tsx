@@ -1,16 +1,21 @@
 import { useRef, useState, type RefObject } from "react";
+import { Link } from "react-router-dom";
 import {
   AlertCircle,
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  BookOpen,
+  Compass,
   CornerDownLeft,
   ExternalLink,
   FileText,
   Folder as FolderIcon,
   FolderInput,
   FolderTree as FolderTreeIcon,
+  FolderUp,
   Loader2,
+  Puzzle,
   RotateCw,
   Rows2,
   Rows3,
@@ -34,6 +39,7 @@ import { Tip } from "../../components/ui/tooltip";
 import { useUploadQueue } from "../../contexts/useUploadQueue";
 import { useUsage } from "../../contexts/UsageContext";
 import { useUser } from "../../contexts/useUser";
+import { useOptionalGuide } from "../guide/GuideContext";
 import type { IndexDocument, IndexFolder, WebClip } from "../../lib/api";
 import { cn } from "../../lib/utils";
 import { ContinueReadingStrip } from "./ContinueReadingStrip";
@@ -125,6 +131,9 @@ export interface DocumentListProps {
   onCancelProcessing: (docId: number) => void;
   onDropFiles: (files: File[]) => void;
   onUploadClick: () => void;
+  onUploadFolderClick?: () => void;
+  isLibraryEmpty?: boolean;
+  flagshipDocId?: number | null;
   currentFolderLabel: string;
   isPhone: boolean;
 }
@@ -302,6 +311,7 @@ export function DocumentList(props: DocumentListProps) {
   const { isDemo } = useUser();
   const { usage } = useUsage();
   const uploadQueue = useUploadQueue();
+  const guide = useOptionalGuide();
   const [draggingOver, setDraggingOver] = useState(false);
 
   const uploadsBlocked = isDemo || Boolean(usage && !usage.uploads.enabled);
@@ -687,6 +697,7 @@ export function DocumentList(props: DocumentListProps) {
           <div
             role="table"
             aria-label="Library items"
+            data-guide="library-list"
             className={cn("min-w-0", selectedCount > 0 && "pb-16")}
           >
             {/* Pinned Semantic Search Row #0 during global search */}
@@ -700,7 +711,14 @@ export function DocumentList(props: DocumentListProps) {
               ))}
 
             {props.rows.length === 0 && props.placeholders.length === 0 ? (
-              <div className="mx-auto max-w-sm px-4 py-16 text-center">
+              <div
+                className={cn(
+                  "mx-auto px-4 text-center",
+                  !props.isSearching && props.route.kind === "library" && !isDemo && props.isLibraryEmpty
+                    ? "max-w-lg py-12"
+                    : "max-w-sm py-16",
+                )}
+              >
                 {props.isSearching ? (
                   <>
                     <p className="text-sm font-medium text-foreground">
@@ -769,6 +787,66 @@ export function DocumentList(props: DocumentListProps) {
                       Use the PaperPal Chrome extension to clip articles into your library.
                     </p>
                   </>
+                ) : props.route.kind === "library" && !isDemo && props.isLibraryEmpty ? (
+                  <div
+                    data-testid="empty-library-welcome"
+                    className="mx-auto max-w-md rounded-2xl border border-dashed border-border/90 bg-muted/25 px-6 py-9 text-center"
+                  >
+                    <div className="mx-auto flex size-11 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                      <BookOpen className="size-5" aria-hidden />
+                    </div>
+                    <h2 className="mt-4 font-serif text-xl font-normal tracking-[-0.015em] text-foreground">
+                      Your reading desk is ready
+                    </h2>
+                    <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
+                      {uploadsBlocked
+                        ? usage?.uploads.message || "Uploads are currently paused."
+                        : "Drop PDFs anywhere on this page or upload a folder — PaperPal runs local OCR on scans, summarizes, and indexes every page for search."}
+                    </p>
+                    {!uploadsBlocked && (
+                      <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          data-guide="empty-upload"
+                          onClick={props.onUploadClick}
+                        >
+                          <Upload className="size-3.5" aria-hidden />
+                          Upload PDFs
+                        </Button>
+                        {props.onUploadFolderClick && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={props.onUploadFolderClick}
+                          >
+                            <FolderUp className="size-3.5" aria-hidden />
+                            Upload folder
+                          </Button>
+                        )}
+                      </div>
+                    )}
+                    <div className="mt-5 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 border-t border-border/70 pt-4 text-xs text-muted-foreground">
+                      <Link
+                        to="/connect-extension"
+                        className="inline-flex items-center gap-1.5 transition-colors hover:text-foreground"
+                      >
+                        <Puzzle className="size-3.5" aria-hidden />
+                        Connect Chrome Extension
+                      </Link>
+                      {guide && guide.activeTrack === null && (
+                        <button
+                          type="button"
+                          onClick={() => guide.startGuide("library")}
+                          className="inline-flex items-center gap-1.5 transition-colors hover:text-foreground"
+                        >
+                          <Compass className="size-3.5" aria-hidden />
+                          Take a quick tour
+                        </button>
+                      )}
+                    </div>
+                  </div>
                 ) : (
                   <>
                     <p className="text-sm font-medium text-foreground">
@@ -911,6 +989,7 @@ export function DocumentList(props: DocumentListProps) {
                       locationLabel={locationLabel}
                       showLastReadDate={props.route.kind === "reading" || props.sort === "-read"}
                       showAiSkippedBadge={props.route.kind === "attention"}
+                      isFlagship={props.flagshipDocId === row.doc.id}
                       titleRanges={docRanges?.title}
                       authorRanges={docRanges?.author}
                       onFocusRow={props.onFocusRow}

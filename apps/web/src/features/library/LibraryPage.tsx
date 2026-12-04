@@ -26,6 +26,7 @@ import {
   type WebClip,
 } from "../../lib/api";
 import { useExports, type ExportOptions } from "../export/useExports";
+import { emitGuideEvent, registerGuideActions, useOptionalGuide } from "../guide/GuideContext";
 import { SettingsModal, type SettingsTab } from "../settings/SettingsModal";
 import { DocumentList } from "./DocumentList";
 import {
@@ -123,6 +124,7 @@ export default function LibraryPage() {
   const semantic = useSemanticSearch();
   const dialogs = useLibraryDialogState();
   const exportsState = useExports();
+  const guide = useOptionalGuide();
 
   const route = useMemo(
     () => parseLibraryRoute(location.pathname, folderId),
@@ -698,6 +700,7 @@ export default function LibraryPage() {
 
   const openDocument = useCallback(
     (docId: number) => {
+      emitGuideEvent("document-opened", { docId });
       navigate(`/doc/${docId}`, { state: { from: fromPath } });
     },
     [fromPath, navigate],
@@ -960,6 +963,7 @@ export default function LibraryPage() {
         );
       }
       const scopeId = inFolderScope && route.kind === "folder" ? route.folderId : null;
+      emitGuideEvent("search-submitted", { query: q, semantic: true });
       void runSemantic(q, scopeId);
     },
     [aiPaused, inFolderScope, rawQuery, route, runSemantic, setSearchParams],
@@ -1129,6 +1133,69 @@ export default function LibraryPage() {
   const folderLabel =
     crumbs[crumbs.length - 1]?.name || libraryRouteLabel(route);
   usePageTitle(folderLabel);
+
+  // Interactive guide integration (runtime facts, inspector signal, and 1-click helper actions).
+  const isLibraryEmpty = Boolean(
+    libraryIndex.index &&
+      libraryIndex.index.documents.length === 0 &&
+      libraryIndex.index.folders.length === 0,
+  );
+  const flagshipDoc = useMemo(() => {
+    const docs = libraryIndex.index?.documents ?? [];
+    if (!docs.length) return null;
+    const reissue = docs.find((d) => /reissue market/i.test(displayTitle(d)));
+    if (reissue) return reissue;
+    return isDemo ? (docs.find((d) => d.processing_status === "completed") ?? docs[0]) : null;
+  }, [isDemo, libraryIndex.index]);
+
+  const guideUpdateRuntime = guide?.updateRuntime;
+  useEffect(() => {
+    if (!guideUpdateRuntime) return;
+    guideUpdateRuntime({
+      libraryLoaded: !libraryIndex.loading && libraryIndex.index !== null,
+      libraryDocCount: libraryIndex.index?.documents.length ?? 0,
+      libraryFolderCount: libraryIndex.index?.folders.length ?? 0,
+      libraryHasContinueReading: Boolean(continueReading && continueReading.items.length > 0),
+      librarySemanticShowing: semantic.showing,
+      aiPaused,
+      flagshipDocId: flagshipDoc?.id ?? null,
+      flagshipDocTitle: flagshipDoc ? displayTitle(flagshipDoc) : null,
+    });
+  }, [
+    aiPaused,
+    continueReading,
+    flagshipDoc,
+    guideUpdateRuntime,
+    libraryIndex.index,
+    libraryIndex.loading,
+    semantic.showing,
+  ]);
+
+  const prevInspectorOpenRef = useRef(inspectorOpen);
+  useEffect(() => {
+    if (inspectorOpen && !prevInspectorOpenRef.current) {
+      emitGuideEvent("inspector-opened");
+    }
+    prevInspectorOpenRef.current = inspectorOpen;
+  }, [inspectorOpen]);
+
+  useEffect(() => {
+    return registerGuideActions("library", {
+      runDemoSearch: () => {
+        if (!aiPaused) {
+          runSemanticForCurrentQuery("neural DOOM");
+        } else {
+          handleQueryChange("GameNGen");
+          emitGuideEvent("search-submitted", { query: "GameNGen", semantic: false });
+        }
+      },
+      openFlagshipPaper: () => {
+        if (!flagshipDoc) return false;
+        openDocument(flagshipDoc.id);
+        return true;
+      },
+    });
+  }, [aiPaused, flagshipDoc, handleQueryChange, openDocument, runSemanticForCurrentQuery]);
 
   const listLoading = route.kind === "clips" ? webClips.loading : libraryIndex.loading;
   const listError = route.kind === "clips" ? webClips.error : libraryIndex.error;
@@ -1388,6 +1455,9 @@ export default function LibraryPage() {
                 onCancelProcessing={handleCancelProcessing}
                 onDropFiles={(files) => void handleUploadFiles(files)}
                 onUploadClick={() => filesInputRef.current?.click()}
+                onUploadFolderClick={() => folderInputRef.current?.click()}
+                isLibraryEmpty={isLibraryEmpty}
+                flagshipDocId={flagshipDoc?.id ?? null}
                 currentFolderLabel={folderLabel}
                 isPhone={viewport.isPhone}
               />
@@ -1446,6 +1516,7 @@ export default function LibraryPage() {
           onToggleInspector={() => setInspector(!inspectorOpen)}
           onOpenSettings={() => openSettings("profile")}
           onConnectExtension={() => navigate("/connect-extension")}
+          onStartGuide={() => guide?.startGuide("library")}
         />
       </div>
     </LibraryDndContext.Provider>

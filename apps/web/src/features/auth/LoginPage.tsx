@@ -1,24 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import axios from "axios";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
-import {
-  ExternalLink,
-  Highlighter,
-  Loader2,
-  NotebookPen,
-  Sparkles,
-  type LucideIcon,
-} from "lucide-react";
-import viewerPreviewAskDark from "../../assets/viewer-preview-ask-dark.webp";
-import viewerPreviewAskLight from "../../assets/viewer-preview-ask-light.webp";
-import viewerPreviewAnnotateDark from "../../assets/viewer-preview-annotate-dark.webp";
-import viewerPreviewAnnotateLight from "../../assets/viewer-preview-annotate-light.webp";
-import viewerPreviewNotebookDark from "../../assets/viewer-preview-notebook-dark.webp";
-import viewerPreviewNotebookLight from "../../assets/viewer-preview-notebook-light.webp";
+import { ArrowDown, ArrowRight, Compass, ExternalLink, Loader2, X } from "lucide-react";
+
 import { PaperPalLogo } from "../../components/PaperPalLogo";
 import { ThemeToggle } from "../../components/ThemeToggle";
 import { Button } from "../../components/ui/button";
-import { useTheme } from "../../contexts/ThemeContext";
 import { useUser } from "../../contexts/useUser";
 import { usePageTitle } from "../../hooks/usePageTitle";
 import {
@@ -32,6 +19,14 @@ import {
   type SocialProviderId,
 } from "../../lib/auth";
 import { cn } from "../../lib/utils";
+import { domScrollBehavior } from "../viewer/shell/a11y";
+import { GUIDE_PENDING_STORAGE_KEY } from "../guide/storage";
+import {
+  GitHubIcon,
+  LandingFooter,
+  LandingSections,
+  ViewerShowcase,
+} from "./LandingSections";
 
 const GITHUB_REPO_URL =
   (import.meta.env.VITE_GITHUB_REPO_URL || "https://github.com/nazeeftawfeeq/paperpal").trim();
@@ -67,211 +62,6 @@ function GoogleIcon({ className }: { className?: string }) {
   );
 }
 
-function GitHubIcon({ className }: { className?: string }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" aria-hidden="true">
-      <path
-        fill="currentColor"
-        fillRule="evenodd"
-        clipRule="evenodd"
-        d="M12 2C6.48 2 2 6.58 2 12.23c0 4.52 2.87 8.35 6.84 9.7.5.1.68-.22.68-.49 0-.24-.01-.88-.01-1.72-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.57 2.35 1.12 2.92.85.09-.66.35-1.12.63-1.38-2.22-.26-4.55-1.14-4.55-5.07 0-1.12.39-2.04 1.03-2.76-.1-.26-.45-1.3.1-2.71 0 0 .84-.27 2.75 1.05A9.36 9.36 0 0 1 12 6.84c.85 0 1.71.12 2.51.35 1.91-1.32 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.64 1.03 2.76 0 3.94-2.34 4.81-4.57 5.06.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.82 0 .27.18.6.69.49A10.22 10.22 0 0 0 22 12.23C22 6.58 17.52 2 12 2Z"
-      />
-    </svg>
-  );
-}
-
-type ShowcaseTabId = "ask" | "annotate" | "notebook";
-
-interface ShowcaseSlide {
-  id: ShowcaseTabId;
-  label: string;
-  icon: LucideIcon;
-  caption: string;
-  alt: string;
-  darkSrc: string;
-  lightSrc: string;
-}
-
-const SHOWCASE_SLIDES: readonly ShowcaseSlide[] = [
-  {
-    id: "ask",
-    label: "Ask & Cite",
-    icon: Sparkles,
-    caption: "Ask questions and jump straight to the grounded page citation.",
-    alt: "PaperPal PDF viewer displaying the AlphaFold Nature article with blue and yellow highlights and a grounded AI answer with numbered page citations",
-    darkSrc: viewerPreviewAskDark,
-    lightSrc: viewerPreviewAskLight,
-  },
-  {
-    id: "annotate",
-    label: "Annotate",
-    icon: Highlighter,
-    caption: "Color-coded highlights, underlines, tags, and threaded comments beside the page.",
-    alt: "PaperPal PDF viewer displaying AlphaFold page 2 with yellow, purple, and green marks synchronized with tagged cards in the Annotations panel",
-    darkSrc: viewerPreviewAnnotateDark,
-    lightSrc: viewerPreviewAnnotateLight,
-  },
-  {
-    id: "notebook",
-    label: "Notebook",
-    icon: NotebookPen,
-    caption: "Private rich-text notes with live quote cards linked back to the paper.",
-    alt: "PaperPal PDF viewer displaying AlphaFold Figure 1 protein structures beside a private notebook containing an embedded quote card",
-    darkSrc: viewerPreviewNotebookDark,
-    lightSrc: viewerPreviewNotebookLight,
-  },
-];
-
-const AUTO_ADVANCE_MS = 6500;
-
-/**
- * Framed high-DPI showcase of the PaperPal PDF viewer on the CC BY 4.0 AlphaFold Nature article,
- * with a quiet 3-pill switcher that calmly crossfades between Ask & Cite, Annotate, and Notebook
- * until the visitor hovers, focuses, or picks a view manually.
- */
-function ViewerShowcase() {
-  const { effectiveTheme } = useTheme();
-  const isDark = effectiveTheme === "dark";
-  const [activeTab, setActiveTab] = useState<ShowcaseTabId>("ask");
-  const [autoPlay, setAutoPlay] = useState(true);
-  const [hoverPaused, setHoverPaused] = useState(false);
-  const [focusPaused, setFocusPaused] = useState(false);
-  const [tabHidden, setTabHidden] = useState(
-    () => typeof document !== "undefined" && document.hidden,
-  );
-  const [reducedMotion, setReducedMotion] = useState(
-    () =>
-      typeof window !== "undefined" &&
-      Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches),
-  );
-
-  const activeIndex = SHOWCASE_SLIDES.findIndex((slide) => slide.id === activeTab);
-  const current = SHOWCASE_SLIDES[activeIndex === -1 ? 0 : activeIndex];
-
-  useEffect(() => {
-    if (typeof window === "undefined" || !window.matchMedia) return;
-    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const onChange = (e: MediaQueryListEvent) => setReducedMotion(e.matches);
-    mq.addEventListener("change", onChange);
-    return () => mq.removeEventListener("change", onChange);
-  }, []);
-
-  useEffect(() => {
-    const onVisibility = () => setTabHidden(document.hidden);
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => document.removeEventListener("visibilitychange", onVisibility);
-  }, []);
-
-  const isCycling = autoPlay && !hoverPaused && !focusPaused && !tabHidden && !reducedMotion;
-
-  useEffect(() => {
-    if (!isCycling) return;
-    const timer = window.setInterval(() => {
-      setActiveTab((prev) => {
-        const idx = SHOWCASE_SLIDES.findIndex((slide) => slide.id === prev);
-        const nextIdx = (idx + 1) % SHOWCASE_SLIDES.length;
-        return SHOWCASE_SLIDES[nextIdx].id;
-      });
-    }, AUTO_ADVANCE_MS);
-    return () => window.clearInterval(timer);
-  }, [isCycling]);
-
-  const selectManually = (id: ShowcaseTabId) => {
-    setAutoPlay(false);
-    setActiveTab(id);
-  };
-
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-    e.preventDefault();
-    const delta = e.key === "ArrowRight" ? 1 : -1;
-    const next = SHOWCASE_SLIDES[(activeIndex + delta + SHOWCASE_SLIDES.length) % SHOWCASE_SLIDES.length];
-    selectManually(next.id);
-  };
-
-  return (
-    <figure
-      className="flex w-full max-w-[740px] flex-col items-center gap-4"
-      onMouseEnter={() => setHoverPaused(true)}
-      onMouseLeave={() => setHoverPaused(false)}
-      onFocusCapture={() => setFocusPaused(true)}
-      onBlurCapture={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-          setFocusPaused(false);
-        }
-      }}
-    >
-      <div
-        id={`showcase-panel-${current.id}`}
-        role="tabpanel"
-        aria-labelledby={`showcase-tab-${current.id}`}
-        className="w-full overflow-hidden rounded-xl border border-border/90 bg-card shadow-xl shadow-black/8 ring-1 ring-foreground/[0.03] dark:shadow-2xl dark:shadow-black/50 dark:ring-white/[0.04]"
-      >
-        <div className="relative aspect-[1200/780] w-full bg-card">
-          {SHOWCASE_SLIDES.map((slide) => {
-            const selected = slide.id === activeTab;
-            return (
-              <img
-                key={slide.id}
-                src={isDark ? slide.darkSrc : slide.lightSrc}
-                alt={selected ? slide.alt : ""}
-                aria-hidden={!selected}
-                width={1200}
-                height={780}
-                loading={selected ? "eager" : "lazy"}
-                decoding="async"
-                className={cn(
-                  "absolute inset-0 block h-full w-full select-none object-cover transition-opacity duration-500 ease-out motion-reduce:transition-none",
-                  selected ? "opacity-100" : "pointer-events-none opacity-0",
-                )}
-              />
-            );
-          })}
-        </div>
-      </div>
-
-      <div className="flex flex-col items-center gap-2.5">
-        <div
-          role="tablist"
-          aria-label="Viewer preview modes"
-          onKeyDown={handleKeyDown}
-          className="inline-flex items-center gap-0.5 rounded-full border border-border/80 bg-card/80 p-1 shadow-xs backdrop-blur-xs"
-        >
-          {SHOWCASE_SLIDES.map((slide) => {
-            const Icon = slide.icon;
-            const selected = slide.id === activeTab;
-            return (
-              <button
-                key={slide.id}
-                id={`showcase-tab-${slide.id}`}
-                type="button"
-                role="tab"
-                aria-selected={selected}
-                aria-controls={`showcase-panel-${slide.id}`}
-                tabIndex={selected ? 0 : -1}
-                onClick={() => selectManually(slide.id)}
-                className={cn(
-                  "inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors duration-300 ease-out outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none",
-                  selected
-                    ? "bg-foreground text-background shadow-xs"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                <Icon className="size-3.5" aria-hidden="true" />
-                <span>{slide.label}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        <figcaption className="text-center text-xs text-muted-foreground">
-          {current.caption}
-        </figcaption>
-      </div>
-    </figure>
-  );
-}
-
 export default function LoginPage() {
   usePageTitle(null);
   const navigate = useNavigate();
@@ -284,6 +74,14 @@ export default function LoginPage() {
   const [busy, setBusy] = useState<SocialProviderId | "demo" | null>(null);
   const [configuredProviders, setConfiguredProviders] = useState<Set<string> | null>(null);
   const [turnstileToken, setTurnstileToken] = useState<string>("");
+  const [nudgeHovered, setNudgeHovered] = useState(false);
+  const [heroDemoInView, setHeroDemoInView] = useState(true);
+  const [closingCtaInView, setClosingCtaInView] = useState(false);
+  const [scrollPillDismissed, setScrollPillDismissed] = useState(false);
+
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const googleButtonRef = useRef<HTMLButtonElement>(null);
+  const demoButtonRef = useRef<HTMLButtonElement>(null);
   const turnstileRef = useRef<HTMLDivElement>(null);
   const turnstileWidgetId = useRef<string | null>(null);
 
@@ -353,6 +151,46 @@ export default function LoginPage() {
     };
   }, []);
 
+  const scrollToSection = useCallback((id: string) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.scrollIntoView({ behavior: domScrollBehavior(), block: "start" });
+  }, []);
+
+  const scrollToTop = useCallback((focusSignIn = false) => {
+    scrollRef.current?.scrollTo({ top: 0, behavior: domScrollBehavior() });
+    if (focusSignIn) {
+      window.setTimeout(() => {
+        googleButtonRef.current?.focus({ preventScroll: true });
+      }, 250);
+    }
+  }, []);
+
+  // Show the calm floating demo pill only when scrolled past the hero button and before the closing CTA.
+  useEffect(() => {
+    const root = scrollRef.current;
+    const heroBtn = demoButtonRef.current;
+    if (!root || !heroBtn || typeof IntersectionObserver === "undefined") return;
+
+    const closingEl = document.getElementById("closing-cta");
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.target === heroBtn) {
+            setHeroDemoInView(entry.isIntersecting);
+          } else if (closingEl && entry.target === closingEl) {
+            setClosingCtaInView(entry.isIntersecting);
+          }
+        }
+      },
+      { root, threshold: 0.05 },
+    );
+
+    observer.observe(heroBtn);
+    if (closingEl) observer.observe(closingEl);
+    return () => observer.disconnect();
+  }, []);
+
   if (!userLoading && currentUser) {
     return <Navigate to={nextPath} replace />;
   }
@@ -377,11 +215,17 @@ export default function LoginPage() {
     setError(null);
     if (TURNSTILE_SITE_KEY && !turnstileToken) {
       setError("Please complete the verification check before starting the demo.");
+      scrollToTop(false);
       return;
     }
     setBusy("demo");
     try {
       const user = await demoLogin(turnstileToken || undefined);
+      try {
+        sessionStorage.setItem(GUIDE_PENDING_STORAGE_KEY, "demo");
+      } catch {
+        /* ignore storage errors in restricted browsing modes */
+      }
       setCurrentUser(user);
       navigate(nextPath, { replace: true });
     } catch (err: unknown) {
@@ -400,123 +244,60 @@ export default function LoginPage() {
       } else {
         setError("Couldn't reach the server. Please try again.");
       }
+      scrollToTop(false);
     } finally {
       setBusy(null);
     }
   };
 
   return (
-    <div className="relative h-full w-full overflow-y-auto bg-canvas min-[900px]:bg-background text-foreground">
-      {/* Quiet light/dark toggle — desktop top-right corner */}
-      <ThemeToggle className="fixed top-4 right-4 z-10 hidden min-[900px]:inline-flex bg-background/80 shadow-xs backdrop-blur-xs" />
+    <div
+      ref={scrollRef}
+      data-landing-page
+      className="relative h-full w-full overflow-x-hidden overflow-y-auto bg-background text-foreground"
+    >
+      {/* Minimal sticky top bar */}
+      <header className="sticky top-0 z-20 h-14 border-b border-border/80 bg-background/85 backdrop-blur-md">
+        <div className="mx-auto flex h-full max-w-[1440px] items-center justify-between gap-4 px-5 sm:px-8">
+          <button
+            type="button"
+            onClick={() => scrollToTop(false)}
+            className="inline-flex cursor-pointer items-center gap-2 rounded-md py-1 pr-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <PaperPalLogo className="size-7" />
+            <span className="text-sm font-semibold tracking-tight text-foreground">
+              PaperPal
+            </span>
+          </button>
 
-      <div className="grid min-h-full grid-cols-1 min-[900px]:grid-cols-[minmax(380px,44%)_1fr]">
-        {/* Left pane (desktop) / Centered card (phone & narrow tablet) */}
-        <main className="flex flex-col justify-center px-5 py-8 sm:px-8 min-[900px]:border-r min-[900px]:border-border min-[900px]:bg-background min-[900px]:px-12 min-[900px]:py-10">
-          <div className="mx-auto flex w-full max-w-[400px] flex-col rounded-xl border border-border bg-card p-6 shadow-xs sm:p-8 min-[900px]:max-w-[380px] min-[900px]:rounded-none min-[900px]:border-0 min-[900px]:bg-transparent min-[900px]:p-0 min-[900px]:shadow-none">
-            {/* Minimal PaperPal mark (+ inline theme toggle on phone/tablet) */}
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <PaperPalLogo className="size-7" />
-                <span className="text-sm font-semibold tracking-tight text-foreground">
-                  PaperPal
-                </span>
-              </div>
-              <ThemeToggle className="inline-flex min-[900px]:hidden bg-background/60" />
-            </div>
-
-            {/* Editorial headline + 1-sentence pitch */}
-            <div className="mt-7">
-              <h1 className="font-serif text-[2rem] font-normal leading-[1.14] tracking-[-0.02em] text-foreground sm:text-[2.25rem]">
-                A quieter place to read research.
-              </h1>
-              <p className="mt-2.5 text-[0.9375rem] leading-relaxed text-muted-foreground">
-                Read, annotate, and question your research papers.
-              </p>
-            </div>
-
-            {/* Error alert */}
-            {error && (
-              <div
-                role="alert"
-                className="mt-5 rounded-lg border border-destructive/30 bg-destructive/5 px-3.5 py-2.5 text-sm leading-snug text-destructive"
+          <div className="flex items-center gap-4 sm:gap-5">
+            <nav
+              aria-label="Landing navigation"
+              className="hidden items-center gap-5 text-xs font-medium text-muted-foreground min-[900px]:flex"
+            >
+              <a
+                href="#features"
+                onClick={(e) => {
+                  e.preventDefault();
+                  scrollToSection("features");
+                }}
+                className="transition-colors hover:text-foreground"
               >
-                {error}
-              </div>
-            )}
-
-            {/* Stacked auth actions */}
-            <div className="mt-6 flex flex-col gap-2.5">
-              <Button
-                type="button"
-                variant="default"
-                size="lg"
-                disabled={busy !== null}
-                onClick={() => handleSocialLogin("google", "Google")}
-                className="h-11 w-full justify-center text-sm font-medium"
+                Features
+              </a>
+              <a
+                href="#demo-library"
+                onClick={(e) => {
+                  e.preventDefault();
+                  scrollToSection("demo-library");
+                }}
+                className="transition-colors hover:text-foreground"
               >
-                {busy === "google" ? (
-                  <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-                ) : (
-                  <GoogleIcon className="size-4" />
-                )}
-                <span>Continue with Google</span>
-              </Button>
-
-              <Button
-                type="button"
-                variant="outline"
-                size="lg"
-                disabled={busy !== null}
-                onClick={() => handleSocialLogin("github", "GitHub")}
-                className="h-11 w-full justify-center text-sm font-medium"
-              >
-                {busy === "github" ? (
-                  <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-                ) : (
-                  <GitHubIcon className="size-4" />
-                )}
-                <span>Continue with GitHub</span>
-              </Button>
-
-              {/* Hairline divider */}
-              <div className="my-2 flex items-center gap-3" role="separator">
-                <div className="h-px flex-1 bg-border" />
-                <span className="text-xs text-muted-foreground">or</span>
-                <div className="h-px flex-1 bg-border" />
-              </div>
-
-              {TURNSTILE_SITE_KEY && (
-                <div
-                  ref={turnstileRef}
-                  className="flex justify-center pb-1"
-                />
-              )}
-
-              <Button
-                type="button"
-                variant="secondary"
-                size="lg"
-                disabled={busy !== null}
-                onClick={handleDemoLogin}
-                className="h-11 w-full justify-center border border-border/70 text-sm font-medium"
-              >
-                {busy === "demo" && (
-                  <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-                )}
-                <span>{busy === "demo" ? "Starting demo…" : "Try the demo"}</span>
-              </Button>
-
-              <p className="text-center text-xs text-muted-foreground">
-                No sign-up needed · pre-loaded papers, resets nightly
-              </p>
-            </div>
-
-            {/* Quiet hairline footer */}
-            <footer className="mt-8 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t border-border pt-4 text-xs text-muted-foreground">
+                Demo Library
+              </a>
               <Link
                 to="/privacy"
-                className="font-medium text-foreground/80 underline-offset-4 transition-colors hover:text-foreground hover:underline"
+                className="transition-colors hover:text-foreground"
               >
                 Privacy
               </Link>
@@ -524,27 +305,317 @@ export default function LoginPage() {
                 href={GITHUB_REPO_URL}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 font-medium text-foreground/80 transition-colors hover:text-foreground"
+                className="inline-flex items-center gap-1 transition-colors hover:text-foreground"
               >
-                <GitHubIcon className="size-3.5" />
-                <span>View source on GitHub</span>
+                <span>GitHub</span>
                 <ExternalLink className="size-3 text-muted-foreground" aria-hidden="true" />
+                <span className="sr-only"> (opens in a new tab)</span>
               </a>
-            </footer>
-          </div>
-        </main>
+            </nav>
 
-        {/* Right pane (desktop >= 900px) / Compact preview below card (phone & narrow tablet) */}
-        <aside
-          aria-label="PaperPal viewer preview"
-          className="flex min-w-0 flex-col items-center justify-center bg-canvas px-5 pt-2 pb-10 sm:px-8 min-[900px]:p-8 lg:p-12"
+            <ThemeToggle className="inline-flex bg-background/60" />
+          </div>
+        </div>
+      </header>
+
+      <main>
+        {/* Above the fold: Instant Split-Screen Hero */}
+        <section
+          aria-label="Sign in and viewer preview"
+          className="grid grid-cols-1 bg-canvas bg-[radial-gradient(color-mix(in_oklch,var(--foreground)_6%,transparent)_1px,transparent_1px)] [background-size:18px_18px] min-[900px]:min-h-[calc(100dvh-3.5rem)] min-[900px]:grid-cols-[minmax(380px,43%)_1fr] min-[900px]:bg-background min-[900px]:bg-none"
         >
-          <p className="mb-3 text-xs font-medium tracking-wide text-muted-foreground uppercase min-[900px]:hidden">
-            Inside the viewer
-          </p>
-          <ViewerShowcase />
-        </aside>
-      </div>
+          {/* Left pane (desktop) / Centered card (phone & narrow tablet) */}
+          <div className="flex flex-col justify-between px-5 py-7 sm:px-8 min-[900px]:border-r min-[900px]:border-border min-[900px]:bg-background min-[900px]:px-10 min-[900px]:py-8 lg:px-14">
+            <div className="my-auto mx-auto flex w-full max-w-[410px] flex-col rounded-xl border border-border bg-card p-6 shadow-xs sm:p-8 min-[900px]:max-w-[390px] min-[900px]:rounded-none min-[900px]:border-0 min-[900px]:bg-transparent min-[900px]:p-0 min-[900px]:shadow-none">
+              {/* Editorial headline + value prop */}
+              <div>
+                <h1 className="font-serif text-[2.125rem] font-normal leading-[1.12] tracking-[-0.02em] text-foreground sm:text-[2.45rem]">
+                  A quieter place to{" "}
+                  <em className="relative inline-block italic">
+                    <span className="relative z-10">read</span>
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -inset-x-0.5 bottom-[0.14em] z-0 h-[0.36em] rounded-[3px] bg-ann-yellow/55 dark:bg-ann-yellow/25"
+                    />
+                  </em>{" "}
+                  research.
+                </h1>
+                <p className="mt-3 text-[0.9375rem] leading-relaxed text-muted-foreground">
+                  Highlight PDFs, question them with page-cited AI and voice, and keep linked
+                  private notes — all in one calm workspace.
+                </p>
+              </div>
+
+              {/* Error alert */}
+              {error && (
+                <div
+                  role="alert"
+                  className="mt-5 rounded-lg border border-destructive/30 bg-destructive/5 px-3.5 py-2.5 text-sm leading-snug text-destructive"
+                >
+                  {error}
+                </div>
+              )}
+
+              {/* Stacked auth actions */}
+              <div className="mt-6 flex flex-col gap-2.5">
+                <Button
+                  ref={googleButtonRef}
+                  type="button"
+                  variant="outline"
+                  size="lg"
+                  disabled={busy !== null}
+                  onClick={() => handleSocialLogin("google", "Google")}
+                  className="h-11 w-full justify-center text-sm font-medium"
+                >
+                  {busy === "google" ? (
+                    <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <GoogleIcon className="size-4" />
+                  )}
+                  <span>Continue with Google</span>
+                </Button>
+
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="lg"
+                  disabled={busy !== null}
+                  onClick={() => handleSocialLogin("github", "GitHub")}
+                  className="h-11 w-full justify-center text-sm font-medium"
+                >
+                  {busy === "github" ? (
+                    <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <GitHubIcon className="size-4" />
+                  )}
+                  <span>Continue with GitHub</span>
+                </Button>
+
+                {/* Hairline divider */}
+                <div className="my-2 flex items-center gap-3" role="separator">
+                  <div className="h-px flex-1 bg-border" />
+                  <span className="text-xs text-muted-foreground">or</span>
+                  <div className="h-px flex-1 bg-border" />
+                </div>
+
+                {TURNSTILE_SITE_KEY && (
+                  <div ref={turnstileRef} className="flex justify-center pb-1" />
+                )}
+
+                {/* Option A: Demo button on the left + animated ink arrow & margin note right beside it (stacks on <640px phones) */}
+                <div className="group/demo flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-2.5">
+                  <Button
+                    ref={demoButtonRef}
+                    type="button"
+                    variant="default"
+                    size="lg"
+                    disabled={busy !== null}
+                    onClick={handleDemoLogin}
+                    className={cn(
+                      "group relative h-11 w-full shrink-0 justify-center overflow-hidden px-4 text-sm font-medium shadow-sm transition-all hover:-translate-y-px hover:shadow-md active:translate-y-0 motion-reduce:hover:translate-y-0 sm:w-[180px] min-[900px]:w-[188px]",
+                      nudgeHovered &&
+                        "-translate-y-px shadow-md ring-2 ring-primary/35 ring-offset-2 ring-offset-background",
+                    )}
+                  >
+                    {/* Subtle periodic light sheen synced with the arrow beckon (pauses on hover) */}
+                    <span
+                      aria-hidden="true"
+                      className="pp-demo-sheen pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-white/22 to-transparent group-hover/demo:[animation-play-state:paused] dark:via-black/15"
+                    />
+                    {busy === "demo" ? (
+                      <Loader2 className="relative z-10 size-4 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Compass className="relative z-10 size-4 shrink-0 opacity-90" aria-hidden="true" />
+                    )}
+                    <span className="relative z-10">
+                      {busy === "demo" ? "Starting demo…" : "Try the demo"}
+                    </span>
+                    {busy !== "demo" && (
+                      <ArrowRight
+                        className={cn(
+                          "relative z-10 size-3.5 opacity-90 transition-transform duration-200 group-hover:translate-x-0.5 motion-reduce:transition-none",
+                          nudgeHovered && "translate-x-0.5",
+                        )}
+                        aria-hidden="true"
+                      />
+                    )}
+                  </Button>
+
+                  {/* Editorial margin-note callout sitting to the right on >=640px (and neatly below on phones) */}
+                  <div
+                    data-testid="demo-margin-nudge"
+                    className="flex min-w-0 flex-1 justify-end sm:justify-start"
+                  >
+                    <button
+                      type="button"
+                      disabled={busy !== null}
+                      onClick={handleDemoLogin}
+                      onMouseEnter={() => setNudgeHovered(true)}
+                      onMouseLeave={() => setNudgeHovered(false)}
+                      onFocus={() => setNudgeHovered(true)}
+                      onBlur={() => setNudgeHovered(false)}
+                      className="group/nudge inline-flex cursor-pointer items-center gap-1.5 rounded-lg py-0.5 pr-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {/* Desktop/tablet (>=640px): horizontal curved ink arrow pointing LEFT into the button */}
+                      <span
+                        aria-hidden="true"
+                        className="pp-arrow-beckon-x hidden shrink-0 sm:inline-flex group-hover/demo:[animation-play-state:paused]"
+                      >
+                        <svg
+                          viewBox="0 0 40 28"
+                          fill="none"
+                          className="h-6 w-9 text-primary/85 transition-transform duration-200 group-hover/nudge:-translate-x-1 group-hover/nudge:text-primary motion-reduce:transition-none"
+                        >
+                          <path
+                            pathLength={1}
+                            d="M37 19C26 22 15 18 5.5 13.5"
+                            stroke="currentColor"
+                            strokeWidth="1.75"
+                            strokeLinecap="round"
+                            className="pp-draw-stem"
+                          />
+                          <path
+                            pathLength={1}
+                            d="M11.6 8.6L4.6 13.2L10.4 19.2"
+                            stroke="currentColor"
+                            strokeWidth="1.75"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            className="pp-draw-head"
+                          />
+                        </svg>
+                      </span>
+
+                      {/* Phone (<640px): curved ink arrow pointing UP into the button */}
+                      <span
+                        aria-hidden="true"
+                        className="pp-arrow-beckon-y inline-flex shrink-0 sm:hidden group-hover/demo:[animation-play-state:paused]"
+                      >
+                        <svg
+                          viewBox="0 0 44 30"
+                          fill="none"
+                          className="h-7 w-10 text-primary/85"
+                        >
+                          <path
+                            pathLength={1}
+                            d="M40 23C26 25 14 19 10.5 5.5"
+                            stroke="currentColor"
+                            strokeWidth="1.75"
+                            strokeLinecap="round"
+                            className="pp-draw-stem"
+                          />
+                          <path
+                            pathLength={1}
+                            d="M5.4 10.2L10.3 4.6L16 9.2"
+                            stroke="currentColor"
+                            strokeWidth="1.75"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            className="pp-draw-head"
+                          />
+                        </svg>
+                      </span>
+
+                      <span className="inline-block min-w-0 -rotate-[1.2deg] font-serif text-[1.03rem] leading-[1.22] text-foreground/90 transition-colors group-hover/nudge:text-foreground animate-in fade-in-0 duration-500 delay-200 fill-mode-both motion-reduce:animate-none">
+                        <span className="block italic text-muted-foreground transition-colors group-hover/nudge:text-foreground/80">
+                          New here?
+                        </span>
+                        <span className="whitespace-nowrap">
+                          <span className="italic">2-min </span>
+                          <span className="relative inline-block not-italic font-medium text-foreground">
+                            <span className="relative z-10">guided tour</span>
+                            <span
+                              aria-hidden="true"
+                              className="pp-highlight-sweep pointer-events-none absolute -inset-x-0.5 bottom-0.5 z-0 h-[0.42em] rounded-[2px] bg-ann-yellow/55 transition-colors group-hover/nudge:bg-ann-yellow/80 dark:bg-ann-yellow/30 dark:group-hover/nudge:bg-ann-yellow/45"
+                            />
+                          </span>
+                        </span>
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                <p className="text-center text-xs leading-relaxed text-muted-foreground sm:text-left">
+                  No sign-up · 9 video game reads · resets nightly
+                </p>
+              </div>
+            </div>
+
+            {/* Subtle scroll cue at bottom of desktop hero */}
+            <div className="mt-6 hidden justify-center min-[900px]:flex">
+              <button
+                type="button"
+                onClick={() => scrollToSection("features")}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <span>See what&apos;s inside</span>
+                <ArrowDown className="size-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+
+          {/* Right pane (desktop >= 900px) / Preview below card (phone & narrow tablet) */}
+          <aside
+            aria-label="PaperPal viewer preview"
+            className="flex min-w-0 flex-col items-center justify-center px-5 pt-2 pb-10 sm:px-8 min-[900px]:bg-canvas min-[900px]:bg-[radial-gradient(color-mix(in_oklch,var(--foreground)_6%,transparent)_1px,transparent_1px)] min-[900px]:[background-size:18px_18px] min-[900px]:p-8 lg:p-12"
+          >
+            <p className="mb-3 text-xs font-medium tracking-wide text-muted-foreground uppercase min-[900px]:hidden">
+              Inside the viewer
+            </p>
+            <ViewerShowcase />
+          </aside>
+        </section>
+
+        {/* Below the fold: Scrollable editorial story */}
+        <LandingSections
+          busy={busy}
+          onDemoLogin={handleDemoLogin}
+          onScrollToSignIn={() => scrollToTop(true)}
+        />
+      </main>
+
+      {/* Top-level footer landmark */}
+      <LandingFooter githubRepoUrl={GITHUB_REPO_URL} />
+
+      {/* Floating bottom-right demo pill when scrolled past the hero and before the closing CTA */}
+      {!heroDemoInView && !closingCtaInView && !scrollPillDismissed && (
+        <div
+          role="region"
+          aria-label="Demo tour shortcut"
+          data-testid="landing-scroll-demo-pill"
+          className="fixed right-4 bottom-[max(1rem,env(safe-area-inset-bottom))] z-30 flex items-center gap-1 rounded-full border border-primary/25 bg-popover/95 py-1.5 pr-1.5 pl-3.5 text-popover-foreground shadow-lg ring-1 ring-black/5 backdrop-blur-sm animate-in fade-in-0 slide-in-from-bottom-2 duration-200 motion-reduce:animate-none dark:ring-white/10"
+        >
+          <button
+            type="button"
+            disabled={busy !== null}
+            onClick={handleDemoLogin}
+            className="group inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {busy === "demo" ? (
+              <Loader2 className="size-3.5 animate-spin text-primary" aria-hidden="true" />
+            ) : (
+              <Compass className="size-3.5 text-primary" aria-hidden="true" />
+            )}
+            <span>{busy === "demo" ? "Starting demo…" : "Take the interactive demo"}</span>
+            {busy !== "demo" && (
+              <ArrowRight
+                className="size-3.5 text-muted-foreground transition-transform duration-200 group-hover:translate-x-0.5 group-hover:text-primary motion-reduce:transition-none"
+                aria-hidden="true"
+              />
+            )}
+          </button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Dismiss demo shortcut"
+            onClick={() => setScrollPillDismissed(true)}
+            className="size-6 rounded-full text-muted-foreground hover:text-foreground"
+          >
+            <X className="size-3.5" aria-hidden="true" />
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

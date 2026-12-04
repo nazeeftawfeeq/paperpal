@@ -35,6 +35,7 @@ export function PanelSwitcher() {
   return (
     <nav
       aria-label="Side panels"
+      data-guide="panel-switcher"
       className="inline-flex h-8 shrink-0 items-center gap-0.5 rounded-lg bg-muted/80 p-0.5 ring-1 ring-border/60"
     >
       {PANELS.map(({ id, label, icon: Icon, keys }) => {

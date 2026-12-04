@@ -27,7 +27,7 @@ test.describe('Auth — unauthenticated, login & demo flows', () => {
     await expect(page.getByRole('button', { name: /continue with github/i })).toBeVisible()
     await expect(page.getByRole('button', { name: /try the demo/i })).toBeVisible()
 
-    // Desktop (>= 900px) shows the right-hand framed viewer preview with 3-pill switcher
+    // Desktop (>= 900px) shows the right-hand framed viewer preview with 3-pill switcher & theme preview swatch
     await expect(page.getByLabel('PaperPal viewer preview')).toBeVisible()
     await expect(page.getByRole('tab', { name: 'Ask & Cite' })).toHaveAttribute('aria-selected', 'true')
     await page.getByRole('tab', { name: 'Annotate' }).click()
@@ -35,11 +35,33 @@ test.describe('Auth — unauthenticated, login & demo flows', () => {
     await page.getByRole('tab', { name: 'Notebook' }).click()
     await expect(page.getByRole('tab', { name: 'Notebook' })).toHaveAttribute('aria-selected', 'true')
 
-    // Quiet top-right theme toggle flips data-theme cleanly
+    // 3-dot Light / Sepia / Dark preview swatch updates only the showcase frame
+    const previewPanel = page.locator('[data-preview-theme]')
+    await page.getByRole('radio', { name: 'Sepia reader preview' }).click()
+    await expect(previewPanel).toHaveAttribute('data-preview-theme', 'sepia')
+    await page.getByRole('radio', { name: 'Dark reader preview' }).click()
+    await expect(previewPanel).toHaveAttribute('data-preview-theme', 'dark')
+
+    // Quiet top-right theme toggle flips data-theme cleanly and re-syncs the preview
     const initialTheme = await page.locator('html').getAttribute('data-theme')
     await page.getByRole('button', { name: /switch to (light|dark) mode/i }).click()
     const nextTheme = await page.locator('html').getAttribute('data-theme')
     expect(nextTheme).not.toBe(initialTheme)
+    await expect(previewPanel).toHaveAttribute('data-preview-theme', nextTheme === 'dark' ? 'dark' : 'light')
+
+    // Below-the-fold editorial sections are rendered cleanly with zero horizontal overflow
+    await expect(page.getByRole('heading', { name: /three quiet steps/i })).toBeVisible()
+    await expect(page.getByRole('heading', { name: /nine open-access reads/i })).toBeVisible()
+    await expect(page.getByRole('heading', { name: /built on real pdf standards/i })).toBeVisible()
+    await expect(page.getByRole('heading', { name: /ready for a calmer reading workflow/i })).toBeVisible()
+    const desktopOverflow = await page.evaluate(() => {
+      const root = document.querySelector('[data-landing-page]') as HTMLElement | null
+      return {
+        doc: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+        root: Boolean(root && root.scrollWidth > root.clientWidth),
+      }
+    })
+    expect(desktopOverflow).toEqual({ doc: false, root: false })
 
     // Deep link preserves ?next=
     await page.goto('/connect-extension')
@@ -64,8 +86,25 @@ test.describe('Auth — unauthenticated, login & demo flows', () => {
 
     const preview = page.getByLabel('PaperPal viewer preview')
     await expect(preview).toBeVisible()
-    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)
+    const overflow = await page.evaluate(() => {
+      const root = document.querySelector('[data-landing-page]') as HTMLElement | null
+      return (
+        document.documentElement.scrollWidth > document.documentElement.clientWidth ||
+        Boolean(root && root.scrollWidth > root.clientWidth)
+      )
+    })
     expect(overflow).toBe(false)
+
+    // Tablet portrait (768x1024) also has zero horizontal overflow
+    await page.setViewportSize({ width: 768, height: 1024 })
+    const tabletOverflow = await page.evaluate(() => {
+      const root = document.querySelector('[data-landing-page]') as HTMLElement | null
+      return (
+        document.documentElement.scrollWidth > document.documentElement.clientWidth ||
+        Boolean(root && root.scrollWidth > root.clientWidth)
+      )
+    })
+    expect(tabletOverflow).toBe(false)
 
     expect(unexpectedErrors(errors)).toEqual([])
   })
@@ -84,6 +123,14 @@ test.describe('Auth — unauthenticated, login & demo flows', () => {
 
     await page.getByRole('button', { name: /try the demo/i }).click()
     await expect(page).toHaveURL(/\/library$/)
+    await expect(page.getByTestId('demo-banner')).toContainText(
+      /9 pre-loaded reads on the history, craft & future of video games/i,
+    )
+
+    // Demo login auto-starts Beat 1 of the interactive guide while keeping /library URL clean
+    await expect(page.getByTestId('guide-card')).toBeVisible()
+    await expect(page.getByTestId('guide-card')).toHaveAttribute('data-guide-track', 'demo')
+    await expect(page.getByTestId('guide-card')).toHaveAttribute('data-guide-step', 'demo-1-archive')
 
     // Session lives in an httpOnly cookie; localStorage holds zero JWT tokens
     const cookies = await context.cookies()

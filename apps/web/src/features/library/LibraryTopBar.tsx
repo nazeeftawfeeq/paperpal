@@ -3,7 +3,10 @@ import { Link } from "react-router-dom";
 import {
   ChevronRight,
   Command,
+  Compass,
   Download,
+  HelpCircle,
+  Keyboard,
   Loader2,
   LogOut,
   Menu,
@@ -17,6 +20,13 @@ import {
 
 import { PaperPalLogo } from "../../components/PaperPalLogo";
 import { Button } from "../../components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "../../components/ui/dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "../../components/ui/popover";
 import { Separator } from "../../components/ui/separator";
 import {
@@ -36,8 +46,9 @@ import { displayName, userInitials } from "../../lib/auth";
 import { cn } from "../../lib/utils";
 import { ExportList } from "../export/ExportList";
 import { isActive as isExportActive, type ExportItem } from "../export/useExports";
+import { useOptionalGuide } from "../guide/GuideContext";
 import type { SettingsTab } from "../settings/SettingsModal";
-import { shortcutText } from "../viewer/commands/keys";
+import { keyLabels, shortcutText } from "../viewer/commands/keys";
 import {
   libraryRouteLabel,
   libraryRoutePath,
@@ -149,6 +160,110 @@ function ExportsTrigger({
   );
 }
 
+const LIBRARY_SHORTCUTS: ReadonlyArray<{ label: string; keys: string[] }> = [
+  { label: "Command palette", keys: ["Mod+K"] },
+  { label: "Focus search", keys: ["/"] },
+  { label: "Move down / up", keys: ["J", "K"] },
+  { label: "Open selected item", keys: ["Enter"] },
+  { label: "Toggle row selection", keys: ["Space"] },
+  { label: "Select all visible items", keys: ["Mod+A"] },
+  { label: "Toggle details inspector", keys: ["I"] },
+  { label: "Cite focused paper", keys: ["C"] },
+  { label: "Clear selection / close", keys: ["Escape"] },
+];
+
+function ShortcutKeys({ spec }: { spec: string }) {
+  return (
+    <span className="inline-flex items-center gap-0.5 align-middle">
+      {keyLabels(spec).map((k, i) => (
+        <kbd
+          key={i}
+          className="inline-flex h-5 min-w-5 items-center justify-center rounded border border-border bg-muted px-1 font-sans text-[11px] leading-none font-medium text-muted-foreground"
+        >
+          {k}
+        </kbd>
+      ))}
+    </span>
+  );
+}
+
+function HelpGuideMenu() {
+  const guide = useOptionalGuide();
+  const [open, setOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+
+  return (
+    <>
+      <Popover open={open} onOpenChange={setOpen}>
+        <Tip label="Help & guide">
+          <PopoverTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label="Help and guide"
+              aria-expanded={open}
+              className="pp-top-btn size-8 text-muted-foreground hover:text-foreground"
+            >
+              <HelpCircle className="size-4" aria-hidden />
+            </Button>
+          </PopoverTrigger>
+        </Tip>
+        <PopoverContent align="end" side="bottom" sideOffset={8} className="w-56 p-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(false);
+              guide?.startGuide("library");
+            }}
+            className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-sm text-foreground transition-colors hover:bg-accent"
+          >
+            <Compass className="size-4 text-muted-foreground" aria-hidden />
+            <span>Interactive guide</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(false);
+              setShortcutsOpen(true);
+            }}
+            className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-sm text-foreground transition-colors hover:bg-accent"
+          >
+            <Keyboard className="size-4 text-muted-foreground" aria-hidden />
+            <span>Keyboard shortcuts</span>
+          </button>
+        </PopoverContent>
+      </Popover>
+
+      <Dialog open={shortcutsOpen} onOpenChange={setShortcutsOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Library keyboard shortcuts</DialogTitle>
+            <DialogDescription>
+              Press <ShortcutKeys spec="Mod+K" /> anytime to jump to views, folders, papers, or actions.
+            </DialogDescription>
+          </DialogHeader>
+          <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-2 text-sm">
+            {LIBRARY_SHORTCUTS.map((item) => (
+              <div key={item.label} className="contents">
+                <dt className="font-normal text-foreground">{item.label}</dt>
+                <dd className="m-0 flex items-center justify-end gap-1">
+                  {item.keys.map((k, i) => (
+                    <span key={k} className="inline-flex items-center gap-1">
+                      {i > 0 && <span className="text-xs text-muted-foreground">/</span>}
+                      <ShortcutKeys spec={k} />
+                    </span>
+                  ))}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
 function AccountMenu({
   onOpenSettings,
 }: {
@@ -157,6 +272,7 @@ function AccountMenu({
   const { currentUser, isDemo } = useUser();
   const { usage } = useUsage();
   const { theme, toggleTheme } = useTheme();
+  const guide = useOptionalGuide();
   const [open, setOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
 
@@ -264,6 +380,18 @@ function AccountMenu({
               <Moon className="size-4 text-muted-foreground" aria-hidden />
             )}
             <span>{theme === "dark" ? "Light mode" : "Dark mode"}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(false);
+              guide?.startGuide("library");
+            }}
+            className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-sm text-foreground transition-colors hover:bg-accent"
+          >
+            <Compass className="size-4 text-muted-foreground" aria-hidden />
+            <span>Interactive guide</span>
           </button>
 
           <Link
@@ -467,18 +595,21 @@ export function LibraryTopBar({
           )}
         >
           {!isPhone && (
-            <Tip label={`Command palette (${shortcutText("Mod+K")})`}>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label="Command palette"
-                onClick={onOpenPalette}
-                className="pp-top-btn size-8 text-muted-foreground hover:text-foreground"
-              >
-                <Command className="size-4" aria-hidden />
-              </Button>
-            </Tip>
+            <>
+              <Tip label={`Command palette (${shortcutText("Mod+K")})`}>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Command palette"
+                  onClick={onOpenPalette}
+                  className="pp-top-btn size-8 text-muted-foreground hover:text-foreground"
+                >
+                  <Command className="size-4" aria-hidden />
+                </Button>
+              </Tip>
+              <HelpGuideMenu />
+            </>
           )}
 
           <ExportsTrigger

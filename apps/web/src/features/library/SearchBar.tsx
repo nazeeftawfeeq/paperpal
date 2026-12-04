@@ -44,6 +44,7 @@ export function SearchBar({
     <div
       role="search"
       aria-label="Search library"
+      data-guide="library-search"
       className={cn(
         "flex items-center gap-1.5 rounded-lg border border-input bg-muted/40 px-2.5 transition-colors focus-within:border-ring focus-within:bg-background focus-within:ring-2 focus-within:ring-ring/25",
         compact ? "h-10 w-full" : "h-8 w-full max-w-lg",
@@ -150,7 +151,7 @@ export function SemanticSearchResults({
       {/* Results body */}
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
         {loading ? (
-          <div className="mx-auto max-w-3xl space-y-3" aria-busy aria-label="Searching">
+          <div data-guide="semantic-results" className="mx-auto max-w-3xl space-y-3" aria-busy aria-label="Searching">
             {[0, 1, 2].map((i) => (
               <div
                 key={i}
@@ -191,8 +192,8 @@ export function SemanticSearchResults({
             </Button>
           </div>
         ) : (
-          <div className="mx-auto max-w-3xl space-y-3">
-            {results.map((item) => {
+          <div data-guide="semantic-results" className="mx-auto max-w-3xl space-y-3">
+            {results.map((item, resultIdx) => {
               const title = item.extracted_title || item.title;
               const pct = Math.round(item.similarity_score * 100);
               const bestPageHref =
@@ -205,6 +206,7 @@ export function SemanticSearchResults({
               return (
                 <article
                   key={`${item.type}-${item.id}`}
+                  data-guide={resultIdx === 0 && item.type === "document" ? "flagship-paper" : undefined}
                   className="rounded-lg border border-border bg-card p-4 transition-colors hover:border-border/80"
                 >
                   <div className="flex items-start justify-between gap-3">

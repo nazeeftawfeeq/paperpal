@@ -21,6 +21,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { api, askAIStream, getUsage, type UsageSummary } from "../../../../lib/api";
 import { domScrollBehavior } from "../../shell/a11y";
 import { useViewer } from "../../store";
+import { useOptionalGuide } from "../../../guide/GuideContext";
 import { Composer, ConfirmDialog, PanelActions, PanelErrorState } from "../shared";
 import { AIMessage, PaperPalMark } from "./AIMessage";
 import { buildSuggestedQuestions } from "./actions";
@@ -141,6 +142,7 @@ function EmptyConversation({ onAsk, disabled }: { onAsk: (question: string) => v
 
 export function AIPanel() {
   const { doc, me, askRequest, clearAsk } = useViewer();
+  const guide = useOptionalGuide();
   const currentPage = useStageState((s) => s.currentPageIndex) + 1;
   const [conversations, setConversations] = useState<ConversationRow[]>(() => readCache(doc.id).sort(byDate));
   const [query, setQuery] = useState("");
@@ -356,8 +358,18 @@ export function AIPanel() {
   const latestId = conversations[conversations.length - 1]?.id;
   const empty = conversations.length === 0;
 
+  const guideUpdateRuntime = guide?.updateRuntime;
+  useEffect(() => {
+    if (!guideUpdateRuntime) return;
+    if (!empty) {
+      guideUpdateRuntime({ viewerHasConversation: true });
+    } else if (!loading) {
+      guideUpdateRuntime({ viewerHasConversation: false });
+    }
+  }, [empty, guideUpdateRuntime, loading]);
+
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div data-guide="panel-ai" className="flex h-full min-h-0 flex-col">
       <PanelActions>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>

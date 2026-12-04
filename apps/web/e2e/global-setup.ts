@@ -82,7 +82,17 @@ export default async function globalSetup(config: FullConfig) {
                   sameSite: 'Lax',
                 },
               ],
-              origins: [],
+              origins: [
+                {
+                  origin: url.origin,
+                  localStorage: [
+                    {
+                      name: `pp-guide:v1:${slot.userIds[role]}`,
+                      value: JSON.stringify({ libraryDone: true, viewerDone: true, dismissed: true }),
+                    },
+                  ],
+                },
+              ],
             })
             writeFileSync(`${AUTH_DIR}/w${idx}-${role}.json`, stateJson)
             if (idx === 0) writeFileSync(`${AUTH_DIR}/${role}.json`, stateJson)

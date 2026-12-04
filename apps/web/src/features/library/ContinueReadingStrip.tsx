@@ -22,6 +22,7 @@ export function ContinueReadingStrip({
     <section
       aria-label="Continue reading"
       data-testid="continue-reading-strip"
+      data-guide="continue-reading"
       className="border-b border-border/80 bg-muted/15 px-3 py-2.5 @[680px]/library:px-6"
     >
       <div className="flex items-center justify-between gap-2">

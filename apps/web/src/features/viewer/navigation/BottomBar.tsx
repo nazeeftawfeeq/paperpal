@@ -420,6 +420,7 @@ export function BottomBar() {
       <div
         role="toolbar"
         aria-label="Document controls"
+        data-guide="viewer-dock"
         className={cn(
           " pointer-events-auto flex max-w-full items-center border-border bg-popover text-popover-foreground md:bg-popover/95 md:backdrop-blur",
           // phone: full-width 48px bar — balanced left/right on narrow phones, centered & symmetrical from 500px up
