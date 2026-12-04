@@ -1,9 +1,11 @@
 /** Settings and helpers shared by the e2e global setup and the specs. */
 import { existsSync, readFileSync } from 'node:fs'
 import { expect, type Page } from '@playwright/test'
+import { getLocalE2EConfig } from './localDb'
 
-export const BASE_URL = process.env.E2E_BASE_URL ?? 'http://localhost:5173'
-export const API_BASE = process.env.E2E_API_BASE ?? `${BASE_URL}/api/v1`
+const localE2E = getLocalE2EConfig()
+export const BASE_URL = localE2E.baseUrl
+export const API_BASE = localE2E.apiBase
 /** The viewer route under test (`/doc`). */
 export const VIEWER_ROUTE = process.env.E2E_VIEWER_ROUTE ?? '/doc'
 export const AUTH_DIR = 'e2e/.auth'
