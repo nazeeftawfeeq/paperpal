@@ -2,6 +2,7 @@ import {
   useCallback,
   useDeferredValue,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -36,6 +37,7 @@ import {
   WebClipInspector,
   type SelectionBreakdown,
 } from "./InspectorPanel";
+import { readLibraryScroll, saveLibraryScroll } from "./libraryCache";
 import { dragPayloadForRow, type DragPayload } from "./libraryDnd";
 import { LibraryCommandPalette } from "./LibraryCommandPalette";
 import { LibraryDialogs, useLibraryDialogState } from "./LibraryDialogs";
@@ -496,6 +498,42 @@ export default function LibraryPage() {
 
   const docDetailDocRef = useRef<Document | null>(docDetail.doc);
   docDetailDocRef.current = docDetail.doc;
+
+  // Keep scroll-restore metadata in a ref so the layout effects save the latest route's
+  // scrollTop right before unmount (leaving in-library folder switches untouched).
+  const scrollMetaRef = useRef({
+    userId: currentUser?.id ?? null,
+    pathKey: fromPath,
+    hadWarmCache: route.kind !== "clips" && !libraryIndex.loading && libraryIndex.index !== null,
+    semanticShowing: semantic.showing,
+  });
+  scrollMetaRef.current = {
+    userId: currentUser?.id ?? null,
+    pathKey: fromPath,
+    hadWarmCache: route.kind !== "clips" && !libraryIndex.loading && libraryIndex.index !== null,
+    semanticShowing: semantic.showing,
+  };
+
+  useLayoutEffect(() => {
+    const { userId, pathKey, hadWarmCache } = scrollMetaRef.current;
+    const el = listContainerRef.current;
+    if (hadWarmCache && userId !== null && el) {
+      const saved = readLibraryScroll(userId, pathKey);
+      if (saved !== null) el.scrollTop = saved;
+    }
+  }, []);
+
+  useLayoutEffect(() => {
+    if (semantic.showing) return;
+    const el = listContainerRef.current;
+    if (!el) return;
+    return () => {
+      const latest = scrollMetaRef.current;
+      if (latest.userId !== null && !latest.semanticShowing) {
+        saveLibraryScroll(latest.userId, latest.pathKey, el.scrollTop);
+      }
+    };
+  }, [semantic.showing]);
 
   // Reset transient view state when navigating between routes
   const prevPathRef = useRef(location.pathname);
