@@ -57,7 +57,7 @@ User = get_user_model()
 
 FILE_PREFIX = "demo-"  # stored as documents/user_<id>/<uuid>__demo-<key>.pdf
 MAX_PDF_BYTES = 30 * 1024 * 1024
-DOWNLOAD_TIMEOUT = 60
+DOWNLOAD_TIMEOUT = 120
 USER_AGENT = "PaperPal-demo-seed/1.0 (downloads a few open-access papers once)"
 CLIENT_ID_NAMESPACE = uuid.UUID("6f1d3c55-1b5e-4a51-9d0e-2b8f3f7a9c10")
 SAMPLE_MODEL = "sample"  # AIConversation.ai_model of the seeded conversation: written by hand

@@ -46,7 +46,7 @@ Seed the demo account (optional — powers **Try the demo** on `/login`):
 python manage.py seed_demo
 ```
 
-This downloads four open-access CC-BY papers into `apps/backend/demo-papers/` (gitignored), runs the processing pipeline (~$0.01 of AI total), and creates sample annotations, notebook pages, cited AI conversations, a `Machine Learning` folder, and two part-read papers (so the folder tree and Continue reading strip show on the first visit). Re-running finishes only what is missing; `--reset-only` resets sample content with zero AI calls or downloads, and `--reprocess` re-runs the pipeline.
+This downloads nine open-access CC BY 4.0 documents on the history, craft, and future of video games into `apps/backend/demo-papers/` (gitignored), runs the processing pipeline (~$0.02 of AI total), and creates sample annotations, notebook pages, cited AI conversations, three thematic folders (`History & Craft`, `Players & Industry`, `Future of Games`) alongside two root documents, and four part-read documents (so the folder tree, Continue reading strip, and cross-document search shine on the first visit). Re-running finishes only what is missing and deletes previously seeded demo papers no longer in `DEMO_PAPERS`; `--reset-only` resets sample content with zero AI calls or downloads, and `--reprocess` re-runs the pipeline.
 
 ### 2. Web App (`apps/web`)
 
