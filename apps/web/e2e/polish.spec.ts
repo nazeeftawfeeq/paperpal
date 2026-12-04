@@ -384,10 +384,13 @@ test.describe('Mobile render DPR cap, 3x phone', () => {
       expect(height).toBeGreaterThan(0)
     }
 
-    // Restore automatic zoom so the owner's saved reading state returns to default.
+    // Restore automatic zoom in both the stage and saved reading state so sibling specs start at 100%.
     await page.evaluate(() => {
       const s = (window as unknown as { __ppTest: { stage: { zoomTo(z: { mode: string }): void } } }).__ppTest.stage
       s.zoomTo({ mode: 'automatic' })
+    })
+    await api(page, 'PUT', `/library/documents/${docId}/reading-state/`, {
+      page_index: 0, position_x: 0, position_y: 0, zoom: 1, zoom_mode: 'automatic', rotation: 0,
     })
     expect(errors).toEqual([])
   })

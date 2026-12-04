@@ -1,37 +1,56 @@
 /**
- * Zero-shift freehand ink authoring and rendering (`ink` pen and `ink-highlight` marker):
+ * Zero-shift, page-bounded freehand ink authoring and rendering (`ink` pen and `ink-highlight` marker):
  *
  * EmbedPDF renders live ink as a raw polyline, then on pen-up switches to Acrobat/PDFium
  * Schneider cubic Bézier fitting (tolerance √2 pt), which visibly shifts strokes and rounds
  * sharp corners. Because EmbedPDF keeps the exact pointer samples in `annotation.inkList`, we:
  * 1. Override the `"ink"` and `"ink-highlight"` tools via `interaction.registerTool` (`InkTool`),
- *    keeping Pen's 800 ms multi-stroke grouping, Highlighter's immediate commit, 1-finger touch
- *    draw + 2-finger pinch-zoom cancel, ToolOptions defaults, and Undo/Redo;
+ *    clipping segments to `[0, page.width] × [0, page.height]` via Liang–Barsky so dragging past
+ *    a page edge ends cleanly on the margin and re-entering continues as a sub-stroke of the same
+ *    annotation (keeping Pen's 800 ms grouping, Highlighter's immediate commit, 1-finger touch
+ *    draw + 2-finger pinch-zoom cancel, ToolOptions defaults, and Undo/Redo);
  * 2. Suppress EmbedPDF's baked PDFium ink raster via `InkRenderer` (returning `null` at rest,
  *    and a live SVG preview only during active drag/resize of a selected ink annotation);
- * 3. Render both live/waiting drafts and committed ink annotations in `<InkLayer />` using the
- *    exact same `page.transform.toPixels` + local quadratic midpoint path (`inkPath.ts`), so
- *    literally 0 px move when the pen lifts, on commit, on zoom, or after reload.
+ * 3. Render drafts, live part-eraser previews, and committed ink annotations in `<InkLayer />`
+ *    using the exact same `page.transform.toPixels` + local quadratic midpoint path (`inkPath.ts`)
+ *    with `overflow-hidden`, so literally 0 px move on pen-up, zoom, or reload and caps clip flush
+ *    to the white paper edge.
  */
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   useAnnotation,
   useAnnotationEvent,
   useAnnotationState,
-  type Annotation as EngineAnnotation,
   type AnnotationDraft,
   type AnnotationRendererProps,
 } from "@embedpdf/react/annotation";
-import { useInteraction, useInteractionEvent } from "@embedpdf/react/interaction";
-import { usePage } from "@embedpdf/react/runtime";
+import { useInteraction, useInteractionEvent, type ToolPointerEvent } from "@embedpdf/react/interaction";
+import { usePage, usePageList } from "@embedpdf/react/runtime";
 
 import { useViewer } from "../store";
-import { appendInkSample, finishInkStroke, inkStrokesToSvgPath, type InkPoint } from "./inkPath";
+import {
+  appendInkSample,
+  clampPointToPage,
+  clipSegmentToPage,
+  finishInkStroke,
+  inkStrokesToSvgPath,
+  isInsidePage,
+  type InkPoint,
+  type PageBounds,
+} from "./inkPath";
+import {
+  emitInkStore,
+  EMPTY_INK_SET,
+  getInkSnapshot,
+  inkKey,
+  subscribeInkStore,
+  type ActiveDraft,
+  type CommittingDraft,
+  type InkAnnotation,
+  type InkToolId,
+} from "./inkStore";
+import { createMouseDragGuard } from "./pointerGuard";
 import { canAnnotate, INK_HIGHLIGHT_INTENT, newClientId } from "./sync";
-
-type InkToolId = "ink" | "ink-highlight";
-type PageRef = EngineAnnotation["page"];
-type InkAnnotation = Extract<EngineAnnotation, { subtype: "ink" }>;
 
 const PEN_GROUP_MS = 800;
 const DEFAULT_STYLE: Record<InkToolId, { color: string; strokeWidth: number }> = {
@@ -39,55 +58,8 @@ const DEFAULT_STYLE: Record<InkToolId, { color: string; strokeWidth: number }> =
   "ink-highlight": { color: "#FFD54F", strokeWidth: 12 },
 };
 
-interface ActiveDraft {
-  toolId: InkToolId;
-  page: PageRef;
-  color: string;
-  strokeWidth: number;
-  strokes: InkPoint[][];
-  drawing: boolean;
-}
-
-interface CommittingDraft {
-  nm: string;
-  toolId: InkToolId;
-  pageObj: number;
-  color: string;
-  strokeWidth: number;
-  strokes: InkPoint[][];
-}
-
-interface InkStoreSnapshot {
-  draft: ActiveDraft | null;
-  committing: readonly CommittingDraft[];
-  transforming: ReadonlySet<string>;
-}
-
-const EMPTY_SET: ReadonlySet<string> = new Set();
-
-let snapshot: InkStoreSnapshot = {
-  draft: null,
-  committing: [],
-  transforming: EMPTY_SET,
-};
-const listeners = new Set<() => void>();
-
-function emit(patch: Partial<InkStoreSnapshot>) {
-  snapshot = { ...snapshot, ...patch };
-  listeners.forEach((l) => l());
-}
-
-const subscribe = (l: () => void) => {
-  listeners.add(l);
-  return () => listeners.delete(l);
-};
-
-function inkKey(a: Pick<EngineAnnotation, "ref" | "nm">): string {
-  if (a.nm) return a.nm;
-  return a.ref.kind === "objectNumber"
-    ? `${a.ref.page.objectNumber}:o${a.ref.objectNumber}`
-    : `${a.ref.page.objectNumber}:b${a.ref.baseIndex}`;
-}
+// Per-strokes-array SVG path cache so untouched ink annotations skip `toPixels` + string formatting at 60 fps.
+const pathCache = new WeakMap<readonly (readonly InkPoint[])[], { transformKey: string; d: string }>();
 
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -99,15 +71,26 @@ function isMarkerAnnotation(a: InkAnnotation): boolean {
   return a.blendMode === "multiply" || (a as { intent?: string | null }).intent === INK_HIGHLIGHT_INTENT;
 }
 
+function pointsSame(a: InkPoint, b: InkPoint): boolean {
+  return Math.hypot(b.x - a.x, b.y - a.y) < 0.05;
+}
+
 /** Mounted once per viewer inside `<DocumentGate>`: registers `"ink"` and `"ink-highlight"`. */
 export function InkTool() {
   const { role } = useViewer();
   const interaction = useInteraction();
   const annotation = useAnnotation();
+  const pages = usePageList();
   const selected = useAnnotationState((s) => s.selected);
 
-  const live = useRef({ role, annotation, selected });
-  live.current = { role, annotation, selected };
+  const pageBoundsByObj = useMemo(() => {
+    const map = new Map<number, PageBounds>();
+    for (const p of pages) map.set(p.ref.objectNumber, p.size);
+    return map;
+  }, [pages]);
+
+  const live = useRef({ role, annotation, selected, pageBoundsByObj });
+  live.current = { role, annotation, selected, pageBoundsByObj };
 
   const timerRef = useRef<number | null>(null);
   const microtaskTokenRef = useRef(0);
@@ -122,9 +105,9 @@ export function InkTool() {
 
   const commitDraft = () => {
     clearSchedule();
-    const current = snapshot.draft;
+    const current = getInkSnapshot().draft;
     if (!current || current.strokes.length === 0) {
-      if (current) emit({ draft: null });
+      if (current) emitInkStore({ draft: null });
       return;
     }
 
@@ -139,9 +122,9 @@ export function InkTool() {
       strokes: current.strokes,
     };
 
-    emit({
+    emitInkStore({
       draft: null,
-      committing: [...snapshot.committing, entry],
+      committing: [...getInkSnapshot().committing, entry],
     });
 
     const payload: AnnotationDraft = {
@@ -158,7 +141,7 @@ export function InkTool() {
       .create(current.page, payload, undefined, { tool: current.toolId, select: false })
       .catch(() => undefined)
       .finally(() => {
-        emit({ committing: snapshot.committing.filter((c) => c.nm !== nm) });
+        emitInkStore({ committing: getInkSnapshot().committing.filter((c) => c.nm !== nm) });
       });
   };
 
@@ -190,17 +173,80 @@ export function InkTool() {
     };
   };
 
+  const dragGuardRef = useRef<ReturnType<typeof createMouseDragGuard> | null>(null);
+  const dragStateRef = useRef<{ lastRaw: InkPoint | null; inside: boolean }>({ lastRaw: null, inside: false });
+
   // Register custom `"ink"` and `"ink-highlight"` tools, keeping EmbedPDF's defaults & dot cursors.
   useEffect(() => {
+    const dragGuard = createMouseDragGuard();
+    dragGuardRef.current = dragGuard;
+
+    const advancePoint = (current: ActiveDraft, raw: InkPoint, isEnd: boolean): InkPoint[][] | null => {
+      const bounds = live.current.pageBoundsByObj.get(current.page.objectNumber);
+      const drag = dragStateRef.current;
+
+      if (!bounds) {
+        drag.lastRaw = raw;
+        const lastIdx = current.strokes.length - 1;
+        const prevStroke = current.strokes[lastIdx];
+        const nextStroke = isEnd ? finishInkStroke(prevStroke, raw) : appendInkSample(prevStroke, raw);
+        if (!isEnd && nextStroke === prevStroke) return null;
+        const strokes = current.strokes.slice();
+        strokes[lastIdx] = [...nextStroke];
+        return strokes;
+      }
+
+      // Fast path: stayed inside the page (99.9% of moves).
+      if (drag.inside && isInsidePage(raw, bounds)) {
+        drag.lastRaw = raw;
+        const lastIdx = current.strokes.length - 1;
+        const prevStroke = current.strokes[lastIdx];
+        const nextStroke = isEnd ? finishInkStroke(prevStroke, raw) : appendInkSample(prevStroke, raw);
+        if (!isEnd && nextStroke === prevStroke) return null;
+        const strokes = current.strokes.slice();
+        strokes[lastIdx] = [...nextStroke];
+        return strokes;
+      }
+
+      const prev = drag.lastRaw ?? current.strokes[current.strokes.length - 1]?.slice(-1)[0] ?? raw;
+      drag.lastRaw = raw;
+
+      const clipped = clipSegmentToPage(prev, raw, bounds);
+      if (!clipped) {
+        drag.inside = false;
+        return null;
+      }
+
+      const strokes = current.strokes.slice();
+      if (drag.inside) {
+        // Exited the page: end the active sub-stroke cleanly on the exact paper edge.
+        const lastIdx = strokes.length - 1;
+        strokes[lastIdx] = finishInkStroke(strokes[lastIdx], clipped.end);
+        drag.inside = !clipped.clippedEnd;
+        return strokes;
+      }
+
+      // Re-entered from outside (or swiped straight across a corner): add a new sub-stroke inside the same draft.
+      const subStroke = pointsSame(clipped.start, clipped.end) ? [clipped.start] : [clipped.start, clipped.end];
+      strokes.push(subStroke);
+      drag.inside = !clipped.clippedEnd;
+      return strokes;
+    };
+
     const makeTool = (toolId: InkToolId) => ({
       id: toolId,
       cursor: "crosshair" as const,
       touch: "draw" as const,
       canUse: () => canAnnotate(live.current.role),
-      onPointerDown: (e: { page: PageRef; point: InkPoint }) => {
+      onPointerDown: (e: ToolPointerEvent) => {
         if (!canAnnotate(live.current.role)) return false;
         const { color, strokeWidth } = readStyle(toolId);
-        const existing = snapshot.draft;
+        const bounds = live.current.pageBoundsByObj.get(e.page.objectNumber);
+        const start = bounds ? clampPointToPage(e.point, bounds) : e.point;
+        dragStateRef.current = { lastRaw: start, inside: true };
+        if (e.pointerType === "mouse") dragGuard.arm();
+
+        const existing = getInkSnapshot().draft;
         const canGroup =
           toolId === "ink" &&
           existing !== null &&
@@ -212,46 +258,47 @@ export function InkTool() {
 
         if (canGroup) {
           clearSchedule();
-          emit({
+          emitInkStore({
             draft: {
               ...existing,
-              strokes: [...existing.strokes, [e.point]],
+              strokes: [...existing.strokes, [start]],
+              gestureStarts: [...existing.gestureStarts, existing.strokes.length],
               drawing: true,
             },
           });
         } else {
           if (existing) commitRef.current();
-          emit({
+          emitInkStore({
             draft: {
               toolId,
               page: e.page,
               color,
               strokeWidth,
-              strokes: [[e.point]],
+              strokes: [[start]],
+              gestureStarts: [0],
               drawing: true,
             },
           });
         }
         return true;
       },
-      onPointerMove: (e: { point: InkPoint }) => {
-        const current = snapshot.draft;
+      onPointerMove: (e: ToolPointerEvent) => {
+        const current = getInkSnapshot().draft;
         if (!current || !current.drawing || current.toolId !== toolId) return;
-        const lastIdx = current.strokes.length - 1;
-        const prevStroke = current.strokes[lastIdx];
-        const nextStroke = appendInkSample(prevStroke, e.point);
-        if (nextStroke === prevStroke) return;
-        const strokes = current.strokes.slice();
-        strokes[lastIdx] = [...nextStroke];
-        emit({ draft: { ...current, strokes } });
+        const strokes = advancePoint(current, e.point, false);
+        if (!strokes) return;
+        emitInkStore({ draft: { ...current, strokes } });
       },
-      onPointerUp: (e: { point: InkPoint }) => {
-        const current = snapshot.draft;
-        if (!current || !current.drawing || current.toolId !== toolId) return;
-        const lastIdx = current.strokes.length - 1;
-        const strokes = current.strokes.slice();
-        strokes[lastIdx] = finishInkStroke(strokes[lastIdx], e.point);
-        emit({ draft: { ...current, strokes, drawing: false } });
+      onPointerUp: (e: ToolPointerEvent) => {
+        dragGuard.disarm();
+        const current = getInkSnapshot().draft;
+        if (!current || !current.drawing || current.toolId !== toolId) {
+          dragStateRef.current = { lastRaw: null, inside: false };
+          return;
+        }
+        const strokes = advancePoint(current, e.point, true) ?? current.strokes;
+        dragStateRef.current = { lastRaw: null, inside: false };
+        emitInkStore({ draft: { ...current, strokes, drawing: false } });
         scheduleCommit(toolId);
       },
     });
@@ -260,18 +307,36 @@ export function InkTool() {
     const unregisterMarker = interaction.registerTool(makeTool("ink-highlight"), { replace: true });
 
     return () => {
-      if (snapshot.draft && !snapshot.draft.drawing) {
+      dragGuard.destroy();
+      dragGuardRef.current = null;
+      dragStateRef.current = { lastRaw: null, inside: false };
+      const snap = getInkSnapshot();
+      if (snap.draft && !snap.draft.drawing) {
         commitRef.current();
       } else {
         clearSchedule();
-        emit({ draft: null });
+        emitInkStore({ draft: null });
       }
-      if (snapshot.transforming.size > 0) emit({ transforming: EMPTY_SET });
+      if (snap.transforming.size > 0) emitInkStore({ transforming: EMPTY_INK_SET });
       unregisterInk();
       unregisterMarker();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [interaction]);
+
+  const dropLastGestureFromDraft = (current: ActiveDraft) => {
+    clearSchedule();
+    const starts = current.gestureStarts;
+    const cutAt = starts.length > 0 ? starts[starts.length - 1] : Math.max(0, current.strokes.length - 1);
+    const remaining = current.strokes.slice(0, cutAt);
+    const nextStarts = starts.slice(0, -1);
+    if (remaining.length === 0) {
+      emitInkStore({ draft: null });
+    } else {
+      emitInkStore({ draft: { ...current, strokes: remaining, gestureStarts: nextStarts, drawing: false } });
+      scheduleCommit(current.toolId);
+    }
+  };
 
   // Track active drag/resize gestures on selected ink annotations so InkRenderer animates them live.
   useInteractionEvent(
@@ -279,33 +344,29 @@ export function InkTool() {
     ({ toolId }) => {
       if (toolId !== "pointer" && toolId !== "pan") return;
       const keys = live.current.selected.filter((a) => a.subtype === "ink").map(inkKey);
-      if (keys.length > 0) emit({ transforming: new Set(keys) });
+      if (keys.length > 0) emitInkStore({ transforming: new Set(keys) });
     },
   );
 
   useInteractionEvent(
     (i) => i.onGestureEnded,
     () => {
-      if (snapshot.transforming.size > 0) emit({ transforming: EMPTY_SET });
+      if (getInkSnapshot().transforming.size > 0) emitInkStore({ transforming: EMPTY_INK_SET });
     },
   );
 
-  // Touch pinch-zoom cancel: discard the cancelled stroke before its microtask / 800 ms timer fires.
+  // Touch pinch-zoom cancel: discard the cancelled drag (including any re-entry sub-strokes).
   useInteractionEvent(
     (i) => i.onGestureCancelled,
     ({ toolId }) => {
-      if (snapshot.transforming.size > 0) emit({ transforming: EMPTY_SET });
+      dragGuardRef.current?.disarm();
+      dragStateRef.current = { lastRaw: null, inside: false };
+      const snap = getInkSnapshot();
+      if (snap.transforming.size > 0) emitInkStore({ transforming: EMPTY_INK_SET });
       if (toolId !== "ink" && toolId !== "ink-highlight") return;
-      const current = snapshot.draft;
+      const current = snap.draft;
       if (!current || current.toolId !== toolId) return;
-      clearSchedule();
-      const remaining = current.strokes.slice(0, -1);
-      if (remaining.length === 0) {
-        emit({ draft: null });
-      } else {
-        emit({ draft: { ...current, strokes: remaining, drawing: false } });
-        scheduleCommit(toolId);
-      }
+      dropLastGestureFromDraft(current);
     },
   );
 
@@ -314,27 +375,23 @@ export function InkTool() {
     (i) => i.onToolChanged,
     ({ toolId, previousToolId }) => {
       if (toolId === previousToolId) return;
-      if (snapshot.draft && !snapshot.draft.drawing) commitRef.current();
+      dragGuardRef.current?.disarm();
+      dragStateRef.current = { lastRaw: null, inside: false };
+      const draft = getInkSnapshot().draft;
+      if (draft && !draft.drawing) commitRef.current();
     },
   );
 
-  // Pressing Undo while a waiting pen stroke hasn't committed yet removes that last uncommitted stroke.
+  // Pressing Undo while a waiting pen stroke hasn't committed yet removes that last uncommitted drag.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const current = snapshot.draft;
+      const current = getInkSnapshot().draft;
       if (!current || current.drawing) return;
       if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "z") return;
       if (isEditableTarget(e.target)) return;
       e.preventDefault();
       e.stopPropagation();
-      clearSchedule();
-      const remaining = current.strokes.slice(0, -1);
-      if (remaining.length === 0) {
-        emit({ draft: null });
-      } else {
-        emit({ draft: { ...current, strokes: remaining, drawing: false } });
-        scheduleCommit(current.toolId);
-      }
+      dropLastGestureFromDraft(current);
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
@@ -355,14 +412,15 @@ interface PaintItem {
 
 /**
  * Per-page vector ink layer mounted inside `<Stage>` (just below `<AnnotationLayer>`):
- * paints both committed ink annotations and live/waiting drafts through the exact same
- * `page.transform.toPixels` + `inkStrokesToSvgPath` pipeline, guaranteeing 0 px shift.
+ * paints committed ink annotations, live part-eraser overrides, and live/waiting drafts through
+ * the exact same `page.transform.toPixels` + `inkStrokesToSvgPath` pipeline, clipped flush to
+ * the page box (`overflow-hidden`).
  */
 export function InkLayer() {
   const page = usePage();
   const annotation = useAnnotation();
   const status = useAnnotationState((s) => s.status);
-  const store = useSyncExternalStore(subscribe, () => snapshot);
+  const store = useSyncExternalStore(subscribeInkStore, getInkSnapshot);
   const [, setRev] = useState(0);
   const bump = () => setRev((n) => n + 1);
 
@@ -378,16 +436,20 @@ export function InkLayer() {
       ? (annotation.list({ pages: [page.ref], subtype: "ink" }) as readonly InkAnnotation[])
       : [];
 
+  const activeEraseMap = store.erasePreview?.pageObj === pageObj ? store.erasePreview.strokesByKey : null;
   const committedNms = new Set<string>();
   const multiplyItems: PaintItem[] = [];
   const normalItems: PaintItem[] = [];
 
   for (const a of committed) {
     if (a.nm) committedNms.add(a.nm);
-    if (store.transforming.has(inkKey(a))) continue;
+    const key = inkKey(a);
+    if (store.transforming.has(key)) continue;
+    const strokes = activeEraseMap?.get(key) ?? store.committingErases.get(key)?.strokes ?? a.inkList;
+    if (strokes.length === 0) continue;
     const item: PaintItem = {
-      key: inkKey(a),
-      strokes: a.inkList,
+      key,
+      strokes,
       color: a.color ?? "#E03131",
       strokeWidth: a.strokeWidth || 1,
       opacity: a.opacity ?? 1,
@@ -426,12 +488,22 @@ export function InkLayer() {
 
   const origin = page.transform.toPixels({ x: 0, y: 0 });
   const unitX = page.transform.toPixels({ x: 1, y: 0 });
+  const unitY = page.transform.toPixels({ x: 0, y: 1 });
   const pxPerPt = Math.hypot(unitX.x - origin.x, unitX.y - origin.y) || 1;
+  const transformKey = `${origin.x.toFixed(2)},${origin.y.toFixed(2)},${unitX.x.toFixed(4)},${unitX.y.toFixed(4)},${unitY.x.toFixed(4)},${unitY.y.toFixed(4)}`;
+
+  const pathFor = (strokes: readonly (readonly InkPoint[])[]): string => {
+    const cached = pathCache.get(strokes);
+    if (cached && cached.transformKey === transformKey) return cached.d;
+    const pixelStrokes = strokes.map((s) => s.map((p) => page.transform.toPixels(p)));
+    const d = inkStrokesToSvgPath(pixelStrokes);
+    pathCache.set(strokes, { transformKey, d });
+    return d;
+  };
 
   const renderPaths = (items: PaintItem[]) =>
     items.map((item) => {
-      const pixelStrokes = item.strokes.map((s) => s.map((p) => page.transform.toPixels(p)));
-      const d = inkStrokesToSvgPath(pixelStrokes);
+      const d = pathFor(item.strokes);
       if (!d) return null;
       return (
         <path
@@ -453,7 +525,7 @@ export function InkLayer() {
         <svg
           aria-hidden
           data-testid="pp-ink-multiply"
-          className="pointer-events-none absolute inset-0 size-full overflow-visible"
+          className="pointer-events-none absolute inset-0 size-full overflow-hidden"
           style={{ mixBlendMode: "multiply" }}
         >
           {renderPaths(multiplyItems)}
@@ -463,7 +535,7 @@ export function InkLayer() {
         <svg
           aria-hidden
           data-testid="pp-ink-normal"
-          className="pointer-events-none absolute inset-0 size-full overflow-visible"
+          className="pointer-events-none absolute inset-0 size-full overflow-hidden"
         >
           {renderPaths(normalItems)}
         </svg>
@@ -479,7 +551,7 @@ export function InkLayer() {
  *   actively being dragged or resized, so moves and resizes animate smoothly at 60 fps.
  */
 export function InkRenderer({ annotation }: AnnotationRendererProps) {
-  const store = useSyncExternalStore(subscribe, () => snapshot);
+  const store = useSyncExternalStore(subscribeInkStore, getInkSnapshot);
   if (annotation.subtype !== "ink") return null;
   if (!store.transforming.has(inkKey(annotation))) return null;
 

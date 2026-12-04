@@ -16,6 +16,70 @@ export interface InkPoint {
   readonly y: number;
 }
 
+export interface PageBounds {
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface ClippedSegment {
+  readonly start: InkPoint;
+  readonly end: InkPoint;
+  readonly clippedStart: boolean;
+  readonly clippedEnd: boolean;
+}
+
+/** True when a page-space point lies on or inside `[0, width] × [0, height]`. */
+export function isInsidePage(point: InkPoint, bounds: PageBounds): boolean {
+  return point.x >= 0 && point.x <= bounds.width && point.y >= 0 && point.y <= bounds.height;
+}
+
+/** Clamp a page-space point to `[0, width] × [0, height]`. */
+export function clampPointToPage(point: InkPoint, bounds: PageBounds): InkPoint {
+  const x = Math.min(bounds.width, Math.max(0, point.x));
+  const y = Math.min(bounds.height, Math.max(0, point.y));
+  return { x: x === 0 ? 0 : x, y: y === 0 ? 0 : y };
+}
+
+/**
+ * Exact Liang–Barsky clipping of segment `from → to` against the page rectangle
+ * `[0, width] × [0, height]`. Returns `null` when the segment never enters the page.
+ */
+export function clipSegmentToPage(from: InkPoint, to: InkPoint, bounds: PageBounds): ClippedSegment | null {
+  const { width, height } = bounds;
+  if (width < 0 || height < 0) return null;
+
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  let t0 = 0;
+  let t1 = 1;
+
+  const clip = (p: number, q: number): boolean => {
+    if (p === 0) return q >= 0;
+    const r = q / p;
+    if (p < 0) {
+      if (r > t1) return false;
+      if (r > t0) t0 = r;
+    } else {
+      if (r < t0) return false;
+      if (r < t1) t1 = r;
+    }
+    return true;
+  };
+
+  if (
+    !clip(-dx, from.x) ||
+    !clip(dx, width - from.x) ||
+    !clip(-dy, from.y) ||
+    !clip(dy, height - from.y)
+  ) {
+    return null;
+  }
+
+  const start = t0 === 0 ? clampPointToPage(from, bounds) : clampPointToPage({ x: from.x + t0 * dx, y: from.y + t0 * dy }, bounds);
+  const end = t1 === 1 ? clampPointToPage(to, bounds) : clampPointToPage({ x: from.x + t1 * dx, y: from.y + t1 * dy }, bounds);
+  return { start, end, clippedStart: t0 > 0, clippedEnd: t1 < 1 };
+}
+
 /** Minimum distance between consecutive pointer samples, in PDF page points (~0.8 CSS px at 100%). */
 export const MIN_SAMPLE_DISTANCE_PT = 0.6;
 

@@ -1,6 +1,17 @@
 import { describe, expect, it } from "vitest";
 
-import { eraserHits, cutInk, cutInterval, hitsInk, hitsQuads, pointToSegment, segmentToSegment, type Quad } from "./eraserGeometry";
+import {
+  aabbOfStrokes,
+  aabbOverlapsSegment,
+  cutInk,
+  cutInterval,
+  eraserHits,
+  hitsInk,
+  hitsQuads,
+  pointToSegment,
+  segmentToSegment,
+  type Quad,
+} from "./eraserGeometry";
 
 const p = (x: number, y: number) => ({ x, y });
 const quad = (x0: number, y0: number, x1: number, y1: number): Quad => ({
@@ -135,5 +146,72 @@ describe("cutInk", () => {
   it("removes a dot it covers", () => {
     expect(cutInk([[p(10, 10)]], 4, p(10, 12), p(10, 12), 1)).toEqual([]);
     expect(cutInk([[p(10, 10)]], 4, p(30, 30), p(30, 30), 1)).toBeNull();
+  });
+});
+
+describe("closed-form cutInterval & AABB helpers", () => {
+  it("handles degenerate zero-length eraser clicks, zero-length segments, and diagonal capsules", () => {
+    // Stationary eraser click at (50, 0) with reach 10 on segment (0,0)-(100,0).
+    const click = cutInterval(p(0, 0), p(100, 0), p(50, 0), p(50, 0), 10)!;
+    expect(click[0]).toBeCloseTo(0.4, 6);
+    expect(click[1]).toBeCloseTo(0.6, 6);
+
+    // Zero-length stroke segment inside vs outside reach.
+    expect(cutInterval(p(5, 5), p(5, 5), p(0, 5), p(10, 5), 1)).toEqual([0, 1]);
+    expect(cutInterval(p(5, 8), p(5, 8), p(0, 5), p(10, 5), 2)).toBeNull();
+
+    // Grazing tangent (distance == reach).
+    const tangent = cutInterval(p(0, 5), p(100, 5), p(50, 0), p(50, 0), 5)!;
+    expect(tangent[0]).toBeCloseTo(0.5, 6);
+    expect(tangent[1]).toBeCloseTo(0.5, 6);
+
+    // Zero reach crossing segment.
+    const crossZero = cutInterval(p(0, 0), p(10, 10), p(0, 10), p(10, 0), 0)!;
+    expect(crossZero[0]).toBeCloseTo(0.5, 6);
+    expect(crossZero[1]).toBeCloseTo(0.5, 6);
+  });
+
+  it("matches exact pointToSegment distance across 500 deterministic random capsules", () => {
+    let seed = 0x12345678;
+    const rand = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 0x100000000;
+    };
+    const rpt = () => p((rand() - 0.5) * 200, (rand() - 0.5) * 200);
+
+    for (let i = 0; i < 500; i++) {
+      const sp = rpt();
+      const sq = rpt();
+      const ea = rpt();
+      const eb = i % 10 === 0 ? { ...ea } : rpt();
+      const reach = 1 + rand() * 25;
+      const got = cutInterval(sp, sq, ea, eb, reach);
+      const distAt = (t: number) =>
+        pointToSegment(p(sp.x + (sq.x - sp.x) * t, sp.y + (sq.y - sp.y) * t), ea, eb);
+
+      if (!got) {
+        // Verify sampled points along segment all stay outside reach.
+        for (let k = 0; k <= 20; k++) {
+          expect(distAt(k / 20)).toBeGreaterThan(reach - 1e-6);
+        }
+      } else {
+        const [t0, t1] = got;
+        expect(t0).toBeGreaterThanOrEqual(0);
+        expect(t1).toBeLessThanOrEqual(1);
+        expect(t0).toBeLessThanOrEqual(t1 + 1e-9);
+        // Endpoints of cut interval must be within reach, and just outside must exceed reach.
+        expect(distAt((t0 + t1) / 2)).toBeLessThanOrEqual(reach + 1e-6);
+        if (t0 > 1e-4) expect(distAt(Math.max(0, t0 - 1e-3))).toBeGreaterThan(reach - 1e-4);
+        if (t1 < 1 - 1e-4) expect(distAt(Math.min(1, t1 + 1e-3))).toBeGreaterThan(reach - 1e-4);
+      }
+    }
+  });
+
+  it("computes tight stroke AABBs and fast segment overlap checks", () => {
+    expect(aabbOfStrokes([], 2)).toBeNull();
+    const box = aabbOfStrokes([[p(10, 20), p(50, 40)]], 4)!;
+    expect(box).toEqual({ minX: 8, minY: 18, maxX: 52, maxY: 42 });
+    expect(aabbOverlapsSegment(box, p(0, 0), p(5, 5), 2)).toBe(false);
+    expect(aabbOverlapsSegment(box, p(0, 0), p(6, 16), 3)).toBe(true);
   });
 });

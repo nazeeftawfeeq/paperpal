@@ -13,6 +13,7 @@ import { useTheme } from "../../contexts/ThemeContext";
 import { VIEWER_THEME_STORAGE_KEY } from "../../contexts/theme";
 import type { User } from "../../contexts/UserContext";
 import type { AnnotationRow, Role } from "./annotations/sync";
+import { DEFAULT_ERASER_SIZE, ERASER_SIZE_IDS, type EraserSize } from "./annotations/palette";
 import { DEFAULT_FILTERS, type AnnotationFilters } from "./panels/annotations/model";
 import { annotationQuoteNodeJSON, annotationToQuoteAttrs, type AnnotationQuoteAttrs } from "./panels/notes/quote";
 import {
@@ -88,6 +89,8 @@ interface ViewerState {
   setHighlightTool: (tool: HighlightTool) => void;
   eraserMode: EraserMode;
   setEraserMode: (mode: EraserMode) => void;
+  eraserSize: EraserSize;
+  setEraserSize: (size: EraserSize) => void;
   toolOptionsOpen: boolean;
   setToolOptionsOpen: (open: boolean) => void;
   /** The annotation currently highlighted in the log (clicked, jumped with [/], or selected on the page). */
@@ -155,6 +158,9 @@ export function ViewerProvider({ doc, me, children }: { doc: Document; me: User;
     stored("pp-viewer-highlighter", ["highlight", "ink-highlight"] as const, "highlight"),
   );
   const [eraserMode, setEraserModeState] = useState<EraserMode>(() => stored("pp-viewer-eraser", ["whole", "part"] as const, "whole"));
+  const [eraserSize, setEraserSizeState] = useState<EraserSize>(() =>
+    stored("pp-viewer-eraser-size", ERASER_SIZE_IDS, DEFAULT_ERASER_SIZE),
+  );
   const [toolOptionsOpen, setToolOptionsOpen] = useState(true);
   const [activeAnnotationId, setActiveAnnotationId] = useState<string | null>(null);
   const [annotationFilters, setAnnotationFilters] = useState<AnnotationFilters>(DEFAULT_FILTERS);
@@ -294,20 +300,25 @@ export function ViewerProvider({ doc, me, children }: { doc: Document; me: User;
     setEraserModeState(m);
   }, []);
 
+  const setEraserSize = useCallback((s: EraserSize) => {
+    localStorage.setItem("pp-viewer-eraser-size", s);
+    setEraserSizeState(s);
+  }, []);
+
   const role: Role = doc.my_role ?? null;
   const value = useMemo<ViewerState>(
     () => ({
       doc, me, role, theme, setTheme, focusMode, setFocusMode, barHidden, setBarHidden, railOpen, setRailOpen, railTab, openRail, searchRequest, focusSearch,
       panelOpen, setPanelOpen, tab, openPanel, panelWidth, setPanelWidth, paletteOpen, setPaletteOpen, shortcutsOpen,
       setShortcutsOpen, askRequest, askAI, runAIAction, clearAsk, flash, setFlash, highlightTool, setHighlightTool, eraserMode, setEraserMode,
-      toolOptionsOpen, setToolOptionsOpen, activeAnnotationId, setActiveAnnotationId, annotationFilters, setAnnotationFilters,
+      eraserSize, setEraserSize, toolOptionsOpen, setToolOptionsOpen, activeAnnotationId, setActiveAnnotationId, annotationFilters, setAnnotationFilters,
       resetAnnotationFilters, pendingNoteNodes, addToNotebook, addQuoteToNotebook, addNoteNodes, clearNoteInserts,
       focusCommentNm, requestFocusComment, clearFocusComment, focusedThreadId, openCommentThread, clearFocusedThread,
     }),
     [
       doc, me, role, theme, setTheme, focusMode, barHidden, railOpen, setRailOpen, railTab, openRail, searchRequest, focusSearch, panelOpen,
       setPanelOpen, tab, openPanel, panelWidth, setPanelWidth, paletteOpen, shortcutsOpen, askRequest, askAI, runAIAction, clearAsk, flash,
-      highlightTool, setHighlightTool, eraserMode, setEraserMode, toolOptionsOpen, activeAnnotationId, annotationFilters,
+      highlightTool, setHighlightTool, eraserMode, setEraserMode, eraserSize, setEraserSize, toolOptionsOpen, activeAnnotationId, annotationFilters,
       resetAnnotationFilters, pendingNoteNodes, addToNotebook, addQuoteToNotebook, addNoteNodes, clearNoteInserts,
       focusCommentNm, requestFocusComment, clearFocusComment, focusedThreadId, openCommentThread, clearFocusedThread,
     ],
