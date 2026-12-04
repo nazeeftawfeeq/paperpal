@@ -187,7 +187,7 @@ dc logs --tail=50 cloudflared    # home: "Registered tunnel connection" lines
 
 dc exec api python manage.py migrate
 dc exec api python manage.py createsuperuser
-dc exec api python manage.py seed_demo      # downloads 4 open-access papers; ~$0.01 of AI
+dc exec api python manage.py seed_demo      # downloads 9 open-access video game PDFs; ~$0.02 of AI
 ```
 **Check from outside** (e.g. a phone on mobile data):
 ```bash

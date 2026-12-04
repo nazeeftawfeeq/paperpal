@@ -23,7 +23,7 @@
 </picture>
 
 <p align="center">
-  <sub>Open <a href="https://paperpal.nazeef.dev">paperpal.nazeef.dev</a> and click <strong>Try the demo</strong> — 4 pre-loaded open-access papers, no sign-up required, resets nightly.</sub>
+  <sub>Open <a href="https://paperpal.nazeef.dev">paperpal.nazeef.dev</a> and click <strong>Try the demo</strong> — 9 pre-loaded open-access reads on the history, craft &amp; future of video games, no sign-up required, resets nightly.</sub>
 </p>
 
 ---
@@ -118,13 +118,18 @@ The static React SPA runs on Cloudflare Pages; the Django API, Celery worker/bea
 
 ---
 
-## Demo Papers Attribution & License
+## Demo Library Attribution & License
 
-The demo account's library includes four open-access papers, unmodified, under their Creative Commons Attribution licences (PaperPal adds its own sample annotations, notes, and AI Q&A on top):
+The demo account's library is curated around **the history, craft, and future of video games** — nine open-access documents, unmodified, under Creative Commons Attribution 4.0 licences (PaperPal adds its own sample annotations, notebook pages, folders, reading positions, and cited AI Q&A on top):
 
-- Wei et al., *"Chain-of-Thought Prompting Elicits Reasoning in Large Language Models"*, NeurIPS 2022, [arXiv:2201.11903](https://arxiv.org/abs/2201.11903), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
-- B. P. Abbott et al. (LIGO Scientific Collaboration and Virgo Collaboration), *"Observation of Gravitational Waves from a Binary Black Hole Merger"*, Phys. Rev. Lett. 116, 061102 (2016), [doi:10.1103/PhysRevLett.116.061102](https://doi.org/10.1103/PhysRevLett.116.061102), [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
-- Jumper et al., *"Highly accurate protein structure prediction with AlphaFold"*, Nature 596, 583–589 (2021), [doi:10.1038/s41586-021-03819-2](https://doi.org/10.1038/s41586-021-03819-2), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
-- J. P. A. Ioannidis, *"Why Most Published Research Findings Are False"*, PLoS Medicine 2(8): e124 (2005), [doi:10.1371/journal.pmed.0020124](https://doi.org/10.1371/journal.pmed.0020124), [CC BY 2.5](https://creativecommons.org/licenses/by/2.5/).
+- **Phil Salvador**, *"Survey of the Video Game Reissue Market in the United States"*, Video Game History Foundation & Software Preservation Network (2023), [doi:10.5281/zenodo.8161056](https://doi.org/10.5281/zenodo.8161056), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+- **Andrew Reinhard**, *"Gaming the System: A Numismatic Primer for Video Games"*, American Numismatic Society / Zenodo (2015), [doi:10.5281/zenodo.571511](https://doi.org/10.5281/zenodo.571511), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+- **Adrian Demleitner**, *"Observing the Coming of Age of Video Game Graphics"*, Journal of Open Humanities Data 10: 58 (2024), [doi:10.5334/johd.251](https://doi.org/10.5334/johd.251), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+- **Lazaros Michailidis, Emili Balaguer-Ballester & Xun He**, *"Flow and Immersion in Video Games: The Aftermath of a Conceptual Challenge"*, Frontiers in Psychology 9: 1682 (2018), [doi:10.3389/fpsyg.2018.01682](https://doi.org/10.3389/fpsyg.2018.01682), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+- **Niklas Johannes, Matti Vuorre & Andrew K. Przybylski**, *"Video game play is positively correlated with well-being"*, Royal Society Open Science 8(2): 202049 (2021), [doi:10.1098/rsos.202049](https://doi.org/10.1098/rsos.202049), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+- **David Zendle & Paul Cairns**, *"Loot boxes are again linked to problem gambling: Results of a replication study"*, PLOS ONE 14(3): e0213194 (2019), [doi:10.1371/journal.pone.0213194](https://doi.org/10.1371/journal.pone.0213194), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+- **Anna Lisa Martin-Niedecken & Alexandra Schättin**, *"Let the Body'n'Brain Games Begin: Toward Innovative Training Approaches in eSports Athletes"*, Frontiers in Psychology 11: 138 (2020), [doi:10.3389/fpsyg.2020.00138](https://doi.org/10.3389/fpsyg.2020.00138), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+- **Dani Valevski, Yaniv Leviathan, Moab Arar & Shlomi Fruchter**, *"Diffusion Models Are Real-Time Game Engines"*, ICLR 2025, [arXiv:2408.14837](https://arxiv.org/abs/2408.14837), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+- **Mel Slater & Maria V. Sanchez-Vives**, *"Enhancing Our Lives with Immersive Virtual Reality"*, Frontiers in Robotics and AI 3: 74 (2016), [doi:10.3389/frobt.2016.00074](https://doi.org/10.3389/frobt.2016.00074), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 Copyright © 2026 Nazeef Tawfeeq. All rights reserved — source code is public for portfolio review (see [LICENSE](LICENSE)).

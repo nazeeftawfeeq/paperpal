@@ -138,6 +138,8 @@ class DemoContentTests(SimpleTestCase):
                 self.assertIn(mark.kind, kinds)
                 self.assertIn(mark.color, palette)
                 self.assertGreaterEqual(mark.page, 1)
+                self.assertIsInstance(mark.tags, tuple)
+                self.assertIsInstance(mark.replies, tuple)
                 if mark.kind == AnnotationKind.AREA:
                     self.assertIsNotNone(mark.span)
                 elif mark.kind == AnnotationKind.FREETEXT:
@@ -166,11 +168,11 @@ class DemoContentTests(SimpleTestCase):
 
     def test_conversations_cite_their_sources(self):
         by_key = {paper.key: paper for paper in DEMO_PAPERS}
-        for key in ("chain-of-thought", "alphafold"):
+        for key in ("video-game-reissue-market", "video-games-well-being", "diffusion-game-engines"):
             self.assertIsNotNone(by_key[key].conversation, key)
             self.assertTrue(by_key[key].note, key)
         conversations = [paper.conversation for paper in DEMO_PAPERS if paper.conversation]
-        self.assertGreaterEqual(len(conversations), 2)
+        self.assertGreaterEqual(len(conversations), 3)
         for conversation in conversations:
             cited = {int(n) for n in re.findall(r"\[(\d+)\]", conversation.answer)}
             self.assertEqual(cited, set(range(1, len(conversation.sources) + 1)))
