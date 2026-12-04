@@ -55,6 +55,7 @@ function AnnotationQuoteView({ node, selected, deleteNode, extension }: ReactNod
       as="figure"
       data-annotation-quote={attrs.annotationId}
       data-page-index={attrs.pageIndex}
+      data-guide="note-quote"
       className={cn(
         "pp-note-quote group relative my-2.5 flex overflow-hidden rounded-lg border border-border bg-muted/40 transition-colors hover:border-foreground/20",
         selected && "border-primary ring-2 ring-primary/35",

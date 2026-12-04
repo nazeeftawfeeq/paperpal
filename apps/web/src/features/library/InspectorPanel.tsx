@@ -108,6 +108,7 @@ export function InspectorPanel({ open, isOverlay, isPhone, onOpenChange, childre
       <Sheet open={open} onOpenChange={onOpenChange}>
         <SheetContent
           side={isPhone ? "bottom" : "right"}
+          data-guide="library-inspector"
           className={
             isPhone
               ? "h-[82dvh] gap-0 overflow-hidden p-0"
@@ -129,6 +130,7 @@ export function InspectorPanel({ open, isOverlay, isPhone, onOpenChange, childre
   return (
     <aside
       aria-label="Details inspector"
+      data-guide="library-inspector"
       className="h-full w-80 shrink-0 border-l border-border bg-background"
     >
       <InspectorChromeContext.Provider value={chrome}>{children}</InspectorChromeContext.Provider>

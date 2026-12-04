@@ -5,7 +5,7 @@
  * collapsible right workspace panel.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeft } from "lucide-react";
 import { DocumentGate, Viewer, type OpenInput } from "@embedpdf/react/runtime";
 import { Stage, useStage } from "@embedpdf/react/stage";
@@ -28,6 +28,8 @@ import { patchCachedLibraryDocument, readCachedLibraryIndex } from "../library/l
 import { cacheDocumentDetail, invalidateCachedDocument, readCachedDocument } from "../library/useDocumentDetail";
 import { ExportDialog } from "../export/ExportDialog";
 import { useExports } from "../export/useExports";
+import { registerGuideActions, useOptionalGuide } from "../guide/GuideContext";
+import { canAnnotate } from "./annotations/sync";
 import { effectiveStageDpr } from "./engine/dpr";
 import { engine, PILL_ROOM, plugins, TOP_BAR_HEIGHT } from "./engine/engine";
 import { ViewerProvider, useViewer } from "./store";
@@ -306,6 +308,18 @@ function PhoneBottomArea({
   );
 }
 
+/** Signals to the interactive guide once DocumentGate has opened the PDF and mounted the workspace. */
+function ViewerGuideReady() {
+  const guide = useOptionalGuide();
+  const updateRuntime = guide?.updateRuntime;
+  useEffect(() => {
+    if (!updateRuntime) return;
+    updateRuntime({ viewerReady: true });
+    return () => updateRuntime({ viewerReady: false });
+  }, [updateRuntime]);
+  return null;
+}
+
 function Layout({
   readingState,
   initialAnnotations,
@@ -321,7 +335,10 @@ function Layout({
   onDocumentUpdated: (updated: Document) => void;
   backUrl: string;
 }) {
-  const { doc, role } = useViewer();
+  const { doc, me, role, theme, setTheme, openPanel } = useViewer();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const guide = useOptionalGuide();
   const viewerRootRef = useRef<HTMLDivElement>(null);
   const useTouchSelection = useTouchSelectionMode(viewerRootRef);
   const { exports, start, remove, cancel, download } = useExports();
@@ -337,6 +354,45 @@ function Layout({
     setNativeTextSession({ id: nativeTextSeqRef.current, selection });
   }, []);
   const title = doc.extracted_title || doc.title;
+
+  // Interactive guide integration: report current document & theme, and expose 1-click actions.
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
+  const guideUpdateRuntime = guide?.updateRuntime;
+  useEffect(() => {
+    if (!guideUpdateRuntime) return;
+    guideUpdateRuntime({ viewerHasConversation: null, viewerNotesLoaded: false });
+  }, [doc.id, guideUpdateRuntime]);
+
+  useEffect(() => {
+    if (!guideUpdateRuntime) return;
+    guideUpdateRuntime({
+      viewerDocId: doc.id,
+      viewerDocTitle: title,
+      viewerDocFile: doc.file ?? null,
+      viewerProcessingStatus: doc.processing_status ?? null,
+      viewerTheme: theme,
+      viewerCanAnnotate: canAnnotate(role),
+    });
+  }, [doc.file, doc.id, doc.processing_status, guideUpdateRuntime, role, theme, title]);
+
+  const flagshipDocId = guide?.runtime.flagshipDocId ?? null;
+  useEffect(() => {
+    return registerGuideActions("viewer", {
+      openPanel,
+      getTheme: () => themeRef.current,
+      setTheme,
+      openFlagshipDemoPaper: () => {
+        const cachedReissue = readCachedLibraryIndex(me.id)?.documents.find((d) =>
+          /reissue market/i.test(d.extracted_title || d.title),
+        )?.id;
+        const targetId = flagshipDocId ?? cachedReissue ?? null;
+        if (!targetId || targetId === doc.id) return false;
+        navigate(`/doc/${targetId}`, { state: location.state });
+        return true;
+      },
+    });
+  }, [doc.id, flagshipDocId, location.state, me.id, navigate, openPanel, setTheme]);
 
   const topBarProps = {
     onShare: () => setShareOpen(true),
@@ -391,6 +447,7 @@ function Layout({
               <AutoHideBar />
               <StagePaddingSync />
               <StageDprCap />
+              <ViewerGuideReady />
               <ViewerCommands onShare={() => setShareOpen(true)} onCite={() => setCiteOpen(true)} onExport={() => setExportOpen(true)} />
               <div className="relative flex min-h-0 flex-1 flex-col">
                 <TopBar {...topBarProps} />

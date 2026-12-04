@@ -115,7 +115,7 @@ function SidebarBody({
   return (
     <div className="flex h-full flex-col bg-background text-foreground">
       {/* Primary "+ Add new" dropdown */}
-      <div className="shrink-0 p-3">
+      <div className="shrink-0 p-3" data-guide="library-upload">
         {isDemo ? (
           <Tip label={uploadBlockReason}>
             <span className="block w-full">{uploadTriggerButton}</span>
@@ -161,7 +161,7 @@ function SidebarBody({
 
       {/* Scrollable navigation: Dual folder trees, Smart Views, parked Web Clips */}
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-2.5 pb-3">
-        <nav aria-label="Library navigation" className="space-y-1">
+        <nav aria-label="Library navigation" data-guide="library-sidebar" className="space-y-1">
           {/* My Library tree section */}
           <div data-tree-section="library">
             <div

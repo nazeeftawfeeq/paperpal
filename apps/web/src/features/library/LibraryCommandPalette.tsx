@@ -3,6 +3,7 @@ import {
   AlertCircle,
   BookOpen,
   Clock,
+  Compass,
   FileText,
   FileUp,
   Folder as FolderIcon,
@@ -61,6 +62,7 @@ export interface LibraryCommandPaletteProps {
   onToggleInspector: () => void;
   onOpenSettings: () => void;
   onConnectExtension: () => void;
+  onStartGuide: () => void;
 }
 
 function Keys({ spec }: { spec: string }) {
@@ -96,6 +98,7 @@ export function LibraryCommandPalette({
   onToggleInspector,
   onOpenSettings,
   onConnectExtension,
+  onStartGuide,
 }: LibraryCommandPaletteProps) {
   const { theme, toggleTheme } = useTheme();
   const { isDemo } = useUser();
@@ -327,6 +330,14 @@ export function LibraryCommandPalette({
           >
             <Puzzle />
             <span>Connect extension</span>
+          </CommandItem>
+          <CommandItem
+            value="Interactive guide"
+            keywords={["tour", "walkthrough", "help", "onboarding", "guide"]}
+            onSelect={() => run(onStartGuide)}
+          >
+            <Compass />
+            <span>Interactive guide</span>
           </CommandItem>
         </CommandGroup>
 

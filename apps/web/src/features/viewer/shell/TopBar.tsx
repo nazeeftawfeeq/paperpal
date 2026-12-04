@@ -16,10 +16,12 @@ import {
   ArrowLeft,
   BookOpen,
   Command,
+  Compass,
   Download,
   Ellipsis,
   FileOutput,
   GalleryVerticalEnd,
+  HelpCircle,
   Keyboard,
   Minimize2,
   Palette,
@@ -47,7 +49,7 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "../../../components/ui/dropdown-menu";
-import { Popover, PopoverAnchor, PopoverContent } from "../../../components/ui/popover";
+import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from "../../../components/ui/popover";
 import { Separator } from "../../../components/ui/separator";
 import { Tip } from "../../../components/ui/tooltip";
 import { listDocumentShares } from "../../../lib/api";
@@ -55,6 +57,7 @@ import { displayName, userInitials } from "../../../lib/auth";
 import { cn } from "../../../lib/utils";
 import { ExportList } from "../../export/ExportList";
 import { isActive, type ExportItem } from "../../export/useExports";
+import { useOptionalGuide } from "../../guide/GuideContext";
 import { shortcutText as keys } from "../commands/keys";
 import { useOptionalAnnotationRows } from "../annotations/useAnnotationSync";
 import { useColorMeanings } from "../annotations/ColorMeanings";
@@ -196,6 +199,8 @@ export function TopBar({
     setShortcutsOpen,
   } = useViewer();
   const location = useLocation();
+  const guide = useOptionalGuide();
+  const [helpOpen, setHelpOpen] = useState(false);
   const { openEditor: openColorMeanings } = useColorMeanings();
   const { isPhone: phone } = useViewport();
   const unreadCount = useOptionalAnnotationRows()?.unreadCount ?? 0;
@@ -284,6 +289,51 @@ export function TopBar({
               <ShareIcon />
             </Button>
           </Tip>
+          <Popover open={helpOpen} onOpenChange={setHelpOpen}>
+            <span className="relative inline-flex" data-pinned={helpOpen || undefined}>
+              <Tip label="Help & guide" side="bottom">
+                <PopoverTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label="Help and guide"
+                    aria-expanded={helpOpen}
+                    className="data-[state=open]:bg-accent"
+                  >
+                    <HelpCircle />
+                  </Button>
+                </PopoverTrigger>
+              </Tip>
+            </span>
+            <PopoverContent align="end" side="bottom" sideOffset={8} className="w-56 p-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setHelpOpen(false);
+                  guide?.startGuide("viewer");
+                }}
+                className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-sm text-foreground transition-colors hover:bg-accent"
+              >
+                <Compass className="size-4 text-muted-foreground" aria-hidden />
+                <span>Start viewer guide</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setHelpOpen(false);
+                  setShortcutsOpen(true);
+                }}
+                className="flex w-full items-center justify-between gap-2.5 rounded-md px-2.5 py-1.5 text-left text-sm text-foreground transition-colors hover:bg-accent"
+              >
+                <span className="inline-flex items-center gap-2.5">
+                  <Keyboard className="size-4 text-muted-foreground" aria-hidden />
+                  <span>Keyboard shortcuts</span>
+                </span>
+                <span className="text-xs text-muted-foreground">{keys("?")}</span>
+              </button>
+            </PopoverContent>
+          </Popover>
         </>
       )}
 
@@ -320,7 +370,13 @@ export function TopBar({
             <span className="relative inline-flex" data-pinned={(exportsOpen && exports.length > 0) || undefined}>
               <Tip label="More" side="bottom">
                 <DropdownMenuTrigger asChild>
-                  <Button variant="ghost" size="icon-sm" className="pp-top-btn data-[state=open]:bg-accent" aria-label="More">
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    data-guide="viewer-more"
+                    className="pp-top-btn data-[state=open]:bg-accent"
+                    aria-label="More"
+                  >
                     <Ellipsis />
                   </Button>
                 </DropdownMenuTrigger>
@@ -402,6 +458,10 @@ export function TopBar({
                 </DropdownMenuItem>
               </>
             )}
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={() => guide?.startGuide("viewer")}>
+              <Compass /> Start viewer guide
+            </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
         <PopoverContent

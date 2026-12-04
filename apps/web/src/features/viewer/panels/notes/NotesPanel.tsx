@@ -30,6 +30,7 @@ import { useAnnotationRows } from "../../annotations/useAnnotationSync";
 import { stageScrollBehavior } from "../../shell/a11y";
 import { OVERLAY_QUERY } from "../../shell/layout";
 import { useViewer } from "../../store";
+import { emitGuideEvent, useOptionalGuide } from "../../../guide/GuideContext";
 import { useJumpToAnnotation } from "../annotations/useJumpToAnnotation";
 import { useShowSource } from "../ai/useShowSource";
 import { PanelActions } from "../shared";
@@ -78,6 +79,7 @@ function copyText(text: string): Promise<boolean> {
 
 export function NotesPanel() {
   const { doc, me, setFlash, setPanelOpen, pendingNoteNodes, clearNoteInserts } = useViewer();
+  const guide = useOptionalGuide();
   const sync = useAnnotationRows();
   const stage = useStage();
   const jumpToAnnotation = useJumpToAnnotation();
@@ -86,6 +88,13 @@ export function NotesPanel() {
 
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState(false);
+
+  const guideUpdateRuntime = guide?.updateRuntime;
+  useEffect(() => {
+    if (!guideUpdateRuntime) return;
+    guideUpdateRuntime({ viewerNotesLoaded: loaded });
+    return () => guideUpdateRuntime({ viewerNotesLoaded: false });
+  }, [guideUpdateRuntime, loaded]);
   const [status, setStatus] = useState<SaveStatus>("idle");
   const [savedAt, setSavedAt] = useState<Date | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -107,6 +116,7 @@ export function NotesPanel() {
   // Jump from a quote card (annotation or saved AI citation) back to the PDF page and passage.
   const handleJump = useCallback(
     (attrs: AnnotationQuoteAttrs) => {
+      emitGuideEvent("quote-jumped", { page: attrs.pageIndex + 1 });
       const existing = attrs.annotationId
         ? rowsRef.current.find((r) => r.client_id === attrs.annotationId)
         : undefined;
@@ -455,6 +465,7 @@ export function NotesPanel() {
 
   return (
     <div
+      data-guide="panel-notes"
       className={cn(
         "relative flex min-h-0 flex-1 flex-col transition-colors",
         dragOver && "bg-primary/5",

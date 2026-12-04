@@ -13,6 +13,7 @@ import {
   Sparkles,
   ChevronLeft,
   ChevronRight,
+  Compass,
   Eraser,
   FileOutput,
   BookOpen,
@@ -59,6 +60,7 @@ import { useOptionalCapability } from "@embedpdf/react/runtime";
 import { HistoryToken, useHistoryState } from "@embedpdf/react/history";
 
 import { useViewer, type Theme } from "../store";
+import { useOptionalGuide } from "../../guide/GuideContext";
 import { stageScrollBehavior } from "../shell/a11y";
 import { isOverlayViewport } from "../shell/layout";
 import { canAnnotate } from "../annotations/sync";
@@ -111,6 +113,7 @@ export function useViewerCommands({ onShare, onCite, onExport }: DocumentActions
   const history = useOptionalCapability(HistoryToken);
   const navigate = useNavigate();
   const location = useLocation();
+  const guide = useOptionalGuide();
   const viewer = useViewer();
   const { doc, role, theme, setTheme, focusMode, setFocusMode, railOpen, railTab, openRail, setRailOpen, focusSearch } = viewer;
   const { panelOpen, tab, openPanel, setPanelOpen, setPaletteOpen, setShortcutsOpen, highlightTool, activeAnnotationId, annotationFilters, runAIAction } = viewer;
@@ -204,6 +207,7 @@ export function useViewerCommands({ onShare, onCite, onExport }: DocumentActions
       { id: "panel:toggle", label: panelOpen ? "Hide the right panel" : "Show the right panel", group: "Panels", icon: PanelRight, run: () => setPanelOpen(!panelOpen) },
       { id: "help:palette", label: "Command palette", group: "Panels", icon: Search, keys: ["Mod+K"], run: () => setPaletteOpen(true), whileTyping: true, paletteHidden: true },
       { id: "help:shortcuts", label: "Keyboard shortcuts", group: "Panels", icon: Keyboard, keys: ["?"], run: () => setShortcutsOpen(true), keywords: ["help", "keys"] },
+      { id: "help:guide", label: "Start viewer guide", group: "Panels", icon: Compass, run: () => guide?.startGuide("viewer"), keywords: ["tour", "walkthrough", "help", "onboarding", "guide"] },
 
       // Appearance
       ...(["light", "sepia", "dark"] as const).map<ViewerCommand>((t) => ({
@@ -276,7 +280,7 @@ export function useViewerCommands({ onShare, onCite, onExport }: DocumentActions
     if (pageCount === 0) return list.map((c) => (c.group === "Navigate" ? { ...c, enabled: false } : c));
     return list;
   }, [
-    stage, search, interaction, selection, annotation, history, navigate, location.state, doc.folder, doc.my_role, doc.processing_status, theme, setTheme, focusMode, setFocusMode,
+    stage, search, interaction, selection, annotation, history, navigate, location.state, guide, doc.folder, doc.my_role, doc.processing_status, theme, setTheme, focusMode, setFocusMode,
     railOpen, railTab, openRail, setRailOpen, focusSearch, panelOpen, tab, openPanel, setPanelOpen, setPaletteOpen, setShortcutsOpen,
     highlightTool, canUndo, canRedo, hitCount, pageCount, editable, role, onShare, onCite, onExport, openColorMeanings, sync, deletable,
     selected, activeAnnotationId, stepList, jumpToAnnotation, runAIAction,

@@ -540,7 +540,7 @@ export function AnnotationsPanel() {
   const allVisibleSelected = visible.length > 0 && visible.every((r) => selectedIds.has(r.client_id));
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div data-guide="panel-annotations" className="flex min-h-0 flex-1 flex-col">
       <PanelActions>
         {sync.rows.length > 0 && (
           <Tip label={selectMode ? "Done selecting" : "Select annotations"}>

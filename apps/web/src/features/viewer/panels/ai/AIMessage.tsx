@@ -15,6 +15,7 @@ import { HoverCard, HoverCardContent, HoverCardTrigger } from "../../../../compo
 import { Tip } from "../../../../components/ui/tooltip";
 import { cn } from "../../../../lib/utils";
 import { useViewer } from "../../store";
+import { emitGuideEvent } from "../../../guide/GuideContext";
 import { aiAnswerToNoteNodes } from "../notes/aiToNote";
 import { PageChips, UserBubble, pageReferences } from "../shared";
 import { answerAsMarkdown, citesSources, type Source } from "./citations";
@@ -39,8 +40,12 @@ function CitationChip({ source }: { source: Source }) {
         <button
           type="button"
           data-citation={source.index}
+          data-guide={source.index === 1 ? "ai-citation" : undefined}
           aria-label={`Source ${source.index}, page ${source.page}`}
-          onClick={() => void showSource(source)}
+          onClick={() => {
+            emitGuideEvent("citation-clicked", { index: source.index, page: source.page });
+            void showSource(source);
+          }}
           className="pp-citation mx-px inline-flex h-[1.15rem] min-w-[1.15rem] translate-y-[-0.1em] items-center justify-center rounded-full bg-primary/12 px-1 align-middle text-[10.5px] leading-none font-semibold text-primary tabular-nums transition-colors hover:bg-primary hover:text-primary-foreground focus-visible:bg-primary focus-visible:text-primary-foreground"
         >
           {source.index}

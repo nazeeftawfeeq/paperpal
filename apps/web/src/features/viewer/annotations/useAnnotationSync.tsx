@@ -43,6 +43,7 @@ import {
   type AnnotationComment,
 } from "../../../lib/api";
 import { useViewer } from "../store";
+import { emitGuideEvent } from "../../guide/GuideContext";
 import { patchCachedLibraryDocument } from "../../library/libraryCache";
 import {
   computeUnreadThreadIds,
@@ -414,6 +415,7 @@ export function AnnotationSync({
       }
       const pendingQuote = isTextMarkup(kindOf(a)) ? quote.current : null;
       quote.current = null;
+      emitGuideEvent("annotation-created", { kind: kindOf(a) ?? undefined });
       createRemote(a, clientId, pendingQuote);
     },
   );
