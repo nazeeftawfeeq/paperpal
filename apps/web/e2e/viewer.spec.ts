@@ -202,6 +202,90 @@ test.describe('the tools, as the owner', () => {
     expect(errors).toEqual([])
   })
 
+  test('dragging pen or freehand highlighter outside the page clips cleanly to the paper edge', async ({ page }) => {
+    const errors = collectErrors(page)
+    const s = seed()
+    await openDocument(page, s.documents.text)
+    const pageSize = await page.evaluate(
+      () => (window as unknown as { __ppTest: { pages: { size: { width: number; height: number } }[] } }).__ppTest.pages[0].size,
+    )
+    const inkColor = '#1C7ED6'
+    await page.evaluate((color) => {
+      const t = (window as unknown as { __ppTest: { annotation: { tools: { updateDefaults(id: string, d: unknown): void } } } }).__ppTest
+      t.annotation.tools.updateDefaults('ink', { color, strokeWidth: 2 })
+    }, inkColor)
+    await activateTool(page, 'ink')
+
+    type InkRow = { client_id: string; kind: string; color: string; ink: { points: [number, number][] }[] }
+    const blueDrawings = async () =>
+      (await api<InkRow[]>(page, 'GET', `/library/annotations/?document_id=${s.documents.text}`)).data.filter(
+        (r) => r.kind === 'ink' && r.color === inkColor,
+      )
+    const before = (await blueDrawings()).length
+
+    // Start inside page 1, drag out into the dark left margin, re-enter, drag out past the right
+    // margin, and re-enter — like scribbling off the paper edges and back on.
+    await drag(
+      page,
+      [
+        [100, 440],
+        [-80, 460],
+        [-80, 500],
+        [200, 500],
+        [pageSize.width + 80, 520],
+        [pageSize.width + 80, 560],
+        [400, 560],
+      ],
+      undefined,
+      4,
+    )
+
+    await expect.poll(async () => (await blueDrawings()).length, { timeout: 6000 }).toBe(before + 1)
+    const saved = (await blueDrawings()).pop()!
+    // Exited left & re-entered, then exited right & re-entered → 3 clean sub-strokes in 1 annotation.
+    expect(saved.ink.length).toBe(3)
+    for (const stroke of saved.ink) {
+      for (const [x, y] of stroke.points) {
+        expect(x).toBeGreaterThanOrEqual(0)
+        expect(x).toBeLessThanOrEqual(pageSize.width)
+        expect(y).toBeGreaterThanOrEqual(0)
+        expect(y).toBeLessThanOrEqual(pageSize.height)
+      }
+    }
+    // First sub-stroke stops cleanly on the left edge (x=0); second enters at x=0 and exits at x=width.
+    expect(saved.ink[0].points[saved.ink[0].points.length - 1][0]).toBeCloseTo(0, 1)
+    expect(saved.ink[1].points[0][0]).toBeCloseTo(0, 1)
+    expect(saved.ink[1].points[saved.ink[1].points.length - 1][0]).toBeCloseTo(pageSize.width, 1)
+
+    // Ink SVG clips stroke caps flush to the page box.
+    const overflow = await page.getByTestId('pp-ink-normal').first().evaluate((el) => getComputedStyle(el).overflow)
+    expect(overflow).toBe('hidden')
+
+    // One undo removes the entire multi-segment clipped drawing in a single step.
+    await page.keyboard.press('Control+z')
+    await expect.poll(async () => (await blueDrawings()).length).toBe(before)
+
+    // Freehand highlighter dragged past the right edge also stays strictly within page bounds.
+    const markers = async () =>
+      (await api<InkRow[]>(page, 'GET', `/library/annotations/?document_id=${s.documents.text}`)).data.filter(
+        (r) => r.kind === 'ink_highlight',
+      )
+    const beforeMarkers = (await markers()).length
+    await activateTool(page, 'ink-highlight')
+    await drag(page, [[480, 430], [pageSize.width + 90, 430]], undefined, 4)
+    await expect.poll(async () => (await markers()).length, { timeout: 6000 }).toBe(beforeMarkers + 1)
+    const savedMarker = (await markers()).pop()!
+    for (const stroke of savedMarker.ink) {
+      for (const [x, y] of stroke.points) {
+        expect(x).toBeGreaterThanOrEqual(0)
+        expect(x).toBeLessThanOrEqual(pageSize.width)
+        expect(y).toBeGreaterThanOrEqual(0)
+        expect(y).toBeLessThanOrEqual(pageSize.height)
+      }
+    }
+    expect(errors).toEqual([])
+  })
+
   test('text stays readable under a highlight being dragged and under a selection', async ({ page }) => {
     const s = seed()
     await openDocument(page, s.documents.text)

@@ -56,16 +56,16 @@ export function Swatches({
             aria-label={c.name}
             title={title}
             className={cn(
-              "flex items-center justify-center rounded-full hover:bg-accent",
+              "group flex items-center justify-center rounded-full transition-colors hover:bg-accent/70",
               size === "md" ? "size-8" : "size-7",
             )}
             onClick={() => onPick(c.value)}
           >
             <span
               className={cn(
-                "block rounded-full ring-1 ring-black/15 transition-transform",
+                "block rounded-full shadow-xs ring-1 ring-black/15 transition-all duration-150 group-hover:scale-110 dark:ring-white/20",
                 size === "md" ? "size-5" : "size-[18px]",
-                on && "scale-110 ring-2 ring-ring ring-offset-2 ring-offset-popover",
+                on && "scale-110 ring-2 ring-foreground/85 ring-offset-2 ring-offset-popover dark:ring-foreground/90",
               )}
               style={{ background: c.value }}
             />

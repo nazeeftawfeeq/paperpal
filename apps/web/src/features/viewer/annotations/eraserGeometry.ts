@@ -11,6 +11,41 @@ export interface Pt {
   y: number;
 }
 
+export interface AABB {
+  readonly minX: number;
+  readonly minY: number;
+  readonly maxX: number;
+  readonly maxY: number;
+}
+
+/** Tight bounding box around an ink annotation's strokes, expanded by half its stroke width. */
+export function aabbOfStrokes(inkList: readonly (readonly Pt[])[], strokeWidth: number): AABB | null {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const stroke of inkList) {
+    for (const p of stroke) {
+      if (p.x < minX) minX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y > maxY) maxY = p.y;
+    }
+  }
+  if (minX === Infinity) return null;
+  const pad = Math.max(strokeWidth, 0) / 2;
+  return { minX: minX - pad, minY: minY - pad, maxX: maxX + pad, maxY: maxY + pad };
+}
+
+/** Fast 4-comparison overlap test between a bounding box and eraser segment `ab` padded by `radius`. */
+export function aabbOverlapsSegment(box: AABB, a: Pt, b: Pt, radius: number): boolean {
+  const segMinX = (a.x < b.x ? a.x : b.x) - radius;
+  const segMaxX = (a.x > b.x ? a.x : b.x) + radius;
+  const segMinY = (a.y < b.y ? a.y : b.y) - radius;
+  const segMaxY = (a.y > b.y ? a.y : b.y) + radius;
+  return box.maxX >= segMinX && box.minX <= segMaxX && box.maxY >= segMinY && box.minY <= segMaxY;
+}
+
 export interface Quad {
   upperLeft: Pt;
   upperRight: Pt;
@@ -73,10 +108,24 @@ function insideConvex(p: Pt, poly: readonly Pt[]): boolean {
 /** Whether the eraser's path ab, `radius` wide on each side, touches an ink drawing. */
 export function hitsInk(inkList: readonly (readonly Pt[])[], strokeWidth: number, a: Pt, b: Pt, radius: number): boolean {
   const reach = radius + Math.max(strokeWidth, 0) / 2;
+  const segMinX = (a.x < b.x ? a.x : b.x) - reach;
+  const segMaxX = (a.x > b.x ? a.x : b.x) + reach;
+  const segMinY = (a.y < b.y ? a.y : b.y) - reach;
+  const segMaxY = (a.y > b.y ? a.y : b.y) + reach;
   for (const stroke of inkList) {
-    if (stroke.length === 1 && segmentToSegment(a, b, stroke[0], stroke[0]) <= reach) return true;
+    if (stroke.length === 1) {
+      const p0 = stroke[0];
+      if (p0.x >= segMinX && p0.x <= segMaxX && p0.y >= segMinY && p0.y <= segMaxY && pointToSegment(p0, a, b) <= reach) {
+        return true;
+      }
+      continue;
+    }
     for (let i = 1; i < stroke.length; i++) {
-      if (segmentToSegment(a, b, stroke[i - 1], stroke[i]) <= reach) return true;
+      const p = stroke[i - 1];
+      const q = stroke[i];
+      if ((p.x > q.x ? p.x : q.x) < segMinX || (p.x < q.x ? p.x : q.x) > segMaxX) continue;
+      if ((p.y > q.y ? p.y : q.y) < segMinY || (p.y < q.y ? p.y : q.y) > segMaxY) continue;
+      if (segmentToSegment(a, b, p, q) <= reach) return true;
     }
   }
   return false;
@@ -104,36 +153,114 @@ export function eraserHits(annotation: Erasable, a: Pt, b: Pt, radius: number): 
 
 const lerp = (a: Pt, b: Pt, t: number): Pt => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
 
+const EPS = 1e-12;
+
 /**
- * The part of segment pq (as t from 0 to 1) within `reach` of the eraser's path ab, or null.
- * The distance from a point moving along pq to ab is convex in t, so that part is one
- * interval: find the nearest point, then each end, by bisection.
+ * Exact closed-form interval `[t0, t1] ⊆ [0, 1]` where segment `P(t) = p + t*(q - p)` lies
+ * within `reach` of eraser segment `ab` (a convex 2D capsule: Disk(a, r) ∪ Disk(b, r) ∪ Rect(ab, r)).
+ * Zero loops, zero heap allocations on misses, exact to float64 precision.
  */
 export function cutInterval(p: Pt, q: Pt, a: Pt, b: Pt, reach: number): [number, number] | null {
-  const d = (t: number) => pointToSegment(lerp(p, q, t), a, b);
-  let lo = 0;
-  let hi = 1;
-  for (let i = 0; i < 40; i++) {
-    const m1 = lo + (hi - lo) / 3;
-    const m2 = hi - (hi - lo) / 3;
-    if (d(m1) <= d(m2)) hi = m2;
-    else lo = m1;
-  }
-  const mid = (lo + hi) / 2;
-  if (d(mid) > reach) return null;
-  const edge = (inside: number, outside: number) => {
-    if (d(outside) <= reach) return outside;
-    for (let i = 0; i < 30; i++) {
-      const m = (inside + outside) / 2;
-      if (d(m) <= reach) inside = m;
-      else outside = m;
+  if (reach < 0) return null;
+  const r2 = reach * reach;
+  const vx = q.x - p.x;
+  const vy = q.y - p.y;
+  const vv = vx * vx + vy * vy;
+
+  let bestLo = 2;
+  let bestHi = -1;
+
+  const mergeDisk = (cx: number, cy: number) => {
+    const fx = p.x - cx;
+    const fy = p.y - cy;
+    if (vv <= EPS) {
+      if (fx * fx + fy * fy <= r2) {
+        bestLo = 0;
+        bestHi = 1;
+      }
+      return;
     }
-    return inside;
+    const hb = fx * vx + fy * vy;
+    const c = fx * fx + fy * fy - r2;
+    const disc = hb * hb - vv * c;
+    if (disc < 0) return;
+    const s = Math.sqrt(disc > 0 ? disc : 0);
+    const lo = Math.max(0, (-hb - s) / vv);
+    const hi = Math.min(1, (-hb + s) / vv);
+    if (lo <= hi) {
+      if (lo < bestLo) bestLo = lo;
+      if (hi > bestHi) bestHi = hi;
+    }
   };
-  return [edge(mid, 0), edge(mid, 1)];
+
+  // 1. Disk centered at `a`.
+  mergeDisk(a.x, a.y);
+
+  const ux = b.x - a.x;
+  const uy = b.y - a.y;
+  const len2 = ux * ux + uy * uy;
+  if (len2 > EPS) {
+    // 2. Disk centered at `b`.
+    mergeDisk(b.x, b.y);
+
+    // 3. Oriented rectangle along `ab`: 0 <= s(t) <= L and -reach <= w(t) <= reach.
+    const len = Math.sqrt(len2);
+    const dx = ux / len;
+    const dy = uy / len;
+    const nx = -dy;
+    const ny = dx;
+
+    const px = p.x - a.x;
+    const py = p.y - a.y;
+    const s0 = px * dx + py * dy;
+    const ds = vx * dx + vy * dy;
+    const w0 = px * nx + py * ny;
+    const dw = vx * nx + vy * ny;
+
+    let lo = 0;
+    let hi = 1;
+    let ok = true;
+
+    // Clip to 0 <= s0 + ds * t <= len
+    if (Math.abs(ds) <= EPS) {
+      if (s0 < 0 || s0 > len) ok = false;
+    } else {
+      const tA = (0 - s0) / ds;
+      const tB = (len - s0) / ds;
+      lo = Math.max(lo, tA < tB ? tA : tB);
+      hi = Math.min(hi, tA > tB ? tA : tB);
+      if (lo > hi) ok = false;
+    }
+
+    // Clip to -reach <= w0 + dw * t <= reach
+    if (ok) {
+      if (Math.abs(dw) <= EPS) {
+        if (w0 < -reach || w0 > reach) ok = false;
+      } else {
+        const tA = (-reach - w0) / dw;
+        const tB = (reach - w0) / dw;
+        lo = Math.max(lo, tA < tB ? tA : tB);
+        hi = Math.min(hi, tA > tB ? tA : tB);
+        if (lo > hi) ok = false;
+      }
+    }
+
+    if (ok && lo <= hi) {
+      if (lo < bestLo) bestLo = lo;
+      if (hi > bestHi) bestHi = hi;
+    }
+  }
+
+  return bestHi >= 0 ? [bestLo, bestHi] : null;
 }
 
-const lengthOf = (stroke: readonly Pt[]) => stroke.slice(1).reduce((sum, p, i) => sum + Math.hypot(p.x - stroke[i].x, p.y - stroke[i].y), 0);
+const lengthOf = (stroke: readonly Pt[]) => {
+  let sum = 0;
+  for (let i = 1; i < stroke.length; i++) {
+    sum += Math.hypot(stroke[i].x - stroke[i - 1].x, stroke[i].y - stroke[i - 1].y);
+  }
+  return sum;
+};
 
 /** Pieces shorter than this (in points) are dropped, so a cut leaves no specks. */
 const MIN_PIECE = 0.75;
@@ -146,22 +273,44 @@ const MIN_PIECE = 0.75;
  */
 export function cutInk(inkList: readonly (readonly Pt[])[], strokeWidth: number, a: Pt, b: Pt, radius: number): Pt[][] | null {
   const reach = radius + Math.max(strokeWidth, 0) / 2;
+  const segMinX = (a.x < b.x ? a.x : b.x) - reach;
+  const segMaxX = (a.x > b.x ? a.x : b.x) + reach;
+  const segMinY = (a.y < b.y ? a.y : b.y) - reach;
+  const segMaxY = (a.y > b.y ? a.y : b.y) + reach;
+
   let touched = false;
   const out: Pt[][] = [];
   for (const stroke of inkList) {
     if (!stroke.length) continue;
     if (stroke.length === 1) {
-      if (pointToSegment(stroke[0], a, b) <= reach) touched = true;
-      else out.push([stroke[0]]);
+      const p0 = stroke[0];
+      if (p0.x >= segMinX && p0.x <= segMaxX && p0.y >= segMinY && p0.y <= segMaxY && pointToSegment(p0, a, b) <= reach) {
+        touched = true;
+      } else {
+        out.push(stroke as Pt[]);
+      }
       continue;
     }
     const pieces: Pt[][] = [];
     let cut = false;
-    let cur: Pt[] = pointToSegment(stroke[0], a, b) <= reach ? [] : [stroke[0]];
+    const first = stroke[0];
+    const firstHit =
+      first.x >= segMinX &&
+      first.x <= segMaxX &&
+      first.y >= segMinY &&
+      first.y <= segMaxY &&
+      pointToSegment(first, a, b) <= reach;
+    let cur: Pt[] = firstHit ? [] : [first];
     for (let i = 1; i < stroke.length; i++) {
       const p = stroke[i - 1];
       const q = stroke[i];
-      const part = cutInterval(p, q, a, b, reach);
+      const part =
+        (p.x > q.x ? p.x : q.x) < segMinX ||
+        (p.x < q.x ? p.x : q.x) > segMaxX ||
+        (p.y > q.y ? p.y : q.y) < segMinY ||
+        (p.y < q.y ? p.y : q.y) > segMaxY
+          ? null
+          : cutInterval(p, q, a, b, reach);
       if (!part) {
         if (!cur.length) cur.push(p);
         cur.push(q);
@@ -175,7 +324,7 @@ export function cutInk(inkList: readonly (readonly Pt[])[], strokeWidth: number,
     }
     if (cur.length) pieces.push(cur);
     if (!cut) {
-      out.push([...stroke]);
+      out.push(stroke as Pt[]);
       continue;
     }
     touched = true;

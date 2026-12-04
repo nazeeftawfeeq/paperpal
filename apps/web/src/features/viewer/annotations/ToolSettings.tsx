@@ -14,7 +14,8 @@ import { useStageState } from "@embedpdf/react/stage";
 
 import { useViewer } from "../store";
 import { COMMENT_PIN_DEFAULT_COLOR, commentPinCursor } from "./commentPinStyle";
-import { TOOLS_WITH_OPTIONS } from "./palette";
+import { ERASER_TOOL } from "./eraserGeometry";
+import { eraserRadiusPx, TOOLS_WITH_OPTIONS } from "./palette";
 
 /** CSS pixels per page point at 100%. */
 const PX_PER_PT = 4 / 3;
@@ -88,6 +89,31 @@ function InkDotCursor({ toolId }: { toolId: "ink" | "ink-highlight" }) {
   return null;
 }
 
+/** A dual-contrast ring cursor matching the exact eraser radius (always <= 32×32 px). */
+function eraserRingCursor(radiusPx: number) {
+  const size = radiusPx * 2 + 4;
+  const c = size / 2;
+  return {
+    svg: svg(
+      size,
+      `<circle cx="${c}" cy="${c}" r="${radiusPx}" fill="rgba(255,255,255,0.45)" stroke="#fff" stroke-width="2.5"/>` +
+        `<circle cx="${c}" cy="${c}" r="${radiusPx}" fill="none" stroke="#1f2937" stroke-width="1.25"/>`,
+    ),
+    hotspot: { x: c, y: c },
+  };
+}
+
+/** Dynamic eraser ring cursor, mounted only while `eraser` is active on desktop. */
+function EraserCursor() {
+  const { eraserSize } = useViewer();
+  const radiusPx = eraserRadiusPx(eraserSize);
+  useToolCursor({
+    toolId: ERASER_TOOL,
+    cursors: { crosshair: eraserRingCursor(radiusPx) },
+  });
+  return null;
+}
+
 /** Desktop-only custom SVG cursors (never mounted on touch/coarse devices). */
 function DesktopToolCursors() {
   const activeToolId = useInteractionState((s) => s.activeToolId);
@@ -99,6 +125,9 @@ function DesktopToolCursors() {
 
   if (activeToolId === "ink" || activeToolId === "ink-highlight") {
     return <InkDotCursor toolId={activeToolId} />;
+  }
+  if (activeToolId === ERASER_TOOL) {
+    return <EraserCursor />;
   }
   return null;
 }

@@ -245,23 +245,43 @@ test.describe('the annotation tools, as the owner', () => {
     expect(errors).toEqual([])
   })
 
-  test('the eraser cuts part of a stroke as one undo step, and Delete removes a selected annotation', async ({ page }) => {
+  test('the eraser cuts part of a stroke live as one undo step, and Delete removes a selected annotation', async ({ page }) => {
+    const errors = collectErrors(page)
     const s = seed()
     await openPage2(page)
     const nm = await create(page, { subtype: 'ink', inkList: [[{ x: 380, y: 50 }, { x: 560, y: 50 }]], strokeWidth: 2, color: '#2F9E44' })
     await expectRows(page, s.documents.text, (r) => r.some((x) => x.client_id === nm))
     await page.keyboard.press('e')
-    await page.getByRole('toolbar', { name: 'Eraser options' }).getByRole('radio', { name: 'Part' }).click()
+    const opts = page.getByRole('toolbar', { name: 'Eraser options' })
+    await opts.getByRole('radio', { name: 'Precision' }).click()
+    await opts.getByRole('radio', { name: 'Medium' }).click()
+
+    let patchCount = 0
+    page.on('request', (req) => {
+      if (req.method() === 'PATCH' && req.url().includes('/library/annotations/')) patchCount += 1
+    })
+
+    const greenPathD = () =>
+      page
+        .locator('[data-testid="pp-ink-normal"] path[stroke="#2F9E44"], [data-testid="pp-ink-normal"] path[stroke="#2f9e44"]')
+        .first()
+        .getAttribute('d')
+
     const at = await page2(page)
     await page.mouse.move(at(470, 30).x, at(470, 30).y)
     await page.mouse.down()
     await page.mouse.move(at(470, 70).x, at(470, 70).y, { steps: 4 })
-    await expect(page.getByTestId('eraser-trail')).toHaveCount(1)
+
+    // Real-time part erasing: the rendered SVG path splits BEFORE mouse release, with zero premature PATCHes.
+    await expect.poll(async () => ((await greenPathD())?.match(/M/g) ?? []).length).toBe(2)
+    expect(patchCount).toBe(0)
+    await expect(page.getByTestId('eraser-ring')).toHaveCount(0)
+
     await page.mouse.up()
-    await expect(page.getByTestId('eraser-trail')).toHaveCount(0)
     type Ink = { client_id: string; ink: { points: [number, number][] }[] }
     const strokes = async () => (await api<Ink[]>(page, 'GET', `/library/annotations/?document_id=${s.documents.text}`)).data.find((x) => x.client_id === nm)?.ink
     await expect.poll(async () => (await strokes())?.length).toBe(2)
+    expect(patchCount).toBe(1)
     const [left, right] = (await strokes())!
     expect(left.points[0]).toEqual([380, 50])
     expect(left.points[left.points.length - 1][0]).toBeLessThan(470)
@@ -271,7 +291,7 @@ test.describe('the annotation tools, as the owner', () => {
     // Dragging on the canvas auto-hid Eraser options; tapping the active Eraser button reopens them.
     await expect(page.getByRole('toolbar', { name: 'Eraser options' })).toBeHidden()
     await page.getByRole('button', { name: 'Eraser (E)' }).click()
-    await page.getByRole('toolbar', { name: 'Eraser options' }).getByRole('radio', { name: 'Whole' }).click()
+    await page.getByRole('toolbar', { name: 'Eraser options' }).getByRole('radio', { name: 'Stroke' }).click()
 
     await page.keyboard.press('v')
     await select(page, nm)
@@ -279,6 +299,62 @@ test.describe('the annotation tools, as the owner', () => {
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
     await page.keyboard.press('Delete')
     await expectRows(page, s.documents.text, (r) => !r.some((x) => x.client_id === nm))
+    expect(errors).toEqual([])
+  })
+
+  test('eraser size changes cut width, persists across reload, and recovers cleanly from lost pointerup', async ({ page }) => {
+    const errors = collectErrors(page)
+    const s = seed()
+    await openPage2(page)
+    const nmSmall = await create(page, { subtype: 'ink', inkList: [[{ x: 360, y: 80 }, { x: 560, y: 80 }]], strokeWidth: 2, color: '#E03131' })
+    const nmLarge = await create(page, { subtype: 'ink', inkList: [[{ x: 360, y: 120 }, { x: 560, y: 120 }]], strokeWidth: 2, color: '#E03131' })
+    const nmBlur = await create(page, { subtype: 'ink', inkList: [[{ x: 360, y: 160 }, { x: 560, y: 160 }]], strokeWidth: 2, color: '#E03131' })
+    await expectRows(page, s.documents.text, (r) => [nmSmall, nmLarge, nmBlur].every((id) => r.some((x) => x.client_id === id)))
+
+    type Ink = { client_id: string; ink: { points: [number, number][] }[] }
+    const strokesOf = async (nm: string) =>
+      (await api<Ink[]>(page, 'GET', `/library/annotations/?document_id=${s.documents.text}`)).data.find((x) => x.client_id === nm)?.ink
+
+    await page.keyboard.press('e')
+    const opts = page.getByRole('toolbar', { name: 'Eraser options' })
+    await opts.getByRole('radio', { name: 'Precision' }).click()
+    await opts.getByRole('radio', { name: 'Small' }).click()
+    const at = await page2(page)
+    await drag(page, at(460, 65), at(460, 95), 4)
+    await expect.poll(async () => (await strokesOf(nmSmall))?.length).toBe(2)
+    const smallPieces = (await strokesOf(nmSmall))!
+    const smallGap = smallPieces[1].points[0][0] - smallPieces[0].points[smallPieces[0].points.length - 1][0]
+
+    await page.getByRole('button', { name: 'Eraser (E)' }).click()
+    await opts.getByRole('radio', { name: 'Extra large' }).click()
+    await drag(page, at(460, 105), at(460, 135), 4)
+    await expect.poll(async () => (await strokesOf(nmLarge))?.length).toBe(2)
+    const xlPieces = (await strokesOf(nmLarge))!
+    const xlGap = xlPieces[1].points[0][0] - xlPieces[0].points[xlPieces[0].points.length - 1][0]
+    expect(xlGap).toBeGreaterThan(smallGap * 1.8)
+
+    // Simulate a missed pointerup (e.g. mouse released outside the browser window / focus blur):
+    // watchdog commits immediately and resets the gesture controller so no extra click is needed.
+    await page.mouse.move(at(460, 145).x, at(460, 145).y)
+    await page.mouse.down()
+    await page.mouse.move(at(460, 175).x, at(460, 175).y, { steps: 4 })
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')))
+    await expect.poll(async () => (await strokesOf(nmBlur))?.length).toBe(2)
+    // Next drag works immediately on the first try (not swallowed by a stuck gesture).
+    await page.mouse.up()
+    await drag(page, at(500, 145), at(500, 175), 4)
+    await expect.poll(async () => (await strokesOf(nmBlur))?.length).toBe(3)
+
+    // Eraser size persists across reload.
+    await openPage2(page)
+    await page.keyboard.press('e')
+    const reopened = page.getByRole('toolbar', { name: 'Eraser options' })
+    await expect(reopened.getByRole('radio', { name: 'Extra large' })).toHaveAttribute('aria-checked', 'true')
+
+    // Restore defaults for other tests.
+    await reopened.getByRole('radio', { name: 'Medium' }).click()
+    await reopened.getByRole('radio', { name: 'Stroke' }).click()
+    expect(errors).toEqual([])
   })
 
   test('the pill groups the tools and marks the one in use softly', async ({ page }) => {
@@ -318,6 +394,16 @@ test.describe('on a phone', () => {
       await page.getByRole('button', { name: /^Add a note|\(add tools\)/ }).tap()
       await page.getByRole('button', { name, exact: true }).tap()
       expect((await engineState(page)).tool).toBe(tool)
+    }
+
+    // Eraser options (mode + 4 sizes) fit cleanly on one single row on a 390 px phone.
+    await page.getByRole('button', { name: 'Eraser (E)' }).tap()
+    const eraserOpts = page.getByRole('toolbar', { name: 'Eraser options' })
+    await expect(eraserOpts).toBeVisible()
+    const eraserBox = await eraserOpts.boundingBox()
+    expect(eraserBox && eraserBox.height <= 48 && eraserBox.x >= 0 && eraserBox.x + eraserBox.width <= 390).toBe(true)
+    for (const label of ['Stroke', 'Precision', 'Small', 'Medium', 'Large', 'Extra large']) {
+      await expect(eraserOpts.getByRole('radio', { name: label, exact: true })).toBeVisible()
     }
 
     // Ultra-narrow phone (320 px): Draw and Eraser fold into the Add menu so the bar never overflows.

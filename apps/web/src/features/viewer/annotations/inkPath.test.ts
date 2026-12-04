@@ -2,9 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import {
   appendInkSample,
+  clampPointToPage,
+  clipSegmentToPage,
   finishInkStroke,
   inkStrokesToSvgPath,
   inkStrokeToSvgPath,
+  isInsidePage,
   MIN_SAMPLE_DISTANCE_PT,
 } from "./inkPath";
 
@@ -84,5 +87,69 @@ describe("inkStrokeToSvgPath", () => {
       [{ x: 10, y: 10 }],
     ]);
     expect(combined).toBe("M0 0 L5 5 M10 10 l0.01 0");
+  });
+});
+
+describe("page boundary clipping", () => {
+  const page = { width: 612, height: 792 };
+
+  it("checks inside-page membership and clamps coordinates", () => {
+    expect(isInsidePage({ x: 0, y: 0 }, page)).toBe(true);
+    expect(isInsidePage({ x: 612, y: 792 }, page)).toBe(true);
+    expect(isInsidePage({ x: -0.1, y: 100 }, page)).toBe(false);
+    expect(isInsidePage({ x: 100, y: 800 }, page)).toBe(false);
+
+    expect(clampPointToPage({ x: -25, y: 900 }, page)).toEqual({ x: 0, y: 792 });
+    expect(clampPointToPage({ x: 700, y: -10 }, page)).toEqual({ x: 612, y: 0 });
+  });
+
+  it("keeps interior segments untouched", () => {
+    const res = clipSegmentToPage({ x: 50, y: 60 }, { x: 200, y: 300 }, page);
+    expect(res).toEqual({
+      start: { x: 50, y: 60 },
+      end: { x: 200, y: 300 },
+      clippedStart: false,
+      clippedEnd: false,
+    });
+  });
+
+  it("clips a segment exiting across the right or left edge at the exact intersection", () => {
+    const right = clipSegmentToPage({ x: 500, y: 100 }, { x: 724, y: 212 }, page)!;
+    expect(right.clippedStart).toBe(false);
+    expect(right.clippedEnd).toBe(true);
+    expect(right.start).toEqual({ x: 500, y: 100 });
+    expect(right.end.x).toBe(612);
+    expect(right.end.y).toBeCloseTo(156, 6);
+
+    const left = clipSegmentToPage({ x: 100, y: 200 }, { x: -100, y: 400 }, page)!;
+    expect(left.clippedStart).toBe(false);
+    expect(left.clippedEnd).toBe(true);
+    expect(left.end.x).toBe(0);
+    expect(left.end.y).toBeCloseTo(300, 6);
+  });
+
+  it("clips a segment re-entering from outside and a diagonal corner-crossing swipe", () => {
+    const reenter = clipSegmentToPage({ x: -50, y: 100 }, { x: 50, y: 100 }, page)!;
+    expect(reenter).toEqual({
+      start: { x: 0, y: 100 },
+      end: { x: 50, y: 100 },
+      clippedStart: true,
+      clippedEnd: false,
+    });
+
+    // Diagonal swipe cutting across the top-left corner from outside to outside.
+    const corner = clipSegmentToPage({ x: -20, y: 40 }, { x: 40, y: -20 }, page)!;
+    expect(corner.clippedStart).toBe(true);
+    expect(corner.clippedEnd).toBe(true);
+    expect(corner.start.x).toBe(0);
+    expect(corner.start.y).toBeCloseTo(20, 6);
+    expect(corner.end.x).toBeCloseTo(20, 6);
+    expect(corner.end.y).toBe(0);
+  });
+
+  it("returns null for segments completely outside the page", () => {
+    expect(clipSegmentToPage({ x: -100, y: 50 }, { x: -10, y: 500 }, page)).toBeNull();
+    expect(clipSegmentToPage({ x: 650, y: 0 }, { x: 700, y: 900 }, page)).toBeNull();
+    expect(clipSegmentToPage({ x: 100, y: -50 }, { x: 500, y: -10 }, page)).toBeNull();
   });
 });

@@ -37,7 +37,7 @@ import { NativeTextSheet, type NativeTextSession } from "./annotations/NativeTex
 import { SelectionToolbar } from "./annotations/SelectionToolbar";
 import { TouchSelectionBar } from "./annotations/TouchSelectionBar";
 import { useTouchSelectionActive, type CapturedSelection } from "./annotations/useSelectionActions";
-import { Eraser, EraserTrail } from "./annotations/Eraser";
+import { Eraser, EraserRing } from "./annotations/Eraser";
 import { ColorMeanings } from "./annotations/ColorMeanings";
 import { TOOLS_WITH_OPTIONS } from "./annotations/palette";
 import { ToolSettings } from "./annotations/ToolSettings";
@@ -244,7 +244,7 @@ function Pages({
               <AnnotationLayer renderers={annotationRenderers} />
               <LinkLayer />
               <FlashLayer />
-              <EraserTrail />
+              <EraserRing />
             </>
           )}
         </Stage>
