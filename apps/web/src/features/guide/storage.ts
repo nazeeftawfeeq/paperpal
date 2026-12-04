@@ -1,6 +1,9 @@
 import {
+  DEMO_VIEWER_START_STEP,
   TRACK_STEP_COUNTS,
   type DemoGuideState,
+  type GuideScope,
+  type GuideTrackId,
   type RealUserGuideState,
 } from "./types";
 
@@ -119,4 +122,92 @@ export function shouldAutoStartNewUserLibrary(
 
 export function shouldAutoStartNewUserViewer(state: RealUserGuideState): boolean {
   return !state.dismissed && !state.viewerDone;
+}
+
+export function clampTrackStep(track: GuideTrackId, index: number): number {
+  const total = TRACK_STEP_COUNTS[track];
+  return Math.max(0, Math.min(total - 1, index));
+}
+
+export type NextStepResult =
+  | { kind: "open-flagship" }
+  | { kind: "complete" }
+  | { kind: "step"; stepIndex: number };
+
+export function computeNextGuideStep(
+  track: GuideTrackId,
+  stepIndex: number,
+  onLibrary: boolean,
+): NextStepResult {
+  if (track === "demo" && onLibrary && stepIndex === DEMO_VIEWER_START_STEP - 1) {
+    return { kind: "open-flagship" };
+  }
+  if (stepIndex >= TRACK_STEP_COUNTS[track] - 1) {
+    return { kind: "complete" };
+  }
+  return { kind: "step", stepIndex: stepIndex + 1 };
+}
+
+export function computePrevGuideStep(
+  track: GuideTrackId,
+  stepIndex: number,
+  onViewer: boolean,
+): number | null {
+  const minStep = track === "demo" && onViewer ? DEMO_VIEWER_START_STEP : 0;
+  if (stepIndex <= minStep) return null;
+  return stepIndex - 1;
+}
+
+export function syncDemoStepForRoute(
+  stepIndex: number,
+  route: GuideScope,
+): number {
+  if (route === "library" && stepIndex >= DEMO_VIEWER_START_STEP) {
+    return DEMO_VIEWER_START_STEP - 1;
+  }
+  if (route === "viewer" && stepIndex < DEMO_VIEWER_START_STEP) {
+    return DEMO_VIEWER_START_STEP;
+  }
+  return clampTrackStep("demo", stepIndex);
+}
+
+export function resolveManualGuideStart(
+  isDemo: boolean,
+  scope: GuideScope,
+): { track: GuideTrackId; stepIndex: number } {
+  if (isDemo) {
+    return {
+      track: "demo",
+      stepIndex: scope === "viewer" ? DEMO_VIEWER_START_STEP : 0,
+    };
+  }
+  return {
+    track: scope === "viewer" ? "new-user-viewer" : "new-user-library",
+    stepIndex: 0,
+  };
+}
+
+export function nextRealUserStateAfterComplete(
+  existing: RealUserGuideState,
+  finishedTrack: GuideTrackId | null,
+): RealUserGuideState {
+  if (finishedTrack === "new-user-library") {
+    return { ...existing, libraryDone: true };
+  }
+  if (finishedTrack === "new-user-viewer") {
+    return { ...existing, viewerDone: true };
+  }
+  return existing;
+}
+
+export function nextRealUserStateAfterDismiss(
+  existing: RealUserGuideState,
+): RealUserGuideState {
+  return { ...existing, dismissed: true };
+}
+
+export function nextRealUserStateAfterRestart(
+  existing: RealUserGuideState,
+): RealUserGuideState {
+  return existing.dismissed ? { ...existing, dismissed: false } : existing;
 }

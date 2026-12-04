@@ -1,13 +1,27 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
+  emitGuideEvent,
+  getGuideActions,
+  registerGuideActions,
+  subscribeGuideEvents,
+} from "./GuideContext";
+import {
+  clampTrackStep,
+  computeNextGuideStep,
+  computePrevGuideStep,
   consumePendingDemoGuide,
   DEMO_GUIDE_STORAGE_KEY,
   GUIDE_PENDING_STORAGE_KEY,
+  nextRealUserStateAfterComplete,
+  nextRealUserStateAfterDismiss,
+  nextRealUserStateAfterRestart,
   readDemoGuideState,
   readRealUserGuideState,
   realUserGuideKey,
+  resolveManualGuideStart,
   shouldAutoStartNewUserLibrary,
   shouldAutoStartNewUserViewer,
+  syncDemoStepForRoute,
   writeDemoGuideState,
   writeRealUserGuideState,
 } from "./storage";
@@ -17,6 +31,7 @@ import {
   resolveTrackSteps,
 } from "./tracks";
 import {
+  DEMO_VIEWER_START_STEP,
   INITIAL_RUNTIME_INFO,
   TRACK_STEP_COUNTS,
   type GuideRuntimeInfo,
@@ -337,5 +352,167 @@ describe("computeCardPosition viewport clamping", () => {
     expect(pos.mode).toBe("anchored");
     expect(pos.top).toBeGreaterThanOrEqual(safeArea.top);
     expect(pos.left + 344).toBeLessThanOrEqual(1440 - safeArea.right);
+  });
+
+  it("falls back cleanly to bottom-left or bottom-right corner when target is null or fills viewport", () => {
+    const noTargetViewer = computeCardPosition({
+      targetRect: null,
+      fallbackCorner: "bottom-left",
+      cardWidth: 344,
+      cardHeight: 220,
+      viewportWidth: 1440,
+      viewportHeight: 900,
+      preferredPlacement: "auto",
+      safeArea,
+    });
+    expect(noTargetViewer).toEqual({
+      mode: "floating-corner",
+      top: 900 - safeArea.bottom - 220,
+      left: safeArea.left,
+    });
+
+    const hugeStage = computeCardPosition({
+      targetRect: { top: 48, left: 0, width: 1400, height: 800, right: 1400, bottom: 848 },
+      fallbackCorner: "bottom-right",
+      cardWidth: 344,
+      cardHeight: 220,
+      viewportWidth: 1440,
+      viewportHeight: 900,
+      preferredPlacement: "bottom",
+      safeArea,
+    });
+    expect(hugeStage).toEqual({
+      mode: "floating-corner",
+      top: 900 - safeArea.bottom - 220,
+      left: 1440 - safeArea.right - 344,
+    });
+  });
+});
+
+describe("guide track progression, back/next, dismiss/restart & route sync", () => {
+  it("advances Demo track through Chapter 1, triggers open-flagship at Beat 3, and completes at Beat 8", () => {
+    expect(computeNextGuideStep("demo", 0, true)).toEqual({ kind: "step", stepIndex: 1 });
+    expect(computeNextGuideStep("demo", 1, true)).toEqual({ kind: "step", stepIndex: 2 });
+    expect(computeNextGuideStep("demo", 2, true)).toEqual({ kind: "open-flagship" });
+
+    // Inside Viewer (Chapter 2: steps 3..7)
+    expect(computeNextGuideStep("demo", 3, false)).toEqual({ kind: "step", stepIndex: 4 });
+    expect(computeNextGuideStep("demo", 6, false)).toEqual({ kind: "step", stepIndex: 7 });
+    expect(computeNextGuideStep("demo", 7, false)).toEqual({ kind: "complete" });
+  });
+
+  it("advances and completes New-User Library and Viewer tracks cleanly", () => {
+    expect(computeNextGuideStep("new-user-library", 0, true)).toEqual({ kind: "step", stepIndex: 1 });
+    expect(computeNextGuideStep("new-user-library", 1, true)).toEqual({ kind: "step", stepIndex: 2 });
+    expect(computeNextGuideStep("new-user-library", 2, true)).toEqual({ kind: "complete" });
+
+    expect(computeNextGuideStep("new-user-viewer", 0, false)).toEqual({ kind: "step", stepIndex: 1 });
+    expect(computeNextGuideStep("new-user-viewer", 2, false)).toEqual({ kind: "step", stepIndex: 3 });
+    expect(computeNextGuideStep("new-user-viewer", 3, false)).toEqual({ kind: "complete" });
+  });
+
+  it("clamps Back navigation at chapter boundaries so Viewer never steps back into Library beats", () => {
+    expect(computePrevGuideStep("demo", 0, false)).toBeNull();
+    expect(computePrevGuideStep("demo", 2, false)).toBe(1);
+    expect(computePrevGuideStep("demo", DEMO_VIEWER_START_STEP, true)).toBeNull();
+    expect(computePrevGuideStep("demo", DEMO_VIEWER_START_STEP + 1, true)).toBe(DEMO_VIEWER_START_STEP);
+
+    expect(computePrevGuideStep("new-user-library", 0, false)).toBeNull();
+    expect(computePrevGuideStep("new-user-library", 2, false)).toBe(1);
+    expect(computePrevGuideStep("new-user-viewer", 0, true)).toBeNull();
+    expect(computePrevGuideStep("new-user-viewer", 3, true)).toBe(2);
+  });
+
+  it("syncs Demo step index seamlessly across Library <-> Viewer navigation", () => {
+    // Entering Viewer from any Library beat lands on Beat 4 (DEMO_VIEWER_START_STEP)
+    expect(syncDemoStepForRoute(0, "viewer")).toBe(DEMO_VIEWER_START_STEP);
+    expect(syncDemoStepForRoute(2, "viewer")).toBe(DEMO_VIEWER_START_STEP);
+    expect(syncDemoStepForRoute(5, "viewer")).toBe(5);
+
+    // Returning to Library from any Viewer beat lands back on Beat 3 (open a paper)
+    expect(syncDemoStepForRoute(3, "library")).toBe(DEMO_VIEWER_START_STEP - 1);
+    expect(syncDemoStepForRoute(7, "library")).toBe(DEMO_VIEWER_START_STEP - 1);
+    expect(syncDemoStepForRoute(1, "library")).toBe(1);
+
+    expect(clampTrackStep("demo", 99)).toBe(7);
+    expect(clampTrackStep("new-user-library", -3)).toBe(0);
+  });
+
+  it("handles manual start, dismiss, complete, and restart state transitions for real & demo users", () => {
+    expect(resolveManualGuideStart(true, "library")).toEqual({ track: "demo", stepIndex: 0 });
+    expect(resolveManualGuideStart(true, "viewer")).toEqual({
+      track: "demo",
+      stepIndex: DEMO_VIEWER_START_STEP,
+    });
+    expect(resolveManualGuideStart(false, "library")).toEqual({
+      track: "new-user-library",
+      stepIndex: 0,
+    });
+    expect(resolveManualGuideStart(false, "viewer")).toEqual({
+      track: "new-user-viewer",
+      stepIndex: 0,
+    });
+
+    const initial = { libraryDone: false, viewerDone: false, dismissed: false };
+    const afterLibComplete = nextRealUserStateAfterComplete(initial, "new-user-library");
+    expect(afterLibComplete).toEqual({ libraryDone: true, viewerDone: false, dismissed: false });
+    expect(shouldAutoStartNewUserViewer(afterLibComplete)).toBe(true);
+
+    const afterDismiss = nextRealUserStateAfterDismiss(afterLibComplete);
+    expect(afterDismiss).toEqual({ libraryDone: true, viewerDone: false, dismissed: true });
+    expect(shouldAutoStartNewUserViewer(afterDismiss)).toBe(false);
+
+    const afterRestart = nextRealUserStateAfterRestart(afterDismiss);
+    expect(afterRestart).toEqual({ libraryDone: true, viewerDone: false, dismissed: false });
+    expect(nextRealUserStateAfterRestart(afterRestart)).toBe(afterRestart);
+
+    const afterViewerComplete = nextRealUserStateAfterComplete(afterRestart, "new-user-viewer");
+    expect(afterViewerComplete).toEqual({ libraryDone: true, viewerDone: true, dismissed: false });
+    expect(shouldAutoStartNewUserViewer(afterViewerComplete)).toBe(false);
+  });
+});
+
+describe("guide event bus & action bridge", () => {
+  it("delivers events to subscribers, isolates thrown errors, and stops after unsubscribe", () => {
+    const received: Array<{ event: string; payload: unknown }> = [];
+    const unsubBad = subscribeGuideEvents(() => {
+      throw new Error("boom");
+    });
+    const unsubGood = subscribeGuideEvents((event, payload) => {
+      received.push({ event, payload });
+    });
+
+    try {
+      emitGuideEvent("inspector-opened");
+      emitGuideEvent("citation-clicked", { index: 1, page: 9 });
+      expect(received).toEqual([
+        { event: "inspector-opened", payload: undefined },
+        { event: "citation-clicked", payload: { index: 1, page: 9 } },
+      ]);
+    } finally {
+      unsubBad();
+      unsubGood();
+    }
+
+    emitGuideEvent("quote-jumped", { page: 4 });
+    expect(received).toHaveLength(2);
+  });
+
+  it("registers scope actions and prevents stale cleanups from wiping newer registrations", () => {
+    const first = { runDemoSearch: vi.fn(), openFlagshipPaper: vi.fn(() => true) };
+    const second = { runDemoSearch: vi.fn(), openFlagshipPaper: vi.fn(() => false) };
+
+    const unregisterFirst = registerGuideActions("library", first);
+    expect(getGuideActions("library")).toBe(first);
+
+    const unregisterSecond = registerGuideActions("library", second);
+    expect(getGuideActions("library")).toBe(second);
+
+    // Late cleanup of the first mount must not erase the active second registration.
+    unregisterFirst();
+    expect(getGuideActions("library")).toBe(second);
+
+    unregisterSecond();
+    expect(getGuideActions("library")).toBeUndefined();
   });
 });
