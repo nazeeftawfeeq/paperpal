@@ -3,30 +3,31 @@
  * cookie + fetches a CSRF cookie, and saves them as Playwright storage states in e2e/.auth/.
  */
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { request, type FullConfig } from '@playwright/test'
 import { API_BASE, AUTH_DIR, ROLES, type Role, type Seed } from './env'
-
-function python(): string {
-  if (process.env.E2E_PYTHON) return process.env.E2E_PYTHON
-  const venv = process.platform === 'win32' ? '../backend/.venv/Scripts/python.exe' : '../backend/.venv/bin/python'
-  if (!existsSync(venv)) throw new Error(`No backend venv at ${venv}; set E2E_PYTHON to its python.`)
-  return venv
-}
+import { BACKEND_DIR, getLocalE2EConfig, resolveBackendPython } from './localDb'
 
 type RawSlot = Seed & { sessions: Record<Role, string> }
 
 export default async function globalSetup(config: FullConfig) {
-  const baseURL = config.projects[0].use.baseURL ?? 'http://localhost:5173'
+  const local = getLocalE2EConfig()
+  const baseURL = config.projects[0].use.baseURL ?? local.baseUrl
   const url = new URL(baseURL)
   const cookieDomain = url.hostname
   const isSecure = url.protocol === 'https:'
   const password = process.env.E2E_PASSWORD ?? 'paperpal-e2e-local'
   const workers = Math.max(1, Number(config.workers || 1))
-  const out = execFileSync(python(), ['manage.py', 'seed_e2e', '--password', password, '--workers', String(workers)], {
-    cwd: '../backend',
-    encoding: 'utf8',
-  })
+  const py = resolveBackendPython()
+  const pyOpts = {
+    cwd: BACKEND_DIR,
+    encoding: 'utf8' as const,
+    env: local.backendEnv,
+  }
+  if (local.useLocalDb) {
+    execFileSync(py, ['manage.py', 'migrate', '--noinput'], pyOpts)
+  }
+  const out = execFileSync(py, ['manage.py', 'seed_e2e', '--password', password, '--workers', String(workers)], pyOpts)
   // Django may log above the JSON; it's the last line.
   const parsed = JSON.parse(out.trim().split('\n').pop() ?? '{}') as RawSlot & { workers?: RawSlot[] }
   const slots: RawSlot[] = parsed.workers ?? [parsed]

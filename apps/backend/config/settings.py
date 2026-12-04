@@ -316,7 +316,8 @@ TEMPLATES = [
 WSGI_APPLICATION = 'config.wsgi.application'
 
 MEDIA_URL = "/media/"
-MEDIA_ROOT = BASE_DIR / "media"
+_media_root_env = os.getenv("MEDIA_ROOT", "").strip()
+MEDIA_ROOT = Path(_media_root_env) if _media_root_env else (BASE_DIR / "media")
 
 
 # Database
@@ -361,8 +362,8 @@ AUTH_PASSWORD_VALIDATORS = [
     },
 ]
 
-# Speed up `manage.py test` (official Django pattern: avoids ~400 slow PBKDF2 hashes in setUp).
-if TESTING:
+# Speed up `manage.py test` and local DEBUG e2e seeding (avoids slow PBKDF2 hashes on throwaway users).
+if TESTING or (DEBUG and env_bool("E2E_FAST_HASHERS", False)):
     PASSWORD_HASHERS = ['django.contrib.auth.hashers.MD5PasswordHasher']
 
 # Block unmocked AI client / tiktoken network calls across the entire test suite.

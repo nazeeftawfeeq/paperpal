@@ -86,8 +86,10 @@ export function ReadingPosition({
           return;
         }
         ready.current = true;
-        // Development only: the e2e tests wait for this before moving the view themselves.
-        if (import.meta.env.DEV) (window as unknown as { __ppPositionRestored?: boolean }).__ppPositionRestored = true;
+        // Development / E2E only: the e2e tests wait for this before moving the view themselves.
+        if (import.meta.env.DEV || import.meta.env.VITE_E2E === "1") {
+          (window as unknown as { __ppPositionRestored?: boolean }).__ppPositionRestored = true;
+        }
         const target = resolveInitialViewpoint({
           saved: state,
           initialPageIndex,
@@ -126,7 +128,9 @@ export function ReadingPosition({
     return () => {
       alive = false;
       window.cancelAnimationFrame(frame);
-      if (import.meta.env.DEV) delete (window as unknown as { __ppPositionRestored?: boolean }).__ppPositionRestored;
+      if (import.meta.env.DEV || import.meta.env.VITE_E2E === "1") {
+        delete (window as unknown as { __ppPositionRestored?: boolean }).__ppPositionRestored;
+      }
     };
   }, [saved, stage, pageCount, initialPageIndex]);
 

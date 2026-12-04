@@ -779,9 +779,9 @@ export function AnnotationSync({
     patchCachedLibraryDocument(me.id, doc.id, { annotation_count: rows.current.size });
   }, [doc.id, isLoaded, loadError, me.id, version]);
 
-  // Development only: the end-to-end tests (apps/web/e2e) drive the engine through this.
+  // Development / E2E only: the end-to-end tests (apps/web/e2e) drive the engine through this.
   useEffect(() => {
-    if (!import.meta.env.DEV) return;
+    if (!import.meta.env.DEV && import.meta.env.VITE_E2E !== "1") return;
     const w = window as unknown as { __ppTest?: unknown };
     w.__ppTest = {
       annotation,

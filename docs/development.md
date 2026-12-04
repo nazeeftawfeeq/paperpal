@@ -201,7 +201,9 @@ npm run lint
 npm test
 npm run build
 
-# End-to-end (Playwright; requires backend runserver + web dev server running with DEBUG=True)
+# End-to-end (Playwright; set E2E_DATABASE_URL in apps/backend/.env to auto-boot an
+# isolated local Postgres + Django:8001 + Vite preview:5174 stack, or pass E2E_BASE_URL
+# to target an already-running dev server with DEBUG=True)
 cd apps/web
 npx playwright install chromium   # once
 npm run test:e2e
