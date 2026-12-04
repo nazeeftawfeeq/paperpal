@@ -11,6 +11,7 @@ import { toast } from "sonner";
 import { Button } from "../../../components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../../../components/ui/dialog";
 import { getColorLabels, setColorLabel, type ColorLabel } from "../../../lib/api";
+import { useViewer } from "../store";
 import { ANNOTATION_COLORS } from "./palette";
 
 const MAX_LABEL = 40;
@@ -43,19 +44,33 @@ export function useColorMeanings(): ColorMeaningsApi {
 
 const toMap = (labels: ColorLabel[]) => Object.fromEntries(labels.map((l) => [l.color.toUpperCase(), l.label]));
 
+/** Per-session cache scoped by userId so colour labels don't re-fetch on every opened paper. */
+let cachedColorLabels: { userId: number; labels: Record<string, string> } | null = null;
+
 export function ColorMeanings({ children }: { children: ReactNode }) {
-  const [labels, setLabels] = useState<Record<string, string>>(DEFAULT_LABELS);
+  const { me } = useViewer();
+  const [labels, setLabels] = useState<Record<string, string>>(() =>
+    cachedColorLabels?.userId === me.id ? cachedColorLabels.labels : DEFAULT_LABELS,
+  );
   const [editorOpen, setEditorOpen] = useState(false);
 
   useEffect(() => {
+    if (cachedColorLabels?.userId === me.id) {
+      setLabels(cachedColorLabels.labels);
+      return;
+    }
     let alive = true;
     getColorLabels()
-      .then((l) => alive && setLabels(toMap(l)))
+      .then((l) => {
+        const next = toMap(l);
+        cachedColorLabels = { userId: me.id, labels: next };
+        if (alive) setLabels(next);
+      })
       .catch(() => undefined);
     return () => {
       alive = false;
     };
-  }, []);
+  }, [me.id]);
 
   const meaningOf = useCallback((color: string | null | undefined) => labels[(color ?? "").toUpperCase()] ?? null, [labels]);
   const describe = useCallback(
@@ -71,7 +86,16 @@ export function ColorMeanings({ children }: { children: ReactNode }) {
   return (
     <ColorMeaningsContext.Provider value={value}>
       {children}
-      <ColorMeaningsDialog open={editorOpen} onOpenChange={setEditorOpen} labels={labels} onSaved={(l) => setLabels(toMap(l))} />
+      <ColorMeaningsDialog
+        open={editorOpen}
+        onOpenChange={setEditorOpen}
+        labels={labels}
+        onSaved={(l) => {
+          const next = toMap(l);
+          cachedColorLabels = { userId: me.id, labels: next };
+          setLabels(next);
+        }}
+      />
     </ColorMeaningsContext.Provider>
   );
 }

@@ -10,6 +10,7 @@ import MoveModal from "./components/MoveModal";
 import ShareModal from "./components/ShareModal";
 import type { FolderTrees } from "./libraryIndex";
 import type { ConfirmPrompt } from "./types";
+import { clearDocumentDetailCache, invalidateCachedDocument } from "./useDocumentDetail";
 import type { UseLibraryActionsResult } from "./useLibraryActions";
 
 export type ShareTarget = {
@@ -195,6 +196,11 @@ export function LibraryDialogs({
         readOnly={dialogs.shareTarget?.readOnly ?? false}
         onClose={() => dialogs.setShareTarget(null)}
         onSharesChange={() => {
+          if (dialogs.shareTarget?.kind === "document") {
+            invalidateCachedDocument(dialogs.shareTarget.id);
+          } else if (dialogs.shareTarget?.kind === "folder") {
+            clearDocumentDetailCache();
+          }
           dialogs.bumpSharesVersion();
           void onIndexChanged();
         }}

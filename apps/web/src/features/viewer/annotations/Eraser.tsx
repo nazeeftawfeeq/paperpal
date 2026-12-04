@@ -15,7 +15,7 @@
  * document owner deletes those from their card).
  */
 import { useEffect, useRef, useSyncExternalStore } from "react";
-import { useAnnotation, type Annotation as EngineAnnotation } from "@embedpdf/react/annotation";
+import { useAnnotation, useAnnotationEvent, type Annotation as EngineAnnotation } from "@embedpdf/react/annotation";
 import { useInteraction, useInteractionEvent, type ToolPointerEvent } from "@embedpdf/react/interaction";
 import { usePage } from "@embedpdf/react/runtime";
 import { useStage } from "@embedpdf/react/stage";
@@ -91,6 +91,7 @@ export function Eraser() {
 
   const dragGuardRef = useRef<ReturnType<typeof createMouseDragGuard> | null>(null);
   const cancelActiveRef = useRef<() => void>(() => {});
+  const onCreatedMidDragRef = useRef<(pageObj: number) => void>(() => {});
 
   useEffect(() => {
     const dragGuard = createMouseDragGuard();
@@ -143,15 +144,16 @@ export function Eraser() {
       }
     };
 
-    /** Snapshot all editable ink annotations on `on` once at gesture start. */
-    const initPartSession = (on: PageRef) => {
-      partSession.clear();
+    /** Add any editable ink annotations on `on` not yet tracked in `partSession` (handles strokes
+     *  whose WASM commit or initial create settled just after pointerdown). */
+    const syncPartSession = (on: PageRef) => {
       for (const a of live.current.annotation.list({ pages: [on], subtype: "ink" })) {
         const ink = a as InkAnnotation;
-        if (!mine(ink)) continue;
+        const key = inkKey(ink);
+        if (partSession.has(key) || !mine(ink)) continue;
         const strokes = getEffectiveInkStrokes(ink);
         if (strokes.length === 0) continue;
-        partSession.set(inkKey(ink), {
+        partSession.set(key, {
           annotation: ink,
           strokes,
           aabb: aabbOfStrokes(strokes, ink.strokeWidth ?? 1),
@@ -162,6 +164,7 @@ export function Eraser() {
 
     /** Cut only the incremental segment `from → to` against overlapping ink annotations in the drag session. */
     const cutStep = (on: PageRef, from: Pt, to: Pt, rPt: number) => {
+      syncPartSession(on);
       let dirty = false;
       for (const entry of partSession.values()) {
         if (!entry.aabb || entry.strokes.length === 0) continue;
@@ -179,6 +182,15 @@ export function Eraser() {
         if (entry.changed) strokesByKey.set(key, entry.strokes);
       }
       setErasePreview({ pageObj: on.objectNumber, strokesByKey });
+    };
+
+    onCreatedMidDragRef.current = (pageObj: number) => {
+      if (!activePage || !lastPt || activePage.objectNumber !== pageObj) return;
+      if (activeMode === "part") {
+        cutStep(activePage, lastPt, lastPt, activeRadiusPt);
+      } else {
+        sweepWhole(activePage, lastPt, lastPt, activeRadiusPt, false);
+      }
     };
 
     const flushPendingCommit = (commit: PendingCommit) => {
@@ -237,7 +249,7 @@ export function Eraser() {
           if (isTouchDrag) setTouchRing({ pageObj: e.page.objectNumber, point: e.point, radiusPx: activeRadiusPx });
 
           if (activeMode === "part") {
-            initPartSession(e.page);
+            partSession.clear();
             sweepWhole(e.page, e.point, e.point, activeRadiusPt, true);
             cutStep(e.page, e.point, e.point, activeRadiusPt);
           } else {
@@ -291,6 +303,7 @@ export function Eraser() {
     );
 
     return () => {
+      onCreatedMidDragRef.current = () => {};
       abortAll();
       dragGuard.destroy();
       dragGuardRef.current = null;
@@ -303,6 +316,17 @@ export function Eraser() {
     (i) => i.onGestureCancelled,
     ({ toolId }) => {
       if (toolId === ERASER_TOOL) cancelActiveRef.current();
+    },
+  );
+
+  // If a just-drawn ink finishes WASM creation while the eraser is already held down on that page,
+  // pick it up right after AnnotationSync's own onCreated listener registers it in `creating`.
+  useAnnotationEvent(
+    (a) => a.onCreated,
+    ({ annotation: a, origin }) => {
+      if (origin.kind !== "local" || a.subtype !== "ink") return;
+      const pageObj = a.page.objectNumber;
+      queueMicrotask(() => onCreatedMidDragRef.current(pageObj));
     },
   );
 
