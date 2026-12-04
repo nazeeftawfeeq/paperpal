@@ -25,6 +25,7 @@ import {
 import { Tip } from "../../../../components/ui/tooltip";
 import { getDocumentNote, saveDocumentNote, saveDocumentNoteOnExit } from "../../../../lib/api";
 import { cn } from "../../../../lib/utils";
+import { beginOptimisticDocPatch, patchCachedLibraryDocument } from "../../../library/libraryCache";
 import { useAnnotationRows } from "../../annotations/useAnnotationSync";
 import { stageScrollBehavior } from "../../shell/a11y";
 import { OVERLAY_QUERY } from "../../shell/layout";
@@ -76,7 +77,7 @@ function copyText(text: string): Promise<boolean> {
 }
 
 export function NotesPanel() {
-  const { doc, setFlash, setPanelOpen, pendingNoteNodes, clearNoteInserts } = useViewer();
+  const { doc, me, setFlash, setPanelOpen, pendingNoteNodes, clearNoteInserts } = useViewer();
   const sync = useAnnotationRows();
   const stage = useStage();
   const jumpToAnnotation = useJumpToAnnotation();
@@ -163,8 +164,13 @@ export function NotesPanel() {
       setErrorMsg(null);
     }
 
+    const overlay = beginOptimisticDocPatch(me.id, doc.id, {
+      has_note: !isNoteEmpty(payload),
+    });
+
     try {
       const saved = await saveDocumentNote(doc.id, payload);
+      overlay.settle();
       if (mountedRef.current) {
         setSavedAt(new Date(saved.updated_at));
         if (!dirtyRef.current && !needsResaveRef.current) {
@@ -172,6 +178,7 @@ export function NotesPanel() {
         }
       }
     } catch (err) {
+      overlay.rollback();
       dirtyRef.current = true;
       const msg = extractError(err);
       if (mountedRef.current) {
@@ -186,7 +193,7 @@ export function NotesPanel() {
         if (dirtyRef.current) void flushSave();
       }
     }
-  }, [doc.id]);
+  }, [doc.id, me.id]);
 
   const scheduleSave = useCallback(
     (json: JSONContent) => {
@@ -326,10 +333,19 @@ export function NotesPanel() {
       if (dirtyRef.current && latestDocRef.current) {
         const snapshot = latestDocRef.current;
         dirtyRef.current = false;
-        void saveDocumentNote(doc.id, snapshot).catch(() => undefined);
+        const overlay = beginOptimisticDocPatch(me.id, doc.id, {
+          has_note: !isNoteEmpty(snapshot),
+        });
+        void saveDocumentNote(doc.id, snapshot)
+          .then(() => {
+            overlay.settle();
+          })
+          .catch(() => {
+            overlay.rollback();
+          });
       }
     };
-  }, [doc.id, editor]);
+  }, [doc.id, editor, me.id]);
 
   // Flush dirty edits when the browser tab hides or closes.
   useEffect(() => {
@@ -339,8 +355,10 @@ export function NotesPanel() {
         window.clearTimeout(timerRef.current);
         timerRef.current = null;
       }
+      const snapshot = latestDocRef.current;
       dirtyRef.current = false;
-      saveDocumentNoteOnExit(doc.id, latestDocRef.current);
+      patchCachedLibraryDocument(me.id, doc.id, { has_note: !isNoteEmpty(snapshot) });
+      saveDocumentNoteOnExit(doc.id, snapshot);
     };
     const onVisibility = () => {
       if (document.visibilityState === "hidden") flushOnExit();
@@ -351,7 +369,7 @@ export function NotesPanel() {
       window.removeEventListener("pagehide", flushOnExit);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [doc.id]);
+  }, [doc.id, me.id]);
 
   // Place the cursor in the notebook as soon as it opens and finishes loading.
   useEffect(() => {

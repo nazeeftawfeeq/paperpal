@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef } from "react";
 import { useStage, useStageEvent, useStageState } from "@embedpdf/react/stage";
 
 import { saveReadingState, saveReadingStateOnExit, type ReadingState, type ZoomModeName } from "../../../lib/api";
+import { beginOptimisticDocPatch, patchCachedLibraryDocument } from "../../library/libraryCache";
 import { useViewer } from "../store";
 import { clampNumber as clamp, resolveInitialViewpoint } from "./viewerRoute";
 
@@ -32,14 +33,16 @@ export function ReadingPosition({
   onInitialPageApplied?: () => void;
 }) {
   const stage = useStage();
-  const { doc } = useViewer();
+  const { doc, me } = useViewer();
   const pageCount = useStageState((s) => s.pageCount);
   // Saving starts once the saved state has been applied (or there was none).
   const ready = useRef(false);
   const lastSaved = useRef<ReadingState | null>(null);
+  const lastPatchedPage = useRef<number | null>(null);
   const timer = useRef<number | undefined>(undefined);
   const userMoved = useRef(false);
   const saveLater = useRef<() => void>(() => undefined);
+  const syncPageNow = useRef<() => void>(() => undefined);
   const onInitialPageAppliedRef = useRef(onInitialPageApplied);
   useEffect(() => {
     onInitialPageAppliedRef.current = onInitialPageApplied;
@@ -95,9 +98,15 @@ export function ReadingPosition({
           if (initialPageIndex !== undefined) onInitialPageAppliedRef.current?.();
           // Nothing to restore, or the user got there first: keep where they are (moves made
           // before now weren't saved).
-          if (userMoved.current) saveLater.current();
+          if (userMoved.current) {
+            syncPageNow.current();
+            saveLater.current();
+          }
           return;
         }
+        // Restoring an already-saved spot shouldn't bump `last_read_at` in the cache unless
+        // the user actually moves; a deep link (?page=N) does update the cache immediately.
+        if (!target.fromDeepLink) lastPatchedPage.current = target.pageIndex;
         if (stage.getViewRotation() !== target.rotation) stage.setViewRotation(target.rotation);
         stage.goToPage(target.pageIndex, {
           behavior: "instant",
@@ -121,6 +130,18 @@ export function ReadingPosition({
     };
   }, [saved, stage, pageCount, initialPageIndex]);
 
+  const syncCachedPage = useCallback(() => {
+    const count = stage.getPageCount();
+    if (count === 0) return;
+    const pageIndex = clamp(stage.getViewpoint().anchor.pageIndex, 0, count - 1);
+    if (lastPatchedPage.current === pageIndex) return;
+    lastPatchedPage.current = pageIndex;
+    patchCachedLibraryDocument(me.id, doc.id, {
+      last_read_page: pageIndex + 1,
+      last_read_at: new Date().toISOString(),
+    });
+  }, [doc.id, me.id, stage]);
+
   const save = useCallback(
     (onExit = false) => {
       window.clearTimeout(timer.current);
@@ -128,14 +149,31 @@ export function ReadingPosition({
       const state = current();
       if (same(lastSaved.current, state)) return;
       lastSaved.current = state;
-      if (onExit) saveReadingStateOnExit(doc.id, state);
-      else
-        saveReadingState(doc.id, state).catch(() => {
+      lastPatchedPage.current = state.page_index;
+      const optimisticPatch = {
+        last_read_page: state.page_index + 1,
+        last_read_at: new Date().toISOString(),
+      };
+      if (onExit) {
+        patchCachedLibraryDocument(me.id, doc.id, optimisticPatch);
+        saveReadingStateOnExit(doc.id, state);
+        return;
+      }
+      const overlay = beginOptimisticDocPatch(me.id, doc.id, optimisticPatch);
+      saveReadingState(doc.id, state)
+        .then((savedState) => {
+          overlay.settle({
+            last_read_page: savedState.page_index + 1,
+            ...(savedState.updated_at ? { last_read_at: savedState.updated_at } : {}),
+          });
+        })
+        .catch(() => {
+          overlay.rollback();
           // Try again with the next change.
           lastSaved.current = null;
         });
     },
-    [current, doc.id, stage],
+    [current, doc.id, me.id, stage],
   );
   const saveSoon = useCallback(() => {
     if (!ready.current) return;
@@ -143,11 +181,18 @@ export function ReadingPosition({
     timer.current = window.setTimeout(() => save(), SAVE_AFTER_MS);
   }, [save]);
 
+  const onCameraChanged = useCallback(() => {
+    if (!ready.current) return;
+    syncCachedPage();
+    saveSoon();
+  }, [saveSoon, syncCachedPage]);
+
   useEffect(() => {
     saveLater.current = saveSoon;
-  }, [saveSoon]);
+    syncPageNow.current = syncCachedPage;
+  }, [saveSoon, syncCachedPage]);
 
-  useStageEvent((s) => s.onCameraChanged, saveSoon);
+  useStageEvent((s) => s.onCameraChanged, onCameraChanged);
   useStageEvent((s) => s.onSettingsChanged, saveSoon);
 
   // Leaving: the tab goes to the background or closes, or the viewer unmounts (back to the library).

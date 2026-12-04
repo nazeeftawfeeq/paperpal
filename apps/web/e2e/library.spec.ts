@@ -267,7 +267,7 @@ test.describe('Library (owner, seeded index)', () => {
     expect(await shownPage(page)).toBe(2)
 
     // Read on to page 3, then leave with the browser's Back (not the viewer's): the library shows
-    // the new page without a reload (it waits for the position saved on the way out).
+    // the new page immediately from the in-memory SWR cache and optimistic overlay.
     await page.evaluate(() => {
       type S = { goToPage(i: number, o?: { behavior?: string }): void }
       ;(window as unknown as { __ppTest: { stage: S } }).__ppTest.stage.goToPage(2, { behavior: 'instant' })
@@ -281,6 +281,111 @@ test.describe('Library (owner, seeded index)', () => {
     await page.goto(`/library/f/${s.folders.lab}`)
     await expect(rowOf(page, `doc:${s.documents.nested_shared}`)).toBeVisible()
     await expect(strip).toHaveCount(0)
+    expect(errors).toEqual([])
+  })
+
+  test('returning from the viewer renders the library instantly with zero skeletons and updated page while refresh is in flight', async ({ page }) => {
+    const errors = collectErrors(page)
+    const s = seed()
+    const id = s.documents.progress
+
+    // Start cleanly on page 2 so moving to page 3 leaves the seeded doc back on page 3.
+    const reset = await apiAs('owner', 'PUT', `/library/documents/${id}/reading-state/`, {
+      page_index: 1, position_x: 0, position_y: 0, zoom: 1, zoom_mode: 'automatic', rotation: 0,
+    })
+    expect(reset.status).toBe(200)
+
+    await openLibrary(page)
+    const strip = page.getByTestId('continue-reading-strip')
+    const card = strip.getByRole('link', { name: new RegExp(TITLES.progress.replace(/[[\].]/g, '\\$&')) })
+    await expect(card).toContainText('p. 2 of 4')
+
+    await card.click()
+    await expect(page).toHaveURL(new RegExp(`/doc/${id}$`))
+    await waitForViewer(page)
+    expect(await shownPage(page)).toBe(2)
+
+    // Move to page 3 inside the viewer.
+    await page.evaluate(() => {
+      type S = { goToPage(i: number, o?: { behavior?: string }): void }
+      ;(window as unknown as { __ppTest: { stage: S } }).__ppTest.stage.goToPage(2, { behavior: 'instant' })
+    })
+    await expect.poll(() => shownPage(page)).toBe(3)
+
+    // Hold GET /library/index/ behind a manual gate so we deterministically inspect the warm
+    // cached render BEFORE the background refresh returns, and verify no regression AFTER.
+    let markIndexRequested!: () => void
+    let releaseIndex!: () => void
+    const indexRequested = new Promise<void>((resolve) => {
+      markIndexRequested = resolve
+    })
+    const indexGate = new Promise<void>((resolve) => {
+      releaseIndex = resolve
+    })
+
+    const indexPattern = '**/api/v1/library/index/'
+    await page.route(indexPattern, async (route: Route) => {
+      markIndexRequested()
+      await indexGate
+      await route.continue()
+    })
+
+    try {
+      const indexResponse = page.waitForResponse(
+        (res) => res.url().includes('/api/v1/library/index/') && res.status() === 200,
+      )
+      await viewerBack(page).click()
+      await expect(page).toHaveURL(/\/library$/)
+
+      // While GET /library/index/ is still pending: zero skeletons, real rows + updated page 3.
+      await indexRequested
+      await expect(page.locator('[aria-label="Loading library"]')).toHaveCount(0)
+      await expect(card).toContainText('p. 3 of 4')
+      await expect(rowOf(page, `doc:${id}`)).toContainText('p. 3/4')
+
+      // Release the delayed background refresh and confirm no stale-page regression afterward.
+      releaseIndex()
+      await indexResponse
+      await expect(page.locator('[aria-label="Loading library"]')).toHaveCount(0)
+      await expect(card).toContainText('p. 3 of 4')
+      await expect(rowOf(page, `doc:${id}`)).toContainText('p. 3/4')
+    } finally {
+      releaseIndex()
+      await page.unroute(indexPattern)
+    }
+
+    expect(errors).toEqual([])
+  })
+
+  test('returning from the viewer restores the library list scroll position', async ({ page }) => {
+    const errors = collectErrors(page)
+    await page.setViewportSize({ width: 1280, height: 320 })
+    await openLibrary(page)
+
+    const scroller = tableOf(page).locator('..')
+    // Scroll to the bottom so the last document row is visible in the viewport (avoiding
+    // Playwright auto-scrolling when clicking its title link).
+    const scrolledTop = await scroller.evaluate((el) => {
+      el.scrollTop = el.scrollHeight
+      return el.scrollTop
+    })
+    expect(scrolledTop).toBeGreaterThan(60)
+
+    const lastDocLink = tableOf(page).locator('[data-row-key^="doc:"]').last().getByRole('link').first()
+    await expect(lastDocLink).toBeVisible()
+    const scrollBeforeClick = await scroller.evaluate((el) => el.scrollTop)
+    expect(scrollBeforeClick).toBeGreaterThan(60)
+
+    await lastDocLink.click()
+    await expect(page).toHaveURL(/\/doc\/\d+$/)
+    await waitForViewer(page)
+
+    await viewerBack(page).click()
+    await expect(page).toHaveURL(/\/library$/)
+    await expect(page.locator('[aria-label="Loading library"]')).toHaveCount(0)
+
+    const restoredTop = await scroller.evaluate((el) => el.scrollTop)
+    expect(Math.abs(restoredTop - scrollBeforeClick)).toBeLessThanOrEqual(4)
     expect(errors).toEqual([])
   })
 

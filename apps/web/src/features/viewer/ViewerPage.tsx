@@ -24,6 +24,7 @@ import { useUser } from "../../contexts/useUser";
 import { usePageTitle } from "../../hooks/usePageTitle";
 import { COARSE_POINTER_QUERY, useTouchSelectionMode } from "../../hooks/useTouchSelectionMode";
 import ShareModal from "../library/components/ShareModal";
+import { patchCachedLibraryDocument } from "../library/libraryCache";
 import { ExportDialog } from "../export/ExportDialog";
 import { useExports } from "../export/useExports";
 import { effectiveStageDpr } from "./engine/dpr";
@@ -496,6 +497,24 @@ export default function ViewerPage() {
     return [{ name: docTitle, source }];
   }, [docId, docFile, docTitle]);
 
+  const currentUserId = currentUser?.id ?? null;
+  const handleDocumentUpdated = useCallback(
+    (updated: Document) => {
+      setDoc(updated);
+      if (currentUserId !== null) {
+        patchCachedLibraryDocument(currentUserId, updated.id, {
+          extracted_title: updated.extracted_title ?? "",
+          author: updated.author ?? "",
+          publication_year: updated.publication_year ?? null,
+          journal: updated.journal ?? "",
+          doi: updated.doi ?? "",
+          updated_at: updated.updated_at,
+        });
+      }
+    },
+    [currentUserId],
+  );
+
   if (error) {
     return (
       <Centered>
@@ -534,7 +553,7 @@ export default function ViewerPage() {
           readingState={readingState}
           initialPageIndex={initialPageIndex}
           onInitialPageApplied={handleInitialPageApplied}
-          onDocumentUpdated={setDoc}
+          onDocumentUpdated={handleDocumentUpdated}
           backUrl={backUrl}
         />
       </Viewer>

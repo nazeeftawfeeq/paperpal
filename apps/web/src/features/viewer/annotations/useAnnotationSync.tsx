@@ -43,6 +43,7 @@ import {
   type AnnotationComment,
 } from "../../../lib/api";
 import { useViewer } from "../store";
+import { patchCachedLibraryDocument } from "../../library/libraryCache";
 import {
   computeUnreadThreadIds,
   readSeenMap,
@@ -759,6 +760,12 @@ export function AnnotationSync({ children }: { children: ReactNode }) {
     },
     [markLocalMutation, bump, markSeenIds],
   );
+
+  // Sync settled annotation count into the cached library index so returning shows fresh badges.
+  useEffect(() => {
+    if (!isLoaded || loadError) return;
+    patchCachedLibraryDocument(me.id, doc.id, { annotation_count: rows.current.size });
+  }, [doc.id, isLoaded, loadError, me.id, version]);
 
   // Development only: the end-to-end tests (apps/web/e2e) drive the engine through this.
   useEffect(() => {

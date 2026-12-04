@@ -2,14 +2,23 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useUploadQueue } from "../../contexts/useUploadQueue";
 import { useUsage } from "../../contexts/UsageContext";
+import { useUser } from "../../contexts/useUser";
 import {
   getLibraryIndex,
-  readingSavesSettled,
   type IndexDocument,
   type IndexFolder,
   type LibraryIndex,
 } from "../../lib/api";
 import { apiErrorMessage } from "../../lib/errors";
+import {
+  commitLibraryIndex,
+  patchCachedLibraryDocument,
+  patchCachedLibraryFolder,
+  readCachedLibraryFetchedAt,
+  readCachedLibraryIndex,
+  removeCachedLibraryItems,
+  subscribeLibraryCache,
+} from "./libraryCache";
 
 const FOCUS_REFRESH_MIN_MS = 30_000;
 
@@ -31,59 +40,102 @@ function isAbortError(err: unknown): boolean {
 }
 
 /**
- * Owns the single constant-query `/api/v1/library/index/` snapshot.
+ * Owns the single constant-query `/api/v1/library/index/` snapshot with in-memory SWR caching.
  *
- * - Initial load shows `loading = true`; subsequent refreshes update silently.
+ * - Hydrates synchronously from `libraryCache` when returning from the viewer (zero skeletons).
+ * - Revalidates silently in the background; preserves warm cached data on background errors.
+ * - Subscribes to `libraryCache` so viewer optimistic patches/unmount flushes appear immediately.
  * - Throttled window-focus / tab-visibility refresh (at most once per 30 s, skipping hidden tabs).
  * - Automatically refreshes when `UploadQueueContext` signals a document is ready.
- * - Exposes instant local patchers (`patchDocument`, `patchFolder`) for optimistic UI updates.
+ * - Routes local patchers (`patchDocument`, `patchFolder`, `removeItemsLocally`) through the cache.
  */
 export function useLibraryIndex(): UseLibraryIndexResult {
+  const { currentUser } = useUser();
+  const userId = currentUser?.id ?? null;
   const { onReady } = useUploadQueue();
   const { refreshUsage } = useUsage();
 
-  const [index, setIndex] = useState<LibraryIndex | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [index, setIndex] = useState<LibraryIndex | null>(() => readCachedLibraryIndex(userId));
+  const [loading, setLoading] = useState<boolean>(() => readCachedLibraryIndex(userId) === null);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const hasLoadedRef = useRef(false);
-  const lastFetchedAtRef = useRef(0);
+  const hasLoadedRef = useRef(index !== null);
+  const lastFetchedAtRef = useRef(readCachedLibraryFetchedAt(userId));
+  const prevUserIdRef = useRef(userId);
   const seqRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
 
+  // Reset cleanly if the signed-in user changes while LibraryPage remains mounted.
+  useEffect(() => {
+    if (prevUserIdRef.current === userId) return;
+    prevUserIdRef.current = userId;
+    abortRef.current?.abort();
+    seqRef.current += 1;
+
+    const cached = readCachedLibraryIndex(userId);
+    hasLoadedRef.current = cached !== null;
+    lastFetchedAtRef.current = readCachedLibraryFetchedAt(userId);
+    setIndex(cached);
+    setLoading(cached === null);
+    setRefreshing(false);
+    setError(null);
+  }, [userId]);
+
+  // Subscribe to external cache updates (e.g. viewer unmount flushes and optimistic patches).
+  useEffect(() => {
+    if (userId === null) return;
+    const syncFromCache = () => {
+      const cached = readCachedLibraryIndex(userId);
+      if (!cached) return;
+      hasLoadedRef.current = true;
+      setIndex((prev) => (prev === cached ? prev : cached));
+      setLoading(false);
+    };
+    // Pick up any patch committed between render and this effect (e.g. ViewerPage unmount flushes).
+    syncFromCache();
+    return subscribeLibraryCache(syncFromCache);
+  }, [userId]);
+
   const refresh = useCallback(async (): Promise<LibraryIndex | null> => {
+    if (userId === null) return null;
+
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
     const seq = ++seqRef.current;
+    const fetchStartedAt = Date.now();
 
-    if (!hasLoadedRef.current) setLoading(true);
+    if (!hasLoadedRef.current) {
+      setLoading(true);
+      setError(null);
+    }
     setRefreshing(true);
-    setError(null);
 
     try {
-      // A position saved on the way back from the viewer must land first (see readingSavesSettled).
-      await readingSavesSettled();
-      if (seq !== seqRef.current) return null;
       const data = await getLibraryIndex(controller.signal);
       if (seq !== seqRef.current) return null;
+      const merged = commitLibraryIndex(userId, data, fetchStartedAt);
       hasLoadedRef.current = true;
-      lastFetchedAtRef.current = Date.now();
-      setIndex(data);
+      lastFetchedAtRef.current = readCachedLibraryFetchedAt(userId) || Date.now();
+      setIndex(merged);
+      setError(null);
       setLoading(false);
       setRefreshing(false);
-      return data;
+      return merged;
     } catch (err) {
       if (seq !== seqRef.current || isAbortError(err)) return null;
-      setError(apiErrorMessage(err, "Couldn't load your library. Please try again."));
+      // Preserve visible cached library on silent background revalidation failures.
+      if (!hasLoadedRef.current) {
+        setError(apiErrorMessage(err, "Couldn't load your library. Please try again."));
+      }
       setLoading(false);
       setRefreshing(false);
       return null;
     }
-  }, []);
+  }, [userId]);
 
-  // Initial fetch on mount + abort on unmount.
+  // Initial fetch on mount (or user change) + abort on unmount.
   useEffect(() => {
     void refresh();
     return () => {
@@ -119,34 +171,52 @@ export function useLibraryIndex(): UseLibraryIndexResult {
     };
   }, [refresh]);
 
-  const patchDocument = useCallback((id: number, patch: Partial<IndexDocument>) => {
-    setIndex((prev) => {
-      if (!prev) return prev;
-      let changed = false;
-      const documents = prev.documents.map((d) => {
-        if (d.id !== id) return d;
-        changed = true;
-        return { ...d, ...patch };
+  const patchDocument = useCallback(
+    (id: number, patch: Partial<IndexDocument>) => {
+      if (userId !== null && readCachedLibraryIndex(userId)) {
+        patchCachedLibraryDocument(userId, id, patch);
+        return;
+      }
+      setIndex((prev) => {
+        if (!prev) return prev;
+        let changed = false;
+        const documents = prev.documents.map((d) => {
+          if (d.id !== id) return d;
+          changed = true;
+          return { ...d, ...patch };
+        });
+        return changed ? { ...prev, documents } : prev;
       });
-      return changed ? { ...prev, documents } : prev;
-    });
-  }, []);
+    },
+    [userId],
+  );
 
-  const patchFolder = useCallback((id: number, patch: Partial<IndexFolder>) => {
-    setIndex((prev) => {
-      if (!prev) return prev;
-      let changed = false;
-      const folders = prev.folders.map((f) => {
-        if (f.id !== id) return f;
-        changed = true;
-        return { ...f, ...patch };
+  const patchFolder = useCallback(
+    (id: number, patch: Partial<IndexFolder>) => {
+      if (userId !== null && readCachedLibraryIndex(userId)) {
+        patchCachedLibraryFolder(userId, id, patch);
+        return;
+      }
+      setIndex((prev) => {
+        if (!prev) return prev;
+        let changed = false;
+        const folders = prev.folders.map((f) => {
+          if (f.id !== id) return f;
+          changed = true;
+          return { ...f, ...patch };
+        });
+        return changed ? { ...prev, folders } : prev;
       });
-      return changed ? { ...prev, folders } : prev;
-    });
-  }, []);
+    },
+    [userId],
+  );
 
   const removeItemsLocally = useCallback(
     ({ docIds, folderIds }: { docIds?: readonly number[]; folderIds?: readonly number[] }) => {
+      if (userId !== null && readCachedLibraryIndex(userId)) {
+        removeCachedLibraryItems(userId, { docIds, folderIds });
+        return;
+      }
       const docSet = docIds?.length ? new Set(docIds) : null;
       const folderSet = folderIds?.length ? new Set(folderIds) : null;
       if (!docSet && !folderSet) return;
@@ -159,7 +229,7 @@ export function useLibraryIndex(): UseLibraryIndexResult {
         };
       });
     },
-    [],
+    [userId],
   );
 
   return {

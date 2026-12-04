@@ -1,4 +1,6 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { clearLibraryCache } from "../features/library/libraryCache";
+import { clearDocumentDetailCache } from "../features/library/useDocumentDetail";
 import { ensureCsrfToken, me } from "../lib/api";
 import { isDemoUser } from "../lib/auth";
 import { UserContext, type User } from "./useUser";
@@ -8,9 +10,20 @@ export type { User } from "./useUser";
 export const UserProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
-  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [currentUser, setCurrentUserState] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<Error | null>(null);
+  const prevUserIdRef = useRef<number | null>(null);
+
+  const setCurrentUser = useCallback((next: User | null) => {
+    const nextId = next?.id ?? null;
+    if (prevUserIdRef.current !== null && prevUserIdRef.current !== nextId) {
+      clearLibraryCache();
+      clearDocumentDetailCache();
+    }
+    prevUserIdRef.current = nextId;
+    setCurrentUserState(next);
+  }, []);
 
   const fetchUser = useCallback(async (): Promise<User | null> => {
     try {
@@ -28,7 +41,7 @@ export const UserProvider: React.FC<{ children: React.ReactNode }> = ({
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [setCurrentUser]);
 
   useEffect(() => {
     void fetchUser();
