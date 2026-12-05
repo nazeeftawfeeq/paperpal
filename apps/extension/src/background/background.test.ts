@@ -245,6 +245,42 @@ describe('background service worker handlers', () => {
     expect(await storage.getToken()).toBeNull();
   });
 
+  it('opens the side panel in the sender window for the web app, and only for it', async () => {
+    mockChrome.sidePanel.open.mockClear();
+    const rejected = await handleExternalMessage(
+      { type: 'PAPERPAL_OPEN_SIDE_PANEL' },
+      { origin: 'https://evil.example', tab: { id: 3, windowId: 9 } } as chrome.runtime.MessageSender
+    );
+    expect(rejected).toEqual({ ok: false, error: 'Unauthorized origin.' });
+    expect(mockChrome.sidePanel.open).not.toHaveBeenCalled();
+
+    const pending = handleExternalMessage(
+      { type: 'PAPERPAL_OPEN_SIDE_PANEL' },
+      { origin: 'http://localhost:5173', tab: { id: 3, windowId: 9 } } as chrome.runtime.MessageSender
+    );
+    // Called synchronously, before the handler awaits anything (Chrome's user-action rule).
+    expect(mockChrome.sidePanel.open).toHaveBeenCalledWith({ windowId: 9 });
+    expect(await pending).toEqual({ ok: true });
+
+    mockChrome.sidePanel.open.mockRejectedValueOnce(
+      new Error('`sidePanel.open()` may only be called in response to a user gesture.')
+    );
+    const refused = await handleExternalMessage(
+      { type: 'PAPERPAL_OPEN_SIDE_PANEL' },
+      { origin: 'http://localhost:5173', tab: { id: 3, windowId: 9 } } as chrome.runtime.MessageSender
+    );
+    expect(refused).toEqual({
+      ok: false,
+      error: '`sidePanel.open()` may only be called in response to a user gesture.',
+    });
+
+    const noTab = await handleExternalMessage(
+      { type: 'PAPERPAL_OPEN_SIDE_PANEL' },
+      { origin: 'http://localhost:5173' } as chrome.runtime.MessageSender
+    );
+    expect(noTab.ok).toBe(false);
+  });
+
   it('computes getLibraryStats from cached /library/index/ without downloading full clips', async () => {
     await storage.setAuth('pp_ext_stats', null);
     fetchMock.mockResolvedValueOnce(

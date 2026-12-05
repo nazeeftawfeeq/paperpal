@@ -273,7 +273,7 @@ export async function extractTabData(tabId?: number): Promise<ExtractedPageData>
 }
 
 // ---------------------------------------------------------------------------
-// External message handler (`/connect-extension`)
+// External message handler (`/connect-extension` and the library's extension button)
 // ---------------------------------------------------------------------------
 
 export async function handleExternalMessage(
@@ -317,6 +317,24 @@ export async function handleExternalMessage(
         await invalidateAllCaches();
       }
       return { ok: true };
+    }
+
+    case 'PAPERPAL_OPEN_SIDE_PANEL': {
+      const windowId = sender.tab?.windowId;
+      if (typeof windowId !== 'number' || !chrome.sidePanel?.open) {
+        return { ok: false, error: 'No window to open the side panel in.' };
+      }
+      try {
+        // Called before this handler's first await: Chrome opens a side panel only while the
+        // click that sent the message still counts as a user action.
+        await chrome.sidePanel.open({ windowId });
+        return { ok: true };
+      } catch (error) {
+        return {
+          ok: false,
+          error: error instanceof Error ? error.message : 'Could not open the side panel.',
+        };
+      }
     }
 
     default:

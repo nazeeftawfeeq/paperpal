@@ -196,6 +196,10 @@ export type ExternalExtensionMessage =
     }
   | {
       type: 'PAPERPAL_EXTENSION_PING';
+    }
+  | {
+      // The web app's top-bar extension button, while connected: open the side panel.
+      type: 'PAPERPAL_OPEN_SIDE_PANEL';
     };
 
 export type ExternalExtensionResponse =
