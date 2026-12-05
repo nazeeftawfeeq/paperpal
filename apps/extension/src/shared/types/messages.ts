@@ -1,15 +1,55 @@
-// Extension message types for communication between components and web app
-import { User } from './api';
+// Typed internal, external, and content-script message contracts.
+import type {
+  CitationStyle,
+  ClipFromWebPayload,
+  InPagePillMode,
+  User,
+} from './api';
+
+export type PageKind =
+  | 'direct_pdf'
+  | 'academic_paper'
+  | 'article'
+  | 'general_web'
+  | 'restricted';
+
+export interface AcademicMetadata {
+  doi?: string;
+  arxivId?: string;
+  authors?: string[];
+  journal?: string;
+  volume?: string;
+  issue?: string;
+  pages?: string;
+  publisher?: string;
+  publicationYear?: number;
+  publicationDate?: string;
+  abstract?: string;
+  pdfUrl?: string;
+}
 
 export interface PageMetadata {
   url: string;
   title: string;
-  content: string;  // Extracted main text
+  content: string;
   metadata: {
     author?: string;
     description?: string;
     domain: string;
+    siteName?: string;
+    publishedDate?: string;
   };
+}
+
+export interface ExtractedPageData extends PageMetadata {
+  pageKind: PageKind;
+  canonicalUrl: string;
+  contentMarkdown: string;
+  excerpt: string;
+  readingTimeMinutes: number;
+  selection: string;
+  pdfUrl: string | null;
+  academic?: AcademicMetadata;
 }
 
 export interface CitationMetadata {
@@ -17,8 +57,17 @@ export interface CitationMetadata {
   title: string;
   author?: string;
   publicationDate?: string;
-  accessDate: string;
-  style: 'apa' | 'mla' | 'chicago' | 'ieee' | 'harvard' | 'bibtex';
+  publication_date?: string;
+  accessDate?: string;
+  access_date?: string;
+  style: CitationStyle;
+  journal?: string;
+  doi?: string;
+  volume?: string;
+  issue?: string;
+  pages?: string;
+  publisher?: string;
+  site_name?: string;
 }
 
 export interface AuthStatusData {
@@ -28,17 +77,96 @@ export interface AuthStatusData {
   offline?: boolean;
 }
 
-// Messages from popup/sidepanel to background
+export interface TabClassificationState {
+  tabId: number;
+  url: string;
+  pageKind: PageKind;
+  pdfUrl: string | null;
+  updatedAt: number;
+}
+
+export interface PillSettings {
+  mode: InPagePillMode;
+  mutedOrigins: string[];
+  isAuthenticated: boolean;
+}
+
+/**
+ * Pending side-panel intent handed off via `chrome.storage.session` when a right-click
+ * context menu or keyboard command opens or focuses the side panel.
+ */
+export type PendingSidePanelIntent =
+  | {
+      type: 'ask_selection';
+      text: string;
+      pageUrl?: string;
+      tabId?: number;
+      createdAt: number;
+    }
+  | {
+      type: 'search_selection';
+      text: string;
+      createdAt: number;
+    }
+  | {
+      type: 'save_page';
+      pageUrl?: string;
+      tabId?: number;
+      createdAt: number;
+    };
+
+export interface SavePdfRequest {
+  pdfUrl: string;
+  title: string;
+  pageUrl?: string;
+  folderId?: number | null;
+  author?: string;
+  academic?: AcademicMetadata;
+  tabId?: number;
+}
+
+export interface DuplicateCheckRequest {
+  url: string;
+  canonicalUrl?: string;
+  pdfUrl?: string | null;
+  title?: string;
+  doi?: string;
+  arxivId?: string;
+}
+
+export interface DuplicateMatchResult {
+  kind: 'document' | 'article';
+  id: number;
+  title: string;
+  folder: number | null;
+  matchedBy: 'doi' | 'arxiv' | 'url' | 'title';
+}
+
+// Messages from sidepanel / content scripts to the background service worker
 export type ExtensionMessage =
-  | { action: 'clipPage'; data: PageMetadata }
-  | { action: 'chatWithPage'; query: string; pageData: PageMetadata }
-  | { action: 'searchLibrary'; query: string }
-  | { action: 'generateCitation'; data: CitationMetadata }
-  | { action: 'openSidePanel' }
   | { action: 'getAuthStatus'; verify?: boolean }
   | { action: 'connectWithToken'; token: string }
   | { action: 'disconnect' }
-  | { action: 'getLibraryStats' };
+  | { action: 'getLibraryIndex'; force?: boolean }
+  | { action: 'invalidateLibraryCache' }
+  | { action: 'getUsage'; force?: boolean }
+  | { action: 'getLibraryStats' }
+  | { action: 'extractTab'; tabId?: number }
+  | { action: 'clipPage'; data: ClipFromWebPayload }
+  | { action: 'saveArticle'; data: ClipFromWebPayload }
+  | { action: 'saveCurrentTabArticle' }
+  | { action: 'savePdf'; data: SavePdfRequest }
+  | { action: 'checkDuplicate'; data: DuplicateCheckRequest }
+  | { action: 'quickSaveActiveTab'; tabId?: number }
+  | { action: 'searchLibrary'; query: string; folderId?: number | null }
+  | { action: 'chatWithPage'; query: string; pageData: PageMetadata; includeLibrary?: boolean }
+  | { action: 'generateCitation'; data: CitationMetadata }
+  | { action: 'openSidePanel'; intent?: PendingSidePanelIntent }
+  | { action: 'consumePendingIntent' }
+  | { action: 'reportTabClassification'; pageKind: PageKind; pdfUrl?: string | null }
+  | { action: 'getTabState'; tabId?: number }
+  | { action: 'getPillSettings' }
+  | { action: 'muteOrigin'; origin: string };
 
 // Messages from the PaperPal web app (/connect-extension) via chrome.runtime.sendMessage(EXTENSION_ID, ...)
 export type ExternalExtensionMessage =
@@ -60,12 +188,13 @@ export type ExternalExtensionResponse =
   | { ok: true; connected?: boolean }
   | { ok: false; error: string };
 
-// Messages to content script
+// Messages sent to the programmatic extraction content script (`src/content/extract.ts`)
 export type ContentScriptMessage =
   | { action: 'extractPageData' }
-  | { action: 'getSelection' };
+  | { action: 'getSelection' }
+  | { action: 'fetchPdfBytes'; url: string; maxBytes: number };
 
-// Generic message response type
-export type MessageResponse<T = any> =
+// Generic message response envelope
+export type MessageResponse<T = unknown> =
   | { success: true; data: T }
-  | { success: false; error: string };
+  | { success: false; error: string; code?: string };

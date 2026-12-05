@@ -1,5 +1,7 @@
-import { defineConfig, loadEnv } from 'vite';
+import { defineConfig } from 'vitest/config';
+import { loadEnv, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
 import { crx } from '@crxjs/vite-plugin';
 import baseManifest from './manifest.json';
 
@@ -57,7 +59,33 @@ function resolveHostPermissions(env: Record<string, string>): string[] {
   return [apiPattern, '<all_urls>'];
 }
 
+/**
+ * Resolves CRXJS `?script` asset imports (used with `chrome.scripting.executeScript`)
+ * when running under Vitest without the CRXJS Vite plugin.
+ */
+function vitestCrxScriptStub(): Plugin {
+  const VIRTUAL_PREFIX = '\0crx-script:';
+  return {
+    name: 'vitest-crx-script-stub',
+    enforce: 'pre',
+    resolveId(source) {
+      if (/\?script(&[a-z]+)?$/.test(source)) {
+        return `${VIRTUAL_PREFIX}${source}`;
+      }
+      return null;
+    },
+    load(id) {
+      if (id.startsWith(VIRTUAL_PREFIX)) {
+        const clean = id.slice(VIRTUAL_PREFIX.length).replace(/\?script(&[a-z]+)?$/, '');
+        return `export default ${JSON.stringify(`${clean}.js`)};`;
+      }
+      return null;
+    },
+  };
+}
+
 export default defineConfig(({ mode }) => {
+  const isTest = Boolean(process.env.VITEST);
   const env = loadEnv(mode, process.cwd(), '');
   const manifest = {
     ...baseManifest,
@@ -68,16 +96,14 @@ export default defineConfig(({ mode }) => {
   };
 
   return {
-    plugins: [
-      react(),
-      crx({ manifest: manifest as any }),
-    ],
+    plugins: isTest
+      ? [react(), vitestCrxScriptStub()]
+      : [react(), tailwindcss(), crx({ manifest: manifest as any })],
 
     build: {
       outDir: 'dist',
       rollupOptions: {
         input: {
-          popup: 'popup.html',
           sidepanel: 'sidepanel.html',
         },
       },
@@ -89,6 +115,13 @@ export default defineConfig(({ mode }) => {
       hmr: {
         port: 5174,
       },
+    },
+
+    test: {
+      include: ['src/**/*.test.{ts,tsx}'],
+      environment: 'jsdom',
+      setupFiles: ['./src/test/setup.ts'],
+      restoreMocks: true,
     },
   };
 });
