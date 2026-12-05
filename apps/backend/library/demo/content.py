@@ -4,7 +4,8 @@ culture, and future of video games — spanning illustrated reports, magazine-st
 history studies, player psychology, esports, and neural game engines — with sample annotations,
 notebook pages, cited AI conversations, three folders, and four part-read documents (so the
 library's folder tree, Continue reading strip, and cross-document semantic search shine on the
-first visit).
+first visit), plus three saved web articles, one per folder (``DEMO_ARTICLES``), for the Editorial
+Reader View and the All · Papers · Articles filter.
 
 Every document is published under a Creative Commons Attribution (CC BY 4.0) licence, so it may be
 copied with credit (the README's "Demo Library Attribution & License" section lists them). The PDFs
@@ -810,4 +811,178 @@ DEMO_PAPERS: tuple[DemoPaper, ...] = (
     ESPORTS_BODY_AND_BRAIN,
     DIFFUSION_GAME_ENGINES,
     IMMERSIVE_VIRTUAL_REALITY,
+)
+
+
+# ---------------------------------------------------------------------------
+# Saved web articles (one per folder)
+# ---------------------------------------------------------------------------
+#
+# Three essays from The Conversation, republished verbatim (images omitted) under its Creative
+# Commons Attribution-NoDerivatives 4.0 licence: never edit their words. Each article's Markdown is
+# in ``articles/<key>.md`` with the author credit at the top and The Conversation's republishing
+# line at the bottom, so seeding never depends on the live page.
+
+
+@dataclass(frozen=True)
+class RelatedPaper:
+    """A demo paper an article's sample answer drew on: opens at ``page`` from the reader's rail."""
+
+    paper_key: str  # a DemoPaper.key
+    page: int  # 1-based
+    excerpt: str  # word-for-word from that page
+
+
+@dataclass(frozen=True)
+class DemoArticleConversation:
+    """A sample page-chat exchange about an article (one RelatedPaper per paper, as the chat returns them)."""
+
+    question: str
+    answer: str  # Markdown, as the page chat writes it (no [n] marks: page chat doesn't number sources)
+    related: tuple[RelatedPaper, ...] = ()
+
+
+@dataclass(frozen=True)
+class DemoArticle:
+    key: str  # stable; names the Markdown file
+    url: str  # how the reset finds the seeded article (WebClip is unique per owner and url)
+    title: str
+    author: str
+    site_name: str
+    published_date: str  # YYYY-MM-DD, as the extension saves it
+    excerpt: str
+    summary: str  # written by hand, so neither seeding nor the reset asks the AI for one
+    licence: str
+    folder: tuple[str, ...] = ()
+    conversation: Optional[DemoArticleConversation] = None
+
+    @property
+    def markdown_file(self) -> str:
+        return f"{self.key}.md"
+
+    @property
+    def domain(self) -> str:
+        return self.url.split("://", 1)[-1].split("/", 1)[0]
+
+
+VIDEOGAME_PRESERVATION_ARTICLE = DemoArticle(
+    key="videogame-preservation",
+    url="https://theconversation.com/act-now-to-preserve-our-disappearing-videogame-culture-or-its-game-over-65922",
+    title="Act now to preserve our disappearing videogame culture – or it’s ‘game over’",
+    author="James Newman",
+    site_name="The Conversation",
+    published_date="2016-09-29",
+    excerpt="Videogaming’s rich cultural history is already being lost. We need to do more to save it.",
+    summary=(
+        "James Newman argues that videogames are vanishing as hardware goes out of production, online servers "
+        "shut down and storage media decay, and that emulation, the usual way to replay old games, runs into "
+        "copyright problems. Drawing on the National Videogame Arcade's History of Videogames in 100 Objects, he "
+        "shows how a bootleg cassette inlay and Jet Set Willy's copy-protection card keep the cultural context "
+        "that game code alone can't."
+    ),
+    licence="CC BY-ND 4.0",
+    folder=(HISTORY_AND_CRAFT,),
+    conversation=DemoArticleConversation(
+        question="Newman says videogames disappear all the time. What does the reissue survey in my library add?",
+        answer=(
+            "Newman makes the **qualitative** case: game systems go out of production, servers for online games "
+            "shut down, and the data on chips, floppy disks and CDs decays, while emulation, the main way to play "
+            "old games again, runs into copyright on the original code. He also argues that playing isn't "
+            "enough: a hand-drawn bootleg cassette inlay or *Jet Set Willy*'s copy-protection card carries "
+            "cultural context the code can't.\n\n"
+            "The **Survey of the Video Game Reissue Market** in your library puts numbers on the loss:\n\n"
+            "- Only **13 percent** of classic video games published in the US are currently in release, "
+            "comparable to the survival rate of American silent-era films (14 percent).\n"
+            "- For games released before 1985, the reissue rate falls below **3 percent**.\n"
+            "- Digital storefronts are no safe harbour: 6.5 percent of the Game Boy library became unavailable "
+            "in any form when Nintendo's Wii U and 3DS Virtual Console stores closed in March 2023.\n\n"
+            "Read together, they show why commercial re-releases alone won't keep game history playable or "
+            "understood, which is Newman's case for preserving the data, paper and culture now."
+        ),
+        related=(
+            RelatedPaper(
+                "video-game-reissue-market", 9,
+                "Only 13 percent of classic video games published in the United States are currently in release. "
+                "This figure is comparable to the commercial availability of pre-World War II audio recordings "
+                "(10 percent or less) or the survival rate of American silent-era films (14 percent), two other "
+                "mediums at risk.",
+            ),
+        ),
+    ),
+)
+
+LOOT_BOXES_ARTICLE = DemoArticle(
+    key="loot-boxes-or-gambling",
+    url=(
+        "https://theconversation.com/"
+        "gaming-or-gambling-study-shows-almost-half-of-loot-boxes-in-video-games-constitute-gambling-99013"
+    ),
+    title="Gaming or gambling: study shows almost half of loot boxes in video games constitute gambling",
+    author="Aaron Drummond, James Sauer",
+    site_name="The Conversation",
+    published_date="2018-06-28",
+    excerpt=(
+        "A study investigating the psychological effects of loot boxes in video games shows that such "
+        "mechanisms are similar to gambling."
+    ),
+    summary=(
+        "Drummond and Sauer tested the loot boxes in 22 console and PC games released in 2016 and 2017 against "
+        "Mark Griffiths' five criteria for gambling and found that 45% met all five, although every game was "
+        "rated as appropriate for players under the age of consent for gambling. They favour industry "
+        "self-regulation and adding loot box mechanics to content warnings, without stigmatising games or gamers."
+    ),
+    licence="CC BY-ND 4.0",
+    folder=(PLAYERS_AND_INDUSTRY,),
+)
+
+AI_THAT_PLAYS_GAMES_ARTICLE = DemoArticle(
+    key="ai-that-plays-games",
+    url="https://theconversation.com/why-tech-giants-are-investing-millions-in-ai-that-can-play-video-games-84151",
+    title="Why tech giants are investing millions in AI that can play video games",
+    author="Peter Cowling",
+    site_name="The Conversation",
+    published_date="2017-10-30",
+    excerpt=(
+        "AI just beat a top human professional in the game Dota 2, but the technology could help with much "
+        "bigger strategic problems."
+    ),
+    summary=(
+        "Peter Cowling explains why OpenAI's Dota 2 bot, which taught itself by deep reinforcement learning over "
+        "millions of games against itself, matters: it beat top professionals in a fast real-time game, if only "
+        "one-on-one with a single character. Esports give tech giants a clear, public measure of progress, and "
+        "the same learned strategies could one day inform decisions in business or government, with humans "
+        "still in the loop."
+    ),
+    licence="CC BY-ND 4.0",
+    folder=(FUTURE_OF_GAMES,),
+    conversation=DemoArticleConversation(
+        question="How does the self-taught Dota 2 bot relate to GameNGen's neural DOOM in my library?",
+        answer=(
+            "Both start from **reinforcement learning agents that learn by playing**, but they use them for "
+            "different ends.\n\n"
+            "- **OpenAI's Dota 2 bot** (this article) began with only rudimentary knowledge of strategy and "
+            "played against itself millions of times, learning to tell moves that lead to victory from bad "
+            "ones. The goal was to *win*, and it beat professionals such as Dendi one-on-one.\n"
+            "- **GameNGen** uses an RL agent as a *data source*: first the agent learns to play DOOM and its "
+            "sessions are recorded, then a diffusion model is trained to produce the next frame from past "
+            "frames and actions. The result runs at **20 frames per second**, and human raters picked the real "
+            "game only 50% of the time on short clips.\n\n"
+            "Cowling notes that designers want AI that makes games more fun, not just AI that wins. GameNGen "
+            "points somewhere further: an AI that doesn't play the game but *is* the game engine."
+        ),
+        related=(
+            RelatedPaper(
+                "diffusion-game-engines", 1,
+                "GameNGen is trained in two phases: (1) an RL-agent learns to play the game and the training "
+                "sessions are recorded, and (2) a diffusion model is trained to produce the next frame, "
+                "conditioned on the sequence of past frames and actions.",
+            ),
+        ),
+    ),
+)
+
+DEMO_ARTICLES: tuple[DemoArticle, ...] = (
+    VIDEOGAME_PRESERVATION_ARTICLE,
+    LOOT_BOXES_ARTICLE,
+    AI_THAT_PLAYS_GAMES_ARTICLE,
 )
