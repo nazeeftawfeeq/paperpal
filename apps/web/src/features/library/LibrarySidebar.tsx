@@ -33,6 +33,7 @@ import {
 import { Tip } from "../../components/ui/tooltip";
 import { useUsage } from "../../contexts/UsageContext";
 import { useUser } from "../../contexts/useUser";
+import { useExtensionStatus } from "../../hooks/useExtensionStatus";
 import { cn } from "../../lib/utils";
 import { FolderTree, type FolderTreeActions } from "./FolderTree";
 import { useFolderTreeState } from "./folderTreeState";
@@ -62,6 +63,8 @@ function SidebarBody({
 }) {
   const { currentUser, isDemo } = useUser();
   const { usage } = useUsage();
+  // The shared demo account can't connect the extension, so it never asks.
+  const extensionStatus = useExtensionStatus(!isDemo);
 
   const activeFolderId = props.route.kind === "folder" ? props.route.folderId : null;
   const treeState = useFolderTreeState({
@@ -433,6 +436,7 @@ function SidebarBody({
         <Link
           to="/connect-extension"
           data-guide="library-extension"
+          data-extension-status={extensionStatus}
           onClick={() => onNavigateDone?.()}
           className={cn(
             navItemClass(false),
@@ -440,7 +444,16 @@ function SidebarBody({
           )}
         >
           <Puzzle className="size-4 shrink-0" aria-hidden />
-          <span className="truncate">Chrome extension</span>
+          <span className="min-w-0 flex-1 truncate">Chrome extension</span>
+          {extensionStatus === "connected" && (
+            <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-muted-foreground">
+              <span aria-hidden className="size-1.5 rounded-full bg-emerald-500" />
+              Connected
+            </span>
+          )}
+          {extensionStatus === "installed" && (
+            <span className="shrink-0 text-[11px] font-medium text-primary">Connect</span>
+          )}
         </Link>
       </div>
     </div>

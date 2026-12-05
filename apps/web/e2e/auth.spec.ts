@@ -185,6 +185,61 @@ test.describe('Auth — signed-in user & /connect-extension', () => {
     expect(errors).toEqual([])
   })
 
+  test('sidebar shows whether the extension in this browser is connected, and follows connect & revoke', async ({ page }) => {
+    const errors = collectErrors(page)
+    // Playwright's Chromium has no PaperPal extension: fake the part the page talks to
+    // (chrome.runtime.sendMessage to the pinned id), keeping its token in sessionStorage.
+    await page.addInitScript(() => {
+      const KEY = 'pp-e2e-fake-extension-token'
+      const runtime = {
+        lastError: undefined as undefined | { message: string },
+        sendMessage(_id: string, message: { type: string; token?: string; tokenPrefix?: string }, cb?: (r: unknown) => void) {
+          const token = sessionStorage.getItem(KEY)
+          let reply: unknown = { ok: false, error: 'Unknown external message type.' }
+          if (message.type === 'PAPERPAL_EXTENSION_PING') reply = { ok: true, connected: Boolean(token) }
+          if (message.type === 'PAPERPAL_EXTENSION_TOKEN' && message.token) {
+            sessionStorage.setItem(KEY, message.token)
+            reply = { ok: true }
+          }
+          if (message.type === 'PAPERPAL_EXTENSION_DISCONNECT') {
+            if (!message.tokenPrefix || !token || token.startsWith(message.tokenPrefix)) sessionStorage.removeItem(KEY)
+            reply = { ok: true }
+          }
+          setTimeout(() => cb?.(reply), 10)
+        },
+      }
+      ;(window as unknown as { chrome: unknown }).chrome = { runtime }
+    })
+
+    await page.goto('/library')
+    const footerLink = page.locator('[data-guide="library-extension"]')
+    await expect(footerLink).toHaveAttribute('data-extension-status', 'installed')
+    await expect(footerLink).toContainText('Connect')
+
+    // Connect from /connect-extension: the token reaches the (fake) extension
+    await footerLink.click()
+    await expect(page).toHaveURL(/\/connect-extension$/)
+    await page.getByRole('button', { name: /^connect extension$/i }).click()
+    await expect(page.getByRole('status')).toContainText(/your chrome extension is connected/i)
+
+    await page.getByRole('link', { name: /back to library/i }).click()
+    await expect(footerLink).toHaveAttribute('data-extension-status', 'connected')
+    await expect(footerLink).toContainText('Connected')
+
+    // A reload asks the extension again rather than trusting memory
+    await page.reload()
+    await expect(footerLink).toHaveAttribute('data-extension-status', 'connected')
+
+    // Revoking that connection disconnects the extension, and the sidebar follows
+    await footerLink.click()
+    await page.getByRole('button', { name: /revoke/i }).first().click()
+    await expect(page.getByText(/active connections/i)).toContainText('(0)')
+    await page.getByRole('link', { name: /back to library/i }).click()
+    await expect(footerLink).toHaveAttribute('data-extension-status', 'installed')
+
+    expect(errors).toEqual([])
+  })
+
   test('mints, lists, and revokes Chrome extension tokens on /connect-extension', async ({ page }) => {
     const errors = collectErrors(page)
     await page.goto('/connect-extension')

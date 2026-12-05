@@ -1,0 +1,136 @@
+/**
+ * Talking to the PaperPal Chrome extension from the web app through `chrome.runtime.sendMessage`
+ * (its manifest's `externally_connectable` lists this site). Chrome exposes `chrome.runtime` to a
+ * page only when an installed extension lists that page, so its absence means "not installed here"
+ * (or not Chrome). Nothing here touches the network: the extension answers from its own storage.
+ */
+
+/** Deterministic Chrome Extension ID derived from apps/extension/manifest.json "key". */
+const DEFAULT_EXTENSION_ID = "mmiklkblpnbgbfefbgdlojnmfmnbblip";
+export const EXTENSION_ID = (import.meta.env.VITE_EXTENSION_ID || DEFAULT_EXTENSION_ID).trim();
+
+/** How long to wait for the extension's answer before treating it as not installed. */
+const PING_TIMEOUT_MS = 1500;
+
+export interface ExtensionResponse {
+  ok?: boolean;
+  error?: string;
+  connected?: boolean;
+}
+
+export interface ChromeRuntime {
+  sendMessage?: (
+    extensionId: string,
+    message: unknown,
+    callback?: (response?: ExtensionResponse) => void,
+  ) => void;
+  lastError?: { message?: string };
+}
+
+export function getChromeRuntime(): ChromeRuntime | null {
+  if (typeof window === "undefined") return null;
+  const win = window as unknown as { chrome?: { runtime?: ChromeRuntime } };
+  return win.chrome?.runtime?.sendMessage ? win.chrome.runtime : null;
+}
+
+export interface SendResult {
+  delivered: boolean;
+  reason?: string;
+  response?: ExtensionResponse;
+}
+
+export function sendMessageToExtension(
+  payload: unknown,
+  runtime: ChromeRuntime | null = getChromeRuntime(),
+  extensionId: string = EXTENSION_ID,
+): Promise<SendResult> {
+  return new Promise((resolve) => {
+    if (!runtime?.sendMessage || !extensionId) {
+      resolve({ delivered: false, reason: "unavailable" });
+      return;
+    }
+    try {
+      runtime.sendMessage(extensionId, payload, (response) => {
+        if (runtime.lastError) {
+          resolve({ delivered: false, reason: runtime.lastError.message || "not_reachable" });
+          return;
+        }
+        if (response && response.ok === false) {
+          resolve({ delivered: false, reason: response.error || "rejected", response });
+          return;
+        }
+        resolve({ delivered: true, response });
+      });
+    } catch {
+      resolve({ delivered: false, reason: "exception" });
+    }
+  });
+}
+
+/**
+ * - `unknown`: not asked yet (render nothing extra)
+ * - `unavailable`: not installed in this browser, disabled, or not Chrome
+ * - `installed`: installed here but not connected to an account
+ * - `connected`: installed here and holding a connection token
+ */
+export type ExtensionStatus = "unknown" | "unavailable" | "installed" | "connected";
+
+export function statusFromPing(result: SendResult): ExtensionStatus {
+  if (!result.delivered) return "unavailable";
+  return result.response?.connected ? "connected" : "installed";
+}
+
+export async function pingExtension(
+  runtime: ChromeRuntime | null = getChromeRuntime(),
+  timeoutMs: number = PING_TIMEOUT_MS,
+): Promise<ExtensionStatus> {
+  if (!runtime) return "unavailable";
+  const timeout = new Promise<SendResult>((resolve) =>
+    setTimeout(() => resolve({ delivered: false, reason: "timeout" }), timeoutMs),
+  );
+  const result = await Promise.race([
+    sendMessageToExtension({ type: "PAPERPAL_EXTENSION_PING" }, runtime),
+    timeout,
+  ]);
+  return statusFromPing(result);
+}
+
+// ---------------------------------------------------------------------------
+// A tiny shared store so every view (sidebar, sheet, connect page) shows the same answer.
+// ---------------------------------------------------------------------------
+
+let currentStatus: ExtensionStatus = "unknown";
+let inFlight: Promise<ExtensionStatus> | null = null;
+const listeners = new Set<() => void>();
+
+export function getExtensionStatus(): ExtensionStatus {
+  return currentStatus;
+}
+
+export function setExtensionStatus(next: ExtensionStatus): void {
+  if (next === currentStatus) return;
+  currentStatus = next;
+  for (const listener of listeners) listener();
+}
+
+export function subscribeExtensionStatus(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+/** Ask the extension again (one request at a time) and publish the answer. */
+export function refreshExtensionStatus(): Promise<ExtensionStatus> {
+  if (!inFlight) {
+    inFlight = pingExtension()
+      .then((status) => {
+        setExtensionStatus(status);
+        return status;
+      })
+      .finally(() => {
+        inFlight = null;
+      });
+  }
+  return inFlight;
+}
