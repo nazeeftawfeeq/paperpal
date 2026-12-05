@@ -612,15 +612,16 @@ button.pp-citation::after {
 }
 
 /* Scroll-locked inline guide highlights (features/guide): attach directly to scrollable items
-   so they move natively at 60fps with zero JS scroll listeners or layout jitter. */
-[data-guide-active-step="demo-4-ai"] [data-guide="ai-citation"],
-[data-guide-active-step="demo-6-notes"] [data-guide="note-quote"] {
+   so they move natively at 60fps with zero JS scroll listeners or layout jitter. GuideOverlay sets
+   `data-guide-inline` on <html> to the active step's `inlineTarget`. */
+[data-guide-inline="ai-citation"] [data-guide="ai-citation"],
+[data-guide-inline="note-quote"] [data-guide="note-quote"] {
   outline: 2px solid color-mix(in oklch, var(--primary) 85%, transparent);
   outline-offset: 2px;
   border-radius: 0.375rem;
   box-shadow: 0 0 0 4px color-mix(in oklch, var(--primary) 18%, transparent);
 }
-[data-guide-active-step="demo-4-ai"] [data-guide="ai-citation"] {
+[data-guide-inline="ai-citation"] [data-guide="ai-citation"] {
   border-radius: 9999px;
 }
 
@@ -646,10 +647,6 @@ button.pp-citation::after {
 }
 .pp-arrow-beckon-y {
   animation: pp-beckon-y 4.8s ease-in-out 1.8s infinite;
-}
-.pp-demo-sheen {
-  transform: translateX(-140%) skewX(-20deg);
-  animation: pp-sheen-sweep 4.8s ease-in-out 1.8s infinite;
 }
 @keyframes pp-ink-draw {
   to {
@@ -693,21 +690,6 @@ button.pp-citation::after {
     transform: translateY(-2.5px);
   }
 }
-@keyframes pp-sheen-sweep {
-  0%,
-  78% {
-    transform: translateX(-140%) skewX(-20deg);
-    opacity: 0;
-  }
-  82% {
-    opacity: 1;
-  }
-  96%,
-  100% {
-    transform: translateX(260%) skewX(-20deg);
-    opacity: 0;
-  }
-}
 @media (prefers-reduced-motion: reduce) {
   .pp-draw-stem,
   .pp-draw-head {
@@ -719,12 +701,8 @@ button.pp-citation::after {
     animation: none !important;
   }
   .pp-arrow-beckon-x,
-  .pp-arrow-beckon-y,
-  .pp-demo-sheen {
+  .pp-arrow-beckon-y {
     animation: none !important;
-  }
-  .pp-demo-sheen {
-    display: none !important;
   }
 }
 

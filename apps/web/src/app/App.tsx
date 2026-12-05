@@ -71,7 +71,7 @@ function ShellBanners() {
               <span className="font-medium">Demo mode</span>
               <span className="text-muted-foreground">
                 {" "}
-                — 9 pre-loaded reads on the history, craft &amp; future of video games (resets nightly; uploads &amp; sharing disabled).
+                — 9 papers &amp; 3 articles on the history, craft &amp; future of video games (resets nightly; uploads &amp; sharing disabled).
               </span>
             </p>
           </div>

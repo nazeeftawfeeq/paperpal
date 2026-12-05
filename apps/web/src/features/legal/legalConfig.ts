@@ -11,9 +11,7 @@ export const PRIVACY_LAST_UPDATED = "2026-12-05";
 
 export const CONTACT_EMAIL = (import.meta.env.VITE_CONTACT_EMAIL || "hello@nazeef.dev").trim();
 
-export const GITHUB_REPO_URL = (
-  import.meta.env.VITE_GITHUB_REPO_URL || "https://github.com/nazeeftawfeeq/paperpal"
-).trim();
+export { GITHUB_REPO_URL } from "../../lib/links";
 
 /** The demo button shows a Cloudflare Turnstile check only when a site key is configured. */
 export const TURNSTILE_ENABLED = Boolean((import.meta.env.VITE_TURNSTILE_SITE_KEY || "").trim());

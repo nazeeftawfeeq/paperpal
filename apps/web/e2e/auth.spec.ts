@@ -51,7 +51,7 @@ test.describe('Auth — unauthenticated, login & demo flows', () => {
 
     // Below-the-fold editorial sections are rendered cleanly with zero horizontal overflow
     await expect(page.getByRole('heading', { name: /three quiet steps/i })).toBeVisible()
-    await expect(page.getByRole('heading', { name: /nine open-access reads/i })).toBeVisible()
+    await expect(page.getByRole('heading', { name: /twelve open-licensed reads/i })).toBeVisible()
     await expect(page.getByRole('heading', { name: /built on real pdf standards/i })).toBeVisible()
     await expect(page.getByRole('heading', { name: /ready for a calmer reading workflow/i })).toBeVisible()
     const desktopOverflow = await page.evaluate(() => {
@@ -124,7 +124,7 @@ test.describe('Auth — unauthenticated, login & demo flows', () => {
     await page.getByRole('button', { name: /try the demo/i }).click()
     await expect(page).toHaveURL(/\/library$/)
     await expect(page.getByTestId('demo-banner')).toContainText(
-      /9 pre-loaded reads on the history, craft & future of video games/i,
+      /9 papers & 3 articles on the history, craft & future of video games/i,
     )
 
     // Demo login auto-starts Beat 1 of the interactive guide while keeping /library URL clean
@@ -156,6 +156,9 @@ test.describe('Auth — unauthenticated, login & demo flows', () => {
     await expect(page).toHaveURL(/\/connect-extension$/)
     await expect(page.getByRole('alert')).toContainText(/demo account can't connect/i)
     await expect(page.getByRole('button', { name: /^connect extension$/i })).toHaveCount(0)
+    // ...but still says where to get the extension (GitHub Releases, unpacked zip)
+    await expect(page.getByTestId('install-extension-card')).toContainText(/load unpacked/i)
+    await expect(page.getByTestId('install-extension-download')).toHaveAttribute('href', /\/releases\/latest$/)
 
     // Go back to library and log out
     await page.getByRole('link', { name: /back to library/i }).click()
@@ -188,6 +191,8 @@ test.describe('Auth — signed-in user & /connect-extension', () => {
 
     await expect(page.getByRole('heading', { name: /connect chrome extension/i })).toBeVisible()
     await expect(page.getByText(/active connections/i)).toContainText('(0)')
+    await expect(page.getByTestId('install-extension-card')).toContainText(/chrome:\/\/extensions/i)
+    await expect(page.getByTestId('install-extension-download')).toHaveAttribute('target', '_blank')
 
     // Mint a connection token
     await page.getByRole('button', { name: /connect extension/i }).click()
