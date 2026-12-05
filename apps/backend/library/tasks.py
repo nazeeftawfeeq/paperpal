@@ -1096,10 +1096,15 @@ def reset_demo_account():
     for skipped in report.skipped:
         logger.warning(f"Demo reset: skipped {skipped}")
     logger.info(
-        f"Demo reset: {report.documents} papers, {report.annotations} annotations, "
+        f"Demo reset: {report.documents} papers, {report.articles} articles, {report.annotations} annotations, "
         f"{report.conversations} conversations"
     )
-    return {"documents": report.documents, "annotations": report.annotations, "skipped": len(report.skipped)}
+    return {
+        "documents": report.documents,
+        "articles": report.articles,
+        "annotations": report.annotations,
+        "skipped": len(report.skipped),
+    }
 
 
 def embed_web_clip(clip: WebClip) -> int:

@@ -3,19 +3,23 @@ Seed and reset the public demo account's library (specs: ai-cost-limits.md, "Dem
 
 ``seed_demo_library`` (``manage.py seed_demo``) downloads the papers in ``content.DEMO_PAPERS``,
 stores them as the demo user's documents and runs the normal processing pipeline on them
-(metadata, summary, embeddings, terms: a cent or two of AI), then calls ``reset_demo_content``.
-Run it again at any time: it only downloads and processes what is missing or unfinished.
+(metadata, summary, embeddings, terms: a cent or two of AI), saves the web articles in
+``content.DEMO_ARTICLES`` (from ``articles/<key>.md``, with hand-written summaries) and embeds
+them (a hundredth of a cent), then calls ``reset_demo_content``. Run it again at any time: it
+only downloads, processes and embeds what is missing or unfinished.
 
 ``reset_demo_content`` (also run nightly by ``tasks.reset_demo_account``) throws away whatever
 visitors changed (annotations, comments, tags, colour meanings, notebooks, reading positions,
-AI conversations, folders, renamed or moved papers) and puts the sample folder, reading
-positions, annotations, notebook pages and AI conversations back. It makes no AI calls and
-never downloads anything.
+AI conversations, folders, renamed or moved papers, articles they saved) and puts the sample
+folders, reading positions, annotations, notebook pages, articles and AI conversations back.
+The seeded articles and their search chunks are kept (found by their url), so it makes no AI
+calls and never downloads anything.
 """
 from __future__ import annotations
 
 import logging
 import math
+import re
 import uuid
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -46,11 +50,13 @@ from library.models import (
     ReadingState,
     Tag,
     WebClip,
+    WebClipChunk,
     WebClipShare,
 )
 from library.serializers import extract_tiptap_text
+from library.services import llm
 
-from .content import DEMO_PAPERS, NOTE_GAP, NOTE_SIZE, DemoPaper, Mark, Reading
+from .content import DEMO_ARTICLES, DEMO_PAPERS, NOTE_GAP, NOTE_SIZE, DemoArticle, DemoPaper, Mark, Reading
 from .geometry import PdfText, PhraseNotFound, Rect
 
 logger = logging.getLogger(__name__)
@@ -62,6 +68,7 @@ DOWNLOAD_TIMEOUT = 120
 USER_AGENT = "PaperPal-demo-seed/1.0 (downloads a few open-access papers once)"
 CLIENT_ID_NAMESPACE = uuid.UUID("6f1d3c55-1b5e-4a51-9d0e-2b8f3f7a9c10")
 SAMPLE_MODEL = "sample"  # AIConversation.ai_model of the seeded conversation: written by hand
+ARTICLES_DIR = Path(__file__).resolve().parent / "articles"  # <DemoArticle.key>.md
 
 
 class DemoSeedError(RuntimeError):
@@ -77,7 +84,8 @@ class ResetReport:
     notes: int = 0
     folders: int = 0
     reading_states: int = 0
-    skipped: list[str] = field(default_factory=list)  # marks whose words weren't found
+    articles: int = 0
+    skipped: list[str] = field(default_factory=list)  # marks whose words weren't found, ...
 
 
 def demo_user():
@@ -102,6 +110,12 @@ def demo_documents(user) -> dict[str, Document]:
         if key and key not in found:
             found[key] = document
     return found
+
+
+def demo_articles(user) -> dict[str, WebClip]:
+    """The demo user's seeded articles by article key (matched by url)."""
+    keys = {article.url: article.key for article in DEMO_ARTICLES}
+    return {keys[clip.url]: clip for clip in WebClip.objects.filter(owner=user, url__in=keys)}
 
 
 # ---------------------------------------------------------------------------
@@ -213,9 +227,9 @@ def seed_demo_library(
     log: Callable[[str], None] = logger.info,
 ) -> ResetReport:
     """
-    Make sure the demo user has every paper in ``DEMO_PAPERS``, processed, then reset its
-    sample content (the report is the reset's). Seeded documents of papers no longer listed
-    are deleted.
+    Make sure the demo user has every paper in ``DEMO_PAPERS``, processed, and every article in
+    ``DEMO_ARTICLES``, embedded, then reset its sample content (the report is the reset's).
+    Seeded documents of papers no longer listed, and articles not listed, are deleted.
     """
     papers_dir = Path(papers_dir or settings.DEMO_PAPERS_DIR)
     user = get_or_create_demo_user()
@@ -234,7 +248,158 @@ def seed_demo_library(
         if reprocess or needs_processing(document):
             log(f"Processing {paper.title!r} (AI: metadata, summary, embeddings, terms)")
             process_now(document)
+    seed_demo_articles(user, reembed=reprocess, log=log)
     return reset_demo_content(user)
+
+
+# ---------------------------------------------------------------------------
+# Articles
+# ---------------------------------------------------------------------------
+
+_IMAGE_OR_LINK = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
+
+
+def article_markdown(article: DemoArticle) -> str:
+    """The article's stored Markdown (``articles/<key>.md``)."""
+    path = ARTICLES_DIR / article.markdown_file
+    try:
+        return path.read_text(encoding="utf-8").strip() + "\n"
+    except OSError as exc:
+        raise DemoSeedError(f"Can't read the demo article {article.key!r} from {path}: {exc}") from exc
+
+
+def markdown_to_text(markdown: str) -> str:
+    """Plain text for ``WebClip.extracted_text`` (what page chat reads and embeddings are made from)."""
+    blocks = []
+    for block in re.split(r"\n\s*\n", markdown):
+        lines = []
+        for line in block.splitlines():
+            line = line.strip()
+            if not line or re.fullmatch(r"[-*_]{3,}", line):
+                continue
+            line = re.sub(r"^#{1,6}\s+", "", line)
+            line = re.sub(r"^>\s?", "", line)
+            line = _IMAGE_OR_LINK.sub(r"\1", line)
+            line = line.replace("**", "").replace("*", "")
+            lines.append(line)
+        if lines:
+            blocks.append("\n".join(lines))
+    return "\n\n".join(blocks)
+
+
+def article_fields(article: DemoArticle, markdown: str) -> dict:
+    """The ``WebClip`` fields the seeded article has (all but its owner, url and folder)."""
+    text = markdown_to_text(markdown)
+    return {
+        "title": article.title[:500],
+        "author": article.author[:500],
+        "domain": article.domain[:200],
+        "site_name": article.site_name[:200],
+        "published_date": article.published_date[:32],
+        "excerpt": article.excerpt[:600],
+        "summary": article.summary,
+        "content_markdown": markdown,
+        "extracted_text": text,
+        "reading_time_minutes": WebClip.compute_reading_time(text),
+        "processing_status": ProcessingStatus.COMPLETED,
+    }
+
+
+def embed_article(clip: WebClip, *, log: Callable[[str], None] = logger.info) -> bool:
+    """Chunk and embed a seeded article (AI cost: a few chunks). False if AI or embeddings are off."""
+    from library.tasks import embed_web_clip
+
+    if not settings.ENABLE_EMBEDDINGS:
+        log(f"Embeddings are off: {clip.title!r} is saved without AI search")
+        return False
+    try:
+        count = embed_web_clip(clip)
+    except llm.AIUnavailable as exc:
+        log(f"AI is unavailable ({exc.reason}): {clip.title!r} is saved without AI search; run seed_demo again later")
+        return False
+    log(f"Embedded {clip.title!r} ({count} chunks)")
+    return True
+
+
+def seed_demo_articles(user, *, reembed: bool = False, log: Callable[[str], None] = logger.info) -> None:
+    """
+    Save every article in ``DEMO_ARTICLES`` for ``user`` and embed the ones without chunks (or
+    whose text changed, or all of them with ``reembed``). The demo user's other articles go.
+    """
+    WebClip.objects.filter(owner=user).exclude(url__in=[a.url for a in DEMO_ARTICLES]).delete()
+    existing = demo_articles(user)
+    for article in DEMO_ARTICLES:
+        fields = article_fields(article, article_markdown(article))
+        clip = existing.get(article.key)
+        changed = False
+        if clip is None:
+            clip = WebClip.objects.create(owner=user, url=article.url, **fields)
+            log(f"Added the article {article.title!r}")
+        elif clip.extracted_text != fields["extracted_text"]:
+            for name, value in fields.items():
+                setattr(clip, name, value)
+            clip.has_embeddings = False
+            clip.save()
+            WebClipChunk.objects.filter(web_clip=clip).delete()  # made from the old text
+            changed = True
+            log(f"Updated the text of {article.title!r}")
+        if reembed or changed or not clip.has_embeddings or not clip.chunks.exists():
+            embed_article(clip, log=log)
+
+
+def _restore_articles(user, folders: dict[tuple[str, ...], Folder], documents: dict[str, Document], report: ResetReport) -> None:
+    """
+    Put each seeded article back as it was seeded (a missing one is saved again, without search
+    chunks until the next seed_demo) with its sample conversation. No AI calls.
+    """
+    existing = demo_articles(user)
+    for article in DEMO_ARTICLES:
+        try:
+            fields = article_fields(article, article_markdown(article))
+        except DemoSeedError as exc:
+            report.skipped.append(str(exc))
+            continue
+        fields["folder"] = folders.get(article.folder)
+        clip = existing.get(article.key)
+        if clip is None:
+            clip = WebClip.objects.create(owner=user, url=article.url, **fields)
+        else:
+            if clip.extracted_text != fields["extracted_text"]:
+                # Its chunks were made from other text: drop them until seed_demo embeds it again.
+                WebClipChunk.objects.filter(web_clip=clip).delete()
+                fields["has_embeddings"] = False
+            WebClip.objects.filter(pk=clip.pk).update(**fields, access_count=0)
+        if not WebClipChunk.objects.filter(web_clip=clip).exists():
+            report.skipped.append(f"article {article.key}: no search chunks (run seed_demo to embed it)")
+        report.articles += 1
+        conversation = article.conversation
+        if conversation is None:
+            continue
+        related = []
+        for item in conversation.related:
+            document = documents.get(item.paper_key)
+            if document is None:
+                report.skipped.append(f"article {article.key}: related paper {item.paper_key!r} isn't seeded")
+                continue
+            related.append({
+                "id": document.id,
+                "title": document.title,
+                "extracted_title": document.extracted_title,
+                "type": "document",
+                "similarity_score": 1.0,
+                "best_page": item.page,
+                "excerpt": item.excerpt,
+            })
+        AIConversation.objects.create(
+            web_clip=clip,
+            user=user,
+            user_question=conversation.question,
+            ai_response=conversation.answer,
+            related_documents=related,
+            ai_model=SAMPLE_MODEL,
+            token_count=0,
+        )
+        report.conversations += 1
 
 
 # ---------------------------------------------------------------------------
@@ -349,12 +514,12 @@ def _verify_sources(pdf: PdfText, paper: DemoPaper, report: ResetReport) -> None
             report.skipped.append(f"{paper.key} source [{number}]: {exc}")
 
 
-def _create_folders(user, papers, report: ResetReport) -> dict[tuple[str, ...], Folder]:
-    """Every folder ``papers`` are filed in (and their parents), by path."""
+def _create_folders(user, items, report: ResetReport) -> dict[tuple[str, ...], Folder]:
+    """Every folder ``items`` (papers and articles) are filed in (and their parents), by path."""
     folders: dict[tuple[str, ...], Folder] = {}
-    for paper in papers:
-        for depth in range(1, len(paper.folder) + 1):
-            path = paper.folder[:depth]
+    for item in items:
+        for depth in range(1, len(item.folder) + 1):
+            path = item.folder[:depth]
             if path not in folders:
                 folders[path] = Folder.objects.create(owner=user, name=path[-1], parent=folders.get(path[:-1]))
                 report.folders += 1
@@ -379,7 +544,8 @@ def _clear_visitor_changes(user) -> None:
     AnnotationComment.objects.filter(user=user).delete()
     for model in (Tag, ColorLabel, ReadingState, DocumentNote, AIConversation):
         model.objects.filter(user=user).delete()
-    WebClip.objects.filter(owner=user).delete()
+    # The seeded articles stay (with their search chunks, so the reset needs no AI); any other goes.
+    WebClip.objects.filter(owner=user).exclude(url__in=[a.url for a in DEMO_ARTICLES]).delete()
     ExtensionToken.objects.filter(user=user).delete()
     # Nothing may be shared with or by the demo account (every visitor would see it).
     DocumentShare.objects.filter(user=user).delete()
@@ -389,6 +555,7 @@ def _clear_visitor_changes(user) -> None:
     FolderShare.objects.filter(folder__owner=user).delete()
     WebClipShare.objects.filter(web_clip__owner=user).delete()
     Document.objects.filter(owner=user).update(folder=None)
+    WebClip.objects.filter(owner=user).update(folder=None)  # deleting a folder deletes its articles
     Folder.objects.filter(owner=user).delete()
 
 
@@ -405,7 +572,7 @@ def reset_demo_content(user=None) -> Optional[ResetReport]:
     documents = demo_documents(user)
     with transaction.atomic():
         _clear_visitor_changes(user)
-        folders = _create_folders(user, [p for p in DEMO_PAPERS if p.key in documents], report)
+        folders = _create_folders(user, [p for p in DEMO_PAPERS if p.key in documents] + list(DEMO_ARTICLES), report)
         for paper in DEMO_PAPERS:
             document = documents.get(paper.key)
             if document is None:
@@ -444,6 +611,7 @@ def reset_demo_content(user=None) -> Optional[ResetReport]:
                     document=document, user=user, content=content, content_text=extract_tiptap_text(content),
                 )
                 report.notes += 1
+        _restore_articles(user, folders, documents, report)
     return report
 
 

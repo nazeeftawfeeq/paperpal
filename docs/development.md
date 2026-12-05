@@ -46,7 +46,7 @@ Seed the demo account (optional — powers **Try the demo** on `/login`):
 python manage.py seed_demo
 ```
 
-This downloads nine open-access CC BY 4.0 documents on the history, craft, and future of video games into `apps/backend/demo-papers/` (gitignored), runs the processing pipeline (~$0.02 of AI total), and creates sample annotations, notebook pages, cited AI conversations, three thematic folders (`History & Craft`, `Players & Industry`, `Future of Games`) alongside two root documents, and four part-read documents (so the folder tree, Continue reading strip, and cross-document search shine on the first visit). Re-running finishes only what is missing and deletes previously seeded demo papers no longer in `DEMO_PAPERS`; `--reset-only` resets sample content with zero AI calls or downloads, and `--reprocess` re-runs the pipeline.
+This downloads nine open-access CC BY 4.0 documents on the history, craft, and future of video games into `apps/backend/demo-papers/` (gitignored), runs the processing pipeline (~$0.02 of AI total), saves three CC BY-ND 4.0 web articles from The Conversation (one per folder, embedded for search), and creates sample annotations, notebook pages, cited AI conversations, three thematic folders (`History & Craft`, `Players & Industry`, `Future of Games`) alongside two root documents, and four part-read documents (so the folder tree, Continue reading strip, and cross-document search shine on the first visit). Re-running finishes only what is missing and deletes previously seeded demo papers no longer in `DEMO_PAPERS`; `--reset-only` resets sample content with zero AI calls or downloads, and `--reprocess` re-runs the pipeline.
 
 ### 2. Web App (`apps/web`)
 
@@ -221,7 +221,7 @@ npm run build
 
 ### Useful Backend Management Commands
 
-- `python manage.py seed_demo [--reset-only] [--reprocess]` — seed or reset the public demo library.
+- `python manage.py seed_demo [--reset-only] [--reprocess]` — seed or reset the public demo library (9 papers and 3 web articles).
 - `python manage.py eval_models [--dry-run] [--models a/x,b/y] [--questions N]` — benchmark candidate chat models on the app's own prompts over 3 arXiv papers and write `eval-results/<timestamp>/report.md`.
 - `python manage.py reembed [--dry-run] [--all] [--user-id N]` — rebuild `pgvector` embeddings after changing `EMBED_MODEL`.
 - `python manage.py cleanup_orphaned_documents --dry-run` — inspect or remove orphaned storage objects.
