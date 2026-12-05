@@ -114,7 +114,7 @@ jobs:
         run: npm run build
 
   extension:
-    name: Extension (build & artifact)
+    name: Extension (test, build & artifact)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -134,10 +134,13 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Unit tests
+        run: npm test
+
       - name: Type-check and build
         run: npm run build
 
-      - name: Verify pinned manifest key and externally_connectable
+      - name: Verify manifest (ID, externally_connectable, side panel)
         run: |
           node -e '
             const fs = require("fs");
@@ -152,7 +155,20 @@ jobs:
             if (!m.externally_connectable?.matches?.length) {
               throw new Error("dist/manifest.json is missing externally_connectable.matches");
             }
-            console.log("Verified extension ID:", id, "externally_connectable:", m.externally_connectable.matches);
+            if (!m.side_panel?.default_path) {
+              throw new Error("dist/manifest.json is missing side_panel.default_path");
+            }
+            if (m.action?.default_popup) {
+              throw new Error("dist/manifest.json must not define action.default_popup (Side-Panel-First)");
+            }
+            console.log(
+              "Verified extension ID:",
+              id,
+              "side_panel:",
+              m.side_panel.default_path,
+              "externally_connectable:",
+              m.externally_connectable.matches
+            );
           '
 
       - name: Upload extension zip artifact

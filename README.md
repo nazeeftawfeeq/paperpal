@@ -34,7 +34,7 @@
 - **Grounded Hybrid RAG & Voice Q&A** — 1024-d `pgvector` HNSW + PostgreSQL full-text search fused with Reciprocal Rank Fusion (RRF) and quote-page anchoring. Answers stream over SSE with inline `[n]` citations that scroll to and flash the exact passage; voice questions transcribe via Groq Whisper primed with paper-specific technical terms.
 - **Private Notebook & Threaded Comments** — Lazy-loaded Tiptap rich-text notebook per paper with live embedded quote cards that jump back to the highlighted passage and Markdown export, alongside Figma-style margin comment pins with threaded replies and resolve/reopen for shared papers.
 - **Editable PDF Export & Local OCR** — `pikepdf` writes standards-compliant, editable PDF annotations (`/Highlight`, `/Underline`, `/StrikeOut`, `/Squiggly`, `/Ink`, `/Square`, `/FreeText`, `/Text` + `/Popup` with `/IRT` reply threads) plus optional watermarks. Scanned PDFs are OCR'd locally via OCRmyPDF v17 + `pypdfium2` + Tesseract with no Ghostscript, preserving selectable text layers at $0/page.
-- **Library, Sharing & Chrome MV3 Extension** — Nested materialised-path folders, concurrent single and byte-batched folder uploads with real progress/cancel, viewer/commenter sharing, BibTeX/APA/MLA/Chicago citations, and a Chrome MV3 side-panel extension with a pinned deterministic ID (`externally_connectable` token handoff, web clipping, and page chat).
+- **Library, First-Class Articles & Chrome MV3 Extension** — Nested materialised-path folders holding both PDFs and saved **Articles** (with a dedicated `Newsreader` **Editorial Reader View** at `/article/:id`, Light/Dark/Sepia themes, highlight-to-quote, and synced streaming AI chat), concurrent single and byte-batched folder uploads with real progress/cancel, viewer/commenter sharing, and instant 6-style citations. The Side-Panel-First Chrome MV3 companion adds 1-click browser-session PDF capture (arXiv/PubMed/Google Scholar/direct PDFs with preserved academic metadata), a subtle Shadow-DOM save pill for papers & articles, streaming multi-turn/ephemeral page Q&A, and instant + semantic library search.
 - **Production Cost Guardrails & Privacy** — Per-call `UsageEvent` ledger, per-user daily/total quotas, site-wide daily USD circuit breaker, zero-retention OpenRouter provider routing (`data_collection: "deny"`), social-only OAuth with httpOnly cookies + CSRF, private Cloudflare R2 presigned URLs, and zero visitor tracking.
 
 ---
@@ -95,7 +95,7 @@ The static React SPA runs on Cloudflare Pages; the Django API, Celery worker/bea
 - **Empirical AI cost engineering:** Custom `manage.py eval_models` benchmark harness over arXiv papers (~$0.0006/paper processing), `data_collection: "deny"` routing, per-user quotas, and a site-wide daily USD circuit breaker that gracefully pauses AI while keeping reading and annotations online.
 - **Real PDF internals:** Headless PDFium WASM with page-space coordinate persistence, standards-compliant editable annotations written via `pikepdf`, and Ghostscript-free OCRmyPDF v17 + `pypdfium2`.
 - **Editorial design system & performance:** Unified Tailwind CSS v4 + shadcn/ui + OKLCH tokens across Light/Dark/Sepia with self-hosted variable Inter & Newsreader (zero third-party font requests), cutting the CSS bundle **−73.5%** (`329 kB → 87 kB`) with WCAG AA contrast verified across all themes.
-- **Testing discipline:** 760+ automated tests (431 Django + 224 Vitest + 113 Playwright e2e), a custom `PaperPalTestRunner` that blocks unmocked AI network calls, and `manage.py check --deploy` enforced on every push in CI.
+- **Testing discipline:** 1,000+ automated tests (456 Django + 348 web Vitest + 72 extension Vitest + 146 Playwright e2e), a custom `PaperPalTestRunner` that blocks unmocked AI network calls, and `manage.py check --deploy` enforced on every push in CI.
 
 ---
 
@@ -105,14 +105,14 @@ The static React SPA runs on Cloudflare Pages; the Django API, Celery worker/bea
 | :--- | :--- |
 | **Backend** | Python 3.13, Django 5.2, Django REST Framework, django-allauth (headless OAuth + cookie sessions), Celery 5.4 + Redis, PostgreSQL + `pgvector` (1024-d HNSW + FTS), OCRmyPDF v17 + `pypdfium2` + Tesseract, `pikepdf` + ReportLab, OpenRouter & Groq (OpenAI SDK), Cloudflare R2 (`django-storages`), Gunicorn + WhiteNoise, Sentry |
 | **Web App** | React 19, TypeScript 5.8 (strict), Vite 7, React Router 7, Tailwind CSS 4, shadcn/ui (`radix-ui`), EmbedPDF 3.4 (PDFium WASM), Tiptap 3, `cmdk`, `react-markdown`, `sonner`, self-hosted `@fontsource-variable/inter` & `newsreader`, Vitest, Playwright |
-| **Extension & Infra** | Chrome Manifest V3 (`@crxjs/vite-plugin`, React 19, pinned deterministic ID), Docker Compose (`home` / `vps` profiles), Cloudflare Pages & Tunnel, Tailscale CI/CD, GitHub Actions & GHCR |
+| **Extension & Infra** | Chrome Manifest V3 Side-Panel-First (`@crxjs/vite-plugin`, React 19, Tailwind CSS 4, `@mozilla/readability`, pinned deterministic ID, Vitest), Docker Compose (`home` / `vps` profiles), Cloudflare Pages & Tunnel, Tailscale CI/CD, GitHub Actions & GHCR |
 
 ---
 
 ## Getting Started
 
 - **Try it live:** Visit [paperpal.nazeef.dev](https://paperpal.nazeef.dev) and click **Try the demo** (or sign in with Google/GitHub).
-- **Install the Chrome Extension:** A packaged release is coming soon. For now, build it from source (see [docs/development.md](docs/development.md#3-chrome-extension-appsextension)), enable **Developer mode** at `chrome://extensions/`, click **Load unpacked** on `apps/extension/dist`, and click **Connect to PaperPal**.
+- **Install the Chrome Extension:** Build it from source (see [docs/development.md](docs/development.md#3-chrome-extension-appsextension)) — or grab the packaged zip from [GitHub Releases](https://github.com/nazeeftawfeeq/paperpal/releases) once `v1.0.0` is tagged — enable **Developer mode** at `chrome://extensions/`, click **Load unpacked** on `apps/extension/dist`, click the PaperPal toolbar icon (or press `Alt+Shift+P`) to open the Side Panel, and click **Connect PaperPal**.
 - **Local Development & Configuration:** See **[docs/development.md](docs/development.md)** for prerequisites, backend/web/extension setup, management commands (`seed_demo`, `eval_models`, `reembed`), environment variables, test suites, API overview, and troubleshooting.
 - **Production Deployment:** See **[deploy/README.md](deploy/README.md)** for the full Docker Compose, Cloudflare Tunnel/Caddy, Cloudflare Pages, R2, and backup runbook.
 

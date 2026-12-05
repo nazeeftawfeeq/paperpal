@@ -59,7 +59,7 @@ npm run dev                        # http://localhost:5173
 
 ### 3. Chrome Extension (`apps/extension`)
 
-The extension will be distributed as a zip on [GitHub Releases](https://github.com/nazeeftawfeeq/paperpal/releases) rather than the Chrome Web Store (the first release is coming soon; until then, build it from source below). Its `manifest.json` pins a public RSA `key` so every unpacked install receives the deterministic Extension ID `mmiklkblpnbgbfefbgdlojnmfmnbblip`, which enables strict CORS allowlisting and one-click token handoff from `/connect-extension`.
+The Side-Panel-First Chrome MV3 companion supports 1-click browser-session PDF capture (arXiv, PubMed, Google Scholar, direct PDFs with preserved academic metadata), a Shadow-DOM save pill for papers & articles, streaming multi-turn/ephemeral page Q&A synced with PaperPal's Editorial Reader View (`/article/:id`), instant + semantic library search, and instant 6-style citations. It is distributed as a zip on [GitHub Releases](https://github.com/nazeeftawfeeq/paperpal/releases) rather than the Chrome Web Store. Its `manifest.json` pins a public RSA `key` so every unpacked install receives the deterministic Extension ID `mmiklkblpnbgbfefbgdlojnmfmnbblip`, which enables strict CORS allowlisting and one-click token handoff from `/connect-extension`.
 
 **Build from source:**
 
@@ -67,10 +67,11 @@ The extension will be distributed as a zip on [GitHub Releases](https://github.c
 cd apps/extension
 npm install
 cp .env.example .env.local         # Optional: override VITE_API_BASE / VITE_WEB_URL
+npm test                           # Run Vitest unit & component suite
 npm run build
 ```
 
-Then open `chrome://extensions/`, enable **Developer mode**, click **Load unpacked**, select `apps/extension/dist`, and choose **Connect to PaperPal** from the toolbar popup.
+Then open `chrome://extensions/`, enable **Developer mode**, click **Load unpacked**, select `apps/extension/dist`, click the PaperPal toolbar icon (or press `Alt+Shift+P`) to open the Side Panel, and click **Connect PaperPal** (press `Alt+Shift+S` anytime to quick-save the active paper or article).
 
 A plain build talks to a local backend (`http://127.0.0.1:8000`). To use it with the live site instead, put these in `apps/extension/.env.local` before `npm run build`:
 
@@ -112,16 +113,18 @@ paperpal/
 │   │       ├── components/    # shadcn/ui primitives, PaperPalLogo, ThemeToggle
 │   │       ├── contexts/      # User, Theme, Usage, UploadQueue contexts
 │   │       ├── features/
+│   │       │   ├── article/   # Editorial Reader View (/article/:id), ArticleMarkdown, ArticleRightRail, citations
 │   │       │   ├── auth/      # LoginPage (editorial landing), ConnectExtensionPage
 │   │       │   ├── citations/ # CitationsModal + metadata editor
 │   │       │   ├── export/    # ExportDialog, ExportList, useExports
+│   │       │   ├── guide/     # Lazy-loaded interactive onboarding guide
 │   │       │   ├── legal/     # Public /privacy page
-│   │       │   ├── library/   # Modular tri-pane library, semantic search, UploadTray
+│   │       │   ├── library/   # Modular tri-pane library (papers + folder-filed articles), semantic search, UploadTray
 │   │       │   ├── settings/  # SettingsModal (profile, theme, delete account)
 │   │       │   └── viewer/    # EmbedPDF engine, annotations/, commands/, navigation/, panels/, shell/
 │   │       ├── hooks/         # useViewport, usePageTitle, etc.
 │   │       └── styles/        # Unified Tailwind CSS 4 + OKLCH tokens (app.css)
-│   └── extension/             # Chrome MV3 side panel, popup, content script, background worker
+│   └── extension/             # Side-Panel-First Chrome MV3 companion: sidepanel/, extract/, content/ (savePill + extract), background/, Vitest
 ├── deploy/                    # Production Docker Compose (home/vps), Caddyfile, backup script, runbook
 └── docs/                      # Developer documentation & README visual assets
 ```
@@ -176,7 +179,7 @@ Every provider call writes a `UsageEvent` row. Per-user quotas return HTTP `429`
 | --- | --- | --- |
 | `AI_ENABLED` / `AI_DAILY_BUDGET_USD` | Global AI kill switch and daily spend circuit breaker (`-1` disables) | `1` / `0.10` |
 | `UPLOADS_ENABLED` / `MAX_TOTAL_STORAGE_MB` | Global upload kill switch and total stored PDF cap | `1` / `8000` |
-| `QUOTA_AI_QUESTIONS_PER_DAY` / `QUOTA_VOICE_PER_DAY` / `QUOTA_CLIPS_PER_DAY` | Per-user daily AI, voice, and clip quotas | `30` / `15` / `10` |
+| `QUOTA_AI_QUESTIONS_PER_DAY` / `QUOTA_VOICE_PER_DAY` / `QUOTA_CLIPS_PER_DAY` | Per-user daily AI, voice, and article save quotas | `30` / `15` / `10` |
 | `QUOTA_DEMO_AI_QUESTIONS_PER_DAY` / `QUOTA_DEMO_VOICE_PER_DAY` | Shared demo account daily pools | `100` / `30` |
 | `DEMO_RESET_HOUR_UTC` / `DEMO_PAPERS_DIR` | Nightly demo reset hour (`-1` disables) and local PDF cache | `3` / `apps/backend/demo-papers` |
 | `QUOTA_MAX_DOCUMENTS` / `QUOTA_MAX_STORAGE_MB` / `QUOTA_OCR_PAGES` | Per-user document, storage, and lifetime OCR page limits | `15` / `100` / `100` |
@@ -210,6 +213,7 @@ npm run test:e2e
 
 # Extension
 cd apps/extension
+npm test
 npm run build
 ```
 
@@ -234,13 +238,14 @@ All REST endpoints live under `/api/v1/` (full routes in [apps/backend/library/u
 | `GET /api/v1/accounts/csrf/`, `GET/PATCH/DELETE /api/v1/accounts/me/`, `POST /api/v1/accounts/logout/` | Session auth, profile edit, account deletion |
 | `POST /api/v1/accounts/demo-login/`, `GET /api/v1/accounts/usage/` | Demo session and daily quota/usage summary |
 | `GET/POST/DELETE /api/v1/accounts/extension-token/` | Chrome extension bearer token lifecycle |
-| `GET /api/v1/library/index/` | The whole library (folders + papers, reading progress, marks) in a constant number of queries; the web library reads only this |
+| `GET /api/v1/library/index/` | The whole library (folders, papers, articles, reading progress, marks) in a constant number of queries; the web library and extension read this |
 | `GET/POST /api/v1/library/folders/`, `GET/POST /api/v1/library/documents/` | Folder tree and document library |
+| `POST /api/v1/library/documents/clip_from_web/`, `GET/PATCH/DELETE /api/v1/library/web-clips/` | Saved articles (with Markdown reader content, folders, sharing, and `chat_history`) |
 | `POST /api/v1/library/documents/bulk_upload/`, `GET /api/v1/library/documents/processing_statuses/` | Batch uploads and processing progress |
-| `POST /api/v1/library/documents/semantic_search/` | `pgvector` semantic search |
+| `POST /api/v1/library/documents/semantic_search/` | `pgvector` semantic search across papers & articles |
 | `GET/POST /api/v1/library/annotations/`, `.../comments/`, `.../resolve/` | PDF annotations and anchored comment threads |
 | `GET/PUT /api/v1/library/documents/{id}/note/`, `.../reading-state/` | Private Tiptap notebook and saved reading position |
-| `POST /api/v1/library/ai-conversations/ask_ai/`, `POST /api/v1/library/voice-query/` | Streaming RAG Q&A (SSE) and Whisper voice queries |
+| `POST /api/v1/library/ai-conversations/ask_ai/`, `.../chat_with_content/`, `POST /api/v1/library/voice-query/` | Streaming RAG & article Q&A (SSE, saved or ephemeral) and Whisper voice queries |
 | `POST /api/v1/library/documents/{id}/export/`, `GET /api/v1/library/exports/{task_id}/` | Async annotated PDF export |
 
 ---
