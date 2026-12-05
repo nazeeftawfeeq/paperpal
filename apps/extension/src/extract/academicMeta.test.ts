@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   extractArxivIdFromUrl,
+  extractEmbeddedPdfUrlFromHtml,
   extractPageMetadata,
   normalizeArxivId,
   normalizeDoi,
@@ -156,5 +157,37 @@ describe('academicMeta', () => {
     expect(normalizeDoi('not-a-doi')).toBeUndefined();
     expect(normalizeArxivId('arXiv:1706.03762v7')).toBe('1706.03762v7');
     expect(extractArxivIdFromUrl('https://arxiv.org/pdf/1706.03762v5.pdf')).toBe('1706.03762v5');
+  });
+
+  it('resolves Wiley /doi/pdf/ HTML wrappers to /doi/pdfdirect/ and unwraps embedded PDF iframes while skipping challenges', () => {
+    const wileyUrl = 'https://ietresearch.onlinelibrary.wiley.com/doi/pdf/10.1049/htl2.12039';
+
+    // Case 1: Wiley citation_pdf_url points to /doi/pdf/ wrapper -> rewritten to /doi/pdfdirect/
+    const wileyMetaDoc = parseHtml(`<html><head>
+      <meta name="citation_pdf_url" content="${wileyUrl}" />
+    </head><body></body></html>`);
+    expect(resolveAcademicPdfUrl(wileyUrl, wileyMetaDoc, wileyUrl)).toBe(
+      'https://ietresearch.onlinelibrary.wiley.com/doi/pdfdirect/10.1049/htl2.12039?download=true'
+    );
+
+    // Case 2: Embedded <iframe src="/doi/pdfdirect/..."> in DOM takes priority
+    const wileyFrameDoc = parseHtml(
+      `<html><body><iframe src="/doi/pdfdirect/10.1049/htl2.12039"></iframe></body></html>`
+    );
+    expect(resolveAcademicPdfUrl(wileyUrl, wileyFrameDoc, wileyUrl)).toBe(
+      'https://ietresearch.onlinelibrary.wiley.com/doi/pdfdirect/10.1049/htl2.12039'
+    );
+
+    // Case 3: Pure HTML 1-hop extractor works for IEEE stamp.jsp iframe & <embed type="application/pdf">
+    const ieeeHtml =
+      '<html><body><iframe src="https://ieeexplore.ieee.org/ielx7/6287639/10005208/10012345.pdf?tp=&amp;arnumber=10012345"></iframe></body></html>';
+    expect(
+      extractEmbeddedPdfUrlFromHtml(ieeeHtml, 'https://ieeexplore.ieee.org/stamp/stamp.jsp?arnumber=10012345')
+    ).toBe('https://ieeexplore.ieee.org/ielx7/6287639/10005208/10012345.pdf?tp=&arnumber=10012345');
+
+    // Case 4: Refuses to follow anti-bot / Cloudflare challenge HTML
+    const challengeHtml =
+      '<html><body><title>Just a moment...</title><div class="cf-turnstile"></div><iframe src="/doi/pdfdirect/10.1049/htl2.12039"></iframe></body></html>';
+    expect(extractEmbeddedPdfUrlFromHtml(challengeHtml, wileyUrl)).toBeNull();
   });
 });

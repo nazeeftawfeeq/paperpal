@@ -66,6 +66,7 @@ const ACADEMIC_PAPER_URL_PATTERNS: RegExp[] = [
   /^https?:\/\/zenodo\.org\/records?\/\d+/i,
   /^https?:\/\/journals\.plos\.org\/[^/]+\/article/i,
   /^https?:\/\/(?:www\.)?frontiersin\.org\/(?:journals\/[^/]+\/)?articles\//i,
+  /^https?:\/\/(?:[a-z0-9-]+\.)?onlinelibrary\.wiley\.com\/doi\//i,
 ];
 
 /** Exact or suffix hostnames that are web apps, search engines, social feeds, or stores — never articles. */

@@ -7,7 +7,7 @@
  * - Polls `/api/v1/library/documents/processing_statuses/?ids=<id>` until `completed`/`failed`,
  *   exposing `isDocumentOpenable(status)` from `metadata` stage onward.
  */
-import { normalizeDoi } from '../../extract/academicMeta';
+import { extractEmbeddedPdfUrlFromHtml, normalizeDoi } from '../../extract/academicMeta';
 import type {
   DocumentProcessingStatusItem,
   UploadedDocumentResponse,
@@ -219,11 +219,13 @@ function filenameFromContentDisposition(header: string | null): string | undefin
 /**
  * Fetch PDF bytes directly (e.g. from the background service worker with `<all_urls>`
  * host permission and `credentials: 'include'`) and verify `%PDF-` + size cap.
+ * Follows publisher HTML PDF-viewer wrappers (e.g. Wiley/IEEE iframes) up to 1 hop.
  */
 export async function fetchPdfBytesWithCredentials(
   pdfUrl: string,
   maxUploadMb: number = DEFAULT_MAX_UPLOAD_MB,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  depth = 0
 ): Promise<{ bytes: Uint8Array; filename?: string }> {
   const maxBytes = Math.max(1, maxUploadMb) * MB;
 
@@ -267,6 +269,15 @@ export async function fetchPdfBytesWithCredentials(
 
   const bytes = new Uint8Array(buffer);
   if (!hasPdfMagicHeader(bytes)) {
+    if (depth === 0) {
+      const htmlSnippet = new TextDecoder('utf-8', { fatal: false }).decode(
+        bytes.subarray(0, 65_536)
+      );
+      const embeddedUrl = extractEmbeddedPdfUrlFromHtml(htmlSnippet, response.url || pdfUrl);
+      if (embeddedUrl) {
+        return fetchPdfBytesWithCredentials(embeddedUrl, maxUploadMb, signal, 1);
+      }
+    }
     throw new PdfCaptureError('not_pdf', NOT_PDF_ERROR_MESSAGE);
   }
 
