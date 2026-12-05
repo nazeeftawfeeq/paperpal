@@ -26,6 +26,8 @@ from library.models import (
     ProcessingStatus,
     ReadingState,
     ShareRole,
+    WebClip,
+    WebClipShare,
 )
 from library.testing import make_pdf_bytes
 
@@ -158,6 +160,7 @@ class LibraryIndexTestCase(TestCase):
             "publication_year",
             "journal",
             "doi",
+            "url",
             "folder",
             "created_at",
             "updated_at",
@@ -388,9 +391,9 @@ class LibraryIndexTestCase(TestCase):
                 res_small = client.get(INDEX_URL)
         self.assertEqual(res_small.status_code, 200)
         small_queries = len(small_ctx)
-        self.assertEqual(small_queries, 4)
+        self.assertEqual(small_queries, 6)
 
-        # Add 15 more folders and 50 more documents (mix of owned & shared, annotations, notes, reading states)
+        # Add 15 more folders, 50 more documents, and 20 web clips (mix of owned & shared)
         for i in range(15):
             f = Folder.objects.create(owner=self.owner, name=f"ExtraFolder-{i}", parent=f1 if i % 2 else None)
             if i % 3 == 0:
@@ -410,13 +413,129 @@ class LibraryIndexTestCase(TestCase):
         for i in range(10):
             sdoc = self._make_doc(self.commenter, f"SharedExtra-{i}", folder=sf1)
             DocumentShare.objects.create(document=sdoc, user=self.owner, role=ShareRole.COMMENTER, created_by=self.commenter)
+        for i in range(15):
+            clip = WebClip.objects.create(
+                owner=self.owner,
+                folder=f1 if i % 2 else None,
+                url=f"https://example.com/article-{i}",
+                title=f"Owned Article {i}",
+                domain="example.com",
+                extracted_text="Some article prose " * 30,
+                content_markdown="# Heading\n\nSome article prose",
+                processing_status=ProcessingStatus.COMPLETED,
+            )
+            if i % 3 == 0:
+                WebClipShare.objects.create(web_clip=clip, user=self.commenter, role=ShareRole.VIEWER, created_by=self.owner)
+        for i in range(5):
+            sclip = WebClip.objects.create(
+                owner=self.commenter,
+                folder=sf1,
+                url=f"https://example.org/shared-{i}",
+                title=f"Shared Article {i}",
+                domain="example.org",
+                extracted_text="Shared article prose " * 20,
+                processing_status=ProcessingStatus.COMPLETED,
+            )
+            WebClipShare.objects.create(web_clip=sclip, user=self.owner, role=ShareRole.VIEWER, created_by=self.commenter)
 
         with mock.patch("django.core.files.storage.FileSystemStorage.url", side_effect=AssertionError("Must not sign URLs")):
             with CaptureQueriesContext(connection) as large_ctx:
                 res_large = client.get(INDEX_URL)
         self.assertEqual(res_large.status_code, 200)
         self.assertEqual(len(res_large.json()["documents"]), 52)
+        self.assertEqual(len(res_large.json()["web_clips"]), 20)
         self.assertEqual(len(large_ctx), small_queries)
+
+    def test_web_clips_in_index_visibility_and_payload_shape(self):
+        private_root = Folder.objects.create(owner=self.owner, name="Private")
+        shared_folder = Folder.objects.create(owner=self.owner, name="Shared", parent=private_root)
+        FolderShare.objects.create(
+            folder=shared_folder, user=self.viewer, role=ShareRole.VIEWER, created_by=self.owner
+        )
+
+        clip_in_shared = WebClip.objects.create(
+            owner=self.owner,
+            folder=shared_folder,
+            url="https://blog.example.com/post-1",
+            title="Post One",
+            author="Jane Doe",
+            domain="blog.example.com",
+            site_name="Example Blog",
+            published_date="2025-01-15",
+            excerpt="Short excerpt",
+            extracted_text="word " * 440,
+            content_markdown="# Post One\n\nBody",
+            processing_status=ProcessingStatus.COMPLETED,
+            has_embeddings=True,
+        )
+        clip_in_private_shared = WebClip.objects.create(
+            owner=self.owner,
+            folder=private_root,
+            url="https://blog.example.com/post-2",
+            title="Post Two",
+            domain="blog.example.com",
+            extracted_text="hello world",
+            processing_status=ProcessingStatus.COMPLETED,
+        )
+        clip_pending_shared = WebClip.objects.create(
+            owner=self.owner,
+            folder=shared_folder,
+            url="https://blog.example.com/post-3",
+            title="Post Pending",
+            domain="blog.example.com",
+            extracted_text="pending",
+            processing_status=ProcessingStatus.PENDING,
+        )
+        clip_private = WebClip.objects.create(
+            owner=self.owner,
+            folder=private_root,
+            url="https://blog.example.com/private",
+            title="Private Note",
+            domain="blog.example.com",
+            extracted_text="secret",
+            processing_status=ProcessingStatus.FAILED,
+        )
+
+        ws1 = WebClipShare.objects.create(
+            web_clip=clip_in_shared, user=self.viewer, role=ShareRole.VIEWER, created_by=self.owner
+        )
+        WebClipShare.objects.create(
+            web_clip=clip_in_private_shared, user=self.viewer, role=ShareRole.VIEWER, created_by=self.owner
+        )
+        WebClipShare.objects.create(
+            web_clip=clip_pending_shared, user=self.viewer, role=ShareRole.VIEWER, created_by=self.owner
+        )
+        share_ts = timezone.now() + timedelta(days=3)
+        WebClipShare.objects.filter(pk=ws1.pk).update(created_at=share_ts)
+
+        # Owner sees all 4 articles (including pending & failed) and payload omits heavy fields
+        owner_clips = {c["id"]: c for c in self._client_for(self.owner).get(INDEX_URL).json()["web_clips"]}
+        self.assertEqual(
+            set(owner_clips.keys()),
+            {clip_in_shared.id, clip_in_private_shared.id, clip_pending_shared.id, clip_private.id},
+        )
+        expected_clip_keys = {
+            "id", "url", "title", "author", "domain", "site_name", "published_date",
+            "excerpt", "reading_time_minutes", "folder", "created_at", "my_role",
+            "is_shared", "owner_name", "processing_status", "has_embeddings",
+        }
+        self.assertEqual(set(owner_clips[clip_in_shared.id].keys()), expected_clip_keys)
+        self.assertNotIn("extracted_text", owner_clips[clip_in_shared.id])
+        self.assertNotIn("content_markdown", owner_clips[clip_in_shared.id])
+        self.assertEqual(owner_clips[clip_in_shared.id]["reading_time_minutes"], 2)
+        self.assertTrue(owner_clips[clip_in_shared.id]["is_shared"])
+        self.assertFalse(owner_clips[clip_private.id]["is_shared"])
+
+        # Viewer sees only COMPLETED shared articles; private folder id is nulled
+        viewer_clips = {c["id"]: c for c in self._client_for(self.viewer).get(INDEX_URL).json()["web_clips"]}
+        self.assertEqual(set(viewer_clips.keys()), {clip_in_shared.id, clip_in_private_shared.id})
+        self.assertEqual(viewer_clips[clip_in_shared.id]["folder"], shared_folder.id)
+        self.assertEqual(
+            viewer_clips[clip_in_shared.id]["created_at"],
+            share_ts.isoformat().replace("+00:00", "Z"),
+        )
+        self.assertEqual(viewer_clips[clip_in_shared.id]["owner_name"], "Alice Researcher")
+        self.assertIsNone(viewer_clips[clip_in_private_shared.id]["folder"])
 
     def test_document_and_folder_viewsets_avoid_n_plus_1(self):
         root_folder = Folder.objects.create(owner=self.owner, name="Root-0")

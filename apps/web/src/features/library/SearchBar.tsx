@@ -6,8 +6,8 @@ import {
   ExternalLink,
   FileText,
   Folder as FolderIcon,
-  Globe,
   Loader2,
+  Newspaper,
   RotateCw,
   Search,
   X,
@@ -201,7 +201,7 @@ export function SemanticSearchResults({
                   ? item.best_page !== undefined
                     ? `/doc/${item.id}?page=${item.best_page + 1}`
                     : `/doc/${item.id}`
-                  : undefined;
+                  : `/article/${item.id}`;
 
               return (
                 <article
@@ -217,31 +217,25 @@ export function SemanticSearchResults({
                           aria-hidden
                         />
                       ) : (
-                        <Globe
-                          className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+                        <Newspaper
+                          className="mt-0.5 size-4 shrink-0 text-primary/75"
                           aria-hidden
                         />
                       )}
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
-                          {bestPageHref ? (
-                            <h3 className="text-sm font-medium leading-snug text-foreground">
-                              <Link
-                                to={bestPageHref}
-                                state={{ from: fromPath }}
-                                className="transition-colors hover:text-primary"
-                              >
-                                {title}
-                              </Link>
-                            </h3>
-                          ) : (
-                            <h3 className="text-sm font-medium leading-snug text-foreground">
+                          <h3 className="text-sm font-medium leading-snug text-foreground">
+                            <Link
+                              to={bestPageHref}
+                              state={{ from: fromPath }}
+                              className="transition-colors hover:text-primary"
+                            >
                               {title}
-                            </h3>
-                          )}
+                            </Link>
+                          </h3>
                           {item.type === "web_clip" && (
                             <Badge variant="outline" className="text-[10px]">
-                              Web clip
+                              Article
                             </Badge>
                           )}
                         </div>
@@ -314,26 +308,35 @@ export function SemanticSearchResults({
                     </div>
                   )}
 
-                  <div className="mt-3 flex justify-end">
-                    {bestPageHref ? (
+                  <div className="mt-3 flex items-center justify-end gap-2">
+                    {item.type === "document" ? (
                       <Button asChild size="sm" className="h-7 px-2.5 text-xs">
                         <Link to={bestPageHref} state={{ from: fromPath }}>
                           Open paper
                         </Link>
                       </Button>
                     ) : (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() =>
-                          item.url && window.open(item.url, "_blank", "noopener,noreferrer")
-                        }
-                        className="h-7 px-2.5 text-xs"
-                      >
-                        <ExternalLink className="size-3.5" aria-hidden />
-                        Open URL
-                      </Button>
+                      <>
+                        {item.url && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() =>
+                              item.url && window.open(item.url, "_blank", "noopener,noreferrer")
+                            }
+                            className="h-7 px-2.5 text-xs"
+                          >
+                            <ExternalLink className="size-3.5" aria-hidden />
+                            Original
+                          </Button>
+                        )}
+                        <Button asChild size="sm" className="h-7 px-2.5 text-xs">
+                          <Link to={bestPageHref} state={{ from: fromPath }}>
+                            Read article
+                          </Link>
+                        </Button>
+                      </>
                     )}
                   </div>
                 </article>

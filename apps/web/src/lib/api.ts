@@ -199,17 +199,57 @@ export type SearchResult = Document & {
 export type WebClip = {
   id: number;
   owner: string;
+  owner_display_name?: string;
   url: string;
   title: string;
   author: string;
   domain: string;
-  extracted_text: string;
+  site_name: string;
+  published_date: string;
+  excerpt: string;
+  reading_time_minutes: number;
+  folder: number | null;
+  folder_path?: string | null;
+  extracted_text?: string;
+  content_markdown?: string;
   summary: string;
   created_at: string;
   last_accessed: string;
   access_count: number;
   has_embeddings: boolean;
+  processing_status?: NonNullable<Document["processing_status"]>;
+  my_role?: IndexRole | null;
+  is_shared?: boolean;
 };
+
+export type WebClipPatch = Partial<{
+  title: string;
+  author: string;
+  site_name: string;
+  published_date: string;
+  folder: number | null;
+}>;
+
+export interface WebClipRelatedDocument {
+  id: number;
+  title: string;
+  extracted_title?: string;
+  type: "document";
+  similarity_score: number;
+  best_page?: number;
+  excerpt?: string;
+}
+
+export interface WebClipConversation {
+  id: number;
+  user_question: string;
+  ai_response: string;
+  cited_text?: string;
+  related_documents?: WebClipRelatedDocument[];
+  ai_model?: string;
+  token_count?: number | null;
+  created_at: string;
+}
 
 export type WebClipSearchResult = {
   web_clip: WebClip;
@@ -301,6 +341,7 @@ export type Folder = {
   path: string;
   children_count: number;
   documents_count: number;
+  web_clips_count?: number;
   owner?: string;
   owner_display_name?: string;
   created_at: string;
@@ -343,6 +384,7 @@ export interface IndexDocument {
   publication_year: number | null;
   journal: string;
   doi: string;
+  url?: string;
   /** `null` when at root or when the folder is not visible to the requester. */
   folder: number | null;
   /** `Document.created_at` when owned; `DocumentShare.created_at` when shared. */
@@ -363,15 +405,40 @@ export interface IndexDocument {
   has_note: boolean;
 }
 
+export interface IndexWebClip {
+  id: number;
+  url: string;
+  title: string;
+  author: string;
+  domain: string;
+  site_name: string;
+  published_date: string;
+  excerpt: string;
+  reading_time_minutes: number;
+  /** `null` when at root or when the folder is not visible to the requester. */
+  folder: number | null;
+  /** `WebClip.created_at` when owned; `WebClipShare.created_at` when shared. */
+  created_at: string;
+  my_role: IndexRole;
+  is_shared: boolean;
+  owner_name: string | null;
+  processing_status: NonNullable<Document["processing_status"]>;
+  has_embeddings: boolean;
+}
+
 export interface LibraryIndex {
   generated_at: string;
   folders: IndexFolder[];
   documents: IndexDocument[];
+  web_clips?: IndexWebClip[];
 }
 
 export async function getLibraryIndex(signal?: AbortSignal): Promise<LibraryIndex> {
   const r = await api.get<LibraryIndex>("/library/index/", { signal });
-  return r.data;
+  return {
+    ...r.data,
+    web_clips: r.data.web_clips ?? [],
+  };
 }
 
 
@@ -1053,10 +1120,16 @@ export async function deleteShare(kind: "folder" | "document", id: number) {
   await api.delete(`/library/${base}/${id}/`);
 }
 
-export async function removeMyShareAccess(kind: "folder" | "document", itemId: number) {
+export async function removeMyShareAccess(kind: "folder" | "document" | "web_clip", itemId: number) {
   // Use the dedicated backend endpoint to remove current user's own share
-  const base = kind === "folder" ? "folder-shares" : "document-shares";
-  const itemKey = kind === "folder" ? "folder" : "document";
+  const base =
+    kind === "folder"
+      ? "folder-shares"
+      : kind === "document"
+        ? "document-shares"
+        : "web-clip-shares";
+  const itemKey =
+    kind === "folder" ? "folder" : kind === "document" ? "document" : "web-clip";
 
   await api.delete(`/library/${base}/${itemKey}/${itemId}/remove-my-access/`);
 }
@@ -1094,15 +1167,190 @@ export async function getCitation(docId: number, style: CitationStyle = 'apa'): 
   return r.data;
 }
 
-/* ---------------- Web Clips ---------------- */
+/* ---------------- Articles (Web Clips) ---------------- */
 
 export async function listWebClips() {
   const r = await api.get<WebClip[]>('/library/web-clips/');
   return r.data;
 }
 
+export async function getWebClip(id: number, signal?: AbortSignal): Promise<WebClip> {
+  const r = await api.get<WebClip>(`/library/web-clips/${id}/`, { signal });
+  return r.data;
+}
+
+export async function updateWebClip(
+  id: number,
+  patch: WebClipPatch,
+  options?: { confirmUnshare?: boolean },
+): Promise<WebClip> {
+  const params = options?.confirmUnshare ? { confirm_unshare: "true" } : {};
+  const r = await api.patch<WebClip>(`/library/web-clips/${id}/`, patch, { params });
+  return r.data;
+}
+
 export async function deleteWebClip(id: number) {
   await api.delete(`/library/web-clips/${id}/`);
+}
+
+export async function getWebClipChatHistory(
+  id: number,
+  signal?: AbortSignal,
+): Promise<WebClipConversation[]> {
+  const r = await api.get<WebClipConversation[]>(`/library/web-clips/${id}/chat_history/`, {
+    signal,
+  });
+  return r.data;
+}
+
+export async function generateWebCitation(payload: {
+  url: string;
+  title: string;
+  author?: string;
+  publication_date?: string;
+  access_date?: string;
+  site_name?: string;
+  journal?: string;
+  doi?: string;
+  volume?: string;
+  issue?: string;
+  pages?: string;
+  publisher?: string;
+  style?: CitationStyle;
+}): Promise<CitationResponse> {
+  const r = await api.post<CitationResponse>("/library/citations/generate-web/", payload);
+  return r.data;
+}
+
+export interface AskWebClipStreamParams {
+  web_clip_id: number;
+  query: string;
+  quote?: string;
+  include_library?: boolean;
+  include_history?: boolean;
+}
+
+export interface AskWebClipStreamDone {
+  conversation_id: number | null;
+  web_clip_id: number | null;
+  related_documents: WebClipRelatedDocument[];
+  is_new_clip: boolean;
+  ai_response: string;
+}
+
+export interface AskWebClipStreamCallbacks {
+  onRelated?: (related: WebClipRelatedDocument[]) => void;
+  onDelta?: (text: string) => void;
+  onDone?: (payload: AskWebClipStreamDone) => void;
+  onError?: (message: string) => void;
+}
+
+/**
+ * Ask PaperPal a question about a saved article over SSE
+ * (`POST /library/ai-conversations/chat_with_content/` with `web_clip_id` and `stream: true`).
+ */
+export async function askWebClipStream(
+  params: AskWebClipStreamParams,
+  callbacks: AskWebClipStreamCallbacks,
+  signal?: AbortSignal,
+): Promise<void> {
+  const csrf = await ensureCsrfToken();
+  const res = await fetch(`${API_BASE}/library/ai-conversations/chat_with_content/`, {
+    method: "POST",
+    credentials: "include",
+    headers: {
+      ...(csrf ? { "X-CSRFToken": csrf } : {}),
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+    },
+    body: JSON.stringify({ ...params, stream: true }),
+    signal,
+  });
+
+  if (res.status === 401) {
+    redirectToLogin();
+    throw new Error("Your session has expired. Please sign in again.");
+  }
+
+  if (!res.ok) {
+    let message = "PaperPal couldn't answer just now.";
+    try {
+      const data = (await res.json()) as { error?: string; detail?: string };
+      message = data.error || data.detail || message;
+    } catch {
+      /* non-JSON error body */
+    }
+    throw new Error(message);
+  }
+
+  const contentType = res.headers.get("content-type") ?? "";
+  if (!contentType.includes("text/event-stream") || !res.body) {
+    const data = (await res.json()) as AskWebClipStreamDone;
+    if (data.related_documents?.length) callbacks.onRelated?.(data.related_documents);
+    callbacks.onDone?.(data);
+    return;
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let finished = false;
+  let streamError: string | null = null;
+
+  const handleEvents = (rawEvents: ReturnType<typeof parseSseBuffer>["events"]) => {
+    for (const raw of rawEvents) {
+      try {
+        const payload = JSON.parse(raw.data) as Record<string, unknown>;
+        if (!payload || typeof payload !== "object") continue;
+        if (raw.event === "related" && Array.isArray(payload.related_documents)) {
+          callbacks.onRelated?.(payload.related_documents as WebClipRelatedDocument[]);
+        } else if (raw.event === "delta" && typeof payload.text === "string") {
+          callbacks.onDelta?.(payload.text);
+        } else if (raw.event === "done") {
+          finished = true;
+          callbacks.onDone?.({
+            conversation_id: (payload.conversation_id as number | null) ?? null,
+            web_clip_id: (payload.web_clip_id as number | null) ?? null,
+            related_documents: Array.isArray(payload.related_documents)
+              ? (payload.related_documents as WebClipRelatedDocument[])
+              : [],
+            is_new_clip: Boolean(payload.is_new_clip),
+            ai_response: typeof payload.ai_response === "string" ? payload.ai_response : "",
+          });
+        } else if (raw.event === "error" && typeof payload.error === "string") {
+          streamError = payload.error;
+          callbacks.onError?.(payload.error);
+        }
+      } catch {
+        /* ignore malformed event */
+      }
+    }
+  };
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const parsed = parseSseBuffer(buffer);
+      buffer = parsed.remainder;
+      handleEvents(parsed.events);
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      const parsed = parseSseBuffer(`${buffer}\n\n`);
+      handleEvents(parsed.events);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  if (streamError) {
+    throw new Error(streamError);
+  }
+  if (!finished && !signal?.aborted) {
+    throw new Error("The answer was cut off before finishing. Please try again.");
+  }
 }
 
 /* ---------------- Voice Query (ASR) ---------------- */

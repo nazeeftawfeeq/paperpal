@@ -18,6 +18,8 @@ from ..models import (
     FolderShare,
     ProcessingStatus,
     ReadingState,
+    WebClip,
+    WebClipShare,
 )
 
 
@@ -31,11 +33,11 @@ def _iso_utc(dt) -> str | None:
 
 class LibraryIndexView(APIView):
     """
-    Lightweight, constant-query snapshot of every folder and document visible to the
-    authenticated user (`GET /api/v1/library/index/`).
+    Lightweight, constant-query snapshot of every folder, document, and article (`WebClip`)
+    visible to the authenticated user (`GET /api/v1/library/index/`).
 
-    Query budget: 4 SQL queries total regardless of library size (FolderShare, Folder,
-    DocumentShare, Document). Zero AI calls and zero R2 presigned URL signing.
+    Query budget: 6 SQL queries total regardless of library size (FolderShare, Folder,
+    DocumentShare, Document, WebClipShare, WebClip). Zero AI calls and zero R2 presigned URL signing.
     """
 
     permission_classes = [permissions.IsAuthenticated]
@@ -132,6 +134,7 @@ class LibraryIndexView(APIView):
                 "publication_year",
                 "journal",
                 "doi",
+                "url",
                 "created_at",
                 "updated_at",
                 "processing_status",
@@ -192,6 +195,7 @@ class LibraryIndexView(APIView):
                     "publication_year": d.publication_year,
                     "journal": d.journal,
                     "doi": d.doi,
+                    "url": d.url,
                     "folder": d.folder_id if d.folder_id in visible_folder_ids else None,
                     "created_at": _iso_utc(created_at),
                     "updated_at": _iso_utc(d.updated_at),
@@ -210,10 +214,86 @@ class LibraryIndexView(APIView):
                 }
             )
 
+        # 5. Shared web clip (article) map: {web_clip_id: (role, share_created_at)}
+        web_clip_shares = {
+            clip_id: (role, created_at)
+            for clip_id, role, created_at in WebClipShare.objects.filter(user=u).values_list(
+                "web_clip_id", "role", "created_at"
+            )
+        }
+
+        # 6. All owned articles (every status) + shared COMPLETED articles in one query
+        clip_filter = Q(owner=u)
+        if web_clip_shares:
+            clip_filter |= Q(id__in=web_clip_shares.keys(), processing_status=ProcessingStatus.COMPLETED)
+
+        clips_qs = (
+            WebClip.objects.filter(clip_filter)
+            .select_related("owner")
+            .only(
+                "id",
+                "owner_id",
+                "owner__username",
+                "owner__first_name",
+                "owner__last_name",
+                "folder_id",
+                "url",
+                "title",
+                "author",
+                "domain",
+                "site_name",
+                "published_date",
+                "excerpt",
+                "reading_time_minutes",
+                "created_at",
+                "processing_status",
+                "has_embeddings",
+            )
+            .annotate(
+                has_shares=Exists(WebClipShare.objects.filter(web_clip=OuterRef("pk"))),
+            )
+            .order_by("-created_at", "-id")
+        )
+
+        web_clips_payload = []
+        for c in clips_qs:
+            is_owner = c.owner_id == u.id
+            if is_owner:
+                my_role = "owner"
+                owner_name = None
+                created_at = c.created_at
+            else:
+                share_role, share_created_at = web_clip_shares[c.id]
+                my_role = share_role
+                owner_name = user_display_name(c.owner)
+                created_at = share_created_at
+
+            web_clips_payload.append(
+                {
+                    "id": c.id,
+                    "url": c.url,
+                    "title": c.title,
+                    "author": c.author,
+                    "domain": c.domain,
+                    "site_name": c.site_name,
+                    "published_date": c.published_date,
+                    "excerpt": c.excerpt,
+                    "reading_time_minutes": c.reading_time_minutes,
+                    "folder": c.folder_id if c.folder_id in visible_folder_ids else None,
+                    "created_at": _iso_utc(created_at),
+                    "my_role": my_role,
+                    "is_shared": bool(c.has_shares) or not is_owner,
+                    "owner_name": owner_name,
+                    "processing_status": c.processing_status,
+                    "has_embeddings": c.has_embeddings,
+                }
+            )
+
         return Response(
             {
                 "generated_at": generated_at,
                 "folders": folders_payload,
                 "documents": documents_payload,
+                "web_clips": web_clips_payload,
             }
         )

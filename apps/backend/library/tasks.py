@@ -564,6 +564,9 @@ def apply_metadata(document: Document, metadata: Dict[str, Any]) -> None:
     """
     Store the LLM's metadata reply on the document (best-effort, truncated to the columns).
 
+    Only fills bibliographic fields that are currently blank/None on ``document``, so
+    authoritative metadata supplied at upload time (e.g. from the Chrome extension) is preserved.
+
     Each value is checked against its model field first and dropped if it doesn't pass:
     ``Document.save()`` runs ``full_clean()``, so one bad value (an invalid URL) would otherwise
     fail the whole document.
@@ -603,19 +606,22 @@ def apply_metadata(document: Document, metadata: Dict[str, Any]) -> None:
         # Add https:// if URL doesn't have a scheme
         if url_str and not url_str.startswith(('http://', 'https://')):
             url_str = 'https://' + url_str
-        if url_str.startswith('https://'):
-            values['url'] = url_str[:200]
+        if url_str.startswith(('http://', 'https://')):
+            values['url'] = url_str[:2000]
 
+    updated_fields: list[str] = []
     for name, value in values.items():
+        existing = getattr(document, name)
+        if existing is not None and (not isinstance(existing, str) or existing.strip()):
+            continue
         try:
             setattr(document, name, Document._meta.get_field(name).clean(value, document))
+            updated_fields.append(name)
         except ValidationError:
             logger.info(f"Document {document.id}: ignoring the metadata {name} {str(value)[:80]!r}: not valid")
 
-    document.save(update_fields=[
-        'extracted_title', 'author', 'publication_year',
-        'doi', 'journal', 'volume', 'issue', 'pages', 'url', 'publisher'
-    ])
+    if updated_fields:
+        document.save(update_fields=updated_fields)
 
 
 def run_ai_steps(document: Document, text: str, page_texts: list[str]) -> None:

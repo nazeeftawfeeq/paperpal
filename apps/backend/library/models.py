@@ -162,7 +162,7 @@ class Document(models.Model):
     volume = models.CharField(max_length=50, blank=True)
     issue = models.CharField(max_length=50, blank=True)
     pages = models.CharField(max_length=50, blank=True)
-    url = models.URLField(blank=True)
+    url = models.URLField(max_length=2000, blank=True)
     publisher = models.CharField(max_length=300, blank=True)
 
     # OCR tracking
@@ -587,6 +587,33 @@ class DocumentShare(models.Model):
         return f"DocumentShare(document={self.document_id}, user={self.user_id}, role={self.role})"
 
 
+class WebClipShare(models.Model):
+    web_clip = models.ForeignKey("library.WebClip", on_delete=models.CASCADE, related_name="shares")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="web_clip_shares")
+    role = models.CharField(max_length=16, choices=ShareRole.choices, default=ShareRole.VIEWER)
+    can_reshare = models.BooleanField(default=False)
+
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="web_clip_shares_created",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["web_clip", "user"], name="uniq_web_clip_user_share"),
+        ]
+        indexes = [
+            models.Index(fields=["user", "role"]),
+            models.Index(fields=["web_clip"]),
+        ]
+        ordering = ["web_clip_id", "user_id"]
+
+    def __str__(self):
+        return f"WebClipShare(web_clip={self.web_clip_id}, user={self.user_id}, role={self.role})"
+
+
 class AnnotationComment(models.Model):
     """
     A reply in the discussion thread anchored to an Annotation.
@@ -713,17 +740,29 @@ class AIConversation(models.Model):
 
 class WebClip(models.Model):
     """
-    Stores web articles clipped via browser extension.
-    Separate from Document to avoid polluting PDF library.
+    Stores saved web articles clipped via the browser extension.
+    Filed in folders alongside PDFs and rendered in the Editorial Reader View.
     """
     owner = models.ForeignKey(User, on_delete=models.CASCADE, related_name="web_clips")
+    folder = models.ForeignKey(
+        "Folder",
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="web_clips",
+    )
     url = models.URLField(max_length=2000, db_index=True)
     title = models.CharField(max_length=500)
     author = models.CharField(max_length=500, blank=True)
     domain = models.CharField(max_length=200)
+    site_name = models.CharField(max_length=200, blank=True)
+    published_date = models.CharField(max_length=32, blank=True)
+    excerpt = models.CharField(max_length=600, blank=True)
+    reading_time_minutes = models.PositiveSmallIntegerField(default=0)
 
     # Cached content (no re-extraction needed)
     extracted_text = models.TextField(help_text="Full extracted text from page")
+    content_markdown = models.TextField(blank=True, help_text="Clean GFM Markdown for editorial reader view")
     summary = models.TextField(blank=True, help_text="AI-generated summary")
 
     # Timestamps
@@ -742,6 +781,7 @@ class WebClip(models.Model):
     class Meta:
         ordering = ["-created_at"]
         indexes = [
+            models.Index(fields=["owner", "folder"]),
             models.Index(fields=["owner", "url"]),
             models.Index(fields=["owner", "created_at"]),
             models.Index(fields=["owner", "has_embeddings"]),
@@ -750,6 +790,30 @@ class WebClip(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["owner", "url"], name="unique_webclip_per_user")
         ]
+
+    @staticmethod
+    def compute_reading_time(text: str) -> int:
+        words = len((text or "").split())
+        if words == 0:
+            return 0
+        return max(1, round(words / 220))
+
+    def clean(self):
+        if self.folder and self.folder.owner_id != self.owner_id:
+            raise ValidationError("Folder owner and WebClip owner must match.")
+
+    def save(self, *args, **kwargs):
+        update_fields = kwargs.get("update_fields")
+        should_compute = (
+            update_fields is None
+            or "reading_time_minutes" in update_fields
+            or "extracted_text" in update_fields
+        )
+        if should_compute and self.reading_time_minutes == 0 and self.extracted_text and self.extracted_text.strip():
+            self.reading_time_minutes = self.compute_reading_time(self.extracted_text)
+            if update_fields is not None and "reading_time_minutes" not in update_fields:
+                kwargs["update_fields"] = list(update_fields) + ["reading_time_minutes"]
+        super().save(*args, **kwargs)
 
     def __str__(self) -> str:
         return f"{self.title} ({self.domain})"

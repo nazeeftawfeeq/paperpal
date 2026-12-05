@@ -10,6 +10,7 @@ from .sharing import (
     FolderShareViewSet,
     SharedByMeView,
     SharedWithMeView,
+    WebClipShareViewSet,
 )
 from .voice import VoiceQueryView
 from .web_clips import WebClipViewSet
@@ -32,5 +33,6 @@ __all__ = [
     "SharedWithMeView",
     "TagViewSet",
     "VoiceQueryView",
+    "WebClipShareViewSet",
     "WebClipViewSet",
 ]

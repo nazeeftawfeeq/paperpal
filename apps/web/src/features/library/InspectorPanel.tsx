@@ -16,10 +16,10 @@ import {
   FolderInput,
   FolderOpen,
   FolderPlus,
-  Globe,
   Highlighter,
   Layers,
   Loader2,
+  Newspaper,
   NotebookPen,
   Pencil,
   RotateCw,
@@ -48,6 +48,7 @@ import type {
   DocumentMetadataPatch,
   IndexDocument,
   IndexFolder,
+  IndexWebClip,
   ShareRecord,
   WebClip,
 } from "../../lib/api";
@@ -55,7 +56,7 @@ import { userInitials } from "../../lib/auth";
 import { apiErrorMessage } from "../../lib/errors";
 import { cn } from "../../lib/utils";
 import { ProcessingNote } from "./components/ProcessingNote";
-import { displayTitle, type IndexFolderNode } from "./libraryIndex";
+import { clipDisplayTitle, displayTitle, type IndexFolderNode } from "./libraryIndex";
 import {
   formatDateTime,
   formatFileSize,
@@ -249,7 +250,7 @@ export function EmptyInspector() {
       <div className="flex h-full flex-col items-center justify-center py-10 text-center">
         <BookOpen className="size-6 text-muted-foreground/50" aria-hidden />
         <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
-          Select a paper, folder or web clip to see its summary, details and collaborators.
+          Select a paper, article, or folder to see its summary, details and collaborators.
         </p>
       </div>
     </InspectorFrame>
@@ -1028,7 +1029,7 @@ export function MultiSelectInspector({
   const parts: string[] = [];
   if (selection.folders > 0) parts.push(`${selection.folders} ${selection.folders === 1 ? "folder" : "folders"}`);
   if (selection.papers > 0) parts.push(`${selection.papers} ${selection.papers === 1 ? "paper" : "papers"}`);
-  if (selection.clips > 0) parts.push(`${selection.clips} ${selection.clips === 1 ? "web clip" : "web clips"}`);
+  if (selection.clips > 0) parts.push(`${selection.clips} ${selection.clips === 1 ? "article" : "articles"}`);
   const removeOnly = selection.ownedCount === 0 && selection.sharedCount > 0;
   const more = selection.total - selection.sampleNames.length;
 
@@ -1097,78 +1098,200 @@ export function MultiSelectInspector({
   );
 }
 
-/* ---------------- Web clip ---------------- */
+/* ---------------- Article (WebClip) ---------------- */
+
+export interface WebClipInspectorProps {
+  clip: IndexWebClip;
+  detail: WebClip | null;
+  loading: boolean;
+  error: string | null;
+  onRetry: () => void;
+  locationLabel: string;
+  isDemo: boolean;
+  onRead: (clipId: number) => void;
+  onMove: (clip: IndexWebClip) => void;
+  onCite: (clip: IndexWebClip) => void;
+  onDelete: (clip: IndexWebClip) => void;
+  onRemoveShared: (clip: IndexWebClip) => void;
+}
 
 export function WebClipInspector({
   clip,
+  detail,
+  loading,
+  error,
+  onRetry,
+  locationLabel,
   isDemo,
+  onRead,
+  onMove,
+  onCite,
   onDelete,
-}: {
-  clip: WebClip;
-  isDemo: boolean;
-  onDelete: (clip: WebClip) => void;
-}) {
+  onRemoveShared,
+}: WebClipInspectorProps) {
+  const owned = clip.my_role === "owner";
+  const title = clipDisplayTitle(clip);
+  const sourceLabel = clip.site_name || clip.domain;
+  const summary = detail?.summary?.trim() ?? "";
+  const isProcessing =
+    clip.processing_status !== "completed" && clip.processing_status !== "failed";
+  const isFailed = clip.processing_status === "failed";
+
   return (
-    <InspectorFrame icon={<Globe className="size-3.5" aria-hidden />} label="Web Clip">
+    <InspectorFrame icon={<Newspaper className="size-3.5" aria-hidden />} label="Article">
       <div>
-        <h2 className="font-serif text-lg leading-snug font-normal text-foreground">
-          {clip.title || clip.domain}
+        <h2 className="font-serif text-[1.125rem] leading-snug font-normal text-foreground">
+          {title}
         </h2>
-        <p className="mt-1 truncate text-xs text-muted-foreground">
-          {clip.domain}
-          {clip.author ? ` · ${clip.author}` : ""}
-        </p>
+        {clip.author && (
+          <p className="mt-1.5 text-xs leading-snug text-foreground/85">{clip.author}</p>
+        )}
+        <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground tabular-nums">
+          {sourceLabel && <span className="truncate">{sourceLabel}</span>}
+          {clip.published_date && <span>{clip.published_date}</span>}
+          {clip.reading_time_minutes > 0 && <span>{clip.reading_time_minutes} min read</span>}
+          {!owned && (
+            <Badge variant="secondary" className="h-4.5 px-1.5 text-[10px] capitalize">
+              {clip.my_role}
+            </Badge>
+          )}
+        </div>
       </div>
 
-      <div className="flex flex-wrap gap-2">
-        <Button
-          type="button"
-          size="sm"
-          onClick={() => window.open(clip.url, "_blank", "noopener,noreferrer")}
-          className="flex-1"
-        >
-          <ExternalLink className="size-3.5" aria-hidden />
-          Open URL
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={isDemo}
-          onClick={() => onDelete(clip)}
-          className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-        >
-          <Trash2 className="size-3.5" aria-hidden />
-          Delete
-        </Button>
+      {/* Primary & secondary quick actions */}
+      <div className="space-y-2">
+        <div className="flex gap-2">
+          <Button type="button" size="sm" onClick={() => onRead(clip.id)} className="flex-1">
+            <BookOpen className="size-3.5" aria-hidden />
+            Read article
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => window.open(clip.url, "_blank", "noopener,noreferrer")}
+            title="Open original URL"
+          >
+            <ExternalLink className="size-3.5" aria-hidden />
+            Original
+          </Button>
+        </div>
+        <div className="flex flex-wrap gap-1.5">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => onCite(clip)}
+            className="h-7 flex-1 px-2 text-xs"
+          >
+            <TextQuote className="size-3.5" aria-hidden />
+            Cite
+          </Button>
+          {owned && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={isDemo}
+              onClick={() => onMove(clip)}
+              className="h-7 flex-1 px-2 text-xs"
+            >
+              <FolderInput className="size-3.5" aria-hidden />
+              Move
+            </Button>
+          )}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={isDemo}
+            aria-label={owned ? "Delete article" : "Remove from shared"}
+            title={owned ? "Delete article" : "Remove from shared"}
+            onClick={() => (owned ? onDelete(clip) : onRemoveShared(clip))}
+            className="h-7 px-2 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
+          >
+            {owned ? (
+              <Trash2 className="size-3.5" aria-hidden />
+            ) : (
+              <UserMinus className="size-3.5" aria-hidden />
+            )}
+          </Button>
+        </div>
       </div>
+
+      {isFailed && (
+        <div
+          role="status"
+          className="rounded-lg border border-destructive/30 bg-destructive/5 p-2.5 text-xs text-destructive"
+        >
+          Indexing failed for this article. You can still read it or open the original URL.
+        </div>
+      )}
+
+      {error && !detail && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/5 p-2.5 text-xs"
+        >
+          <span className="text-destructive">{error}</span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={onRetry}
+            className="h-6 shrink-0 px-2 text-[11px]"
+          >
+            Retry
+          </Button>
+        </div>
+      )}
 
       <Separator />
 
       <div>
-        <SectionHeading>Summary</SectionHeading>
-        {clip.summary ? (
-          <ClampedSummary text={clip.summary} />
+        <SectionHeading>AI Summary</SectionHeading>
+        {summary ? (
+          <ClampedSummary text={summary} />
+        ) : !detail && loading ? (
+          <div className="mt-2 space-y-1.5" aria-busy aria-label="Loading summary">
+            <Skeleton className="h-3 w-full" />
+            <Skeleton className="h-3 w-[92%]" />
+            <Skeleton className="h-3 w-[78%]" />
+          </div>
         ) : (
-          <p className="mt-1.5 text-xs text-muted-foreground">No summary available yet.</p>
+          <p className="mt-1.5 text-xs text-muted-foreground">
+            {isProcessing
+              ? "Summary will appear once indexing finishes."
+              : "No summary available for this article."}
+          </p>
         )}
       </div>
 
-      {clip.extracted_text && (
+      {clip.excerpt && (
         <>
           <Separator />
           <div>
             <SectionHeading>Excerpt</SectionHeading>
-            <p className="mt-1.5 line-clamp-6 text-xs leading-relaxed text-muted-foreground">
-              {clip.extracted_text}
+            <p className="mt-1.5 line-clamp-5 text-xs leading-relaxed text-muted-foreground">
+              {clip.excerpt}
             </p>
           </div>
         </>
       )}
 
       <Separator />
+
       <dl className="space-y-1.5 text-xs">
-        <DetailRow label="Saved">
+        <DetailRow label="Owner">{owned ? "You" : clip.owner_name || "Shared"}</DetailRow>
+        <DetailRow label="Location">
+          <span className="inline-flex max-w-full items-center gap-1">
+            <FolderIcon className="size-3 shrink-0 text-muted-foreground" aria-hidden />
+            <span className="truncate">{locationLabel}</span>
+          </span>
+        </DetailRow>
+        {clip.domain && <DetailRow label="Domain">{clip.domain}</DetailRow>}
+        {clip.published_date && <DetailRow label="Published">{clip.published_date}</DetailRow>}
+        <DetailRow label={owned ? "Saved" : "Shared"}>
           <span className="tabular-nums">{formatDateTime(clip.created_at)}</span>
         </DetailRow>
       </dl>

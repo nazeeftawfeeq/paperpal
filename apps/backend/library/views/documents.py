@@ -50,6 +50,7 @@ from ..sharing import (
     UnshareConfirmationRequired,
     inherit_shares_for_document,
     inherit_shares_for_folder_tree,
+    inherit_shares_for_web_clip,
     move_breaks_sharing,
 )
 from ._helpers import (
@@ -764,17 +765,22 @@ class DocumentViewSet(ThrottledActionsMixin, viewsets.ModelViewSet):
                         'page_number': chunk.page_number
                     })
 
-            # Step 3: Search web clips (if enabled)
+            # Step 3: Search web clips / articles (owned + shared, scoped by folder_id if given)
             web_clip_results = {}
             if include_web_clips:
-                accessible_web_clip_chunks = WebClipChunk.objects.filter(web_clip__owner=user)
+                accessible_web_clip_chunks = rag.library_web_clip_chunks(user)
+                if folder_id is not None:
+                    accessible_web_clip_chunks = accessible_web_clip_chunks.filter(
+                        web_clip__folder_id=folder_id
+                    )
 
                 with rag.vector_search():
-                    similar_web_clip_chunks = list(accessible_web_clip_chunks.annotate(
-                        distance=CosineDistance('embedding', query_embedding)
-                    ).filter(
-                        web_clip__has_embeddings=True
-                    ).order_by('distance').select_related('web_clip')[:limit * 3])
+                    similar_web_clip_chunks = list(
+                        accessible_web_clip_chunks
+                        .annotate(distance=CosineDistance('embedding', query_embedding))
+                        .order_by('distance')
+                        .select_related('web_clip', 'web_clip__owner', 'web_clip__folder')[:limit * 3]
+                    )
 
                 for chunk in similar_web_clip_chunks:
                     web_clip_id = chunk.web_clip_id
@@ -872,7 +878,7 @@ class DocumentViewSet(ThrottledActionsMixin, viewsets.ModelViewSet):
         }
         """
 
-        input_serializer = ClipFromWebSerializer(data=request.data)
+        input_serializer = ClipFromWebSerializer(data=request.data, context={'request': request})
         if not input_serializer.is_valid():
             return Response(
                 {'detail': first_error_message(input_serializer.errors), 'errors': input_serializer.errors},
@@ -889,9 +895,22 @@ class DocumentViewSet(ThrottledActionsMixin, viewsets.ModelViewSet):
 
         try:
             if existing_clip:
-                # Update access tracking
+                # Update access tracking, and backfill richer reader content/metadata if previously blank
+                update_fields = ['access_count', 'last_accessed']
                 existing_clip.access_count += 1
-                existing_clip.save(update_fields=['access_count', 'last_accessed'])
+                if not existing_clip.content_markdown and data['content_markdown']:
+                    existing_clip.content_markdown = data['content_markdown']
+                    update_fields.append('content_markdown')
+                if not existing_clip.site_name and data['site_name']:
+                    existing_clip.site_name = data['site_name']
+                    update_fields.append('site_name')
+                if not existing_clip.published_date and data['published_date']:
+                    existing_clip.published_date = data['published_date']
+                    update_fields.append('published_date')
+                if not existing_clip.excerpt and data['excerpt']:
+                    existing_clip.excerpt = data['excerpt']
+                    update_fields.append('excerpt')
+                existing_clip.save(update_fields=update_fields)
 
                 logger.info(f"Returning existing web clip for {url}")
                 serializer = WebClipSerializer(existing_clip, context={'request': request})
@@ -901,15 +920,21 @@ class DocumentViewSet(ThrottledActionsMixin, viewsets.ModelViewSet):
                     'is_duplicate': True
                 }, status=status.HTTP_200_OK)
 
-            # Create new WebClip
+            # Create new WebClip (article)
             web_clip = WebClip.objects.create(
                 owner=request.user,
+                folder=data['folder'],
                 url=url,
                 title=title,
                 author=data['author'],
                 domain=data['domain'],
-                extracted_text=content
+                site_name=data['site_name'],
+                published_date=data['published_date'],
+                excerpt=data['excerpt'],
+                extracted_text=content,
+                content_markdown=data['content_markdown'],
             )
+            inherit_shares_for_web_clip(web_clip)
             quotas.record_clip(request.user)
 
             # Summary + embeddings run in the worker; the client polls processing_status.
@@ -918,7 +943,7 @@ class DocumentViewSet(ThrottledActionsMixin, viewsets.ModelViewSet):
             serializer = WebClipSerializer(web_clip, context={'request': request})
             return Response({
                 **serializer.data,
-                'message': 'Web clip saved successfully!',
+                'message': 'Article saved successfully!',
                 'is_duplicate': False
             }, status=status.HTTP_201_CREATED)
 

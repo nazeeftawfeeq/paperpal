@@ -2,7 +2,7 @@ import { useState } from "react";
 
 import { ConfirmDialog } from "../../components/ui/confirm-dialog";
 import { InputDialog } from "../../components/ui/input-dialog";
-import type { Document, IndexDocument, IndexFolder } from "../../lib/api";
+import type { Document, IndexDocument, IndexFolder, IndexWebClip } from "../../lib/api";
 import { CitationsModal } from "../citations/CitationsModal";
 import { ExportDialog } from "../export/ExportDialog";
 import type { ExportOptions } from "../export/useExports";
@@ -30,7 +30,9 @@ export function useLibraryDialogState() {
   const [createFolderTarget, setCreateFolderTarget] = useState<CreateFolderTarget | null>(null);
   const [renameFolderTarget, setRenameFolderTarget] = useState<IndexFolder | null>(null);
   const [renameDocTarget, setRenameDocTarget] = useState<IndexDocument | null>(null);
+  const [renameClipTarget, setRenameClipTarget] = useState<IndexWebClip | null>(null);
   const [moveDocTarget, setMoveDocTarget] = useState<IndexDocument | null>(null);
+  const [moveClipTarget, setMoveClipTarget] = useState<IndexWebClip | null>(null);
   const [moveFolderTarget, setMoveFolderTarget] = useState<IndexFolder | null>(null);
   const [moveBulkOpen, setMoveBulkOpen] = useState(false);
   const [shareTarget, setShareTarget] = useState<ShareTarget | null>(null);
@@ -45,8 +47,12 @@ export function useLibraryDialogState() {
     setRenameFolderTarget,
     renameDocTarget,
     setRenameDocTarget,
+    renameClipTarget,
+    setRenameClipTarget,
     moveDocTarget,
     setMoveDocTarget,
+    moveClipTarget,
+    setMoveClipTarget,
     moveFolderTarget,
     setMoveFolderTarget,
     moveBulkOpen,
@@ -70,6 +76,7 @@ export function LibraryDialogs({
   trees,
   selectedOwnedDocIds,
   selectedOwnedFolderIds,
+  selectedOwnedClipIds,
   bulkSourceFolderId,
   confirmPrompt,
   onDismissConfirm,
@@ -82,6 +89,7 @@ export function LibraryDialogs({
   trees: FolderTrees;
   selectedOwnedDocIds: readonly number[];
   selectedOwnedFolderIds: readonly number[];
+  selectedOwnedClipIds: readonly number[];
   /** The one folder every selected owned item is in, or `undefined` when they differ. */
   bulkSourceFolderId: number | null | undefined;
   confirmPrompt: ConfirmPrompt | null;
@@ -95,7 +103,8 @@ export function LibraryDialogs({
         dialogs.moveFolderTarget.id,
       )
     : [];
-  const bulkCount = selectedOwnedDocIds.length + selectedOwnedFolderIds.length;
+  const bulkCount =
+    selectedOwnedDocIds.length + selectedOwnedFolderIds.length + selectedOwnedClipIds.length;
 
   const disabledBulkFolderIds = selectedOwnedFolderIds.flatMap((id) =>
     Array.from(trees.descendantFolderIds(id)),
@@ -145,6 +154,19 @@ export function LibraryDialogs({
         }}
       />
 
+      <InputDialog
+        open={Boolean(dialogs.renameClipTarget)}
+        onOpenChange={(open) => !open && dialogs.setRenameClipTarget(null)}
+        title="Rename article"
+        initialValue={dialogs.renameClipTarget?.title ?? ""}
+        confirmLabel="Save"
+        onConfirm={async (next) => {
+          if (dialogs.renameClipTarget) {
+            await actions.renameClipItem(dialogs.renameClipTarget.id, next);
+          }
+        }}
+      />
+
       <MoveModal
         open={Boolean(dialogs.moveDocTarget)}
         trees={trees}
@@ -154,6 +176,20 @@ export function LibraryDialogs({
         onConfirm={async (destId) => {
           if (dialogs.moveDocTarget) {
             await actions.moveItems({ docIds: [dialogs.moveDocTarget.id] }, destId);
+          }
+        }}
+      />
+
+      <MoveModal
+        open={Boolean(dialogs.moveClipTarget)}
+        title="Move article"
+        trees={trees}
+        sourceFolderId={dialogs.moveClipTarget ? dialogs.moveClipTarget.folder : undefined}
+        onCreateFolder={actions.createNewFolder}
+        onClose={() => dialogs.setMoveClipTarget(null)}
+        onConfirm={async (destId) => {
+          if (dialogs.moveClipTarget) {
+            await actions.moveItems({ clipIds: [dialogs.moveClipTarget.id] }, destId);
           }
         }}
       />
@@ -182,7 +218,11 @@ export function LibraryDialogs({
         onClose={() => dialogs.setMoveBulkOpen(false)}
         onConfirm={async (destId) => {
           await actions.moveItems(
-            { docIds: selectedOwnedDocIds, folderIds: selectedOwnedFolderIds },
+            {
+              docIds: selectedOwnedDocIds,
+              folderIds: selectedOwnedFolderIds,
+              clipIds: selectedOwnedClipIds,
+            },
             destId,
           );
         }}

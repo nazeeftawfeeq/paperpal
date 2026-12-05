@@ -521,8 +521,7 @@ export function placeholderItemsForView(
     !isSearching &&
     (route.kind === "shared" ||
       route.kind === "reading" ||
-      route.kind === "attention" ||
-      route.kind === "clips")
+      route.kind === "attention")
   ) {
     return [];
   }

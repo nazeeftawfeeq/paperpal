@@ -3,12 +3,12 @@ from django.db.models import Count, Exists, IntegerField, OuterRef, Q, Subquery,
 from django.db.models.functions import Coalesce
 from rest_framework import permissions, viewsets
 
-from ..models import Document, DocumentShare, Folder, FolderShare, ProcessingStatus
+from ..models import Document, DocumentShare, Folder, FolderShare, ProcessingStatus, WebClip, WebClipShare
 from ..permissions import FolderPermission
 from ..serializers import FolderSerializer
 from ..sharing import (
     UnshareConfirmationRequired,
-    folder_subtree,
+    folder_subtree_items,
     inherit_shares_for_folder_tree,
     move_breaks_sharing,
 )
@@ -77,6 +77,32 @@ class FolderViewSet(viewsets.ModelViewSet):
             _shared_docs_count=Coalesce(
                 Subquery(
                     Document.objects.filter(
+                        folder=OuterRef("pk"),
+                        processing_status=ProcessingStatus.COMPLETED,
+                        shares__user=user,
+                    )
+                    .values("folder")
+                    .annotate(c=Count("id", distinct=True))
+                    .values("c")[:1],
+                    output_field=IntegerField(),
+                ),
+                Value(0),
+                output_field=IntegerField(),
+            ),
+            _owned_web_clips_count=Coalesce(
+                Subquery(
+                    WebClip.objects.filter(folder=OuterRef("pk"))
+                    .values("folder")
+                    .annotate(c=Count("id"))
+                    .values("c")[:1],
+                    output_field=IntegerField(),
+                ),
+                Value(0),
+                output_field=IntegerField(),
+            ),
+            _shared_web_clips_count=Coalesce(
+                Subquery(
+                    WebClip.objects.filter(
                         folder=OuterRef("pk"),
                         processing_status=ProcessingStatus.COMPLETED,
                         shares__user=user,
@@ -164,15 +190,17 @@ class FolderViewSet(viewsets.ModelViewSet):
         new_parent_id = new_parent.id if new_parent else None
 
         if moving and new_parent_id != old_parent_id:
-            folders, documents = folder_subtree(folder)
+            folders, documents, web_clips = folder_subtree_items(folder)
             folder_shares = FolderShare.objects.filter(folder__in=folders).select_related("user")
             document_shares = DocumentShare.objects.filter(document__in=documents).select_related("user")
-            has_shares = folder_shares.exists() or document_shares.exists()
+            web_clip_shares = WebClipShare.objects.filter(web_clip__in=web_clips).select_related("user")
+            has_shares = folder_shares.exists() or document_shares.exists() or web_clip_shares.exists()
             if has_shares and move_breaks_sharing(old_parent_id, new_parent_id):
                 if self.request.query_params.get("confirm_unshare") != "true":
-                    raise UnshareConfirmationRequired([*folder_shares, *document_shares])
+                    raise UnshareConfirmationRequired([*folder_shares, *document_shares, *web_clip_shares])
                 folder_shares.delete()
                 document_shares.delete()
+                web_clip_shares.delete()
 
         folder = serializer.save()
         if moving and folder.parent_id and folder.parent_id != old_parent_id:

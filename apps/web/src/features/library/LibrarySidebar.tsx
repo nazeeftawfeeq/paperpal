@@ -8,7 +8,6 @@ import {
   FileUp,
   FolderPlus,
   FolderUp,
-  Globe,
   Home,
   Plus,
   Users,
@@ -159,7 +158,7 @@ function SidebarBody({
         )}
       </div>
 
-      {/* Scrollable navigation: Dual folder trees, Smart Views, parked Web Clips */}
+      {/* Scrollable navigation: Dual folder trees & Smart Views */}
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-2.5 pb-3">
         <nav aria-label="Library navigation" data-guide="library-sidebar" className="space-y-1">
           {/* My Library tree section */}
@@ -426,33 +425,6 @@ function SidebarBody({
             </div>
           </div>
         </nav>
-
-        {/* Quiet parked Web Clips entry below a hairline separator at the bottom of the scroll area */}
-        <div className="mt-auto pt-4">
-          <div className="border-t border-border/70 pt-2">
-            <Link
-              to="/library/clips"
-              aria-current={props.route.kind === "clips" ? "page" : undefined}
-              onClick={() => onNavigateDone?.()}
-              className={cn(
-                "flex w-full items-center gap-2.5 rounded-md px-2.5 text-left text-sm transition-colors",
-                props.isOverlay ? "min-h-11 py-2" : "py-1.5",
-                props.route.kind === "clips"
-                  ? "bg-primary/10 font-medium text-primary"
-                  : "text-muted-foreground hover:bg-accent hover:text-foreground",
-              )}
-            >
-              <Globe
-                className={cn(
-                  "size-4 shrink-0",
-                  props.route.kind === "clips" ? "text-primary" : "text-muted-foreground/80",
-                )}
-                aria-hidden
-              />
-              <span className="truncate">Web Clips</span>
-            </Link>
-          </div>
-        </div>
       </div>
     </div>
   );

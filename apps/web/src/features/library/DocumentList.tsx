@@ -40,7 +40,7 @@ import { useUploadQueue } from "../../contexts/useUploadQueue";
 import { useUsage } from "../../contexts/UsageContext";
 import { useUser } from "../../contexts/useUser";
 import { useOptionalGuide } from "../guide/GuideContext";
-import type { IndexDocument, IndexFolder, WebClip } from "../../lib/api";
+import type { IndexDocument, IndexFolder, IndexWebClip } from "../../lib/api";
 import { cn } from "../../lib/utils";
 import { ContinueReadingStrip } from "./ContinueReadingStrip";
 import { DocumentRow } from "./DocumentRow";
@@ -51,6 +51,7 @@ import {
   type HighlightRange,
   type LibraryRoute,
   type LibrarySort,
+  type LibraryTypeFilter,
 } from "./libraryIndex";
 import { misdirectedRowClick, rowKey, type RowClick } from "./libraryUtils";
 import type { LibraryDensity, LibraryRow } from "./types";
@@ -77,6 +78,9 @@ export interface DocumentListProps {
   includeSubfolders: boolean;
   hasSubfolders: boolean;
   onToggleSubfolders: () => void;
+  typeFilter: LibraryTypeFilter;
+  hasArticles: boolean;
+  onTypeFilterChange: (next: LibraryTypeFilter) => void;
   retryableAttentionCount: number;
   onRetryAllAttention: () => void;
   // Unified global search state
@@ -84,6 +88,10 @@ export interface DocumentListProps {
   isSearching: boolean;
   searchFolderRanges?: ReadonlyMap<number, readonly HighlightRange[]>;
   searchDocRanges?: ReadonlyMap<
+    number,
+    { title: readonly HighlightRange[]; author: readonly HighlightRange[] }
+  >;
+  searchClipRanges?: ReadonlyMap<
     number,
     { title: readonly HighlightRange[]; author: readonly HighlightRange[] }
   >;
@@ -109,23 +117,26 @@ export interface DocumentListProps {
   fromPath: string;
   onOpenFolder: (folderId: number) => void;
   onOpenDoc: (docId: number) => void;
-  onOpenWebClip: (clip: WebClip) => void;
+  onOpenWebClip: (clipId: number) => void;
   onInspectFolder: (folder: IndexFolder) => void;
   onInspectDoc: (doc: IndexDocument) => void;
-  onInspectWebClip: (clip: WebClip) => void;
+  onInspectWebClip: (clip: IndexWebClip) => void;
   onNewSubfolder: (folder: IndexFolder) => void;
   onRenameFolder: (folder: IndexFolder) => void;
   onRenameDoc: (doc: IndexDocument) => void;
+  onRenameWebClip: (clip: IndexWebClip) => void;
   onMoveFolder: (folder: IndexFolder) => void;
   onMoveDoc: (doc: IndexDocument) => void;
+  onMoveWebClip: (clip: IndexWebClip) => void;
   onBulkMove: () => void;
   onBulkDelete: () => void;
   onDeleteFolder: (folder: IndexFolder) => void;
   onDeleteDoc: (doc: IndexDocument) => void;
-  onDeleteWebClip: (clip: WebClip) => void;
-  onRemoveShared: (kind: "folder" | "document", id: number, label: string) => void;
+  onDeleteWebClip: (clip: IndexWebClip) => void;
+  onRemoveShared: (kind: "folder" | "document" | "web_clip", id: number, label: string) => void;
   onShare: (target: { kind: "folder" | "document"; id: number; name: string; readOnly: boolean }) => void;
   onCite: (doc: IndexDocument) => void;
+  onCiteWebClip: (clip: IndexWebClip) => void;
   onExport: (doc: IndexDocument) => void;
   onRetryProcessing: (docId: number) => void;
   onCancelProcessing: (docId: number) => void;
@@ -339,12 +350,9 @@ export function DocumentList(props: DocumentListProps) {
     props.retryableAttentionCount > 0 &&
     !isDemo;
 
-  const canBulkMove =
-    props.route.kind !== "clips" && props.ownedSelectedCount > 0 && !isDemo;
+  const canBulkMove = props.ownedSelectedCount > 0 && !isDemo;
   const bulkRemoveOnly =
-    props.route.kind !== "clips" &&
-    props.ownedSelectedCount === 0 &&
-    props.sharedSelectedCount > 0;
+    props.ownedSelectedCount === 0 && props.sharedSelectedCount > 0;
 
   const activeSort = sortGroupOf(props.sort);
 
@@ -374,10 +382,7 @@ export function DocumentList(props: DocumentListProps) {
     const id = Number(rawId);
     if (kind === "doc") props.onOpenDoc(id);
     else if (kind === "folder") props.onOpenFolder(id);
-    else {
-      const clip = props.rows.find((r) => r.kind === "webclip" && r.clip.id === id);
-      if (clip?.kind === "webclip") props.onOpenWebClip(clip.clip);
-    }
+    else if (kind === "webclip") props.onOpenWebClip(id);
   };
 
   const handleDragOver = (e: React.DragEvent) => {
@@ -409,7 +414,7 @@ export function DocumentList(props: DocumentListProps) {
     { group: "added", label: "Date added" },
     { group: "title", label: "Title" },
     { group: "author", label: "Author" },
-    ...(props.route.kind !== "clips" ? [{ group: "year" as const, label: "Year" }] : []),
+    { group: "year", label: "Year" },
   ];
 
   const semanticRowButton = (
@@ -541,6 +546,38 @@ export function DocumentList(props: DocumentListProps) {
                   <span className="truncate">Only in {props.scopeFolderName}</span>
                   {props.inFolderScope && <X className="size-2.5 shrink-0" aria-hidden />}
                 </button>
+              )}
+
+              {!props.loading && props.hasArticles && (
+                <div
+                  role="group"
+                  aria-label="Filter by item type"
+                  data-testid="type-filter-pill"
+                  className="inline-flex shrink-0 items-center rounded-full border border-border bg-muted/40 p-0.5 text-[11px]"
+                >
+                  {(
+                    [
+                      { id: "all", label: "All" },
+                      { id: "papers", label: "Papers" },
+                      { id: "articles", label: "Articles" },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      aria-pressed={props.typeFilter === opt.id}
+                      onClick={() => props.onTypeFilterChange(opt.id)}
+                      className={cn(
+                        "rounded-full px-2 py-0.5 font-medium transition-colors",
+                        props.typeFilter === opt.id
+                          ? "bg-background text-foreground shadow-2xs"
+                          : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
               )}
             </div>
 
@@ -756,14 +793,14 @@ export function DocumentList(props: DocumentListProps) {
                       Nothing shared with you yet
                     </p>
                     <p className="mt-1 text-xs text-muted-foreground">
-                      Papers and folders others share with your account will appear here.
+                      Papers, articles, and folders others share with your account will appear here.
                     </p>
                   </>
                 ) : props.route.kind === "recent" ? (
                   <>
-                    <p className="text-sm font-medium text-foreground">No recently added papers</p>
+                    <p className="text-sm font-medium text-foreground">No recently added items</p>
                     <p className="mt-1 text-xs text-muted-foreground">
-                      Papers added or shared in the last 30 days will appear here.
+                      Papers and articles added or shared in the last 30 days will appear here.
                     </p>
                   </>
                 ) : props.route.kind === "reading" ? (
@@ -777,15 +814,23 @@ export function DocumentList(props: DocumentListProps) {
                   <>
                     <p className="text-sm font-medium text-foreground">Everything looks good</p>
                     <p className="mt-1 text-xs text-muted-foreground">
-                      No failed, stuck, or AI-skipped papers need attention right now.
+                      No failed, stuck, or AI-skipped items need attention right now.
                     </p>
                   </>
-                ) : props.route.kind === "clips" ? (
+                ) : props.typeFilter !== "all" ? (
                   <>
-                    <p className="text-sm font-medium text-foreground">No web clips yet</p>
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      Use the PaperPal Chrome extension to clip articles into your library.
+                    <p className="text-sm font-medium text-foreground">
+                      No {props.typeFilter === "articles" ? "articles" : "papers"} here
                     </p>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => props.onTypeFilterChange("all")}
+                      className="mt-3"
+                    >
+                      Show all items
+                    </Button>
                   </>
                 ) : props.route.kind === "library" && !isDemo && props.isLibraryEmpty ? (
                   <div
@@ -940,6 +985,14 @@ export function DocumentList(props: DocumentListProps) {
                   }
 
                   if (row.kind === "webclip") {
+                    const clipRanges = props.searchClipRanges?.get(row.clip.id);
+                    const clipLocationLabel = showLocation
+                      ? folderPathLabel(
+                          row.clip.folder,
+                          props.trees.byId,
+                          row.clip.my_role === "owner" ? "My Library" : "Shared with me",
+                        )
+                      : "";
                     return (
                       <WebClipRow
                         key={key}
@@ -947,17 +1000,28 @@ export function DocumentList(props: DocumentListProps) {
                         rowIndex={idx}
                         selected={selected}
                         focused={focused}
+                        searchActive={searchActive}
+                        optionId={optionId}
                         hasSelection={selectedCount > 0}
                         density={props.density}
                         isPhone={props.isPhone}
                         isDemo={isDemo}
+                        fromPath={props.fromPath}
+                        showLocation={showLocation}
+                        locationLabel={clipLocationLabel}
+                        titleRanges={clipRanges?.title}
+                        authorRanges={clipRanges?.author}
                         onFocusRow={props.onFocusRow}
                         onPreviewRow={props.onPreviewRow}
                         onOpenClip={props.onOpenWebClip}
                         onInspectClip={props.onInspectWebClip}
                         onToggleSelect={props.onToggleSelect}
                         onSelectRange={props.onSelectRange}
+                        onCite={props.onCiteWebClip}
+                        onRename={props.onRenameWebClip}
+                        onMove={props.onMoveWebClip}
                         onDelete={props.onDeleteWebClip}
+                        onRemoveShared={props.onRemoveShared}
                       />
                     );
                   }

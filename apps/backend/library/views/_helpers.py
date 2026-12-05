@@ -1,7 +1,15 @@
 import logging
 from typing import List
 
-from ..models import Document, DocumentShare, Folder, FolderShare, ProcessingStatus
+from ..models import (
+    Document,
+    DocumentShare,
+    Folder,
+    FolderShare,
+    ProcessingStatus,
+    WebClip,
+    WebClipShare,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -20,6 +28,11 @@ def _shared_document_ids_for(user) -> List[int]:
     return list(DocumentShare.objects.filter(user=user).values_list("document_id", flat=True))
 
 
+def _shared_web_clip_ids_for(user) -> List[int]:
+    """Get IDs of web clips (articles) directly shared with user"""
+    return list(WebClipShare.objects.filter(user=user).values_list("web_clip_id", flat=True))
+
+
 def _get_all_descendant_folders(folder: Folder) -> List[Folder]:
     """Get all descendant folders recursively"""
     descendants = []
@@ -34,6 +47,12 @@ def _get_all_descendant_documents(folder: Folder) -> List[Document]:
     """Get all documents in folder and all descendant folders"""
     all_folders = [folder] + _get_all_descendant_folders(folder)
     return list(Document.objects.filter(folder__in=all_folders))
+
+
+def _get_all_descendant_web_clips(folder: Folder) -> List[WebClip]:
+    """Get all web clips (articles) in folder and all descendant folders"""
+    all_folders = [folder] + _get_all_descendant_folders(folder)
+    return list(WebClip.objects.filter(folder__in=all_folders))
 
 
 def _get_ancestor_folders(folder: Folder) -> List[Folder]:
@@ -71,7 +90,7 @@ def _should_unshare_folder(folder: Folder, user):
     Check if a folder should remain shared with a user.
     Returns False if there are any documents or subfolders still shared with the user.
     """
-    # Check if any documents in this folder are shared with the user
+    # Check if any documents or web clips in this folder are shared with the user
     has_shared_docs = DocumentShare.objects.filter(
         document__folder=folder,
         user=user
@@ -80,12 +99,22 @@ def _should_unshare_folder(folder: Folder, user):
     if has_shared_docs:
         return False
 
+    has_shared_clips = WebClipShare.objects.filter(
+        web_clip__folder=folder,
+        user=user
+    ).exists()
+
+    if has_shared_clips:
+        return False
+
     # Check if any subfolders or their descendants are shared
     descendants = _get_all_descendant_folders(folder)
     for desc in descendants:
         if FolderShare.objects.filter(folder=desc, user=user).exists():
             return False
         if DocumentShare.objects.filter(document__folder=desc, user=user).exists():
+            return False
+        if WebClipShare.objects.filter(web_clip__folder=desc, user=user).exists():
             return False
 
     return True

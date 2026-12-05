@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from rest_framework.exceptions import PermissionDenied
 
-from .models import Document, DocumentShare, Folder, FolderShare
+from .models import Document, DocumentShare, Folder, FolderShare, WebClip, WebClipShare
 
 
 def _parent_shares(folder_id):
@@ -21,8 +21,8 @@ def _parent_shares(folder_id):
     return list(FolderShare.objects.filter(folder_id=folder_id))
 
 
-def _grant(shares, *, documents=(), folders=()):
-    """Give each share's user the same access to these documents and folders (keeps existing shares)."""
+def _grant(shares, *, documents=(), folders=(), web_clips=()):
+    """Give each share's user the same access to these documents, folders, and web clips (keeps existing shares)."""
     for share in shares:
         defaults = {"role": share.role, "can_reshare": share.can_reshare, "created_by": share.created_by}
         for folder in folders:
@@ -31,11 +31,19 @@ def _grant(shares, *, documents=(), folders=()):
         for document in documents:
             if document.owner_id != share.user_id:
                 DocumentShare.objects.get_or_create(document=document, user=share.user, defaults=defaults)
+        for web_clip in web_clips:
+            if web_clip.owner_id != share.user_id:
+                WebClipShare.objects.get_or_create(web_clip=web_clip, user=share.user, defaults=defaults)
 
 
 def inherit_shares_for_document(document: Document) -> None:
     """A document was created in or moved into a folder: copy that folder's shares onto it."""
     _grant(_parent_shares(document.folder_id), documents=[document])
+
+
+def inherit_shares_for_web_clip(web_clip: WebClip) -> None:
+    """A web clip (article) was created in or moved into a folder: copy that folder's shares onto it."""
+    _grant(_parent_shares(web_clip.folder_id), web_clips=[web_clip])
 
 
 def folder_subtree(folder: Folder):
@@ -49,16 +57,22 @@ def folder_subtree(folder: Folder):
     return folders, Document.objects.filter(folder__in=folders)
 
 
+def folder_subtree_items(folder: Folder):
+    """The folder plus all its subfolders (list), every document (queryset), and every web clip (queryset)."""
+    folders, documents = folder_subtree(folder)
+    return folders, documents, WebClip.objects.filter(folder__in=folders)
+
+
 def inherit_shares_for_folder_tree(folder: Folder) -> None:
     """
     A folder was created in or moved into a parent: copy the parent's shares onto the
-    folder, its subfolders and every document inside them.
+    folder, its subfolders, and every document and web clip inside them.
     """
     shares = _parent_shares(folder.parent_id)
     if not shares:
         return
-    folders, documents = folder_subtree(folder)
-    _grant(shares, documents=documents, folders=folders)
+    folders, documents, web_clips = folder_subtree_items(folder)
+    _grant(shares, documents=documents, folders=folders, web_clips=web_clips)
 
 
 def move_breaks_sharing(old_folder_id, new_folder_id) -> bool:

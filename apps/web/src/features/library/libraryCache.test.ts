@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { IndexDocument, IndexFolder, LibraryIndex } from "../../lib/api";
+import type { IndexDocument, IndexFolder, IndexWebClip, LibraryIndex } from "../../lib/api";
 import {
   beginOptimisticDocPatch,
   clearLibraryCache,
   commitLibraryIndex,
+  patchCachedLibraryClip,
   patchCachedLibraryDocument,
   patchCachedLibraryFolder,
   readCachedLibraryFetchedAt,
@@ -51,8 +52,32 @@ function makeDoc(overrides: Partial<IndexDocument> & { id: number; title: string
   };
 }
 
-function makeIndex(folders: IndexFolder[], documents: IndexDocument[]): LibraryIndex {
-  return { generated_at: "2026-12-04T12:00:00Z", folders, documents };
+function makeClip(overrides: Partial<IndexWebClip> & { id: number; title: string }): IndexWebClip {
+  return {
+    url: `https://example.com/${overrides.id}`,
+    domain: "example.com",
+    site_name: "Example",
+    author: "",
+    published_date: "",
+    excerpt: "",
+    reading_time_minutes: 4,
+    folder: null,
+    created_at: "2026-11-26T10:00:00Z",
+    my_role: "owner",
+    is_shared: false,
+    owner_name: null,
+    processing_status: "completed",
+    has_embeddings: true,
+    ...overrides,
+  };
+}
+
+function makeIndex(
+  folders: IndexFolder[],
+  documents: IndexDocument[],
+  web_clips: IndexWebClip[] = [],
+): LibraryIndex {
+  return { generated_at: "2026-12-04T12:00:00Z", folders, documents, web_clips };
 }
 
 beforeEach(() => {
@@ -351,6 +376,36 @@ describe("libraryCache: local patchers & subscriber notifications", () => {
     patchCachedLibraryDocument(1, 1, { annotation_count: 4 });
     expect(listener).toHaveBeenCalledTimes(4);
     expect(readCachedLibraryIndex(1)?.documents[0].annotation_count).toBe(4);
+  });
+
+  it("patches and removes cached articles (web_clips) cleanly", () => {
+    const listener = vi.fn();
+    const unsub = subscribeLibraryCache(listener);
+    commitLibraryIndex(
+      1,
+      makeIndex(
+        [makeFolder({ id: 10, name: "ML" })],
+        [],
+        [makeClip({ id: 50, title: "Old Title" }), makeClip({ id: 51, title: "Delete Me" })],
+      ),
+      Date.now(),
+    );
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    patchCachedLibraryClip(1, 50, { title: "New Title", folder: 10 });
+    expect(readCachedLibraryIndex(1)?.web_clips?.[0].title).toBe("New Title");
+    expect(readCachedLibraryIndex(1)?.web_clips?.[0].folder).toBe(10);
+    expect(listener).toHaveBeenCalledTimes(2);
+
+    // No-op patch skips notify.
+    patchCachedLibraryClip(1, 50, { title: "New Title" });
+    expect(listener).toHaveBeenCalledTimes(2);
+
+    removeCachedLibraryItems(1, { clipIds: [51] });
+    expect(readCachedLibraryIndex(1)?.web_clips?.map((c) => c.id)).toEqual([50]);
+    expect(listener).toHaveBeenCalledTimes(3);
+
+    unsub();
   });
 
   it("notifies subscribers on optimistic patch, confirmed refinement, and rollback", () => {

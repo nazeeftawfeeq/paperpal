@@ -1,11 +1,11 @@
-import type { IndexDocument, IndexFolder, WebClip } from "../../lib/api";
+import type { IndexDocument, IndexFolder, IndexWebClip } from "../../lib/api";
 
 export type LibraryDensity = "comfortable" | "compact";
 
 export type LibraryRow =
   | { kind: "folder"; folder: IndexFolder }
   | { kind: "doc"; doc: IndexDocument }
-  | { kind: "webclip"; clip: WebClip };
+  | { kind: "webclip"; clip: IndexWebClip };
 
 export interface ConfirmPrompt {
   title: string;

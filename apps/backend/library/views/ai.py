@@ -20,6 +20,7 @@ from ..serializers import (
 )
 from ..services import llm, rag
 from ..services.voice_service import get_document_terms
+from ..sharing import inherit_shares_for_web_clip
 from ..throttling import ThrottledActionsMixin
 from ._helpers import _queue_web_clip_processing
 
@@ -297,79 +298,118 @@ class AIConversationViewSet(ThrottledActionsMixin, viewsets.ModelViewSet):
         serializer = self.get_serializer(ai_conversation)
         return Response(serializer.data, status=status.HTTP_201_CREATED)
 
-    @action(detail=False, methods=['post'], url_path='chat_with_content')
+    @action(
+        detail=False,
+        methods=['post'],
+        url_path='chat_with_content',
+        renderer_classes=[JSONRenderer, EventStreamRenderer],
+    )
     def chat_with_content(self, request):
         """
-        Chat with webpage content (for browser extension).
-        Creates/retrieves WebClip and saves conversation history.
+        Chat with webpage or saved article content (for browser extension and web reader).
 
-        Request body:
-        {
-            "url": "https://example.com/article",
-            "title": "Article Title",
-            "content": "Text content to analyze",
-            "query": "Question to ask",
-            "metadata": {"author": "...", "domain": "...", "description": "..."},
-            "include_library": true (optional, default true)
-        }
+        Supports:
+        - ``web_clip_id`` (chat against an already-saved owned article without re-sending content)
+        - ``url``, ``title``, ``content`` (extension page chat; saves or updates a WebClip when
+          ``save_clip=True``, or runs ephemeral multi-turn chat when ``save_clip=False``)
+        - ``quote`` (optional selected passage)
+        - ``include_history`` / ``history_limit`` / inline ``history`` (for ephemeral turns)
+        - ``stream=True`` (or ``Accept: text/event-stream``): emits SSE events ``related``,
+          ``delta``, ``done``, or ``error`` with early-abort partial usage tracking.
 
-        Returns:
-        {
-            "ai_response": "AI answer",
-            "web_clip_id": 123,
-            "conversation_id": 456,
-            "related_documents": [...],
-            "is_new_clip": true/false
-        }
-
-        Counts against ``QUOTA_AI_QUESTIONS_PER_DAY``, and a page not clipped before also against
+        Counts against ``QUOTA_AI_QUESTIONS_PER_DAY``, and a newly saved clip also against
         ``QUOTA_CLIPS_PER_DAY`` (429); needs AI to be on (503).
         """
         from ..embedding_utils import generate_embedding
 
-        # Extract parameters
-        input_serializer = ChatWithContentSerializer(data=request.data)
+        input_serializer = ChatWithContentSerializer(data=request.data, context={'request': request})
         if not input_serializer.is_valid():
             return Response(
                 {'error': first_error_message(input_serializer.errors), 'errors': input_serializer.errors},
-                status=status.HTTP_400_BAD_REQUEST
+                status=status.HTTP_400_BAD_REQUEST,
             )
         data = input_serializer.validated_data
-        url, title, content, query = data['url'], data['title'], data['content'], data['query']
+        web_clip_id = data['web_clip_id']
+        query = data['query']
+        quote = data['quote']
         include_library = data['include_library']
+        include_history = data['include_history']
+        history_limit = data['history_limit']
+        ephemeral_history = data['history']
+        want_stream = data['stream'] or request.accepted_media_type == EventStreamRenderer.media_type
+
+        web_clip = None
+        is_new = False
+
+        if web_clip_id is not None:
+            web_clip = WebClip.objects.filter(id=web_clip_id).first()
+            if web_clip is None:
+                return Response({'error': 'Article not found'}, status=status.HTTP_404_NOT_FOUND)
+            if web_clip.owner_id != request.user.id:
+                raise PermissionDenied("Only the owner can chat with this article.")
+            url = web_clip.url
+            title = web_clip.title
+            content = (web_clip.extracted_text or web_clip.content_markdown or "")
+            save_clip = True
+        else:
+            url, title, content = data['url'], data['title'], data['content']
+            save_clip = data['save_clip']
 
         quotas.ensure_ai_available()
         quotas.check_quota(request.user, quotas.AI_QUESTIONS)
-        if not WebClip.objects.filter(owner=request.user, url=url).exists():
-            quotas.check_quota(request.user, quotas.CLIPS)
+        if web_clip is None and save_clip:
+            if not WebClip.objects.filter(owner=request.user, url=url).exists():
+                quotas.check_quota(request.user, quotas.CLIPS)
 
         try:
-            # Step 1: Create or retrieve WebClip (duplicate detection)
-            web_clip, is_new = WebClip.objects.get_or_create(
-                owner=request.user,
-                url=url,
-                defaults={
-                    'title': title,
-                    'author': data['author'],
-                    'domain': data['domain'],
-                    'extracted_text': content
-                }
-            )
-
-            if is_new:
-                quotas.record_clip(request.user)
-                # Summary + embeddings run in the worker; this answer uses `content` directly.
-                _queue_web_clip_processing(web_clip)
-            else:
-                # Update access tracking
+            # Step 1: Create, retrieve, or skip WebClip depending on web_clip_id / save_clip
+            if web_clip is not None:
                 web_clip.access_count += 1
                 web_clip.save(update_fields=['access_count', 'last_accessed'])
+            elif save_clip:
+                web_clip, is_new = WebClip.objects.get_or_create(
+                    owner=request.user,
+                    url=url,
+                    defaults={
+                        'folder': data['folder'],
+                        'title': title,
+                        'author': data['author'],
+                        'domain': data['domain'],
+                        'site_name': data['site_name'],
+                        'published_date': data['published_date'],
+                        'excerpt': data['excerpt'],
+                        'extracted_text': content,
+                        'content_markdown': data['content_markdown'],
+                    },
+                )
+                if is_new:
+                    inherit_shares_for_web_clip(web_clip)
+                    quotas.record_clip(request.user)
+                    # Summary + embeddings run in the worker; this answer uses `content` directly.
+                    _queue_web_clip_processing(web_clip)
+                else:
+                    update_fields = ['access_count', 'last_accessed']
+                    web_clip.access_count += 1
+                    if not web_clip.content_markdown and data['content_markdown']:
+                        web_clip.content_markdown = data['content_markdown']
+                        update_fields.append('content_markdown')
+                    if not web_clip.site_name and data['site_name']:
+                        web_clip.site_name = data['site_name']
+                        update_fields.append('site_name')
+                    if not web_clip.published_date and data['published_date']:
+                        web_clip.published_date = data['published_date']
+                        update_fields.append('published_date')
+                    if not web_clip.excerpt and data['excerpt']:
+                        web_clip.excerpt = data['excerpt']
+                        update_fields.append('excerpt')
+                    web_clip.save(update_fields=update_fields)
 
             # Step 2: Search the user's library for related documents
             related_chunks = []
             if include_library and settings.ENABLE_EMBEDDINGS:
                 try:
-                    query_embedding = generate_embedding(query, user=request.user)
+                    embed_text = f"{query}\n\n{quote}" if quote else query
+                    query_embedding = generate_embedding(embed_text, user=request.user)
                     related_chunks = rag.best_chunk_per_document(
                         rag.retrieve_chunks(query_embedding, rag.library_chunks(request.user), limit=5)
                     )
@@ -384,36 +424,117 @@ class AIConversationViewSet(ThrottledActionsMixin, viewsets.ModelViewSet):
                     'extracted_title': chunk.document_extracted_title,
                     'type': 'document',
                     'similarity_score': chunk.similarity,
+                    'best_page': chunk.page_number,
                     'excerpt': chunk.text[:rag.EXCERPT_CHARS],
                 }
                 for chunk in related_chunks
             ]
 
-            # Step 3: Build the prompt and call the LLM
+            # Step 3: Load conversation history (persisted for saved articles, inline for ephemeral)
+            history = ""
+            if include_history and history_limit > 0:
+                if web_clip is not None:
+                    recent_conversations = (
+                        AIConversation.objects
+                        .filter(web_clip=web_clip, user=request.user)
+                        .order_by('-created_at')[:history_limit]
+                    )
+                    history = rag.format_history(reversed(list(recent_conversations)))
+                elif ephemeral_history:
+                    history = rag.format_history(ephemeral_history[-history_limit:])
+
+            # Step 4: Build the prompt
             messages = rag.build_page_messages(
-                title=title, url=url, content=content, question=query, related=related_chunks,
+                title=title,
+                url=url,
+                content=content,
+                question=query,
+                related=related_chunks,
+                history=history,
+                quote=quote,
             )
+
+            if want_stream:
+                clip_ref = web_clip
+
+                def event_stream():
+                    yield _sse_event(
+                        "related",
+                        {
+                            "related_documents": related_documents,
+                            "web_clip_id": clip_ref.id if clip_ref else None,
+                            "is_new_clip": is_new,
+                        },
+                    )
+                    llm_stream = None
+                    try:
+                        llm_stream = rag.answer_stream(
+                            messages, purpose="web_chat", user=request.user, max_tokens=1000
+                        )
+                        for delta in llm_stream:
+                            yield _sse_event("delta", {"text": delta})
+                        result = llm_stream.result
+                        ai_text = result.text if result else ""
+                        conversation = None
+                        if clip_ref is not None:
+                            conversation = AIConversation.objects.create(
+                                web_clip=clip_ref,
+                                user=request.user,
+                                user_question=query,
+                                cited_text=quote,
+                                ai_response=ai_text,
+                                related_documents=related_documents,
+                                ai_model=(result.model if result else "")[:50],
+                                token_count=result.total_tokens if result else 0,
+                            )
+                        yield _sse_event(
+                            "done",
+                            {
+                                "conversation_id": conversation.id if conversation else None,
+                                "web_clip_id": clip_ref.id if clip_ref else None,
+                                "related_documents": related_documents,
+                                "is_new_clip": is_new,
+                                "ai_response": ai_text,
+                            },
+                        )
+                    except llm.AIUnavailable as exc:
+                        yield _sse_event("error", {"error": exc.message, "code": quotas.AIPaused.default_code})
+                    except Exception:
+                        logger.exception("chat_with_content: LLM stream failed")
+                        yield _sse_event("error", {"error": "Chat failed. Please try again."})
+                    finally:
+                        if llm_stream is not None:
+                            llm_stream.close()
+
+                resp = StreamingHttpResponse(event_stream(), content_type="text/event-stream; charset=utf-8")
+                resp["Cache-Control"] = "no-cache"
+                resp["X-Accel-Buffering"] = "no"
+                return resp
+
+            # Non-streaming path
             response = rag.answer(messages, purpose="web_chat", user=request.user, max_tokens=1000)
             ai_response = response.text
             token_usage = response.total_tokens
 
-            # Step 4: Save conversation history with related documents
-            conversation = AIConversation.objects.create(
-                web_clip=web_clip,
-                user=request.user,
-                user_question=query,
-                ai_response=ai_response,
-                related_documents=related_documents,
-                ai_model=response.model[:50],
-                token_count=token_usage
-            )
+            conversation = None
+            if web_clip is not None:
+                conversation = AIConversation.objects.create(
+                    web_clip=web_clip,
+                    user=request.user,
+                    user_question=query,
+                    cited_text=quote,
+                    ai_response=ai_response,
+                    related_documents=related_documents,
+                    ai_model=response.model[:50],
+                    token_count=token_usage,
+                )
 
             return Response({
                 'ai_response': ai_response,
-                'web_clip_id': web_clip.id,
-                'conversation_id': conversation.id,
+                'web_clip_id': web_clip.id if web_clip else None,
+                'conversation_id': conversation.id if conversation else None,
                 'related_documents': related_documents,
-                'is_new_clip': is_new
+                'is_new_clip': is_new,
             })
 
         except llm.AIUnavailable:
@@ -422,5 +543,5 @@ class AIConversationViewSet(ThrottledActionsMixin, viewsets.ModelViewSet):
             logger.exception("chat_with_content failed")
             return Response(
                 {'error': 'Chat failed. Please try again.'},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
