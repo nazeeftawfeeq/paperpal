@@ -4,7 +4,7 @@
 
 **A quieter place to read, annotate, and question research papers.**
 
-[Try Live Demo](https://paperpal.nazeef.dev) · [Chrome Extension (build from source)](docs/development.md#3-chrome-extension-appsextension) · [Privacy](https://paperpal.nazeef.dev/privacy) · [Self-Hosting Guide](deploy/README.md)
+[Try Live Demo](https://paperpal.nazeef.dev) · [Chrome Extension](https://github.com/nazeeftawfeeq/paperpal/releases/latest) · [Privacy](https://paperpal.nazeef.dev/privacy) · [Self-Hosting Guide](deploy/README.md)
 
 [![CI](https://github.com/nazeeftawfeeq/paperpal/actions/workflows/ci.yml/badge.svg)](https://github.com/nazeeftawfeeq/paperpal/actions/workflows/ci.yml)
 ![Django 5.2](https://img.shields.io/badge/Django-5.2-092E20?logo=django&logoColor=white)
@@ -45,6 +45,17 @@
 | :---: | :---: |
 | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/viewer-preview-annotate-dark.webp" /><source media="(prefers-color-scheme: light)" srcset="docs/assets/viewer-preview-annotate-light.webp" /><img alt="Color-coded annotations synchronized with tagged cards in the Annotations panel" src="docs/assets/viewer-preview-annotate-light.webp" width="100%" /></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/viewer-preview-notebook-dark.webp" /><source media="(prefers-color-scheme: light)" srcset="docs/assets/viewer-preview-notebook-light.webp" /><img alt="Private Tiptap notebook beside the paper with an embedded quote card linking back to the source" src="docs/assets/viewer-preview-notebook-light.webp" width="100%" /></picture> |
 | *Color-coded highlights, area snapshots, tags, and threaded comments synced two-way with the page.* | *Drag or send highlights into a private Tiptap notebook; click any quote card to jump straight back.* |
+
+---
+
+## Chrome Extension (MV3 Side Panel)
+
+PaperPal ships a **Side-Panel-First Chrome/Chromium companion** ([latest release zip](https://github.com/nazeeftawfeeq/paperpal/releases/latest)) built with Tailwind CSS 4, OKLCH Light/Dark tokens, `@mozilla/readability`, and a pinned deterministic ID (`mmiklkblpnbgbfefbgdlojnmfmnbblip`) for one-click pairing from `/connect-extension`.
+
+- **1-Click PDF & Article Capture** — Captures PDFs using your active browser session (preserving institutional access and Highwire Press / JSON-LD / DOI metadata across arXiv, PubMed/PMC, bioRxiv, OpenReview, Wiley, Google Scholar, and direct `.pdf` tabs) and converts long-form web articles to clean GFM Markdown filed directly into your folders.
+- **Smart In-Page Save Pill** — Lightweight Shadow-DOM pill on academic papers and long-form articles (with inline **Save PDF** links on Google Scholar), automatically hidden on web apps and feeds, with per-site mute and a 3-way setting (`Papers & articles` · `Academic papers only` · `Off`).
+- **Synced Editorial Reader & Streaming Q&A** — Saved articles open in PaperPal's `Newsreader` **Editorial Reader View** (`/article/:id`, Light/Dark/Sepia) synced two-way with the extension's streaming Markdown chat. Unsaved pages support ephemeral multi-turn Q&A without burning article quota, plus right-click *"Ask PaperPal about selection"* and Library cross-checks jumping straight to `/doc/:id?page=N`.
+- **Instant Library Search & 6-Style Citations** — Zero-latency local filtering across Papers and Articles, on-demand `pgvector` semantic search + *"Find related items in my library"*, **Continue Reading**, instant client-side APA/MLA/Chicago/IEEE/Harvard/BibTeX formatting with `.bib` download, and keyboard shortcuts (`Alt+Shift+P` toggle panel, `Alt+Shift+S` quick-save).
 
 ---
 
@@ -95,7 +106,7 @@ The static React SPA runs on Cloudflare Pages; the Django API, Celery worker/bea
 - **Empirical AI cost engineering:** Custom `manage.py eval_models` benchmark harness over arXiv papers (~$0.0006/paper processing), `data_collection: "deny"` routing, per-user quotas, and a site-wide daily USD circuit breaker that gracefully pauses AI while keeping reading and annotations online.
 - **Real PDF internals:** Headless PDFium WASM with page-space coordinate persistence, standards-compliant editable annotations written via `pikepdf`, and Ghostscript-free OCRmyPDF v17 + `pypdfium2`.
 - **Editorial design system & performance:** Unified Tailwind CSS v4 + shadcn/ui + OKLCH tokens across Light/Dark/Sepia with self-hosted variable Inter & Newsreader (zero third-party font requests), cutting the CSS bundle **−73.5%** (`329 kB → 87 kB`) with WCAG AA contrast verified across all themes.
-- **Testing discipline:** 1,000+ automated tests (456 Django + 348 web Vitest + 72 extension Vitest + 146 Playwright e2e), a custom `PaperPalTestRunner` that blocks unmocked AI network calls, and `manage.py check --deploy` enforced on every push in CI.
+- **Testing discipline:** 1,000+ automated tests (456 Django + 348 web Vitest + 73 extension Vitest + 146 Playwright e2e), a custom `PaperPalTestRunner` that blocks unmocked AI network calls, and `manage.py check --deploy` enforced on every push in CI.
 
 ---
 
@@ -112,7 +123,7 @@ The static React SPA runs on Cloudflare Pages; the Django API, Celery worker/bea
 ## Getting Started
 
 - **Try it live:** Visit [paperpal.nazeef.dev](https://paperpal.nazeef.dev) and click **Try the demo** (or sign in with Google/GitHub).
-- **Install the Chrome Extension:** Build it from source (see [docs/development.md](docs/development.md#3-chrome-extension-appsextension)) — or grab the packaged zip from [GitHub Releases](https://github.com/nazeeftawfeeq/paperpal/releases) once `v1.0.0` is tagged — enable **Developer mode** at `chrome://extensions/`, click **Load unpacked** on `apps/extension/dist`, click the PaperPal toolbar icon (or press `Alt+Shift+P`) to open the Side Panel, and click **Connect PaperPal**.
+- **Install the Chrome Extension:** Download and unzip `paperpal-extension-*.zip` from [GitHub Releases](https://github.com/nazeeftawfeeq/paperpal/releases/latest) (or build from source via [docs/development.md](docs/development.md#3-chrome-extension-appsextension)), enable **Developer mode** at `chrome://extensions/`, click **Load unpacked** on the unzipped folder, click the PaperPal toolbar icon (or press `Alt+Shift+P`), and click **Connect PaperPal**.
 - **Local Development & Configuration:** See **[docs/development.md](docs/development.md)** for prerequisites, backend/web/extension setup, management commands (`seed_demo`, `eval_models`, `reembed`), environment variables, test suites, API overview, and troubleshooting.
 - **Production Deployment:** See **[deploy/README.md](deploy/README.md)** for the full Docker Compose, Cloudflare Tunnel/Caddy, Cloudflare Pages, R2, and backup runbook.
 
