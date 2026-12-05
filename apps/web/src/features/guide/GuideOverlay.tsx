@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import {
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
   ChevronUp,
   Compass,
+  ExternalLink,
   LogIn,
   Minus,
+  Puzzle,
   Search,
   Sparkles,
   SunMedium,
@@ -16,14 +18,19 @@ import {
 
 import { Button } from "../../components/ui/button";
 import { logout as apiLogout } from "../../lib/api";
+import { EXTENSION_RELEASES_URL } from "../../lib/links";
 import { cn } from "../../lib/utils";
 import { isTypingTarget } from "../viewer/commands/keys";
 import { getGuideActions, subscribeGuideEvents, useGuide } from "./GuideContext";
 import { resolveTrackSteps, type GuideStepAction } from "./tracks";
+import { DEMO_VIEWER_START_STEP, TRACK_STEP_COUNTS } from "./types";
 import { computeCardPosition, useGuideTarget } from "./useGuideTarget";
 
 const CARD_FALLBACK_WIDTH = 344;
 const CARD_FALLBACK_HEIGHT = 236;
+
+const ACTION_CHIP_CLASS =
+  "h-8 gap-1.5 border border-primary/25 bg-primary/[0.07] px-2.5 text-xs font-medium text-foreground hover:border-primary/40 hover:bg-primary/[0.12]";
 
 const OPEN_OVERLAY_SELECTOR =
   '[role="dialog"]:not([data-state="closed"]), [role="alertdialog"]:not([data-state="closed"]), [role="menu"]:not([data-state="closed"]), [role="listbox"]:not([data-state="closed"]), [data-slot="popover-content"][data-state="open"]';
@@ -40,6 +47,7 @@ export default function GuideOverlay() {
     completeGuide,
   } = useGuide();
   const location = useLocation();
+  const navigate = useNavigate();
   const onViewer = location.pathname.startsWith("/doc/");
 
   const steps = useMemo(
@@ -98,17 +106,18 @@ export default function GuideOverlay() {
   );
   const cardPending = !minimized && (!workspaceReady || target.waitingForPrimary || waitingForAutoPanelContent);
 
-  // Expose active step id on <html> for scroll-locked inline CSS rings (e.g. [1] citation & quote cards).
+  // Expose the active step's inline target on <html> for scroll-locked inline CSS rings
+  // (e.g. [1] citation & quote cards), keyed by target rather than step id so renumbering is safe.
   useEffect(() => {
     if (!overlayVisible || cardPending || !step?.inlineTarget) {
-      delete document.documentElement.dataset.guideActiveStep;
+      delete document.documentElement.dataset.guideInline;
       return;
     }
-    document.documentElement.dataset.guideActiveStep = step.id;
+    document.documentElement.dataset.guideInline = step.inlineTarget;
     return () => {
-      delete document.documentElement.dataset.guideActiveStep;
+      delete document.documentElement.dataset.guideInline;
     };
-  }, [cardPending, overlayVisible, step?.id, step?.inlineTarget]);
+  }, [cardPending, overlayVisible, step?.inlineTarget]);
 
   // Reset per-step celebration & sepia toggle state only when switching steps (not when layout/avoidKey updates).
   useEffect(() => {
@@ -203,6 +212,16 @@ export default function GuideOverlay() {
           getGuideActions("viewer")?.openPanel("notes");
           break;
         }
+        case "open-extension-download": {
+          // Rendered as a real link (see below); kept here so every action id is handled.
+          window.open(EXTENSION_RELEASES_URL, "_blank", "noopener,noreferrer");
+          break;
+        }
+        case "open-connect-extension": {
+          completeGuide();
+          navigate("/connect-extension");
+          break;
+        }
         case "sign-in-own": {
           setSigningOut(true);
           completeGuide();
@@ -217,7 +236,7 @@ export default function GuideOverlay() {
         }
       }
     },
-    [completeGuide, sepiaPreviewedFrom],
+    [completeGuide, navigate, sepiaPreviewedFrom],
   );
 
   if (!overlayVisible || !activeTrack || !step) return null;
@@ -245,9 +264,9 @@ export default function GuideOverlay() {
   const isDemoViewer = activeTrack === "demo" && onViewer;
   const isDemoLibrary = activeTrack === "demo" && !onViewer;
   const chapterSteps = isDemoLibrary
-    ? { start: 0, count: 3 }
+    ? { start: 0, count: DEMO_VIEWER_START_STEP }
     : isDemoViewer
-      ? { start: 3, count: 5 }
+      ? { start: DEMO_VIEWER_START_STEP, count: TRACK_STEP_COUNTS.demo - DEMO_VIEWER_START_STEP }
       : { start: 0, count: steps.length };
   const canGoBack = stepIndex > chapterSteps.start;
   const isFinalStep = stepIndex === steps.length - 1;
@@ -281,6 +300,9 @@ export default function GuideOverlay() {
       case "open-flagship":
       case "jump-reissue":
         return <ArrowRight className="size-3.5" aria-hidden />;
+      case "open-extension-download":
+      case "open-connect-extension":
+        return <Puzzle className="size-3.5" aria-hidden />;
       default:
         return <Sparkles className="size-3.5" aria-hidden />;
     }
@@ -439,17 +461,42 @@ export default function GuideOverlay() {
         {/* Optional 1-click interactive chip */}
         {effectiveAction && actionLabel && (
           <div className="mt-3">
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              data-testid={`guide-action-${effectiveAction.id}`}
-              onClick={() => void handleAction(effectiveAction)}
-              className="h-8 gap-1.5 border border-primary/25 bg-primary/[0.07] px-2.5 text-xs font-medium text-foreground hover:border-primary/40 hover:bg-primary/[0.12]"
-            >
-              {actionIcon(effectiveAction.id)}
-              <span>{actionLabel}</span>
-            </Button>
+            {effectiveAction.id === "open-extension-download" ? (
+              // A real link (middle-click, copy address, no popup blocker) that keeps the tour open here.
+              <Button
+                asChild
+                variant="secondary"
+                size="sm"
+                className={ACTION_CHIP_CLASS}
+              >
+                <a
+                  href={EXTENSION_RELEASES_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid={`guide-action-${effectiveAction.id}`}
+                >
+                  {actionIcon(effectiveAction.id)}
+                  <span>{actionLabel}</span>
+                  <ExternalLink className="size-3 opacity-70" aria-hidden />
+                  <span className="sr-only"> (opens GitHub Releases in a new tab)</span>
+                </a>
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                data-testid={`guide-action-${effectiveAction.id}`}
+                onClick={() => void handleAction(effectiveAction)}
+                className={ACTION_CHIP_CLASS}
+              >
+                {actionIcon(effectiveAction.id)}
+                <span>{actionLabel}</span>
+                {effectiveAction.id === "open-connect-extension" && (
+                  <ArrowRight className="size-3 opacity-70" aria-hidden />
+                )}
+              </Button>
+            )}
           </div>
         )}
 

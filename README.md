@@ -52,10 +52,14 @@
 
 PaperPal ships a **Side-Panel-First Chrome/Chromium companion** ([latest release zip](https://github.com/nazeeftawfeeq/paperpal/releases/latest)) built with Tailwind CSS 4, OKLCH Light/Dark tokens, `@mozilla/readability`, and a pinned deterministic ID (`mmiklkblpnbgbfefbgdlojnmfmnbblip`) for one-click pairing from `/connect-extension`.
 
+**Install:** download the latest release zip, unzip it, open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick the unzipped folder. Then open PaperPal's **Chrome extension** link (at the bottom of the Library sidebar) and press **Connect extension**. The same steps are on `/connect-extension`, and both interactive guides have an extension beat (the demo tour links straight to the download, since the shared demo account can't connect).
+
 - **1-Click PDF & Article Capture** — Captures PDFs using your active browser session (preserving institutional access and Highwire Press / JSON-LD / DOI metadata across arXiv, PubMed/PMC, bioRxiv, OpenReview, Wiley, Google Scholar, and direct `.pdf` tabs) and converts long-form web articles to clean GFM Markdown filed directly into your folders.
 - **Smart In-Page Save Pill** — Lightweight Shadow-DOM pill on academic papers and long-form articles (with inline **Save PDF** links on Google Scholar), automatically hidden on web apps and feeds, with per-site mute and a 3-way setting (`Papers & articles` · `Academic papers only` · `Off`).
 - **Synced Editorial Reader & Streaming Q&A** — Saved articles open in PaperPal's `Newsreader` **Editorial Reader View** (`/article/:id`, Light/Dark/Sepia) synced two-way with the extension's streaming Markdown chat. Unsaved pages support ephemeral multi-turn Q&A without burning article quota, plus right-click *"Ask PaperPal about selection"* and Library cross-checks jumping straight to `/doc/:id?page=N`.
 - **Instant Library Search & 6-Style Citations** — Zero-latency local filtering across Papers and Articles, on-demand `pgvector` semantic search + *"Find related items in my library"*, **Continue Reading**, instant client-side APA/MLA/Chicago/IEEE/Harvard/BibTeX formatting with `.bib` download, and keyboard shortcuts (`Alt+Shift+P` toggle panel, `Alt+Shift+S` quick-save).
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/extension-preview-dark.webp" /><source media="(prefers-color-scheme: light)" srcset="docs/assets/extension-preview-light.webp" /><img alt="PaperPal's Chrome side panel on an arXiv paper, with Save PDF, a folder picker, and an answer linking to related papers in the library" src="docs/assets/extension-preview-light.webp" width="340" /></picture></p>
 
 ---
 
@@ -142,5 +146,11 @@ The demo account's library is curated around **the history, craft, and future of
 - **Anna Lisa Martin-Niedecken & Alexandra Schättin**, *"Let the Body'n'Brain Games Begin: Toward Innovative Training Approaches in eSports Athletes"*, Frontiers in Psychology 11: 138 (2020), [doi:10.3389/fpsyg.2020.00138](https://doi.org/10.3389/fpsyg.2020.00138), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 - **Dani Valevski, Yaniv Leviathan, Moab Arar & Shlomi Fruchter**, *"Diffusion Models Are Real-Time Game Engines"*, ICLR 2025, [arXiv:2408.14837](https://arxiv.org/abs/2408.14837), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 - **Mel Slater & Maria V. Sanchez-Vives**, *"Enhancing Our Lives with Immersive Virtual Reality"*, Frontiers in Robotics and AI 3: 74 (2016), [doi:10.3389/frobt.2016.00074](https://doi.org/10.3389/frobt.2016.00074), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+It also holds three saved web articles, one per folder, republished verbatim (images omitted) from [The Conversation](https://theconversation.com) under its [Creative Commons Attribution-NoDerivatives 4.0](https://creativecommons.org/licenses/by-nd/4.0/) licence, with the author credit and a link to the original at the top of each (`apps/backend/library/demo/articles/`):
+
+- **James Newman** (Bath Spa University), *"[Act now to preserve our disappearing videogame culture – or it’s ‘game over’](https://theconversation.com/act-now-to-preserve-our-disappearing-videogame-culture-or-its-game-over-65922)"*, The Conversation (29 September 2016), [CC BY-ND 4.0](https://creativecommons.org/licenses/by-nd/4.0/).
+- **Aaron Drummond** (Massey University) **& James Sauer** (University of Tasmania), *"[Gaming or gambling: study shows almost half of loot boxes in video games constitute gambling](https://theconversation.com/gaming-or-gambling-study-shows-almost-half-of-loot-boxes-in-video-games-constitute-gambling-99013)"*, The Conversation (28 June 2018), [CC BY-ND 4.0](https://creativecommons.org/licenses/by-nd/4.0/).
+- **Peter Cowling** (University of York), *"[Why tech giants are investing millions in AI that can play video games](https://theconversation.com/why-tech-giants-are-investing-millions-in-ai-that-can-play-video-games-84151)"*, The Conversation (30 October 2017), [CC BY-ND 4.0](https://creativecommons.org/licenses/by-nd/4.0/).
 
 Copyright © 2026 Nazeef Tawfeeq. All rights reserved — source code is public for portfolio review (see [LICENSE](LICENSE)).

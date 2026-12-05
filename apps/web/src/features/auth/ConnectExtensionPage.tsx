@@ -8,6 +8,8 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Download,
+  ExternalLink,
   KeyRound,
   Loader2,
   LogOut,
@@ -29,6 +31,7 @@ import {
   type ExtensionTokenInfo,
 } from "../../lib/api";
 import { displayName, userInitials } from "../../lib/auth";
+import { EXTENSION_RELEASES_URL } from "../../lib/links";
 
 /** Deterministic Chrome Extension ID derived from apps/extension/manifest.json "key". */
 const DEFAULT_EXTENSION_ID = "mmiklkblpnbgbfefbgdlojnmfmnbblip";
@@ -82,6 +85,61 @@ function sendMessageToExtension(
 function absoluteApiBase(): string {
   if (/^https?:\/\//i.test(API_BASE)) return API_BASE;
   return `${window.location.origin}${API_BASE}`;
+}
+
+const INSTALL_STEPS = [
+  "Unzip the download.",
+  "Open chrome://extensions and turn on Developer mode.",
+  "Click Load unpacked and pick the unzipped folder.",
+] as const;
+
+/** Where to get the extension: a zip on GitHub Releases, loaded unpacked (no Chrome Web Store). */
+function InstallExtensionCard({ afterInstall }: { afterInstall: string }) {
+  return (
+    <section
+      aria-labelledby="install-extension-heading"
+      data-testid="install-extension-card"
+      className="rounded-lg border border-border bg-muted/35 px-3.5 py-3"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+        <h2
+          id="install-extension-heading"
+          className="text-sm font-medium tracking-tight text-foreground"
+        >
+          Install the Chrome extension
+        </h2>
+        <a
+          href={EXTENSION_RELEASES_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          data-testid="install-extension-download"
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground underline-offset-4 transition-colors hover:text-primary hover:underline"
+        >
+          <Download className="size-3.5" aria-hidden="true" />
+          <span>Download latest release zip</span>
+          <ExternalLink className="size-3 opacity-70" aria-hidden="true" />
+          <span className="sr-only"> (opens GitHub Releases in a new tab)</span>
+        </a>
+      </div>
+      <ol className="mt-2.5 space-y-1 text-xs leading-relaxed text-muted-foreground">
+        {INSTALL_STEPS.map((step, i) => (
+          <li key={step} className="flex gap-2">
+            <span
+              aria-hidden="true"
+              className="mt-px inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-background text-[10px] font-semibold tabular-nums text-foreground ring-1 ring-border"
+            >
+              {i + 1}
+            </span>
+            <span>
+              <span className="sr-only">{`Step ${i + 1}: `}</span>
+              {step}
+            </span>
+          </li>
+        ))}
+      </ol>
+      <p className="mt-2 text-xs leading-relaxed text-muted-foreground">{afterInstall}</p>
+    </section>
+  );
 }
 
 function formatRelative(iso: string | null): string {
@@ -357,6 +415,7 @@ export default function ConnectExtensionPage() {
                 <LogOut className="size-4" aria-hidden="true" />
                 <span>Sign out and use Google or GitHub</span>
               </Button>
+              <InstallExtensionCard afterInstall="Then sign in with Google or GitHub and come back here to connect it in one click." />
             </div>
           ) : (
             <>
@@ -437,6 +496,10 @@ export default function ConnectExtensionPage() {
                   </kbd>{" "}
                   to quick-save a paper or article.
                 </p>
+              </div>
+
+              <div className="mt-5">
+                <InstallExtensionCard afterInstall="Then come back here and press Connect extension." />
               </div>
 
               {/* Active connections list */}

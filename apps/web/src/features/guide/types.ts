@@ -1,13 +1,13 @@
 export type GuideTrackId = "demo" | "new-user-library" | "new-user-viewer";
 
 export const TRACK_STEP_COUNTS: Record<GuideTrackId, number> = {
-  demo: 8,
-  "new-user-library": 3,
+  demo: 9,
+  "new-user-library": 4,
   "new-user-viewer": 4,
 };
 
-/** 0-based step index where the Demo track transitions from Library (0..2) to Viewer (3..7). */
-export const DEMO_VIEWER_START_STEP = 3;
+/** 0-based step index where the Demo track transitions from Library (0..3) to Viewer (4..8). */
+export const DEMO_VIEWER_START_STEP = 4;
 
 export type GuideScope = "library" | "viewer";
 

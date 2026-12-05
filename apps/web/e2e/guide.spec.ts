@@ -5,11 +5,14 @@
  *   with zero horizontal overflow, mode tabs, and Light/Sepia/Dark preview switcher
  * - Demo Explorer flow (Landing -> Library -> Viewer): auto-start on clean /library URL,
  *   reactive Inspector celebration, Esc dismiss + toast + Replay tour, ? restart, minimize/expand,
- *   "neural DOOM" semantic search chip, seamless Library -> Viewer transition, [1] citation jump
- *   celebration, Back boundary clamping, Notebook quote-jump celebration, live Sepia preview toggle,
- *   and completion clearing the tour
+ *   "neural DOOM" semantic search chip, the Chrome extension beat (sidebar link spotlight + GitHub
+ *   Releases link), seamless Library -> Viewer transition, [1] citation jump celebration, Back
+ *   boundary clamping, Notebook quote-jump celebration, live Sepia preview toggle, completion
+ *   clearing the tour, and a stubbed article beside the papers in its folder
+ *   (specs/done/extension-showcase-and-demo-articles.md)
  * - New-user flow: warm empty-library state + auto-start guide, dismiss persistence, ? restart,
- *   completion, auto-start on first Viewer open, ? Viewer restart, and phone ⋯ menu + phone-dock
+ *   the Capture from Chrome beat opening /connect-extension (install card), completion,
+ *   auto-start on first Viewer open, ? Viewer restart, and phone ⋯ menu + phone-dock
  *
  * AI/semantic/demo-paper calls are stubbed via page.route (serving a real seeded PDF for EmbedPDF),
  * so these tests spend zero AI money and never depend on external PDF downloads.
@@ -27,6 +30,7 @@ const DEMO_FOLDER_HISTORY = 950_001
 const DEMO_DOC_REISSUE = 960_001
 const DEMO_DOC_GAMENGEN = 960_002
 const DEMO_DOC_NUMISMATICS = 960_003
+const DEMO_CLIP_PRESERVATION = 970_001
 const DEMO_PDF_URL = '/media/e2e/demo-reissue.pdf'
 
 // Real text from page 3 of the seeded reading PDF (seed_e2e.reading_pdf) so citation [1] highlights live text.
@@ -140,6 +144,26 @@ function makeDemoLibraryIndex() {
         last_read_page: null,
         annotation_count: 0,
         has_note: false,
+      },
+    ],
+    web_clips: [
+      {
+        id: DEMO_CLIP_PRESERVATION,
+        url: 'https://theconversation.com/why-its-so-hard-to-preserve-videogames-e2e-stub',
+        title: 'Saving the past for the future: why videogame preservation matters',
+        author: 'James Newman',
+        domain: 'theconversation.com',
+        site_name: 'The Conversation',
+        published_date: '2016-04-01',
+        excerpt: 'Videogames are disappearing faster than we can save them.',
+        reading_time_minutes: 5,
+        folder: DEMO_FOLDER_HISTORY,
+        created_at: NOW,
+        my_role: 'owner',
+        is_shared: false,
+        owner_name: null,
+        processing_status: 'completed',
+        has_embeddings: true,
       },
     ],
   }
@@ -309,7 +333,12 @@ test.describe('Landing page editorial layout & theme preview', () => {
     // Above-the-fold split hero + subtle demo tour cue
     await expect(page.getByRole('heading', { name: /quieter place to read research/i })).toBeVisible()
     await expect(page.getByText(/guided tour/i)).toBeVisible()
-    await expect(page.getByText(/no sign-up · 9 video game reads · resets nightly/i)).toBeVisible()
+    await expect(page.getByText(/no sign-up · 9 papers & 3 articles · resets nightly/i)).toBeVisible()
+    // Editorial Ink hero CTA: no icons or sheen, just the label
+    const heroDemo = page.getByTestId('hero-demo-button')
+    await expect(heroDemo).toHaveText('Try the demo')
+    await expect(heroDemo.locator('svg')).toHaveCount(0)
+    await expect(page.locator('.pp-demo-sheen')).toHaveCount(0)
 
     // Hero viewer preview tabs + 3-dot Light/Sepia/Dark preview switcher
     const preview = page.getByLabel('PaperPal viewer preview')
@@ -328,9 +357,17 @@ test.describe('Landing page editorial layout & theme preview', () => {
       await expect(page.getByRole('tab', { name: tab })).toHaveAttribute('aria-selected', 'true')
     }
 
-    // Below-the-fold editorial sections: 3-Act workflow, 3-shelf Demo Library, Craft & Privacy bento, Closing CTA
+    // Below-the-fold editorial sections: 3-Act workflow, Chrome extension, Demo Library shelf, Craft & Privacy bento, Closing CTA
     await expect(page.getByRole('heading', { name: /three quiet steps/i })).toBeVisible()
-    await expect(page.getByRole('heading', { name: /nine open-access reads/i })).toBeVisible()
+    await page.getByRole('navigation', { name: 'Landing navigation' }).getByRole('link', { name: 'Extension' }).click()
+    const extension = page.locator('#extension')
+    await expect(extension.getByRole('heading', { name: /save papers and articles as you browse/i })).toBeInViewport()
+    await expect(page.getByTestId('extension-download-link')).toHaveAttribute('href', /\/releases\/latest$/)
+    await expect(page.getByTestId('extension-download-link')).toHaveAttribute('target', '_blank')
+    await expect(extension.getByRole('img', { name: /chrome side panel/i })).toBeVisible()
+    await expect(page.getByRole('heading', { name: /twelve open-licensed reads/i })).toBeVisible()
+    await expect(page.getByText(/act now to preserve our disappearing videogame culture/i)).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Editorial Article Reader' })).toBeVisible()
     await expect(page.getByText(/survey of the video game reissue market/i).first()).toBeVisible()
     await expect(page.getByText(/diffusion models are real-time game engines/i).first()).toBeVisible()
     await expect(page.getByRole('heading', { name: /built on real pdf standards/i })).toBeVisible()
@@ -349,6 +386,8 @@ test.describe('Landing page editorial layout & theme preview', () => {
 
     // Phone viewport (390x844): zero horizontal overflow and Sepia preview still works
     await page.setViewportSize({ width: 390, height: 844 })
+    await page.getByTestId('extension-download-link').scrollIntoViewIfNeeded()
+    await expect(page.getByTestId('extension-download-link')).toBeInViewport()
     await expect(preview).toBeVisible()
     await page.getByRole('radio', { name: 'Sepia reader preview' }).click()
     await expect(previewPanel).toHaveAttribute('data-preview-theme', 'sepia')
@@ -425,16 +464,41 @@ test.describe('Demo interactive guide — Landing -> Library -> Viewer', () => {
     await expect(page.getByTestId('guide-celebration')).toContainText(/meaning/i)
     await expect(page.getByText(/GameNGen simulates the classic game DOOM/i)).toBeVisible()
 
-    // Beat 3: Step Inside a Paper -> click "Open Reissue Market ->" transitions seamlessly to Viewer Chapter 2!
+    // Beat 3: Bring the Web to Your Desk -> spotlights the sidebar's Chrome extension link and
+    // offers the GitHub Releases download as a new-tab link (demo visitors can't mint tokens).
     await page.getByTestId('guide-next').click()
-    await expect(card).toHaveAttribute('data-guide-step', 'demo-3-open')
+    await expect(card).toHaveAttribute('data-guide-step', 'demo-3-extension')
+    await expect(page.getByTestId('guide-spotlight')).toHaveAttribute('data-guide-target', 'library-extension')
+    const sidebarExtensionLink = page.locator('[data-guide="library-extension"]')
+    await expect(sidebarExtensionLink).toBeVisible()
+    await expect(sidebarExtensionLink).toHaveAttribute('href', '/connect-extension')
+    const downloadAction = page.getByTestId('guide-action-open-extension-download')
+    await expect(downloadAction).toHaveAttribute('href', /\/releases\/latest$/)
+    await expect(downloadAction).toHaveAttribute('target', '_blank')
+    await expect(downloadAction).toHaveAttribute('rel', /noopener/)
+    // The card sits beside the sidebar, not on top of the link it points at.
+    const [linkBox, beatCardBox] = await Promise.all([sidebarExtensionLink.boundingBox(), card.boundingBox()])
+    expect(beatCardBox!.x).toBeGreaterThanOrEqual(linkBox!.x + linkBox!.width)
+    await expect(card.getByLabel('Step 3 of 4')).toBeVisible()
+
+    // Back returns to Beat 2 within the Library chapter, then forward again.
+    await page.getByTestId('guide-back').click()
+    await expect(card).toHaveAttribute('data-guide-step', 'demo-2-search')
+    await page.getByTestId('guide-next').click()
+    await expect(card).toHaveAttribute('data-guide-step', 'demo-3-extension')
+
+    // Beat 4: Step Inside a Paper -> click "Open Reissue Market ->" transitions seamlessly to Viewer Chapter 2!
+    await page.getByTestId('guide-next').click()
+    await expect(card).toHaveAttribute('data-guide-step', 'demo-4-open')
     await page.getByTestId('guide-next').click()
     await expect(page).toHaveURL(new RegExp(`/doc/${DEMO_DOC_REISSUE}$`))
 
-    // Chapter 2 Beat 4: AI Answers with Receipts (AI panel auto-opens)
+    // Chapter 2 Beat 5: AI Answers with Receipts (AI panel auto-opens)
     await page.waitForFunction(() => (window as unknown as { __ppPositionRestored?: boolean }).__ppPositionRestored === true)
     await expect(card).toBeVisible({ timeout: 15_000 })
-    await expect(card).toHaveAttribute('data-guide-step', 'demo-4-ai')
+    await expect(card).toHaveAttribute('data-guide-step', 'demo-5-ai')
+    await expect(card.getByLabel('Step 1 of 5')).toBeVisible()
+    await expect(page.locator('html')).toHaveAttribute('data-guide-inline', 'ai-citation')
     await expect(page.getByTestId('guide-back')).toHaveCount(0)
 
     const aiPanel = page.getByRole('complementary', { name: 'Ask PaperPal' })
@@ -445,18 +509,20 @@ test.describe('Demo interactive guide — Landing -> Library -> Viewer', () => {
     await expect(page.getByTestId('guide-celebration')).toContainText(/jumped right to the source/i)
     await expect.poll(() => shownPage(page)).toBe(3)
 
-    // Beat 5: Think in Color & Collaborate (Annotations tab auto-opens) + verify Back works inside Chapter 2
+    // Beat 6: Think in Color & Collaborate (Annotations tab auto-opens) + verify Back works inside Chapter 2
     await page.getByTestId('guide-next').click()
-    await expect(card).toHaveAttribute('data-guide-step', 'demo-5-annotate')
+    await expect(card).toHaveAttribute('data-guide-step', 'demo-6-annotate')
     await expect(page.getByRole('complementary', { name: 'Annotations' })).toBeVisible()
+    await expect(page.locator('html')).not.toHaveAttribute('data-guide-inline', /.+/)
     await page.getByTestId('guide-back').click()
-    await expect(card).toHaveAttribute('data-guide-step', 'demo-4-ai')
+    await expect(card).toHaveAttribute('data-guide-step', 'demo-5-ai')
     await page.getByTestId('guide-next').click()
-    await expect(card).toHaveAttribute('data-guide-step', 'demo-5-annotate')
+    await expect(card).toHaveAttribute('data-guide-step', 'demo-6-annotate')
 
-    // Beat 6: Private Notebook with Live Quotes (Notes tab auto-opens; clicking quote card reacts)
+    // Beat 7: Private Notebook with Live Quotes (Notes tab auto-opens; clicking quote card reacts)
     await page.getByTestId('guide-next').click()
-    await expect(card).toHaveAttribute('data-guide-step', 'demo-6-notes')
+    await expect(card).toHaveAttribute('data-guide-step', 'demo-7-notes')
+    await expect(page.locator('html')).toHaveAttribute('data-guide-inline', 'note-quote')
     const notesPanel = page.getByRole('complementary', { name: 'Notes' })
     await expect(notesPanel).toBeVisible()
     const quoteCard = notesPanel.locator('[data-guide="note-quote"]').first()
@@ -465,9 +531,9 @@ test.describe('Demo interactive guide — Landing -> Library -> Viewer', () => {
     await expect(page.getByTestId('guide-celebration')).toContainText(/jumped straight back to the passage/i)
     await expect.poll(() => shownPage(page)).toBe(2)
 
-    // Beat 7: Reading Comfort & Power Tools -> live Sepia preview toggles on and back off
+    // Beat 8: Reading Comfort & Power Tools -> live Sepia preview toggles on and back off
     await page.getByTestId('guide-next').click()
-    await expect(card).toHaveAttribute('data-guide-step', 'demo-7-comfort')
+    await expect(card).toHaveAttribute('data-guide-step', 'demo-8-comfort')
     const sepiaBtn = page.getByTestId('guide-action-toggle-sepia')
     await expect(sepiaBtn).toContainText(/preview sepia mode/i)
     await sepiaBtn.click()
@@ -477,9 +543,10 @@ test.describe('Demo interactive guide — Landing -> Library -> Viewer', () => {
     await sepiaBtn.click()
     await expect(page.locator('html')).not.toHaveAttribute('data-theme', 'sepia')
 
-    // Beat 8: Tour Complete -> "Keep exploring" clears active tour & persists completion
+    // Beat 9: Tour Complete -> "Keep exploring" clears active tour & persists completion
     await page.getByTestId('guide-next').click()
-    await expect(card).toHaveAttribute('data-guide-step', 'demo-8-done')
+    await expect(card).toHaveAttribute('data-guide-step', 'demo-9-done')
+    await expect(card).toContainText(/9 papers and 3 web articles/i)
     await expect(page.getByTestId('guide-action-sign-in-own')).toBeVisible()
     await page.getByTestId('guide-next').click()
     await expect(card).toHaveCount(0)
@@ -490,6 +557,13 @@ test.describe('Demo interactive guide — Landing -> Library -> Viewer', () => {
     // Returning to /library keeps tour cleared (does not auto-restart; Back preserves search context)
     await page.getByRole('link', { name: 'Back to library' }).click()
     await expect(page).toHaveURL(/\/library(\?.*)?$/)
+    await expect(card).toHaveCount(0)
+
+    // Papers and the saved article live together in the folder, with the All · Papers · Articles pill
+    await page.goto(`/library/f/${DEMO_FOLDER_HISTORY}`)
+    await expect(page.locator(`[data-row-key="webclip:${DEMO_CLIP_PRESERVATION}"]`)).toBeVisible()
+    await expect(page.locator(`[data-row-key="doc:${DEMO_DOC_NUMISMATICS}"]`)).toBeVisible()
+    await expect(page.getByTestId('type-filter-pill')).toBeVisible()
     await expect(card).toHaveCount(0)
 
     expect(unexpectedErrors(errors)).toEqual([])
@@ -543,7 +617,7 @@ test.describe('New-user interactive guide — empty Library & first Viewer', () 
     await expect(card).toHaveCount(0)
     await expect(page.getByRole('button', { name: /take a quick tour/i })).toBeVisible()
 
-    // Restart from ? Help & guide popover and complete all 3 Library beats
+    // Restart from ? Help & guide popover and walk all 4 Library beats
     await page.getByRole('button', { name: 'Help and guide' }).click()
     await page.getByRole('button', { name: 'Interactive guide' }).click()
     await expect(card).toHaveAttribute('data-guide-step', 'new-lib-1-upload')
@@ -551,11 +625,30 @@ test.describe('New-user interactive guide — empty Library & first Viewer', () 
     await expect(card).toHaveAttribute('data-guide-step', 'new-lib-2-organize')
     await page.getByTestId('guide-next').click()
     await expect(card).toHaveAttribute('data-guide-step', 'new-lib-3-search')
+    await expect(page.getByTestId('guide-next')).toHaveText(/next/i)
     await page.getByTestId('guide-next').click()
+
+    // Beat 4: Capture from Chrome -> spotlights the sidebar link; its action finishes the
+    // Library guide and opens /connect-extension with the install card
+    await expect(card).toHaveAttribute('data-guide-step', 'new-lib-4-extension')
+    await expect(page.getByTestId('guide-spotlight')).toHaveAttribute('data-guide-target', 'library-extension')
+    await expect(page.getByTestId('guide-next')).toHaveText(/got it/i)
+    await page.getByTestId('guide-action-open-connect-extension').click()
+    await expect(page).toHaveURL(/\/connect-extension$/)
     await expect(card).toHaveCount(0)
+    await expect(page.getByTestId('install-extension-card')).toBeVisible()
+    await expect(page.getByTestId('install-extension-download')).toHaveAttribute('href', /\/releases\/latest$/)
 
     const afterLib = await page.evaluate((k) => JSON.parse(localStorage.getItem(k) || '{}'), guideKey)
     expect(afterLib).toEqual({ libraryDone: true, viewerDone: false, dismissed: false })
+
+    // Back in the library the finished guide stays closed, and the sidebar link leads to the same page
+    await page.getByRole('link', { name: /back to library/i }).click()
+    await expect(page).toHaveURL(/\/library$/)
+    await expect(page.getByRole('heading', { name: /your reading desk is ready/i })).toBeVisible()
+    await expect(card).toHaveCount(0)
+    await page.locator('[data-guide="library-extension"]').click()
+    await expect(page).toHaveURL(/\/connect-extension$/)
 
     // Open a real seeded PDF -> First-Paper Viewer Quick-Start auto-triggers
     await page.route('**/library/ai-conversations/?document=*', (route: Route) =>

@@ -15,7 +15,9 @@ export interface GuideStepAction {
     | "sign-in-own"
     | "open-panel-ai"
     | "open-panel-annotations"
-    | "open-panel-notes";
+    | "open-panel-notes"
+    | "open-extension-download"
+    | "open-connect-extension";
   label: string;
   /** Optional secondary label when toggled (e.g. "Switch back" for Sepia preview). */
   activeLabel?: string;
@@ -83,13 +85,13 @@ export function resolveTrackSteps(
     const onReissue = isReissueMarketPaper(runtime);
 
     return [
-      // Chapter 1: The Library (Beats 1–3)
+      // Chapter 1: The Library (Beats 1–4)
       {
         id: "demo-1-archive",
         chapter: "Chapter 1 of 2 · The Library",
         title: "Welcome to the Archive",
         body:
-          "Welcome to PaperPal's demo desk — 9 open-access reads on the history, craft, and future of video games. Your Continue reading strip tracks exact pages across papers. Try clicking any paper row once (not its title) to preview its summary in the Inspector.",
+          "Welcome to PaperPal's demo desk — 9 papers and 3 web articles on the history, craft, and future of video games. Papers and articles live together in your folders (filter anytime with All · Papers · Articles). Try clicking any row once (not its title) to preview it in the Inspector.",
         targets: ["continue-reading", "library-list"],
         placement: "bottom",
         reactTo: {
@@ -116,7 +118,20 @@ export function resolveTrackSteps(
         },
       },
       {
-        id: "demo-3-open",
+        id: "demo-3-extension",
+        chapter: "Chapter 1 of 2 · The Library",
+        title: "Bring the Web to Your Desk",
+        body:
+          "Save arXiv and PubMed PDFs in one click, or file clean web articles straight into folders, with the Chrome side-panel extension — then read them in PaperPal's distraction-free reader or chat with live pages.",
+        targets: ["library-extension", "library-sidebar"],
+        placement: "right",
+        action: {
+          id: "open-extension-download",
+          label: "Get Chrome extension",
+        },
+      },
+      {
+        id: "demo-4-open",
         chapter: "Chapter 1 of 2 · The Library",
         title: "Step Inside a Paper",
         body:
@@ -126,9 +141,9 @@ export function resolveTrackSteps(
         nextLabel: runtime.flagshipDocId ? "Open Reissue Market →" : "Next",
       },
 
-      // Chapter 2: Inside the Reader (Beats 4–8)
+      // Chapter 2: Inside the Reader (Beats 5–9)
       {
-        id: "demo-4-ai",
+        id: "demo-5-ai",
         chapter: "Chapter 2 of 2 · Inside the Reader",
         title: "AI Answers with Receipts",
         body: seededAI
@@ -151,7 +166,7 @@ export function resolveTrackSteps(
         },
       },
       {
-        id: "demo-5-annotate",
+        id: "demo-6-annotate",
         chapter: "Chapter 2 of 2 · Inside the Reader",
         title: "Think in Color & Collaborate",
         body:
@@ -165,7 +180,7 @@ export function resolveTrackSteps(
         },
       },
       {
-        id: "demo-6-notes",
+        id: "demo-7-notes",
         chapter: "Chapter 2 of 2 · Inside the Reader",
         title: "Private Notebook with Live Quotes",
         body:
@@ -180,7 +195,7 @@ export function resolveTrackSteps(
         },
       },
       {
-        id: "demo-7-comfort",
+        id: "demo-8-comfort",
         chapter: "Chapter 2 of 2 · Inside the Reader",
         title: "Reading Comfort & Power Tools",
         body:
@@ -200,11 +215,11 @@ export function resolveTrackSteps(
         },
       },
       {
-        id: "demo-8-done",
+        id: "demo-9-done",
         chapter: "Chapter 2 of 2 · Tour Complete",
         title: "You're Ready to Explore",
         body:
-          "That's the tour! Keep exploring all 9 papers freely — everything resets nightly. Replay this guide anytime from the ? button or command palette.",
+          "That's the tour! Keep exploring all 9 papers and 3 web articles freely — try opening an article to see the Editorial Reader View. Everything resets nightly, and you can replay this guide anytime from the ? button or command palette.",
         targets: [],
         placement: "auto",
         nextLabel: "Keep exploring",
@@ -239,11 +254,24 @@ export function resolveTrackSteps(
       {
         id: "new-lib-3-search",
         chapter: "Getting started · Your Library",
-        title: "Search & clip from anywhere",
+        title: "Search across every page",
         body:
-          "Press / to filter titles or hit Enter for hybrid semantic search across passages, open the command palette for quick actions, or clip web articles with the Chrome extension.",
+          "Press / to filter titles and articles instantly, hit Enter for hybrid semantic search across passages, or open the command palette for quick actions.",
         targets: ["library-search"],
         placement: "bottom",
+      },
+      {
+        id: "new-lib-4-extension",
+        chapter: "Getting started · Your Library",
+        title: "Capture from Chrome",
+        body:
+          "Install the Chrome side-panel extension to capture arXiv, PubMed, or direct PDFs in one click, save clean web articles into folders, and ask AI about live pages.",
+        targets: ["library-extension", "library-sidebar"],
+        placement: "right",
+        action: {
+          id: "open-connect-extension",
+          label: "Connect Chrome extension",
+        },
         nextLabel: "Got it",
       },
     ];

@@ -10,6 +10,7 @@ import {
   FolderUp,
   Home,
   Plus,
+  Puzzle,
   Users,
 } from "lucide-react";
 
@@ -425,6 +426,22 @@ function SidebarBody({
             </div>
           </div>
         </nav>
+      </div>
+
+      {/* Quiet pinned footer: where the Chrome extension is installed and connected */}
+      <div className="shrink-0 border-t border-border/70 px-2.5 py-2">
+        <Link
+          to="/connect-extension"
+          data-guide="library-extension"
+          onClick={() => onNavigateDone?.()}
+          className={cn(
+            navItemClass(false),
+            "text-muted-foreground hover:text-foreground",
+          )}
+        >
+          <Puzzle className="size-4 shrink-0" aria-hidden />
+          <span className="truncate">Chrome extension</span>
+        </Link>
       </div>
     </div>
   );

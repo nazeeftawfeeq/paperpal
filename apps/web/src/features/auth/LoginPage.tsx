@@ -18,6 +18,7 @@ import {
   safeNextPath,
   type SocialProviderId,
 } from "../../lib/auth";
+import { GITHUB_REPO_URL } from "../../lib/links";
 import { cn } from "../../lib/utils";
 import { domScrollBehavior } from "../viewer/shell/a11y";
 import { GUIDE_PENDING_STORAGE_KEY } from "../guide/storage";
@@ -28,8 +29,6 @@ import {
   ViewerShowcase,
 } from "./LandingSections";
 
-const GITHUB_REPO_URL =
-  (import.meta.env.VITE_GITHUB_REPO_URL || "https://github.com/nazeeftawfeeq/paperpal").trim();
 const TURNSTILE_SITE_KEY = (import.meta.env.VITE_TURNSTILE_SITE_KEY || "").trim();
 
 declare global {
@@ -286,6 +285,16 @@ export default function LoginPage() {
                 Features
               </a>
               <a
+                href="#extension"
+                onClick={(e) => {
+                  e.preventDefault();
+                  scrollToSection("extension");
+                }}
+                className="transition-colors hover:text-foreground"
+              >
+                Extension
+              </a>
+              <a
                 href="#demo-library"
                 onClick={(e) => {
                   e.preventDefault();
@@ -341,8 +350,8 @@ export default function LoginPage() {
                   research.
                 </h1>
                 <p className="mt-3 text-[0.9375rem] leading-relaxed text-muted-foreground">
-                  Highlight PDFs, question them with page-cited AI and voice, and keep linked
-                  private notes — all in one calm workspace.
+                  Save papers and web articles as you browse, highlight them, question them with
+                  page-cited AI and voice, and keep linked private notes — all in one calm workspace.
                 </p>
               </div>
 
@@ -404,41 +413,22 @@ export default function LoginPage() {
 
                 {/* Option A: Demo button on the left + animated ink arrow & margin note right beside it (stacks on <640px phones) */}
                 <div className="group/demo flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-2.5">
+                  {/* Editorial Ink: calm and solid, so the ink arrow and "guided tour" note beside it lead the eye */}
                   <Button
                     ref={demoButtonRef}
                     type="button"
-                    variant="default"
                     size="lg"
                     disabled={busy !== null}
                     onClick={handleDemoLogin}
+                    data-testid="hero-demo-button"
                     className={cn(
-                      "group relative h-11 w-full shrink-0 justify-center overflow-hidden px-4 text-sm font-medium shadow-sm transition-all hover:-translate-y-px hover:shadow-md active:translate-y-0 motion-reduce:hover:translate-y-0 sm:w-[180px] min-[900px]:w-[188px]",
+                      "h-11 w-full shrink-0 justify-center bg-foreground px-4 text-sm font-semibold tracking-[-0.01em] text-background shadow-sm transition-all hover:-translate-y-px hover:bg-foreground/90 hover:shadow-md active:translate-y-0 motion-reduce:hover:translate-y-0 sm:w-[180px] min-[900px]:w-[188px]",
                       nudgeHovered &&
-                        "-translate-y-px shadow-md ring-2 ring-primary/35 ring-offset-2 ring-offset-background",
+                        "-translate-y-px shadow-md ring-2 ring-foreground/25 ring-offset-2 ring-offset-background",
                     )}
                   >
-                    {/* Subtle periodic light sheen synced with the arrow beckon (pauses on hover) */}
-                    <span
-                      aria-hidden="true"
-                      className="pp-demo-sheen pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-white/22 to-transparent group-hover/demo:[animation-play-state:paused] dark:via-black/15"
-                    />
-                    {busy === "demo" ? (
-                      <Loader2 className="relative z-10 size-4 animate-spin" aria-hidden="true" />
-                    ) : (
-                      <Compass className="relative z-10 size-4 shrink-0 opacity-90" aria-hidden="true" />
-                    )}
-                    <span className="relative z-10">
-                      {busy === "demo" ? "Starting demo…" : "Try the demo"}
-                    </span>
-                    {busy !== "demo" && (
-                      <ArrowRight
-                        className={cn(
-                          "relative z-10 size-3.5 opacity-90 transition-transform duration-200 group-hover:translate-x-0.5 motion-reduce:transition-none",
-                          nudgeHovered && "translate-x-0.5",
-                        )}
-                        aria-hidden="true"
-                      />
-                    )}
+                    {busy === "demo" && <Loader2 className="size-4 animate-spin" aria-hidden="true" />}
+                    <span>{busy === "demo" ? "Starting demo…" : "Try the demo"}</span>
                   </Button>
 
                   {/* Editorial margin-note callout sitting to the right on >=640px (and neatly below on phones) */}
@@ -536,7 +526,7 @@ export default function LoginPage() {
                 </div>
 
                 <p className="text-center text-xs leading-relaxed text-muted-foreground sm:text-left">
-                  No sign-up · 9 video game reads · resets nightly
+                  No sign-up · 9 papers &amp; 3 articles · resets nightly
                 </p>
               </div>
             </div>
@@ -568,6 +558,7 @@ export default function LoginPage() {
 
         {/* Below the fold: Scrollable editorial story */}
         <LandingSections
+          githubRepoUrl={GITHUB_REPO_URL}
           busy={busy}
           onDemoLogin={handleDemoLogin}
           onScrollToSignIn={() => scrollToTop(true)}

@@ -4,19 +4,27 @@ import {
   ArrowRight,
   ArrowUp,
   AudioLines,
+  BookmarkPlus,
   BookOpen,
+  BookOpenText,
   Download,
   ExternalLink,
+  FileDown,
   Folder,
+  Globe,
   Highlighter,
   Loader2,
   NotebookPen,
   Puzzle,
+  Quote,
   ScanText,
   ShieldCheck,
   Sparkles,
   type LucideIcon,
 } from "lucide-react";
+
+import extensionPreviewDark from "../../assets/extension-preview-dark.webp";
+import extensionPreviewLight from "../../assets/extension-preview-light.webp";
 
 import viewerPreviewAnnotateDark from "../../assets/viewer-preview-annotate-dark.webp";
 import viewerPreviewAnnotateLight from "../../assets/viewer-preview-annotate-light.webp";
@@ -344,13 +352,13 @@ const WORKFLOW_ACTS: readonly WorkflowAct[] = [
     step: "01",
     title: "Organize & Search",
     description:
-      "Drop PDFs or whole folders. PaperPal extracts text, runs local OCR, writes summaries, and indexes every page for hybrid semantic search.",
+      "Drop PDFs or whole folders, or capture papers and web articles from Chrome in one click. PaperPal extracts text, runs local OCR, writes summaries, and indexes every page for hybrid semantic search.",
     accentBar: "bg-ann-yellow",
     accentDot: "bg-ann-yellow",
     badges: [
       { label: "Nested folders" },
+      { label: "1-click Chrome capture" },
       { label: "Semantic search" },
-      { label: "Continue reading" },
     ],
   },
   {
@@ -380,11 +388,12 @@ const WORKFLOW_ACTS: readonly WorkflowAct[] = [
   },
 ];
 
+/** Papers + saved web articles per demo folder (library/demo/content.py: 9 papers, 3 articles). */
 const DEMO_COLLECTIONS = [
   { name: "Start here", count: 2 },
-  { name: "History & Craft", count: 2 },
-  { name: "Players & Industry", count: 3 },
-  { name: "Future of Games", count: 2 },
+  { name: "History & Craft", count: 3 },
+  { name: "Players & Industry", count: 4 },
+  { name: "Future of Games", count: 3 },
 ] as const;
 
 interface DemoShelfItem {
@@ -396,6 +405,7 @@ interface DemoShelfItem {
   hook: string;
   seededNote: string;
   spineColor: string;
+  kind?: "paper" | "article";
 }
 
 const DEMO_SHELF_ITEMS: readonly DemoShelfItem[] = [
@@ -430,14 +440,15 @@ const DEMO_SHELF_ITEMS: readonly DemoShelfItem[] = [
     spineColor: "bg-ann-green",
   },
   {
-    title: "Gaming the System: A Numismatic Primer",
-    author: "Andrew Reinhard",
-    year: 2015,
-    collection: "Start here",
-    discipline: "Game history & culture",
-    hook: "From arcade quarters to Skyrim's Septims — six illustrated pages.",
-    seededNote: "6 pp · Quick illustrated read",
+    title: "Act now to preserve our disappearing videogame culture",
+    author: "James Newman · The Conversation",
+    year: 2016,
+    collection: "History & Craft",
+    discipline: "Saved web article",
+    hook: "A bootleg cassette inlay and a copy-protection card tell stories the code can't.",
+    seededNote: "Editorial Reader · AI answer linked to the reissue survey",
     spineColor: "bg-ann-blue",
+    kind: "article",
   },
 ];
 
@@ -479,24 +490,166 @@ const CRAFT_ITEMS: readonly CraftItem[] = [
     icon: ShieldCheck,
   },
   {
-    title: "Chrome MV3 Extension",
+    title: "Editorial Article Reader",
     description:
-      "Clip web articles straight into your library and chat with live pages from a browser side panel.",
-    icon: Puzzle,
+      "Read saved web articles distraction-free in Newsreader serif with Light/Sepia/Dark themes, highlight-to-quote, and synced AI chat.",
+    icon: BookOpenText,
   },
 ];
 
+interface ExtensionCapability {
+  title: string;
+  description: string;
+  icon: LucideIcon;
+}
+
+const EXTENSION_CAPABILITIES: readonly ExtensionCapability[] = [
+  {
+    title: "1-click PDF capture",
+    description:
+      "Saves arXiv, PubMed, Google Scholar, and institutional PDFs through your own browser session, with DOI and authors intact.",
+    icon: FileDown,
+  },
+  {
+    title: "Smart in-page save pill",
+    description:
+      "A quiet button on papers and long-form blogs (never on web apps), with one-click per-site mute.",
+    icon: BookmarkPlus,
+  },
+  {
+    title: "Synced Editorial Reader & Q&A",
+    description:
+      "Saved articles open in PaperPal's Newsreader reader (Light/Sepia/Dark), continuing the same streaming chat.",
+    icon: BookOpenText,
+  },
+  {
+    title: "Instant library search & 6-style citations",
+    description:
+      "Instant filtering, on-demand semantic search, .bib download, and Alt+Shift+P / Alt+Shift+S shortcuts.",
+    icon: Quote,
+  },
+];
+
+/**
+ * Chrome Extension & Editorial Reader showcase: capability rows, a GitHub Releases download, and
+ * a framed 2× screenshot of the side panel that follows the page's Light/Dark theme.
+ */
+function ExtensionShowcase({ githubRepoUrl }: { githubRepoUrl: string }) {
+  const { effectiveTheme } = useTheme();
+  const preview = effectiveTheme === "dark" ? extensionPreviewDark : extensionPreviewLight;
+
+  return (
+    <section
+      id="extension"
+      aria-labelledby="extension-heading"
+      className="scroll-mt-14 border-t border-border/80 bg-canvas/45 py-16 sm:py-22 dark:bg-canvas/60"
+    >
+      <div className="mx-auto grid max-w-[1120px] grid-cols-1 items-center gap-12 px-5 sm:px-8 lg:grid-cols-[1.05fr_0.95fr] lg:gap-16">
+        <div className="min-w-0">
+          <p className="text-xs font-medium tracking-[0.08em] text-muted-foreground uppercase">
+            Chrome MV3 companion
+          </p>
+          <h2
+            id="extension-heading"
+            className="mt-2 font-serif text-2xl font-normal leading-tight tracking-[-0.015em] text-balance text-foreground sm:text-[2rem]"
+          >
+            Save papers and articles as you browse — read them in calm.
+          </h2>
+          <p className="mt-3 max-w-xl text-sm leading-relaxed text-muted-foreground">
+            The PaperPal side panel sits beside any page: file the paper or article you&apos;re
+            reading into a folder, ask about it with your library as context, and pick it up later
+            in the web app.
+          </p>
+
+          <ul className="mt-7 flex flex-col gap-4.5">
+            {EXTENSION_CAPABILITIES.map((item) => {
+              const Icon = item.icon;
+              return (
+                <li key={item.title} className="flex gap-3.5">
+                  <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg border border-border/80 bg-card text-foreground shadow-2xs">
+                    <Icon className="size-4" aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-semibold tracking-tight text-foreground">
+                      {item.title}
+                    </h3>
+                    <p className="mt-0.5 text-sm leading-relaxed text-muted-foreground">
+                      {item.description}
+                    </p>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+
+          <div className="mt-8 flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:gap-4">
+            <Button
+              asChild
+              size="lg"
+              className="h-10 bg-foreground px-5 text-sm font-semibold tracking-[-0.01em] text-background hover:bg-foreground/90"
+            >
+              <a
+                href={`${githubRepoUrl}/releases/latest`}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="extension-download-link"
+              >
+                <Puzzle className="size-4" aria-hidden="true" />
+                <span>Download for Chrome</span>
+                <ExternalLink className="size-3.5 opacity-80" aria-hidden="true" />
+                <span className="sr-only"> (opens GitHub Releases in a new tab)</span>
+              </a>
+            </Button>
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              Chrome &amp; Chromium · unpacked zip · 1-click pairing
+            </p>
+          </div>
+        </div>
+
+        <figure className="mx-auto flex w-full max-w-[320px] flex-col items-center gap-3 lg:max-w-[340px]">
+          <div className="w-full overflow-hidden rounded-xl border border-border/90 bg-card shadow-xl shadow-black/8 ring-1 ring-foreground/[0.03] dark:shadow-2xl dark:shadow-black/50 dark:ring-white/[0.04]">
+            <div
+              aria-hidden="true"
+              className="flex h-7 items-center gap-1.5 border-b border-border/80 bg-muted/60 px-3"
+            >
+              <Globe className="size-3 text-muted-foreground" />
+              <span className="truncate text-[11px] text-muted-foreground">
+                arxiv.org/abs/2402.15391 · Side panel
+              </span>
+            </div>
+            <img
+              src={preview}
+              alt="PaperPal's Chrome side panel on the arXiv page for Genie: Generative Interactive Environments, with a Save PDF button and folder picker, and an answer comparing Genie with GameNGen that links to related papers in the library"
+              width={800}
+              height={1624}
+              loading="lazy"
+              decoding="async"
+              className="block h-auto w-full select-none"
+            />
+          </div>
+          <figcaption className="max-w-xs text-center text-xs leading-relaxed text-muted-foreground">
+            Ask about any page with your library as context — related papers open at the right page.
+          </figcaption>
+        </figure>
+      </div>
+    </section>
+  );
+}
+
 interface LandingSectionsProps {
+  githubRepoUrl: string;
   busy: string | null;
   onDemoLogin: () => void;
   onScrollToSignIn: () => void;
 }
 
 /**
- * Below-the-fold scrollable editorial story for `/login`:
- * 3-Act workflow, 9-paper video-games Demo Library shelf, Craft & Privacy bento, and closing CTA.
+ * Below-the-fold scrollable editorial story for `/login`: 3-Act workflow, Chrome Extension &
+ * Editorial Reader showcase, video-games Demo Library shelf (9 papers & 3 articles), Craft &
+ * Privacy bento, and closing CTA.
  */
 export function LandingSections({
+  githubRepoUrl,
   busy,
   onDemoLogin,
   onScrollToSignIn,
@@ -569,7 +722,10 @@ export function LandingSections({
         </div>
       </section>
 
-      {/* 2. "Inside the Demo Library" Preview Shelf */}
+      {/* 2. Chrome Extension & Editorial Reader */}
+      <ExtensionShowcase githubRepoUrl={githubRepoUrl} />
+
+      {/* 3. "Inside the Demo Library" Preview Shelf */}
       <section
         id="demo-library"
         aria-labelledby="demo-library-heading"
@@ -579,17 +735,19 @@ export function LandingSections({
           <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
             <div className="max-w-2xl">
               <p className="text-xs font-medium tracking-[0.08em] text-muted-foreground uppercase">
-                Inside the demo library · CC BY 4.0
+                Inside the demo library · 9 papers &amp; 3 articles
               </p>
               <h2
                 id="demo-library-heading"
                 className="mt-2 font-serif text-2xl font-normal leading-tight tracking-[-0.015em] text-balance text-foreground sm:text-[2rem]"
               >
-                Nine open-access reads on the history, craft &amp; future of video games.
+                Twelve open-licensed reads on the history, craft &amp; future of video games.
               </h2>
               <p className="mt-2.5 text-sm leading-relaxed text-muted-foreground">
                 Step straight into a lived-in library — pre-organized into folders with sample
                 highlights, threaded margin replies, notebook quote cards, and grounded AI answers.
+                Each folder pairs its papers with a saved web article, ready for the Editorial
+                Reader.
               </p>
             </div>
 
@@ -622,6 +780,12 @@ export function LandingSections({
                 />
                 <div>
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                    {paper.kind === "article" && (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-border/80 bg-muted/70 px-1.5 py-px text-[10.5px] font-medium text-muted-foreground">
+                        <BookOpenText className="size-3" aria-hidden="true" />
+                        Article
+                      </span>
+                    )}
                     <span className="font-medium text-foreground/85">{paper.collection}</span>
                     <span aria-hidden="true">·</span>
                     <span>{paper.year}</span>
@@ -646,16 +810,15 @@ export function LandingSections({
 
           <div className="mt-8 flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
             <p className="text-xs leading-relaxed text-muted-foreground">
-              Plus 5 more reads on graphics history, flow &amp; immersion, loot boxes, esports, and
-              immersive VR — everything resets nightly.
+              Plus 8 more on game coins, graphics history, flow &amp; immersion, loot boxes,
+              esports, immersive VR, and game-playing AI — everything resets nightly.
             </p>
             <Button
               type="button"
-              variant="default"
               size="lg"
               disabled={busy !== null}
               onClick={onDemoLogin}
-              className="h-10 shrink-0 px-5 text-sm font-medium"
+              className="h-10 shrink-0 bg-foreground px-5 text-sm font-semibold tracking-[-0.01em] text-background hover:bg-foreground/90"
             >
               {busy === "demo" ? (
                 <Loader2 className="size-4 animate-spin" aria-hidden="true" />
@@ -667,7 +830,7 @@ export function LandingSections({
         </div>
       </section>
 
-      {/* 3. Craft & Privacy Bento */}
+      {/* 4. Craft & Privacy Bento */}
       <section
         id="craft"
         aria-labelledby="craft-heading"
@@ -710,7 +873,7 @@ export function LandingSections({
         </div>
       </section>
 
-      {/* 4. Quiet Closing CTA */}
+      {/* 5. Quiet Closing CTA */}
       <section id="closing-cta" aria-labelledby="closing-cta-heading" className="pb-16 sm:pb-22">
         <div className="mx-auto max-w-[1120px] px-5 sm:px-8">
           <div className="rounded-2xl border border-border bg-canvas/55 px-6 py-10 text-center sm:px-10 sm:py-14 dark:bg-card">
@@ -721,17 +884,16 @@ export function LandingSections({
               Ready for a calmer reading workflow?
             </h2>
             <p className="mx-auto mt-2.5 max-w-lg text-sm leading-relaxed text-muted-foreground">
-              Explore the 9-paper demo library with an optional 2-minute interactive tour, or sign
-              in with Google or GitHub for your own private desk.
+              Explore the demo library — 9 papers &amp; 3 articles — with an optional 2-minute
+              interactive tour, or sign in with Google or GitHub for your own private desk.
             </p>
             <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
               <Button
                 type="button"
-                variant="default"
                 size="lg"
                 disabled={busy !== null}
                 onClick={onDemoLogin}
-                className="h-11 px-6 text-sm font-medium"
+                className="h-11 bg-foreground px-6 text-sm font-semibold tracking-[-0.01em] text-background hover:bg-foreground/90"
               >
                 {busy === "demo" ? (
                   <Loader2 className="size-4 animate-spin" aria-hidden="true" />
