@@ -24,13 +24,10 @@ jobs:
       run:
         working-directory: apps/extension
 
-    env:
-      # Production URLs come from GitHub Actions repository variables (Settings → Secrets and
-      # variables → Actions → Variables). The build falls back to localhost without them, so the
-      # "Check production URLs" step below refuses to release such a build.
-      VITE_API_BASE: ${{ vars.EXTENSION_API_BASE }}
-      VITE_WEB_URL: ${{ vars.EXTENSION_WEB_URL }}
-      VITE_EXTERNALLY_CONNECTABLE_ORIGINS: ${{ vars.EXTENSION_ALLOWED_ORIGINS }}
+    # Production URLs come from GitHub Actions repository variables (Settings → Secrets and
+    # variables → Actions → Variables). The build falls back to localhost without them, so the
+    # "Check production URLs" step refuses to release such a build. They are set only on the
+    # steps below that need them: the unit tests expect the localhost defaults.
 
     steps:
       - name: Checkout repository
@@ -38,6 +35,9 @@ jobs:
 
       - name: Check production URLs
         shell: bash
+        env:
+          VITE_API_BASE: ${{ vars.EXTENSION_API_BASE }}
+          VITE_WEB_URL: ${{ vars.EXTENSION_WEB_URL }}
         run: |
           fail=0
           for name in VITE_API_BASE VITE_WEB_URL; do
@@ -69,8 +69,14 @@ jobs:
 
       - name: Type-check and build extension
         run: npm run build
+        env:
+          VITE_API_BASE: ${{ vars.EXTENSION_API_BASE }}
+          VITE_WEB_URL: ${{ vars.EXTENSION_WEB_URL }}
+          VITE_EXTERNALLY_CONNECTABLE_ORIGINS: ${{ vars.EXTENSION_ALLOWED_ORIGINS }}
 
       - name: Verify manifest (ID, externally_connectable, side panel)
+        env:
+          VITE_WEB_URL: ${{ vars.EXTENSION_WEB_URL }}
         run: |
           node -e '
             const fs = require("fs");
