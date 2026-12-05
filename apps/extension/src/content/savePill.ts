@@ -22,6 +22,7 @@ import { isThemePreference, resolveTheme, type ThemePreference } from '../shared
 import type { InPagePillMode } from '../shared/types/api';
 import type {
   DuplicateMatchResult,
+  LibraryUpdatedBroadcast,
   MessageResponse,
   PageKind,
 } from '../shared/types/messages';
@@ -673,6 +674,17 @@ export async function initSavePill(
     doc,
   });
 
+  let removeStorageListener: (() => void) | null = null;
+  let removeMessageListener: (() => void) | null = null;
+
+  const cleanupAll = () => {
+    removeStorageListener?.();
+    removeStorageListener = null;
+    removeMessageListener?.();
+    removeMessageListener = null;
+    mounted.unmount();
+  };
+
   // React live if the user disconnects, mutes this site, changes pill mode, or toggles theme
   if (chrome.storage?.onChanged) {
     const handleStorageChange = (
@@ -681,8 +693,7 @@ export async function initSavePill(
     ) => {
       if (areaName !== 'local') return;
       if (changes[STORAGE_KEYS.TOKEN] && !changes[STORAGE_KEYS.TOKEN].newValue) {
-        mounted.unmount();
-        chrome.storage.onChanged.removeListener(handleStorageChange);
+        cleanupAll();
         return;
       }
       if (changes[STORAGE_KEYS.PILL_MODE]) {
@@ -690,8 +701,7 @@ export async function initSavePill(
           (changes[STORAGE_KEYS.PILL_MODE].newValue as InPagePillMode | undefined) ??
           'papers_and_articles';
         if (!shouldShowPillForKind(pageKind, Boolean(meta.pdfUrl), nextMode)) {
-          mounted.unmount();
-          chrome.storage.onChanged.removeListener(handleStorageChange);
+          cleanupAll();
           return;
         }
       }
@@ -700,8 +710,7 @@ export async function initSavePill(
           ? (changes[STORAGE_KEYS.MUTED_ORIGINS].newValue as string[])
           : [];
         if (nextMuted.includes(origin)) {
-          mounted.unmount();
-          chrome.storage.onChanged.removeListener(handleStorageChange);
+          cleanupAll();
           return;
         }
       }
@@ -711,6 +720,32 @@ export async function initSavePill(
       }
     };
     chrome.storage.onChanged.addListener(handleStorageChange);
+    removeStorageListener = () => chrome.storage.onChanged.removeListener(handleStorageChange);
+  }
+
+  // React live if the user saves this page from the Side Panel or Alt+Shift+S
+  if (chrome.runtime?.onMessage) {
+    const handleRuntimeMessage = (message: unknown) => {
+      if (
+        !message ||
+        typeof message !== 'object' ||
+        (message as Partial<LibraryUpdatedBroadcast>).type !== 'PAPERPAL_LIBRARY_UPDATED'
+      ) {
+        return;
+      }
+      const item = (message as LibraryUpdatedBroadcast).item;
+      if (!item || typeof item.id !== 'number') return;
+      mounted.setDuplicate({
+        kind: item.kind,
+        id: item.id,
+        title: item.title,
+        folder: item.folder,
+        matchedBy: 'url',
+      });
+    };
+    chrome.runtime.onMessage.addListener(handleRuntimeMessage);
+    removeMessageListener = () =>
+      chrome.runtime.onMessage?.removeListener?.(handleRuntimeMessage);
   }
 
   // Non-blocking duplicate lookup against session-cached LibraryIndex
@@ -740,7 +775,10 @@ export async function initSavePill(
     }
   }
 
-  return mounted;
+  return {
+    ...mounted,
+    unmount: cleanupAll,
+  };
 }
 
 if (

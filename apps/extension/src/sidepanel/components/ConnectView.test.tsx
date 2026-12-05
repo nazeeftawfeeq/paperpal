@@ -261,4 +261,147 @@ describe('ConnectView & SidePanel shell', () => {
       'Tool use extends LLM capabilities'
     );
   });
+
+  it('disables capture/Ask cleanly on PaperPal own origin while keeping Library usable', async () => {
+    mockChrome.tabs.query.mockResolvedValue([
+      {
+        id: 99,
+        url: `${WEB_URL}/library`,
+        title: 'PaperPal — A quieter place to read research',
+        active: true,
+      } as chrome.tabs.Tab,
+    ]);
+    mockChrome.tabs.get.mockResolvedValue({
+      id: 99,
+      url: `${WEB_URL}/library`,
+      title: 'PaperPal — A quieter place to read research',
+      active: true,
+    } as chrome.tabs.Tab);
+
+    const extractCalls: unknown[] = [];
+    mockChrome.runtime.sendMessage.mockImplementation(async (rawMsg: unknown) => {
+      const msg = rawMsg as { action?: string };
+      if (msg.action === 'extractTab') extractCalls.push(msg);
+      switch (msg.action) {
+        case 'getAuthStatus':
+          return {
+            success: true,
+            data: {
+              isAuthenticated: true,
+              user: { id: 1, username: 'nazeef', email: 'n@example.com', first_name: 'Nazeef' },
+            },
+          };
+        case 'getLibraryIndex':
+          return { success: true, data: MOCK_INDEX };
+        case 'getUsage':
+          return { success: true, data: MOCK_USAGE };
+        case 'consumePendingIntent':
+          return { success: true, data: null };
+        default:
+          return { success: true, data: null };
+      }
+    });
+
+    render(<SidePanel />);
+
+    expect(await screen.findByText(/you’re in paperpal/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /save article/i })).not.toBeInTheDocument();
+    expect(extractCalls).toHaveLength(0);
+
+    // Library tab remains usable
+    fireEvent.click(screen.getByRole('tab', { name: /library/i }));
+    expect(screen.getByLabelText(/search your library/i)).toBeInTheDocument();
+  });
+
+  it('updates ContextCaptureStrip live to In Library when PAPERPAL_LIBRARY_UPDATED arrives from pill save', async () => {
+    const runtimeListeners: Array<(msg: unknown) => void> = [];
+    mockChrome.runtime.onMessage.addListener.mockImplementation((fn: (msg: unknown) => void) => {
+      runtimeListeners.push(fn);
+    });
+
+    mockChrome.tabs.query.mockResolvedValue([
+      { id: 42, url: MOCK_PAGE.url, title: MOCK_PAGE.title, active: true } as chrome.tabs.Tab,
+    ]);
+    mockChrome.tabs.get.mockResolvedValue({
+      id: 42,
+      url: MOCK_PAGE.url,
+      title: MOCK_PAGE.title,
+      active: true,
+    } as chrome.tabs.Tab);
+
+    let savedInIndex = false;
+    mockChrome.runtime.sendMessage.mockImplementation(async (rawMsg: unknown) => {
+      const msg = rawMsg as { action?: string };
+      switch (msg.action) {
+        case 'getAuthStatus':
+          return {
+            success: true,
+            data: {
+              isAuthenticated: true,
+              user: { id: 1, username: 'nazeef', email: 'n@example.com', first_name: 'Nazeef' },
+            },
+          };
+        case 'getLibraryIndex':
+          return {
+            success: true,
+            data: savedInIndex
+              ? {
+                  ...MOCK_INDEX,
+                  web_clips: [
+                    {
+                      id: 305,
+                      url: MOCK_PAGE.url,
+                      title: MOCK_PAGE.title,
+                      author: 'Lilian Weng',
+                      domain: 'lilianweng.github.io',
+                      site_name: "Lil'Log",
+                      published_date: '2023-06-23',
+                      excerpt: MOCK_PAGE.excerpt,
+                      reading_time_minutes: 18,
+                      folder: null,
+                      created_at: '2026-12-05T12:00:00Z',
+                      my_role: 'owner',
+                      is_shared: false,
+                      owner_name: 'Nazeef',
+                      processing_status: 'pending',
+                      has_embeddings: false,
+                    },
+                  ],
+                }
+              : MOCK_INDEX,
+          };
+        case 'getUsage':
+          return { success: true, data: MOCK_USAGE };
+        case 'extractTab':
+          return { success: true, data: MOCK_PAGE };
+        case 'consumePendingIntent':
+          return { success: true, data: null };
+        default:
+          return { success: true, data: null };
+      }
+    });
+
+    render(<SidePanel />);
+
+    expect(await screen.findByRole('button', { name: /save article/i })).toBeInTheDocument();
+
+    // Simulate save from in-page pill -> background broadcasts PAPERPAL_LIBRARY_UPDATED
+    savedInIndex = true;
+    for (const listener of runtimeListeners) {
+      listener({
+        type: 'PAPERPAL_LIBRARY_UPDATED',
+        item: {
+          kind: 'article',
+          id: 305,
+          title: MOCK_PAGE.title,
+          folder: null,
+          url: MOCK_PAGE.url,
+          tabId: 42,
+        },
+      });
+    }
+
+    expect(await screen.findByRole('button', { name: /open in paperpal/i })).toBeInTheDocument();
+    expect(screen.getByText('In Library')).toBeInTheDocument();
+  });
 });

@@ -214,4 +214,51 @@ describe('savePill (Shadow-DOM pill & Google Scholar inline links)', () => {
       },
     });
   });
+
+  it('updates mounted pill live to In PaperPal when PAPERPAL_LIBRARY_UPDATED arrives from Side Panel', async () => {
+    const messageListeners: Array<(msg: unknown) => void> = [];
+    mockChrome.runtime.onMessage.addListener.mockImplementation((fn: (msg: unknown) => void) => {
+      messageListeners.push(fn);
+    });
+
+    await chrome.storage.local.set({
+      [STORAGE_KEYS.TOKEN]: 'pp_ext_live',
+      [STORAGE_KEYS.PILL_MODE]: 'papers_and_articles',
+    });
+    mockChrome.runtime.sendMessage.mockResolvedValue({ success: true, data: null });
+
+    const doc = makeDoc(`<!DOCTYPE html>
+      <html>
+        <head>
+          <meta property="og:type" content="article" />
+          <title>Deep Dive into Distributed Caching</title>
+        </head>
+        <body>
+          <article><p>${'Distributed caching strategies reduce latency significantly. '.repeat(35)}</p></article>
+        </body>
+      </html>`);
+    const handle = await initSavePill(doc, 'https://blog.example.org/deep-dive');
+    expect(handle).not.toBeNull();
+
+    const host = doc.getElementById(PILL_HOST_ID)!;
+    expect(host.shadowRoot!.querySelector('.pp-main-btn')?.textContent).toContain(
+      'Save article to PaperPal'
+    );
+
+    for (const listener of messageListeners) {
+      listener({
+        type: 'PAPERPAL_LIBRARY_UPDATED',
+        item: {
+          kind: 'article',
+          id: 404,
+          title: 'Deep Dive into Distributed Caching',
+          folder: null,
+          url: 'https://blog.example.org/deep-dive',
+        },
+      });
+    }
+
+    expect(host.shadowRoot!.querySelector('.pp-main-btn')?.textContent).toContain('In PaperPal');
+    handle?.unmount();
+  });
 });

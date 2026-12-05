@@ -31,6 +31,7 @@ interface ContextCaptureStripProps {
   tabUrl: string;
   loading: boolean;
   restricted: boolean;
+  isPaperPalPage?: boolean;
   extractError: string | null;
   duplicate: DuplicateMatch | null;
   folderOptions: FolderOption[];
@@ -69,8 +70,15 @@ const INITIAL_CAPTURE: CaptureState = {
 function badgeForPage(
   pageKind: PageKind | undefined,
   restricted: boolean,
+  isPaperPalPage: boolean,
   isSaved: boolean
 ): { label: string; className: string } {
+  if (isPaperPalPage) {
+    return {
+      label: 'PaperPal',
+      className: 'bg-primary/10 text-primary border-primary/20',
+    };
+  }
   if (restricted || pageKind === 'restricted') {
     return {
       label: 'Unsupported page',
@@ -193,6 +201,7 @@ export function ContextCaptureStrip({
   tabUrl,
   loading,
   restricted,
+  isPaperPalPage = false,
   extractError,
   duplicate,
   folderOptions,
@@ -405,6 +414,7 @@ export function ContextCaptureStrip({
     try {
       const response = (await chrome.runtime.sendMessage({
         action: 'saveArticle',
+        tabId: tabId ?? undefined,
         data: {
           url: pageData.url,
           title: pageData.title,
@@ -530,8 +540,10 @@ export function ContextCaptureStrip({
         : null;
 
   const isSaved = Boolean(effectiveSaved) && capture.phase !== 'error';
-  const badge = badgeForPage(pageData?.pageKind, restricted, isSaved);
-  const displayTitle = pageData?.title || tabTitle || (restricted ? 'Browser page' : 'Loading page…');
+  const badge = badgeForPage(pageData?.pageKind, restricted, isPaperPalPage, isSaved);
+  const displayTitle = isPaperPalPage
+    ? 'You’re in PaperPal'
+    : pageData?.title || tabTitle || (restricted ? 'Browser page' : 'Loading page…');
   const metaLine = buildMetaLine(pageData, tabUrl);
   const savedFolderName =
     effectiveSaved?.folder != null ? folderNameById.get(effectiveSaved.folder) : undefined;
@@ -584,10 +596,12 @@ export function ContextCaptureStrip({
         </h2>
       )}
 
-      {/* Restricted page notice */}
+      {/* Restricted / PaperPal page notice */}
       {restricted && (
         <p className="mt-1 text-[11.5px] leading-relaxed text-muted-foreground">
-          Browser system pages can’t be captured or read. You can still search your library below.
+          {isPaperPalPage
+            ? 'Open any paper or article tab on the web to capture or cite it here. You can still search your library below.'
+            : 'Browser system pages can’t be captured or read. You can still search your library below.'}
         </p>
       )}
 
