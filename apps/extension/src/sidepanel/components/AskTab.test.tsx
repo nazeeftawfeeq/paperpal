@@ -299,4 +299,46 @@ describe('AskTab', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/daily ai question limit reached.*resets in/i);
   });
+
+  it('shows Open in PaperPal card instead of HTTP 400 on HTML-wrapped PDF viewers with no page text', () => {
+    render(
+      <AskTab
+        pageData={{
+          pageKind: 'academic_paper',
+          url: 'https://ietresearch.onlinelibrary.wiley.com/doi/pdf/10.1049/htl2.12039',
+          canonicalUrl: 'https://ietresearch.onlinelibrary.wiley.com/doi/pdf/10.1049/htl2.12039',
+          title: 'Diabetes prediction using machine learning',
+          content: '',
+          contentMarkdown: '',
+          excerpt: '',
+          readingTimeMinutes: 0,
+          selection: '',
+          pdfUrl: 'https://ietresearch.onlinelibrary.wiley.com/doi/pdfdirect/10.1049/htl2.12039',
+          metadata: { domain: 'ietresearch.onlinelibrary.wiley.com' },
+        }}
+        loadingPage={false}
+        restricted={false}
+        duplicate={{
+          kind: 'document',
+          id: 88,
+          title: 'Diabetes prediction using machine learning',
+          folder: null,
+          matchedBy: 'doi',
+        }}
+        libraryIndex={null}
+        savedClipOverride={null}
+        quote={null}
+        onSetQuote={vi.fn()}
+        fetchCurrentSelection={vi.fn(async () => '')}
+        usage={null}
+        onRefreshUsage={vi.fn(async () => undefined)}
+        onSwitchToLibrary={vi.fn()}
+        onRequestSave={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText(/this pdf is in your library/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /open in paperpal/i }));
+    expect(mockChrome.tabs.create).toHaveBeenCalledWith({ url: `${WEB_URL}/doc/88` });
+  });
 });

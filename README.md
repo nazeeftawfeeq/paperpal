@@ -106,7 +106,7 @@ The static React SPA runs on Cloudflare Pages; the Django API, Celery worker/bea
 - **Empirical AI cost engineering:** Custom `manage.py eval_models` benchmark harness over arXiv papers (~$0.0006/paper processing), `data_collection: "deny"` routing, per-user quotas, and a site-wide daily USD circuit breaker that gracefully pauses AI while keeping reading and annotations online.
 - **Real PDF internals:** Headless PDFium WASM with page-space coordinate persistence, standards-compliant editable annotations written via `pikepdf`, and Ghostscript-free OCRmyPDF v17 + `pypdfium2`.
 - **Editorial design system & performance:** Unified Tailwind CSS v4 + shadcn/ui + OKLCH tokens across Light/Dark/Sepia with self-hosted variable Inter & Newsreader (zero third-party font requests), cutting the CSS bundle **−73.5%** (`329 kB → 87 kB`) with WCAG AA contrast verified across all themes.
-- **Testing discipline:** 1,000+ automated tests (456 Django + 348 web Vitest + 73 extension Vitest + 146 Playwright e2e), a custom `PaperPalTestRunner` that blocks unmocked AI network calls, and `manage.py check --deploy` enforced on every push in CI.
+- **Testing discipline:** 1,000+ automated tests (456 Django + 348 web Vitest + 74 extension Vitest + 146 Playwright e2e), a custom `PaperPalTestRunner` that blocks unmocked AI network calls, and `manage.py check --deploy` enforced on every push in CI.
 
 ---
 
