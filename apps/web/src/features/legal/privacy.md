@@ -2,7 +2,7 @@
 
 **Your account.** Your name, email address and username, the picture link and basic profile your sign-in provider shares, and which provider you used. You can change your display name in Settings.
 
-**What you create.** The PDFs you upload and what PaperPal derives from them (the text, a summary, key terms, citation details and a search index); your folders, highlights and other annotations, comments, tags and colour labels; your notebook pages; your place in each paper; your AI conversations, with the passages they cite; and pages you clip with the Chrome extension (their address, title and text).
+**What you create.** The PDFs you upload and what PaperPal derives from them (the text, a summary, key terms, citation details and a search index); your folders, highlights and other annotations, comments, tags and colour labels; your notebook pages; your place in each paper; your AI conversations, with the passages they cite; and articles you save with the Chrome extension (their address, title, citation details, formatted text, summary and search index).
 
 **Usage counts.** For each AI request, upload and scan, a record of when it happened, what kind it was, which model ran it and how big it was, so daily limits and costs can be enforced. These records don’t contain your text.
 
@@ -22,7 +22,7 @@ PaperPal relies on a few services. Each gets only what it needs. The app itself 
 
 ## Sharing with other people {#sharing}
 
-When you share a paper or folder, the people you share it with can see it, and they see your display name. To share, you type their exact email; nobody can browse other users. The demo account is shared by everyone who clicks “Try the demo” and resets every night, so don’t put anything personal in it.
+When you share a paper or folder (including any articles inside it), the people you share it with can see it, and they see your display name. To share, you type their exact email; nobody can browse other users. The demo account is shared by everyone who clicks “Try the demo” and resets every night, so don’t put anything personal in it.
 
 ## Cookies and browser storage {#cookies}
 
@@ -30,7 +30,9 @@ PaperPal sets two cookies: one keeps you signed in, the other protects your requ
 
 ## The Chrome extension {#chrome-extension}
 
-The extension stores a sign-in token in your browser. When you clip a page or ask about it, it sends that page’s address, title and text to PaperPal. Disconnect it from the extension, or revoke it on the Connect extension page.
+The extension stores your sign-in token, cached profile name, and a few local preferences in `chrome.storage.local` (theme, last chosen folder, in-page button mode, sites where you hid the button, and your library cross-check toggle). It also keeps a short-lived, memory-only cache of your library index, quota counts and pending right-click actions in `chrome.storage.session` (cleared when Chrome closes).
+
+Browsing the web or opening the side panel never saves a page or sends its content to PaperPal. Page details and text (or a PDF you capture) are only sent when you explicitly save a paper or article, or ask a question about the page—and questions on unsaved pages are answered without saving them to your library. Disconnect the extension from its Settings menu, or revoke its token anytime on the Connect extension page.
 
 ## How long things are kept {#retention}
 
