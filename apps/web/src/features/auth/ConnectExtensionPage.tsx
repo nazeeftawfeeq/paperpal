@@ -31,56 +31,14 @@ import {
   type ExtensionTokenInfo,
 } from "../../lib/api";
 import { displayName, userInitials } from "../../lib/auth";
+import {
+  EXTENSION_ID,
+  getChromeRuntime,
+  refreshExtensionStatus,
+  sendMessageToExtension,
+  setExtensionStatus,
+} from "../../lib/extensionBridge";
 import { EXTENSION_RELEASES_URL } from "../../lib/links";
-
-/** Deterministic Chrome Extension ID derived from apps/extension/manifest.json "key". */
-const DEFAULT_EXTENSION_ID = "mmiklkblpnbgbfefbgdlojnmfmnbblip";
-const EXTENSION_ID = (import.meta.env.VITE_EXTENSION_ID || DEFAULT_EXTENSION_ID).trim();
-
-interface ChromeRuntime {
-  sendMessage?: (
-    extensionId: string,
-    message: unknown,
-    callback?: (response?: { ok?: boolean; error?: string }) => void,
-  ) => void;
-  lastError?: { message?: string };
-}
-
-function getChromeRuntime(): ChromeRuntime | null {
-  const win = window as unknown as { chrome?: { runtime?: ChromeRuntime } };
-  return win.chrome?.runtime?.sendMessage ? win.chrome.runtime : null;
-}
-
-function sendMessageToExtension(
-  extensionId: string,
-  payload: unknown,
-): Promise<{ delivered: boolean; reason?: string }> {
-  return new Promise((resolve) => {
-    const runtime = getChromeRuntime();
-    if (!runtime?.sendMessage || !extensionId) {
-      resolve({ delivered: false, reason: "unavailable" });
-      return;
-    }
-    try {
-      runtime.sendMessage(extensionId, payload, (response) => {
-        if (runtime.lastError) {
-          resolve({
-            delivered: false,
-            reason: runtime.lastError.message || "not_reachable",
-          });
-          return;
-        }
-        if (response && response.ok === false) {
-          resolve({ delivered: false, reason: response.error || "rejected" });
-          return;
-        }
-        resolve({ delivered: true });
-      });
-    } catch {
-      resolve({ delivered: false, reason: "exception" });
-    }
-  });
-}
 
 function absoluteApiBase(): string {
   if (/^https?:\/\//i.test(API_BASE)) return API_BASE;
@@ -200,13 +158,14 @@ export default function ConnectExtensionPage() {
       await loadTokens();
 
       if (EXTENSION_ID && getChromeRuntime()) {
-        const result = await sendMessageToExtension(EXTENSION_ID, {
+        const result = await sendMessageToExtension({
           type: "PAPERPAL_EXTENSION_TOKEN",
           token: minted.token,
           apiBase: absoluteApiBase(),
           user: currentUser,
         });
         if (result.delivered) {
+          setExtensionStatus("connected");
           setStatusMessage({
             kind: "success",
             text: "Your Chrome extension is connected. Click the PaperPal toolbar icon or press Alt+Shift+P to open the side panel.",
@@ -258,10 +217,11 @@ export default function ConnectExtensionPage() {
       setTokens((prev) => prev.filter((t) => t.id !== id));
       setManualToken(null);
       if (EXTENSION_ID && getChromeRuntime()) {
-        void sendMessageToExtension(EXTENSION_ID, {
+        // The extension drops its token only if it held this one; then ask it where it stands.
+        void sendMessageToExtension({
           type: "PAPERPAL_EXTENSION_DISCONNECT",
           tokenPrefix: target?.token_prefix,
-        });
+        }).then(() => refreshExtensionStatus());
       }
       setStatusMessage({
         kind: "info",
@@ -285,9 +245,9 @@ export default function ConnectExtensionPage() {
       setTokens([]);
       setManualToken(null);
       if (EXTENSION_ID && getChromeRuntime()) {
-        void sendMessageToExtension(EXTENSION_ID, {
+        void sendMessageToExtension({
           type: "PAPERPAL_EXTENSION_DISCONNECT",
-        });
+        }).then(() => refreshExtensionStatus());
       }
       setStatusMessage({
         kind: "info",
