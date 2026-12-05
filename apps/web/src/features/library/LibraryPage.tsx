@@ -127,6 +127,31 @@ export default function LibraryPage() {
     setSettingsOpen(true);
   }, []);
 
+  // The Chrome extension: its popover hangs off the top bar's puzzle button, which phones don't
+  // show, so there it opens Settings → Extension instead.
+  const [extensionOpen, setExtensionOpen] = useState(false);
+  const isPhoneViewport = viewport.isPhone;
+  const openExtension = useCallback(() => {
+    if (isPhoneViewport) openSettings("extension");
+    else setExtensionOpen(true);
+  }, [isPhoneViewport, openSettings]);
+
+  // `/connect-extension` (the extension's own link, and where sign-in returns to) redirects here
+  // with `?extension=connect`: open the extension UI once and drop the parameter.
+  const extensionRequested = searchParams.get("extension") === "connect";
+  useEffect(() => {
+    if (!extensionRequested) return;
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete("extension");
+        return next;
+      },
+      { replace: true },
+    );
+    openExtension();
+  }, [extensionRequested, openExtension, setSearchParams]);
+
   const handleDensityChange = useCallback((next: LibraryDensity) => {
     setDensity(next);
     writeLibraryDensity(next);
@@ -1411,6 +1436,8 @@ export default function LibraryPage() {
           onCancelExport={(id) => void exportsState.cancel(id)}
           onRemoveExport={(id) => void exportsState.remove(id)}
           onOpenSettings={openSettings}
+          extensionOpen={extensionOpen}
+          onExtensionOpenChange={setExtensionOpen}
         />
 
         <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -1520,6 +1547,7 @@ export default function LibraryPage() {
                 onCancelProcessing={handleCancelProcessing}
                 onDropFiles={(files) => void handleUploadFiles(files)}
                 onUploadClick={() => filesInputRef.current?.click()}
+                onConnectExtension={openExtension}
                 onUploadFolderClick={() => folderInputRef.current?.click()}
                 isLibraryEmpty={isLibraryEmpty}
                 flagshipDocId={flagshipDoc?.id ?? null}
@@ -1582,7 +1610,7 @@ export default function LibraryPage() {
           onToggleSidebar={() => setSidebar(!sidebarOpen)}
           onToggleInspector={() => setInspector(!inspectorOpen)}
           onOpenSettings={() => openSettings("profile")}
-          onConnectExtension={() => navigate("/connect-extension")}
+          onConnectExtension={openExtension}
           onStartGuide={() => guide?.startGuide("library")}
         />
       </div>

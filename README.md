@@ -50,9 +50,9 @@
 
 ## Chrome Extension (MV3 Side Panel)
 
-PaperPal ships a **Side-Panel-First Chrome/Chromium companion** ([latest release zip](https://github.com/nazeeftawfeeq/paperpal/releases/latest)) built with Tailwind CSS 4, OKLCH Light/Dark tokens, `@mozilla/readability`, and a pinned deterministic ID (`mmiklkblpnbgbfefbgdlojnmfmnbblip`) for one-click pairing from `/connect-extension`.
+PaperPal ships a **Side-Panel-First Chrome/Chromium companion** ([latest release zip](https://github.com/nazeeftawfeeq/paperpal/releases/latest)) built with Tailwind CSS 4, OKLCH Light/Dark tokens, `@mozilla/readability`, and a pinned deterministic ID (`mmiklkblpnbgbfefbgdlojnmfmnbblip`) for one-click pairing from the Library's top bar.
 
-**Install:** download the latest release zip, unzip it, open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick the unzipped folder. Then click the PaperPal logo at the top right of the Library and press **Connect extension**. The same steps are on `/connect-extension`. Once connected, that logo shows a green dot and opens the side panel.
+**Install:** download the latest release zip, unzip it, open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick the unzipped folder. Then click the puzzle-piece icon at the top right of the Library and press **Connect extension**: the side panel opens straight away. From then on the icon is blue with a green dot and opens the side panel. The install steps, a one-time token for another browser and every connection (with Revoke) are in **Settings → Extension**.
 
 - **1-Click PDF & Article Capture** — Captures PDFs using your active browser session (preserving institutional access and Highwire Press / JSON-LD / DOI metadata across arXiv, PubMed/PMC, bioRxiv, OpenReview, Wiley, Google Scholar, and direct `.pdf` tabs) and converts long-form web articles to clean GFM Markdown filed directly into your folders.
 - **Smart In-Page Save Pill** — Lightweight Shadow-DOM pill on academic papers and long-form articles (with inline **Save PDF** links on Google Scholar), automatically hidden on web apps and feeds, with per-site mute and a 3-way setting (`Papers & articles` · `Academic papers only` · `Off`).

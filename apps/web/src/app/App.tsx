@@ -35,9 +35,7 @@ function ShellBanners() {
   const [switchingAccount, setSwitchingAccount] = useState(false);
 
   const isViewerRoute = location.pathname.startsWith("/doc");
-  const isAuthRoute =
-    location.pathname.startsWith("/login") ||
-    location.pathname.startsWith("/connect-extension");
+  const isAuthRoute = location.pathname.startsWith("/login");
 
   if (!currentUser || isViewerRoute || isAuthRoute) return null;
 

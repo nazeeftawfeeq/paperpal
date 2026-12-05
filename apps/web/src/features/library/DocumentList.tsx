@@ -1,5 +1,4 @@
 import { useRef, useState, type RefObject } from "react";
-import { Link } from "react-router-dom";
 import {
   AlertCircle,
   ArrowDown,
@@ -142,6 +141,8 @@ export interface DocumentListProps {
   onCancelProcessing: (docId: number) => void;
   onDropFiles: (files: File[]) => void;
   onUploadClick: () => void;
+  /** Opens the Chrome extension popover (or Settings → Extension on phones). */
+  onConnectExtension?: () => void;
   onUploadFolderClick?: () => void;
   isLibraryEmpty?: boolean;
   flagshipDocId?: number | null;
@@ -873,13 +874,16 @@ export function DocumentList(props: DocumentListProps) {
                       </div>
                     )}
                     <div className="mt-5 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 border-t border-border/70 pt-4 text-xs text-muted-foreground">
-                      <Link
-                        to="/connect-extension"
-                        className="inline-flex items-center gap-1.5 transition-colors hover:text-foreground"
-                      >
-                        <Puzzle className="size-3.5" aria-hidden />
-                        Connect Chrome Extension
-                      </Link>
+                      {props.onConnectExtension && (
+                        <button
+                          type="button"
+                          onClick={props.onConnectExtension}
+                          className="inline-flex items-center gap-1.5 transition-colors hover:text-foreground"
+                        >
+                          <Puzzle className="size-3.5" aria-hidden />
+                          Connect Chrome Extension
+                        </button>
+                      )}
                       {guide && guide.activeTrack === null && (
                         <button
                           type="button"

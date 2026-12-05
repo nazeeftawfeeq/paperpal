@@ -4,7 +4,6 @@ import App from "./App";
 import { RequireAuth } from "./RequireAuth";
 
 import LoginPage from "../features/auth/LoginPage";
-import ConnectExtensionPage from "../features/auth/ConnectExtensionPage";
 import LibraryPage from "../features/library/LibraryPage";
 
 // The viewer and its PDF engine load only when a document is opened.
@@ -38,7 +37,8 @@ const router = createBrowserRouter([
           { path: "/library/reading", element: <LibraryPage /> },
           { path: "/library/attention", element: <LibraryPage /> },
           { path: "/library/clips", element: <Navigate to="/library" replace /> },
-          { path: "/connect-extension", element: <ConnectExtensionPage /> },
+          // The extension's own link and where sign-in returns to: the library opens its extension UI.
+          { path: "/connect-extension", element: <Navigate to="/library?extension=connect" replace /> },
           {
             path: "/doc/:id",
             element: (

@@ -53,7 +53,7 @@ import {
   libraryRoutePath,
   type LibraryRoute,
 } from "./libraryIndex";
-import { ExtensionButton } from "./ExtensionButton";
+import { ExtensionButton } from "../extension/ExtensionButton";
 import { FolderDropZone } from "./FolderDropZone";
 
 export interface LibraryTopBarProps {
@@ -75,6 +75,9 @@ export interface LibraryTopBarProps {
   onCancelExport: (id: string) => void;
   onRemoveExport: (id: string) => void;
   onOpenSettings: (tab?: SettingsTab) => void;
+  /** The extension popover (opened by its puzzle button, or by `/connect-extension`). */
+  extensionOpen: boolean;
+  onExtensionOpenChange: (open: boolean) => void;
 }
 
 function ExportsTrigger({
@@ -431,6 +434,8 @@ export function LibraryTopBar({
   onCancelExport,
   onRemoveExport,
   onOpenSettings,
+  extensionOpen,
+  onExtensionOpenChange,
 }: LibraryTopBarProps) {
   const isSharedFolderRoute =
     route.kind === "folder" && crumbs.length > 0 && crumbs[0].my_role !== "owner";
@@ -578,8 +583,8 @@ export function LibraryTopBar({
           </div>
         )}
 
-        {/* Right utility cluster: Palette, Help, conditional Exports pill, Inspector, the Chrome
-            extension (not on phones: it runs in desktop Chrome), Account. It
+        {/* Right utility cluster: the Chrome extension and Palette, Help (not on phones: the
+            extension runs in desktop Chrome), conditional Exports pill, Inspector, Account. It
             mirrors the left side's flex-1 to keep the search centred; on phones (search on its own
             row) it takes only its buttons' width so the breadcrumb isn't squeezed into half the bar. */}
         <div
@@ -590,6 +595,11 @@ export function LibraryTopBar({
         >
           {!isPhone && (
             <>
+              <ExtensionButton
+                open={extensionOpen}
+                onOpenChange={onExtensionOpenChange}
+                onManage={() => onOpenSettings("extension")}
+              />
               <Tip label={`Command palette (${shortcutText("Mod+K")})`}>
                 <Button
                   type="button"
@@ -634,8 +644,6 @@ export function LibraryTopBar({
               <PanelRight className="size-4" aria-hidden />
             </Button>
           </Tip>
-
-          {!isPhone && <ExtensionButton />}
 
           <AccountMenu onOpenSettings={onOpenSettings} />
         </div>
