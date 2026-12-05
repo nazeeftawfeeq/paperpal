@@ -25,8 +25,9 @@ jobs:
         working-directory: apps/extension
 
     env:
-      # Set EXTENSION_API_BASE and EXTENSION_WEB_URL in GitHub Actions repository variables
-      # once production URLs are live (falls back to local dev defaults otherwise).
+      # Production URLs come from GitHub Actions repository variables (Settings → Secrets and
+      # variables → Actions → Variables). The build falls back to localhost without them, so the
+      # "Check production URLs" step below refuses to release such a build.
       VITE_API_BASE: ${{ vars.EXTENSION_API_BASE }}
       VITE_WEB_URL: ${{ vars.EXTENSION_WEB_URL }}
       VITE_EXTERNALLY_CONNECTABLE_ORIGINS: ${{ vars.EXTENSION_ALLOWED_ORIGINS }}
@@ -34,6 +35,24 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Check production URLs
+        shell: bash
+        run: |
+          fail=0
+          for name in VITE_API_BASE VITE_WEB_URL; do
+            value="${!name}"
+            if [ -z "$value" ]; then
+              echo "::error::$name is empty: set the repository variable (EXTENSION_API_BASE / EXTENSION_WEB_URL) before releasing."
+              fail=1
+            elif [[ "$value" != https://* ]] || [[ "$value" =~ localhost|127\.0\.0\.1 ]]; then
+              echo "::error::$name must be a public https URL, got: $value"
+              fail=1
+            fi
+          done
+          if [ "$fail" -ne 0 ]; then exit 1; fi
+          echo "API: $VITE_API_BASE"
+          echo "Web: $VITE_WEB_URL"
 
       - name: Set up Node.js 22
         uses: actions/setup-node@v4
