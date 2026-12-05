@@ -134,6 +134,20 @@ export interface DuplicateCheckRequest {
   arxivId?: string;
 }
 
+export interface SavedItemNotice {
+  kind: 'document' | 'article';
+  id: number;
+  title: string;
+  folder: number | null;
+  url?: string;
+  tabId?: number;
+}
+
+export interface LibraryUpdatedBroadcast {
+  type: 'PAPERPAL_LIBRARY_UPDATED';
+  item: SavedItemNotice;
+}
+
 export interface DuplicateMatchResult {
   kind: 'document' | 'article';
   id: number;
@@ -152,8 +166,8 @@ export type ExtensionMessage =
   | { action: 'getUsage'; force?: boolean }
   | { action: 'getLibraryStats' }
   | { action: 'extractTab'; tabId?: number }
-  | { action: 'clipPage'; data: ClipFromWebPayload }
-  | { action: 'saveArticle'; data: ClipFromWebPayload }
+  | { action: 'clipPage'; data: ClipFromWebPayload; tabId?: number }
+  | { action: 'saveArticle'; data: ClipFromWebPayload; tabId?: number }
   | { action: 'saveCurrentTabArticle' }
   | { action: 'savePdf'; data: SavePdfRequest }
   | { action: 'checkDuplicate'; data: DuplicateCheckRequest }

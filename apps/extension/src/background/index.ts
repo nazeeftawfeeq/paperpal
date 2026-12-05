@@ -42,6 +42,7 @@ import type {
   ExtractedPageData,
   MessageResponse,
   PendingSidePanelIntent,
+  SavedItemNotice,
   SavePdfRequest,
 } from '../shared/types/messages';
 import {
@@ -406,10 +407,44 @@ async function handleDisconnect(): Promise<MessageResponse<null>> {
   }
 }
 
-async function handleSaveArticle(payload: ClipFromWebPayload): Promise<MessageResponse> {
+function notifyItemSaved(item: SavedItemNotice): void {
+  const payload = { type: 'PAPERPAL_LIBRARY_UPDATED' as const, item };
+  try {
+    chrome.runtime.sendMessage(payload, () => {
+      void chrome.runtime.lastError;
+    });
+  } catch {
+    // Side panel may not be open
+  }
+  if (typeof item.tabId === 'number' && chrome.tabs?.sendMessage) {
+    try {
+      const maybePromise = chrome.tabs.sendMessage(item.tabId, payload, () => {
+        void chrome.runtime.lastError;
+      }) as unknown;
+      if (maybePromise && typeof (maybePromise as Promise<unknown>).catch === 'function') {
+        void (maybePromise as Promise<unknown>).catch(() => {});
+      }
+    } catch {
+      // Tab may not have savePill mounted (e.g. direct PDF or closed tab)
+    }
+  }
+}
+
+async function handleSaveArticle(
+  payload: ClipFromWebPayload,
+  tabId?: number
+): Promise<MessageResponse> {
   try {
     const result = await libraryApi.clipFromWeb(payload);
     await invalidateAllCaches();
+    notifyItemSaved({
+      kind: 'article',
+      id: result.id,
+      title: result.title || payload.title,
+      folder: result.folder ?? payload.folder ?? null,
+      url: payload.url,
+      tabId,
+    });
     return { success: true, data: result };
   } catch (error) {
     return {
@@ -523,6 +558,14 @@ export async function handleSavePdf(
     );
 
     await invalidateAllCaches();
+    notifyItemSaved({
+      kind: 'document',
+      id: uploaded.id,
+      title: uploaded.extracted_title || uploaded.title || request.title,
+      folder: uploaded.folder ?? effectiveFolderId ?? null,
+      url: request.pageUrl || request.pdfUrl,
+      tabId: request.tabId ?? senderTabId,
+    });
     return { success: true, data: uploaded };
   } catch (error) {
     if (error instanceof PdfCaptureError) {
@@ -616,6 +659,14 @@ export async function handleQuickSaveActiveTab(tabId?: number): Promise<MessageR
       },
     });
     await invalidateAllCaches();
+    notifyItemSaved({
+      kind: 'article',
+      id: result.id,
+      title: result.title || extracted.title,
+      folder: result.folder ?? folderId ?? null,
+      url: extracted.url,
+      tabId: targetTabId,
+    });
     await showActionFeedback(targetTabId, 'saved');
     return { success: true, data: result };
   } catch (error) {
@@ -719,27 +770,30 @@ export async function handleInternalMessage(
 
     case 'clipPage':
     case 'saveArticle':
-      return handleSaveArticle(message.data);
+      return handleSaveArticle(message.data, message.tabId ?? sender.tab?.id);
 
     case 'saveCurrentTabArticle':
       try {
         const extracted = await extractTabData(sender.tab?.id);
         const folderId = await storage.getLastFolderId();
-        return await handleSaveArticle({
-          url: extracted.url,
-          title: extracted.title,
-          content: extracted.content,
-          content_markdown: extracted.contentMarkdown || undefined,
-          site_name: extracted.metadata.siteName,
-          published_date: extracted.metadata.publishedDate,
-          excerpt: extracted.excerpt || undefined,
-          folder: folderId,
-          metadata: {
-            author: extracted.metadata.author,
-            description: extracted.metadata.description,
-            domain: extracted.metadata.domain,
+        return await handleSaveArticle(
+          {
+            url: extracted.url,
+            title: extracted.title,
+            content: extracted.content,
+            content_markdown: extracted.contentMarkdown || undefined,
+            site_name: extracted.metadata.siteName,
+            published_date: extracted.metadata.publishedDate,
+            excerpt: extracted.excerpt || undefined,
+            folder: folderId,
+            metadata: {
+              author: extracted.metadata.author,
+              description: extracted.metadata.description,
+              domain: extracted.metadata.domain,
+            },
           },
-        });
+          sender.tab?.id
+        );
       } catch (error) {
         return {
           success: false,

@@ -1,8 +1,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { isRestrictedUrl } from '../../background/tabState';
 import { findDuplicateInIndex, type DuplicateMatch } from '../../extract/duplicateMatch';
+import { isAllowedWebOrigin } from '../../shared/config';
 import type { LibraryIndex } from '../../shared/types/api';
 import type { ExtractedPageData, MessageResponse } from '../../shared/types/messages';
+
+const PAPERPAL_HOSTS = new Set(['paperpal.nazeef.dev', 'paperpal-api.nazeef.dev']);
+
+export function isPaperPalAppUrl(url?: string | null): boolean {
+  if (!url) return false;
+  if (isAllowedWebOrigin(url)) return true;
+  try {
+    const parsed = new URL(url);
+    return PAPERPAL_HOSTS.has(parsed.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
 
 function isExtensionBlockedPage(url?: string | null): boolean {
   if (isRestrictedUrl(url)) return true;
@@ -25,6 +39,7 @@ export interface ActiveTabContext {
   pageData: ExtractedPageData | null;
   loading: boolean;
   restricted: boolean;
+  isPaperPalPage: boolean;
   error: string | null;
   duplicate: DuplicateMatch | null;
   followMode: boolean;
@@ -45,6 +60,7 @@ export function useActiveTabContext(
   const [pageData, setPageData] = useState<ExtractedPageData | null>(null);
   const [loading, setLoading] = useState(false);
   const [restricted, setRestricted] = useState(false);
+  const [isPaperPalPage, setIsPaperPalPage] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const followRef = useRef(followMode);
@@ -77,6 +93,7 @@ export function useActiveTabContext(
       setTabTitle('');
       setPageData(null);
       setRestricted(true);
+      setIsPaperPalPage(false);
       setError(null);
       setLoading(false);
       return;
@@ -90,15 +107,26 @@ export function useActiveTabContext(
     setTabUrl(resolvedUrl);
     setTabTitle(resolvedTitle);
 
+    if (isPaperPalAppUrl(resolvedUrl)) {
+      setPageData(null);
+      setRestricted(true);
+      setIsPaperPalPage(true);
+      setError(null);
+      setLoading(false);
+      return;
+    }
+
     if (isExtensionBlockedPage(resolvedUrl)) {
       setPageData(null);
       setRestricted(true);
+      setIsPaperPalPage(false);
       setError(null);
       setLoading(false);
       return;
     }
 
     setRestricted(false);
+    setIsPaperPalPage(false);
     setLoading(true);
     setError(null);
 
@@ -184,6 +212,7 @@ export function useActiveTabContext(
       setLoading(false);
       setError(null);
       setRestricted(false);
+      setIsPaperPalPage(false);
       return;
     }
 
@@ -301,6 +330,7 @@ export function useActiveTabContext(
     pageData,
     loading,
     restricted,
+    isPaperPalPage,
     error,
     duplicate,
     followMode,

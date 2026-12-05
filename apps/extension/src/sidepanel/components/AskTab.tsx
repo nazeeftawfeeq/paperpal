@@ -35,6 +35,7 @@ interface AskTabProps {
   pageData: ExtractedPageData | null;
   loadingPage: boolean;
   restricted: boolean;
+  isPaperPalPage?: boolean;
   duplicate: DuplicateMatch | null;
   libraryIndex: LibraryIndex | null;
   savedClipOverride: WebClip | null;
@@ -109,6 +110,7 @@ export function AskTab({
   pageData,
   loadingPage,
   restricted,
+  isPaperPalPage = false,
   duplicate,
   libraryIndex,
   savedClipOverride,
@@ -480,15 +482,19 @@ export function AskTab({
     void chrome.tabs.create({ url: `${WEB_URL}/doc/${doc.id}${suffix}` });
   };
 
-  // Restricted page state
+  // Restricted / PaperPal page state
   if (restricted) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
         <Sparkles className="size-6 text-muted-foreground/60" aria-hidden="true" />
         <div className="space-y-1">
-          <p className="text-xs font-medium text-foreground">Ask AI isn’t available here</p>
+          <p className="text-xs font-medium text-foreground">
+            {isPaperPalPage ? 'You’re already in PaperPal' : 'Ask AI isn’t available here'}
+          </p>
           <p className="text-[11.5px] leading-relaxed text-muted-foreground">
-            Open an article, paper, or web page to chat with it—or search your saved collection.
+            {isPaperPalPage
+              ? 'Open a paper or article inside PaperPal to use the built-in AI rail, or switch to any web tab to chat with it here.'
+              : 'Open an article, paper, or web page to chat with it—or search your saved collection.'}
           </p>
         </div>
         <button

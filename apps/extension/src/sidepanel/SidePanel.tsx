@@ -67,6 +67,7 @@ export default function SidePanel() {
     pageData,
     loading: loadingPage,
     restricted,
+    isPaperPalPage,
     error: extractError,
     duplicate,
     followMode,
@@ -205,6 +206,15 @@ export default function SidePanel() {
     [refreshTab]
   );
 
+  const lastRefreshAtRef = useRef(0);
+
+  const handleRefreshLibraryAndUsage = useCallback(async () => {
+    const now = Date.now();
+    if (now - lastRefreshAtRef.current < 150) return;
+    lastRefreshAtRef.current = now;
+    await Promise.all([refreshLibraryIndex(true), refreshUsage(true)]);
+  }, [refreshLibraryIndex, refreshUsage]);
+
   useEffect(() => {
     if (!isAuthenticated) return;
 
@@ -219,17 +229,20 @@ export default function SidePanel() {
       .catch(() => {});
 
     const handleRuntimeMessage = (message: unknown) => {
-      if (
-        message &&
-        typeof message === 'object' &&
-        (message as { type?: string }).type === 'PAPERPAL_PENDING_INTENT'
-      ) {
-        const intent = (message as { intent?: PendingSidePanelIntent }).intent;
+      if (!message || typeof message !== 'object') return;
+      const typed = message as { type?: string; intent?: PendingSidePanelIntent };
+
+      if (typed.type === 'PAPERPAL_PENDING_INTENT') {
         // Consume from session storage so it isn't replayed on reload
         void chrome.runtime
           .sendMessage({ action: 'consumePendingIntent' })
           .catch(() => {});
-        applyPendingIntent(intent);
+        applyPendingIntent(typed.intent);
+        return;
+      }
+
+      if (typed.type === 'PAPERPAL_LIBRARY_UPDATED') {
+        void handleRefreshLibraryAndUsage();
       }
     };
 
@@ -237,7 +250,7 @@ export default function SidePanel() {
     return () => {
       chrome.runtime?.onMessage?.removeListener?.(handleRuntimeMessage);
     };
-  }, [applyPendingIntent, isAuthenticated]);
+  }, [applyPendingIntent, handleRefreshLibraryAndUsage, isAuthenticated]);
 
   const handleDisconnect = useCallback(async () => {
     manualDisconnectRef.current = true;
@@ -252,10 +265,6 @@ export default function SidePanel() {
       setQuote(null);
     }
   }, []);
-
-  const handleRefreshLibraryAndUsage = useCallback(async () => {
-    await Promise.all([refreshLibraryIndex(true), refreshUsage(true)]);
-  }, [refreshLibraryIndex, refreshUsage]);
 
   if (authLoading) {
     return (
@@ -348,6 +357,7 @@ export default function SidePanel() {
         tabUrl={tabUrl}
         loading={loadingPage}
         restricted={restricted}
+        isPaperPalPage={isPaperPalPage}
         extractError={extractError}
         duplicate={duplicate}
         folderOptions={folderOptions}
@@ -404,6 +414,7 @@ export default function SidePanel() {
             pageData={pageData}
             loadingPage={loadingPage}
             restricted={restricted}
+            isPaperPalPage={isPaperPalPage}
             duplicate={duplicate}
             libraryIndex={libraryIndex}
             savedClipOverride={savedClipOverride}
