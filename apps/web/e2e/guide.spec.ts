@@ -585,7 +585,7 @@ test.describe('New-user interactive guide — empty Library & first Viewer', () 
 
     // Warm editorial empty state + auto-started New-User Library Track
     await expect(page.getByRole('heading', { name: /your reading desk is ready/i })).toBeVisible()
-    await expect(page.getByRole('link', { name: /connect chrome extension/i })).toBeVisible()
+    await expect(page.getByRole('button', { name: /connect chrome extension/i })).toBeVisible()
 
     const card = page.getByTestId('guide-card')
     await expect(card).toBeVisible()
@@ -618,12 +618,16 @@ test.describe('New-user interactive guide — empty Library & first Viewer', () 
     const afterLib = await page.evaluate((k) => JSON.parse(localStorage.getItem(k) || '{}'), guideKey)
     expect(afterLib).toEqual({ libraryDone: true, viewerDone: false, dismissed: false })
 
-    // The finished guide stays closed; the top bar's extension button (no extension in this
-    // browser) leads to /connect-extension and its install card
+    // The finished guide stays closed; the top bar's puzzle (no extension in this browser)
+    // shows the install steps, and so does the empty library's extension link
     await page.getByTestId('extension-button').click()
-    await expect(page).toHaveURL(/\/connect-extension$/)
+    await expect(page.getByTestId('extension-popover')).toHaveAttribute('data-view', 'install')
     await expect(page.getByTestId('install-extension-card')).toBeVisible()
-    await page.getByRole('link', { name: /back to library/i }).click()
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('extension-popover')).toHaveCount(0)
+    await page.getByRole('button', { name: /connect chrome extension/i }).click()
+    await expect(page.getByTestId('extension-popover')).toHaveAttribute('data-view', 'install')
+    await page.keyboard.press('Escape')
     await expect(page.getByRole('heading', { name: /your reading desk is ready/i })).toBeVisible()
     await expect(card).toHaveCount(0)
 

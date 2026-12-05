@@ -358,12 +358,12 @@ export function LibraryCommandPalette({
             <span>Settings</span>
           </CommandItem>
           <CommandItem
-            value="Connect Chrome extension"
-            keywords={["extension", "token", "browser"]}
+            value="Chrome extension"
+            keywords={["connect", "extension", "token", "browser", "side panel"]}
             onSelect={() => run(onConnectExtension)}
           >
             <Puzzle />
-            <span>Connect extension</span>
+            <span>Chrome extension</span>
           </CommandItem>
           <CommandItem
             value="Interactive guide"

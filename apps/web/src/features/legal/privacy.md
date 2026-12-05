@@ -32,7 +32,7 @@ PaperPal sets two cookies: one keeps you signed in, the other protects your requ
 
 The extension stores your sign-in token, cached profile name, and a few local preferences in `chrome.storage.local` (theme, last chosen folder, in-page button mode, sites where you hid the button, and your library cross-check toggle). It also keeps a short-lived, memory-only cache of your library index, quota counts and pending right-click actions in `chrome.storage.session` (cleared when Chrome closes).
 
-Browsing the web or opening the side panel never saves a page or sends its content to PaperPal. Page details and text (or a PDF you capture) are only sent when you explicitly save a paper or article, or ask a question about the page—and questions on unsaved pages are answered without saving them to your library. Disconnect the extension from its Settings menu, or revoke its token anytime on the Connect extension page.
+Browsing the web or opening the side panel never saves a page or sends its content to PaperPal. Page details and text (or a PDF you capture) are only sent when you explicitly save a paper or article, or ask a question about the page—and questions on unsaved pages are answered without saving them to your library. Disconnect the extension from its Settings menu, or revoke its token anytime in PaperPal's Settings → Extension.
 
 ## How long things are kept {#retention}
 

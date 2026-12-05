@@ -6,6 +6,7 @@ import {
   Loader2,
   Monitor,
   Moon,
+  Puzzle,
   Sun,
   Trash2,
   User as UserIcon,
@@ -40,6 +41,7 @@ import {
 import { displayName, userInitials } from "../../lib/auth";
 import { apiErrorMessage } from "../../lib/errors";
 import { cn } from "../../lib/utils";
+import { ExtensionSettings } from "../extension/ExtensionSettings";
 import {
   DELETE_CONFIRM_PHRASE,
   formatJoinedDate,
@@ -50,7 +52,7 @@ import {
   validateDisplayName,
 } from "./settingsUtils";
 
-export type SettingsTab = "profile" | "usage";
+export type SettingsTab = "profile" | "usage" | "extension";
 
 export interface SettingsModalProps {
   open: boolean;
@@ -234,9 +236,9 @@ export function SettingsModal({
             <DialogHeader className="shrink-0 border-b border-border px-5 pt-5 pb-4 sm:px-6">
               <DialogTitle>Settings</DialogTitle>
               <DialogDescription>
-                Manage your display name, appearance, and account usage.
+                Manage your display name, appearance, account usage, and Chrome extension.
               </DialogDescription>
-              <TabsList className="mt-3 grid w-full grid-cols-2">
+              <TabsList className="mt-3 grid w-full grid-cols-3">
                 <TabsTrigger value="profile">
                   <UserIcon className="size-3.5" aria-hidden />
                   <span>Profile</span>
@@ -244,6 +246,10 @@ export function SettingsModal({
                 <TabsTrigger value="usage">
                   <BarChart3 className="size-3.5" aria-hidden />
                   <span>Usage</span>
+                </TabsTrigger>
+                <TabsTrigger value="extension">
+                  <Puzzle className="size-3.5" aria-hidden />
+                  <span>Extension</span>
                 </TabsTrigger>
               </TabsList>
             </DialogHeader>
@@ -541,6 +547,10 @@ export function SettingsModal({
                     </p>
                   </>
                 )}
+              </TabsContent>
+
+              <TabsContent value="extension" className="mt-0">
+                <ExtensionSettings />
               </TabsContent>
             </div>
           </Tabs>

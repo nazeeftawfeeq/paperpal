@@ -4,7 +4,9 @@
  * - Split landing layout on desktop (`>= 900px`) and single-column card on mobile (`390x844`)
  * - OAuth callback error banners (`?error=unverified_email`, `?error=social`)
  * - Demo login via httpOnly cookie session (no JWT tokens in localStorage) + logout flow
- * - `/connect-extension` mint, list, revoke flow for a real account and demo restriction
+ * - The Chrome extension: the top bar's puzzle popover (connect, then open the side panel; demo
+ *   restriction), Settings → Extension (one-time token, list, revoke) and the `/connect-extension`
+ *   redirect
  * - Signed-in visit to `/login` redirects to `/library`
  */
 import { expect, test } from '@playwright/test'
@@ -117,7 +119,7 @@ test.describe('Auth — unauthenticated, login & demo flows', () => {
     await expect(page.getByRole('alert')).toContainText(/provider/i)
   })
 
-  test('demo login starts an httpOnly cookie session, supports /connect-extension guard, and logs out cleanly', async ({ page, context }) => {
+  test('demo login starts an httpOnly cookie session, is refused the extension, and logs out cleanly', async ({ page, context }) => {
     const errors = collectErrors(page)
     await page.goto('/login')
 
@@ -152,21 +154,21 @@ test.describe('Auth — unauthenticated, login & demo flows', () => {
     await expect(page.getByRole('button', { name: /^profile$/i })).toHaveCount(0)
     await page.keyboard.press('Escape')
 
-    // The top bar's extension button takes the demo (which never asks the extension) to
-    // /connect-extension, which shows the restriction notice
+    // The top bar's puzzle (the demo never asks the extension) opens a popover that says the
+    // demo can't connect, but still where to get the extension (GitHub Releases, unpacked zip)
     const extensionButton = page.getByTestId('extension-button')
     await expect(extensionButton).toHaveAttribute('data-extension-status', 'unknown')
     await extensionButton.click()
-    await expect(page).toHaveURL(/\/connect-extension$/)
-    await expect(page.getByRole('alert')).toContainText(/demo account can't connect/i)
-    await expect(page.getByRole('button', { name: /^connect extension$/i })).toHaveCount(0)
-    // ...but still says where to get the extension (GitHub Releases, unpacked zip)
-    await expect(page.getByTestId('install-extension-card')).toContainText(/load unpacked/i)
-    await expect(page.getByTestId('install-extension-download')).toHaveAttribute('href', /\/releases\/latest$/)
+    const popover = page.getByTestId('extension-popover')
+    await expect(popover).toHaveAttribute('data-view', 'demo')
+    await expect(popover).toContainText(/demo account can't connect/i)
+    await expect(popover.getByTestId('extension-connect')).toHaveCount(0)
+    await expect(popover.getByTestId('install-extension-card')).toContainText(/load unpacked/i)
+    await expect(popover.getByTestId('install-extension-download')).toHaveAttribute('href', /\/releases\/latest$/)
+    await page.keyboard.press('Escape')
+    await expect(popover).toHaveCount(0)
 
-    // Go back to library and log out
-    await page.getByRole('link', { name: /back to library/i }).click()
-    await expect(page).toHaveURL(/\/library$/)
+    // Log out
     await page.getByRole('button', { name: 'Account menu' }).click()
     await page.getByRole('button', { name: /log out/i }).click()
     await expect(page).toHaveURL(/\/login$/)
@@ -179,7 +181,7 @@ test.describe('Auth — unauthenticated, login & demo flows', () => {
   })
 })
 
-test.describe('Auth — signed-in user & /connect-extension', () => {
+test.describe('Auth — signed-in user & the Chrome extension', () => {
   test.use({ storageState: storageState('owner') })
 
   test('redirects signed-in users away from /login to /library', async ({ page }) => {
@@ -224,31 +226,38 @@ test.describe('Auth — signed-in user & /connect-extension', () => {
       ;(window as unknown as { chrome: unknown }).chrome = { runtime }
     })
 
+    const panelRequests = () =>
+      page.evaluate(() => (window as unknown as { __panelRequests?: number }).__panelRequests ?? 0)
+
     await page.goto('/library')
     const button = page.getByTestId('extension-button')
+    const popover = page.getByTestId('extension-popover')
     await expect(button).toHaveAttribute('data-extension-status', 'installed')
     await expect(button).toHaveAccessibleName(/connect it/i)
     // The sidebar no longer carries the extension link
     await expect(page.locator('[data-guide="library-extension"]')).toHaveCount(0)
 
-    // Not connected yet: the button goes to /connect-extension, where the token reaches the (fake) extension
+    // Not connected yet: the puzzle opens a popover with one-click Connect; the token reaches the
+    // (fake) extension, which then opens its side panel and the popover gets out of the way
     await button.click()
-    await expect(page).toHaveURL(/\/connect-extension$/)
-    await page.getByRole('button', { name: /^connect extension$/i }).click()
-    await expect(page.getByRole('status')).toContainText(/your chrome extension is connected/i)
-
-    await page.getByRole('link', { name: /back to library/i }).click()
+    await expect(popover).toHaveAttribute('data-view', 'connect')
+    await popover.getByTestId('extension-connect').click()
+    await expect(popover).toHaveCount(0)
+    await expect(page.getByText(/extension connected/i)).toBeVisible()
+    await expect.poll(panelRequests).toBe(1)
     await expect(button).toHaveAttribute('data-extension-status', 'connected')
     await expect(button).toHaveAccessibleName(/open side panel/i)
+    await expect(page).toHaveURL(/\/library$/)
 
     // A reload asks the extension again rather than trusting memory
     await page.reload()
     await expect(button).toHaveAttribute('data-extension-status', 'connected')
 
-    // Connected: a click asks the extension to open its side panel and stays on the library
+    // Connected: a click asks the extension to open its side panel, with no popover (the
+    // fake's counter started again with the reload)
     await button.click()
-    await expect.poll(() => page.evaluate(() => (window as unknown as { __panelRequests?: number }).__panelRequests ?? 0)).toBe(1)
-    await expect(page).toHaveURL(/\/library$/)
+    await expect.poll(panelRequests).toBe(1)
+    await expect(popover).toHaveCount(0)
     await expect(page.getByText(/open paperpal from chrome's toolbar/i)).toHaveCount(0)
 
     // Refused (older release / no gesture): a toast points at the toolbar icon and the settings
@@ -256,39 +265,71 @@ test.describe('Auth — signed-in user & /connect-extension', () => {
     await button.click()
     await expect(page.getByText(/open paperpal from chrome's toolbar/i)).toBeVisible()
     await page.getByRole('button', { name: /extension settings/i }).click()
-    await expect(page).toHaveURL(/\/connect-extension$/)
 
-    // Revoking that connection disconnects the extension, and the button follows
-    await page.getByRole('button', { name: /revoke/i }).first().click()
-    await expect(page.getByText(/active connections/i)).toContainText('(0)')
-    await page.getByRole('link', { name: /back to library/i }).click()
+    // Settings → Extension: this browser is connected, and revoking the connection disconnects
+    // the extension; the button follows
+    const settings = page.getByRole('dialog', { name: 'Settings' })
+    await expect(settings.getByRole('tab', { name: 'Extension' })).toHaveAttribute('aria-selected', 'true')
+    await expect(settings.getByTestId('extension-browser-status')).toHaveAttribute('data-extension-status', 'connected')
+    await expect(settings.getByText(/active connections/i)).toContainText('(1)')
+    await settings.getByRole('button', { name: /revoke/i }).first().click()
+    await expect(settings.getByText(/active connections/i)).toContainText('(0)')
+    await expect(settings.getByTestId('extension-browser-status')).toHaveAttribute('data-extension-status', 'installed')
+    await page.keyboard.press('Escape')
     await expect(button).toHaveAttribute('data-extension-status', 'installed')
 
-    // Phones: no extension button (the extension runs in desktop Chrome)
+    // The extension's own link: /connect-extension lands on the library with the popover open.
+    // Connecting while Chrome refuses the panel leaves the popover open on Open side panel.
+    await page.goto('/connect-extension')
+    await expect(page).toHaveURL(/\/library$/)
+    await expect(popover).toHaveAttribute('data-view', 'connect')
+    await popover.getByTestId('extension-connect').click()
+    await expect(popover).toHaveAttribute('data-view', 'connected')
+    await expect(popover).toContainText(/connected as/i)
+    await expect(popover.getByTestId('extension-open-panel')).toBeVisible()
+    await page.keyboard.press('Escape')
+
+    // Phones: no extension button (the extension runs in desktop Chrome); the link opens
+    // Settings → Extension instead
     await page.setViewportSize({ width: 390, height: 844 })
     await expect(button).toHaveCount(0)
+    await page.goto('/connect-extension')
+    await expect(page).toHaveURL(/\/library$/)
+    await expect(settings.getByRole('tab', { name: 'Extension' })).toHaveAttribute('aria-selected', 'true')
+
+    // Disconnect all clears the account's connections (and leaves none for the next test)
+    await expect(settings.getByText(/active connections/i)).toContainText('(1)')
+    await settings.getByRole('button', { name: /disconnect all/i }).click()
+    await expect(settings.getByText(/active connections/i)).toContainText('(0)')
 
     expect(errors).toEqual([])
   })
 
-  test('mints, lists, and revokes Chrome extension tokens on /connect-extension', async ({ page }) => {
+  test('without the extension: install steps, then a one-time token in Settings, listed and revoked', async ({ page }) => {
     const errors = collectErrors(page)
     await page.goto('/connect-extension')
+    await expect(page).toHaveURL(/\/library$/)
 
-    await expect(page.getByRole('heading', { name: /connect chrome extension/i })).toBeVisible()
-    await expect(page.getByText(/active connections/i)).toContainText('(0)')
-    await expect(page.getByTestId('install-extension-card')).toContainText(/chrome:\/\/extensions/i)
-    await expect(page.getByTestId('install-extension-download')).toHaveAttribute('target', '_blank')
+    // No extension in this browser: the popover shows where to get it
+    const popover = page.getByTestId('extension-popover')
+    await expect(popover).toHaveAttribute('data-view', 'install')
+    await expect(popover.getByTestId('install-extension-card')).toContainText(/chrome:\/\/extensions/i)
+    await expect(popover.getByTestId('install-extension-download')).toHaveAttribute('target', '_blank')
+    await popover.getByTestId('extension-manage').click()
 
-    // Mint a connection token
-    await page.getByRole('button', { name: /connect extension/i }).click()
-    await expect(page.getByText(/active connections/i)).toContainText('(1)')
-    await expect(page.locator('code').first()).toContainText(/^pp_ext_/)
+    const settings = page.getByRole('dialog', { name: 'Settings' })
+    await expect(settings.getByTestId('extension-browser-status')).toContainText(/not installed in this browser/i)
+    await expect(settings.getByText(/active connections/i)).toContainText('(0)')
 
-    // Revoke the token
-    await page.getByRole('button', { name: /revoke/i }).first().click()
-    await expect(page.getByText(/active connections/i)).toContainText('(0)')
-    await expect(page.getByText(/no active extension connections/i)).toBeVisible()
+    // Mint a one-time token for another browser
+    await settings.getByRole('button', { name: /create a one-time token/i }).click()
+    await expect(settings.getByTestId('manual-token').locator('code')).toContainText(/^pp_ext_/)
+    await expect(settings.getByText(/active connections/i)).toContainText('(1)')
+
+    // Revoke it
+    await settings.getByRole('button', { name: /revoke/i }).first().click()
+    await expect(settings.getByText(/active connections/i)).toContainText('(0)')
+    await expect(settings.getByText(/no active extension connections/i)).toBeVisible()
 
     expect(errors).toEqual([])
   })
