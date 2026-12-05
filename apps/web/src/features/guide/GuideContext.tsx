@@ -94,11 +94,21 @@ export function getGuideActions<S extends GuideScope>(scope: S): GuideActionsMap
 // Does NOT import tracks.ts or GuideOverlay.tsx so both stay in the lazy chunk.
 // ---------------------------------------------------------------------------
 
+/** A tour offered instead of started (phones): a small "Take the tour" prompt the user accepts. */
+export interface GuideOffer {
+  track: GuideTrackId;
+  stepIndex: number;
+}
+
 export interface GuideContextValue {
   activeTrack: GuideTrackId | null;
   stepIndex: number;
   /** True when the guide overlay should mount on the current route. */
   overlayVisible: boolean;
+  /** The tour offered on a phone in place of starting it (null when none or a tour is running). */
+  offer: GuideOffer | null;
+  acceptOffer: () => void;
+  declineOffer: () => void;
   runtime: GuideRuntimeInfo;
   updateRuntime: (patch: Partial<GuideRuntimeInfo>) => void;
   startGuide: (preferredScope?: GuideScope) => void;
@@ -119,6 +129,11 @@ function isViewerPath(pathname: string): boolean {
   return pathname.startsWith("/doc/");
 }
 
+/** Phones (< 768 px) get a "Take the tour" offer instead of a tour that starts by itself. */
+function isPhoneViewport(): boolean {
+  return typeof window !== "undefined" && Boolean(window.matchMedia?.("(max-width: 767px)").matches);
+}
+
 export function GuideProvider({ children }: { children: ReactNode }) {
   const { currentUser, isDemo } = useUser();
   const location = useLocation();
@@ -129,6 +144,7 @@ export function GuideProvider({ children }: { children: ReactNode }) {
   const [activeTrack, setActiveTrack] = useState<GuideTrackId | null>(null);
   const [stepIndex, setStepIndex] = useState(0);
   const [runtime, setRuntime] = useState<GuideRuntimeInfo>(INITIAL_RUNTIME_INFO);
+  const [offer, setOffer] = useState<GuideOffer | null>(null);
 
   const prevUserIdRef = useRef<number | null>(null);
   const autoCheckedLibraryRef = useRef<number | null>(null);
@@ -157,8 +173,14 @@ export function GuideProvider({ children }: { children: ReactNode }) {
       setActiveTrack(null);
       setStepIndex(0);
       setRuntime(INITIAL_RUNTIME_INFO);
+      setOffer(null);
     }
   }, [currentUser?.id]);
+
+  // An offer belongs to the page it was made on: leaving the Library or the Viewer withdraws it.
+  useEffect(() => {
+    setOffer(null);
+  }, [onLibrary, onViewer]);
 
   // Clear viewer runtime fields when navigating away from /doc/*.
   useEffect(() => {
@@ -171,6 +193,7 @@ export function GuideProvider({ children }: { children: ReactNode }) {
         viewerReady: false,
         viewerHasConversation: null,
         viewerNotesLoaded: false,
+        viewerPhoneSheetOpen: false,
         viewerTheme: null,
       });
     }
@@ -182,6 +205,10 @@ export function GuideProvider({ children }: { children: ReactNode }) {
 
     if (onLibrary) {
       if (consumePendingDemoGuide()) {
+        if (isPhoneViewport()) {
+          setOffer({ track: "demo", stepIndex: 0 });
+          return;
+        }
         setActiveTrack("demo");
         setStepIndex(0);
         writeDemoGuideState({ active: true, stepIndex: 0, completed: false, dismissed: false });
@@ -261,8 +288,12 @@ export function GuideProvider({ children }: { children: ReactNode }) {
         autoCheckedLibraryRef.current = uid;
         const saved = readRealUserGuideState(uid);
         if (shouldAutoStartNewUserLibrary(saved, runtime.libraryDocCount, runtime.libraryFolderCount)) {
-          setActiveTrack("new-user-library");
-          setStepIndex(0);
+          if (isPhoneViewport()) {
+            setOffer({ track: "new-user-library", stepIndex: 0 });
+          } else {
+            setActiveTrack("new-user-library");
+            setStepIndex(0);
+          }
         }
       }
       return;
@@ -291,8 +322,12 @@ export function GuideProvider({ children }: { children: ReactNode }) {
         autoCheckedViewerRef.current = uid;
         const saved = readRealUserGuideState(uid);
         if (shouldAutoStartNewUserViewer(saved)) {
-          setActiveTrack("new-user-viewer");
-          setStepIndex(0);
+          if (isPhoneViewport()) {
+            setOffer({ track: "new-user-viewer", stepIndex: 0 });
+          } else {
+            setActiveTrack("new-user-viewer");
+            setStepIndex(0);
+          }
         }
       }
     }
@@ -314,6 +349,7 @@ export function GuideProvider({ children }: { children: ReactNode }) {
       if (!currentUser) return;
       const scope: GuideScope = preferredScope ?? (onViewer ? "viewer" : "library");
       const next = resolveManualGuideStart(isDemo, scope);
+      setOffer(null);
 
       if (isDemo) {
         setActiveTrack(next.track);
@@ -378,6 +414,34 @@ export function GuideProvider({ children }: { children: ReactNode }) {
     [activeTrack, currentUser, isDemo],
   );
 
+  const acceptOffer = useCallback(() => {
+    if (!offer || !currentUser) return;
+    setOffer(null);
+    setActiveTrack(offer.track);
+    setStepIndex(offer.stepIndex);
+    if (isDemo && offer.track === "demo") {
+      writeDemoGuideState({
+        active: true,
+        stepIndex: offer.stepIndex,
+        completed: false,
+        dismissed: false,
+      });
+    }
+  }, [currentUser, isDemo, offer]);
+
+  // Declining counts as dismissing the guide, so it isn't offered again (the ? menu still starts it).
+  const declineOffer = useCallback(() => {
+    if (!offer) return;
+    setOffer(null);
+    if (!currentUser) return;
+    if (isDemo) {
+      writeDemoGuideState({ active: false, stepIndex: 0, completed: false, dismissed: true });
+    } else {
+      const existing = readRealUserGuideState(currentUser.id);
+      writeRealUserGuideState(currentUser.id, nextRealUserStateAfterDismiss(existing));
+    }
+  }, [currentUser, isDemo, offer]);
+
   const goToStep = useCallback(
     (nextIdx: number) => {
       if (!activeTrack) return;
@@ -426,11 +490,16 @@ export function GuideProvider({ children }: { children: ReactNode }) {
         (activeTrack === "new-user-viewer" && onViewer)),
   );
 
+  const visibleOffer = currentUser && activeTrack === null ? offer : null;
+
   const value = useMemo<GuideContextValue>(
     () => ({
       activeTrack,
       stepIndex,
       overlayVisible,
+      offer: visibleOffer,
+      acceptOffer,
+      declineOffer,
       runtime,
       updateRuntime,
       startGuide,
@@ -444,6 +513,9 @@ export function GuideProvider({ children }: { children: ReactNode }) {
       activeTrack,
       stepIndex,
       overlayVisible,
+      visibleOffer,
+      acceptOffer,
+      declineOffer,
       runtime,
       updateRuntime,
       startGuide,

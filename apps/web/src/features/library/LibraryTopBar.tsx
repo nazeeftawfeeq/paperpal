@@ -13,7 +13,6 @@ import {
   Moon,
   PanelLeft,
   PanelRight,
-  Puzzle,
   Settings,
   Sun,
 } from "lucide-react";
@@ -54,6 +53,7 @@ import {
   libraryRoutePath,
   type LibraryRoute,
 } from "./libraryIndex";
+import { ExtensionButton } from "./ExtensionButton";
 import { FolderDropZone } from "./FolderDropZone";
 
 export interface LibraryTopBarProps {
@@ -394,14 +394,6 @@ function AccountMenu({
             <span>Interactive guide</span>
           </button>
 
-          <Link
-            to="/connect-extension"
-            onClick={() => setOpen(false)}
-            className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm text-foreground transition-colors hover:bg-accent"
-          >
-            <Puzzle className="size-4 text-muted-foreground" aria-hidden />
-            <span>Connect extension</span>
-          </Link>
         </div>
 
         <Separator className="my-1" />
@@ -470,6 +462,7 @@ export function LibraryTopBar({
               size="icon-sm"
               aria-label="Toggle sidebar"
               aria-expanded={sidebarOpen}
+              data-guide="library-menu"
               onClick={onToggleSidebar}
               className="pp-top-btn size-8 shrink-0 text-muted-foreground hover:text-foreground"
             >
@@ -585,7 +578,8 @@ export function LibraryTopBar({
           </div>
         )}
 
-        {/* Right utility cluster: Palette, conditional Exports pill, Inspector, Account. It
+        {/* Right utility cluster: Palette, Help, conditional Exports pill, Inspector, the Chrome
+            extension (not on phones: it runs in desktop Chrome), Account. It
             mirrors the left side's flex-1 to keep the search centred; on phones (search on its own
             row) it takes only its buttons' width so the breadcrumb isn't squeezed into half the bar. */}
         <div
@@ -640,6 +634,8 @@ export function LibraryTopBar({
               <PanelRight className="size-4" aria-hidden />
             </Button>
           </Tip>
+
+          {!isPhone && <ExtensionButton />}
 
           <AccountMenu onOpenSettings={onOpenSettings} />
         </div>

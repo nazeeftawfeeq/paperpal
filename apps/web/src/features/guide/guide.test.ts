@@ -153,21 +153,20 @@ describe("guide track definitions & adaptive copy", () => {
     }
   });
 
-  it("keeps Demo Library beats 0..3 and Viewer beats 4..8 in the expected order", () => {
-    expect(DEMO_VIEWER_START_STEP).toBe(4);
-    expect(TRACK_STEP_COUNTS.demo).toBe(9);
-    expect(TRACK_STEP_COUNTS["new-user-library"]).toBe(4);
+  it("keeps Demo Library beats 0..2 and Viewer beats 3..7 in the expected order", () => {
+    expect(DEMO_VIEWER_START_STEP).toBe(3);
+    expect(TRACK_STEP_COUNTS.demo).toBe(8);
+    expect(TRACK_STEP_COUNTS["new-user-library"]).toBe(3);
     const ids = resolveTrackSteps("demo", INITIAL_RUNTIME_INFO).map((s) => s.id);
     expect(ids).toEqual([
       "demo-1-archive",
       "demo-2-search",
-      "demo-3-extension",
-      "demo-4-open",
-      "demo-5-ai",
-      "demo-6-annotate",
-      "demo-7-notes",
-      "demo-8-comfort",
-      "demo-9-done",
+      "demo-3-open",
+      "demo-4-ai",
+      "demo-5-annotate",
+      "demo-6-notes",
+      "demo-7-comfort",
+      "demo-8-done",
     ]);
     const steps = resolveTrackSteps("demo", INITIAL_RUNTIME_INFO);
     for (const step of steps.slice(0, DEMO_VIEWER_START_STEP)) {
@@ -188,30 +187,25 @@ describe("guide track definitions & adaptive copy", () => {
     expect(steps[TRACK_STEP_COUNTS.demo - 1].secondaryAction?.id).toBe("sign-in-own");
   });
 
-  it("spotlights the sidebar extension link on the Demo and New-User extension beats", () => {
-    const demoBeat = resolveTrackSteps("demo", INITIAL_RUNTIME_INFO)[2];
-    expect(demoBeat.id).toBe("demo-3-extension");
-    expect(demoBeat.title).toBe("Bring the Web to Your Desk");
-    expect(demoBeat.targets).toEqual(["library-extension", "library-sidebar"]);
-    expect(demoBeat.placement).toBe("right");
-    // Demo visitors can't mint tokens, so their beat links to the download instead.
-    expect(demoBeat.action?.id).toBe("open-extension-download");
-
+  it("leaves the Chrome extension out of every track", () => {
+    for (const track of ["demo", "new-user-library", "new-user-viewer"] as const) {
+      for (const step of resolveTrackSteps(track, INITIAL_RUNTIME_INFO)) {
+        expect(`${step.title} ${step.body}`).not.toMatch(/extension|chrome/i);
+        expect(step.targets.some((t) => t.includes("extension"))).toBe(false);
+      }
+    }
     const newUserSteps = resolveTrackSteps("new-user-library", INITIAL_RUNTIME_INFO);
     expect(newUserSteps.map((s) => s.id)).toEqual([
       "new-lib-1-upload",
       "new-lib-2-organize",
       "new-lib-3-search",
-      "new-lib-4-extension",
     ]);
-    // The search beat no longer promises clipping; the extension has its own beat.
-    expect(newUserSteps[2].body).not.toMatch(/clip/i);
-    expect(newUserSteps[2].nextLabel).toBeUndefined();
-    const extBeat = newUserSteps[3];
-    expect(extBeat.title).toBe("Capture from Chrome");
-    expect(extBeat.targets).toEqual(["library-extension", "library-sidebar"]);
-    expect(extBeat.action?.id).toBe("open-connect-extension");
-    expect(extBeat.nextLabel).toBe("Got it");
+  });
+
+  it("falls back to the ☰ sidebar button for sidebar beats on phones", () => {
+    const [upload, organize] = resolveTrackSteps("new-user-library", INITIAL_RUNTIME_INFO);
+    expect(upload.targets.at(-1)).toBe("library-menu");
+    expect(organize.targets).toEqual(["library-sidebar", "library-menu"]);
   });
 
   it("adapts Demo Beat 2 search action when AI is paused", () => {
@@ -222,7 +216,7 @@ describe("guide track definitions & adaptive copy", () => {
     expect(pausedSteps[1].action?.label).toContain("GameNGen");
   });
 
-  it("adapts Demo Beat 5 (first Viewer beat) for seeded vs. unseeded papers", () => {
+  it("adapts Demo Beat 4 (first Viewer beat) for seeded vs. unseeded papers", () => {
     const reissueRuntime: GuideRuntimeInfo = {
       ...INITIAL_RUNTIME_INFO,
       flagshipDocId: 101,
@@ -232,12 +226,12 @@ describe("guide track definitions & adaptive copy", () => {
     };
     expect(hasSeededDemoConversation(reissueRuntime)).toBe(true);
     expect(isReissueMarketPaper(reissueRuntime)).toBe(true);
-    const reissueBeat5 = resolveTrackSteps("demo", reissueRuntime)[DEMO_VIEWER_START_STEP];
-    expect(reissueBeat5.id).toBe("demo-5-ai");
-    expect(reissueBeat5.targets[0]).toBe("panel-ai");
-    expect(reissueBeat5.inlineTarget).toBe("ai-citation");
-    expect(reissueBeat5.body).toContain("click a [1] citation chip");
-    expect(reissueBeat5.action).toBeUndefined();
+    const reissueBeat4 = resolveTrackSteps("demo", reissueRuntime)[DEMO_VIEWER_START_STEP];
+    expect(reissueBeat4.id).toBe("demo-4-ai");
+    expect(reissueBeat4.targets[0]).toBe("panel-ai");
+    expect(reissueBeat4.inlineTarget).toBe("ai-citation");
+    expect(reissueBeat4.body).toContain("click a [1] citation chip");
+    expect(reissueBeat4.action).toBeUndefined();
 
     const gamengenRuntime: GuideRuntimeInfo = {
       ...INITIAL_RUNTIME_INFO,
@@ -257,10 +251,10 @@ describe("guide track definitions & adaptive copy", () => {
       viewerHasConversation: false,
     };
     expect(hasSeededDemoConversation(unseededRuntime)).toBe(false);
-    const unseededBeat5 = resolveTrackSteps("demo", unseededRuntime)[DEMO_VIEWER_START_STEP];
-    expect(unseededBeat5.targets[0]).toBe("panel-ai");
-    expect(unseededBeat5.body).toContain("suggested question");
-    expect(unseededBeat5.action?.id).toBe("jump-reissue");
+    const unseededBeat4 = resolveTrackSteps("demo", unseededRuntime)[DEMO_VIEWER_START_STEP];
+    expect(unseededBeat4.targets[0]).toBe("panel-ai");
+    expect(unseededBeat4.body).toContain("suggested question");
+    expect(unseededBeat4.action?.id).toBe("jump-reissue");
   });
 
   it("adapts New-User Viewer Beat 2 when a paper is still processing", () => {
@@ -292,6 +286,33 @@ describe("computeCardPosition viewport clamping", () => {
       safeArea,
     });
     expect(pos.mode).toBe("phone-dock");
+    // Target in the top half: dock at the bottom.
+    expect(pos.edge).toBe("bottom");
+  });
+
+  it("docks phone cards under the top bar when the target is in the lower half", () => {
+    const toolPill = { top: 770, left: 40, width: 310, height: 48, right: 350, bottom: 818 };
+    const pos = computeCardPosition({
+      targetRect: toolPill,
+      cardWidth: 374,
+      cardHeight: 150,
+      viewportWidth: 390,
+      viewportHeight: 844,
+      preferredPlacement: "top",
+      safeArea,
+    });
+    expect(pos).toMatchObject({ mode: "phone-dock", edge: "top", top: safeArea.top });
+
+    const noTarget = computeCardPosition({
+      targetRect: null,
+      cardWidth: 374,
+      cardHeight: 150,
+      viewportWidth: 390,
+      viewportHeight: 844,
+      preferredPlacement: "auto",
+      safeArea,
+    });
+    expect(noTarget.edge).toBe("bottom");
   });
 
   it("anchors beside tall right panels near their top edge so internal content growth never nudges it", () => {
@@ -452,23 +473,21 @@ describe("computeCardPosition viewport clamping", () => {
 });
 
 describe("guide track progression, back/next, dismiss/restart & route sync", () => {
-  it("advances Demo track through Chapter 1, triggers open-flagship at Beat 4, and completes at Beat 9", () => {
+  it("advances Demo track through Chapter 1, triggers open-flagship at Beat 3, and completes at Beat 8", () => {
     expect(computeNextGuideStep("demo", 0, true)).toEqual({ kind: "step", stepIndex: 1 });
     expect(computeNextGuideStep("demo", 1, true)).toEqual({ kind: "step", stepIndex: 2 });
-    expect(computeNextGuideStep("demo", 2, true)).toEqual({ kind: "step", stepIndex: 3 });
-    expect(computeNextGuideStep("demo", 3, true)).toEqual({ kind: "open-flagship" });
+    expect(computeNextGuideStep("demo", 2, true)).toEqual({ kind: "open-flagship" });
 
-    // Inside Viewer (Chapter 2: steps 4..8)
-    expect(computeNextGuideStep("demo", 4, false)).toEqual({ kind: "step", stepIndex: 5 });
-    expect(computeNextGuideStep("demo", 7, false)).toEqual({ kind: "step", stepIndex: 8 });
-    expect(computeNextGuideStep("demo", 8, false)).toEqual({ kind: "complete" });
+    // Inside Viewer (Chapter 2: steps 3..7)
+    expect(computeNextGuideStep("demo", 3, false)).toEqual({ kind: "step", stepIndex: 4 });
+    expect(computeNextGuideStep("demo", 6, false)).toEqual({ kind: "step", stepIndex: 7 });
+    expect(computeNextGuideStep("demo", 7, false)).toEqual({ kind: "complete" });
   });
 
   it("advances and completes New-User Library and Viewer tracks cleanly", () => {
     expect(computeNextGuideStep("new-user-library", 0, true)).toEqual({ kind: "step", stepIndex: 1 });
     expect(computeNextGuideStep("new-user-library", 1, true)).toEqual({ kind: "step", stepIndex: 2 });
-    expect(computeNextGuideStep("new-user-library", 2, true)).toEqual({ kind: "step", stepIndex: 3 });
-    expect(computeNextGuideStep("new-user-library", 3, true)).toEqual({ kind: "complete" });
+    expect(computeNextGuideStep("new-user-library", 2, true)).toEqual({ kind: "complete" });
 
     expect(computeNextGuideStep("new-user-viewer", 0, false)).toEqual({ kind: "step", stepIndex: 1 });
     expect(computeNextGuideStep("new-user-viewer", 2, false)).toEqual({ kind: "step", stepIndex: 3 });
@@ -482,24 +501,24 @@ describe("guide track progression, back/next, dismiss/restart & route sync", () 
     expect(computePrevGuideStep("demo", DEMO_VIEWER_START_STEP + 1, true)).toBe(DEMO_VIEWER_START_STEP);
 
     expect(computePrevGuideStep("new-user-library", 0, false)).toBeNull();
-    expect(computePrevGuideStep("new-user-library", 3, false)).toBe(2);
+    expect(computePrevGuideStep("new-user-library", 2, false)).toBe(1);
     expect(computePrevGuideStep("new-user-viewer", 0, true)).toBeNull();
     expect(computePrevGuideStep("new-user-viewer", 3, true)).toBe(2);
   });
 
   it("syncs Demo step index seamlessly across Library <-> Viewer navigation", () => {
-    // Entering Viewer from any Library beat lands on Beat 5 (DEMO_VIEWER_START_STEP)
+    // Entering Viewer from any Library beat lands on Beat 4 (DEMO_VIEWER_START_STEP)
     expect(syncDemoStepForRoute(0, "viewer")).toBe(DEMO_VIEWER_START_STEP);
-    expect(syncDemoStepForRoute(3, "viewer")).toBe(DEMO_VIEWER_START_STEP);
-    expect(syncDemoStepForRoute(6, "viewer")).toBe(6);
+    expect(syncDemoStepForRoute(2, "viewer")).toBe(DEMO_VIEWER_START_STEP);
+    expect(syncDemoStepForRoute(5, "viewer")).toBe(5);
 
-    // Returning to Library from any Viewer beat lands back on Beat 4 (open a paper)
-    expect(syncDemoStepForRoute(4, "library")).toBe(DEMO_VIEWER_START_STEP - 1);
-    expect(syncDemoStepForRoute(8, "library")).toBe(DEMO_VIEWER_START_STEP - 1);
-    expect(syncDemoStepForRoute(2, "library")).toBe(2);
+    // Returning to Library from any Viewer beat lands back on Beat 3 (open a paper)
+    expect(syncDemoStepForRoute(3, "library")).toBe(DEMO_VIEWER_START_STEP - 1);
+    expect(syncDemoStepForRoute(7, "library")).toBe(DEMO_VIEWER_START_STEP - 1);
+    expect(syncDemoStepForRoute(1, "library")).toBe(1);
 
-    expect(clampTrackStep("demo", 99)).toBe(8);
-    expect(clampTrackStep("new-user-library", 99)).toBe(3);
+    expect(clampTrackStep("demo", 99)).toBe(7);
+    expect(clampTrackStep("new-user-library", 99)).toBe(2);
     expect(clampTrackStep("new-user-library", -3)).toBe(0);
   });
 

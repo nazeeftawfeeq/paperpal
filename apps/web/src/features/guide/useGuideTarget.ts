@@ -21,6 +21,8 @@ export interface CardPositionResult {
   mode: "phone-dock" | "anchored" | "floating-corner";
   top: number;
   left: number;
+  /** Phone dock only: the screen edge the card docks to, away from the spotlighted target. */
+  edge?: "top" | "bottom";
 }
 
 const GAP = 14;
@@ -76,7 +78,17 @@ export function computeCardPosition(params: {
   } = params;
 
   if (viewportWidth < PHONE_BREAKPOINT) {
-    return { mode: "phone-dock", top: 0, left: 0 };
+    // Dock at the bottom unless the target sits in the lower half of the screen (the reader's
+    // tool pill, a panel sheet): then dock under the top bar so the card never covers it.
+    const targetInLowerHalf = Boolean(
+      targetRect && targetRect.top + targetRect.height / 2 > viewportHeight / 2,
+    );
+    return {
+      mode: "phone-dock",
+      top: targetInLowerHalf ? safeArea.top : 0,
+      left: 0,
+      edge: targetInLowerHalf ? "top" : "bottom",
+    };
   }
 
   const minLeft = safeArea.left;

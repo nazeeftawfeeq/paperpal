@@ -13,12 +13,12 @@ import { useUser } from "../contexts/useUser";
 import { GuideProvider, useGuide } from "../features/guide/GuideContext";
 import { logout as apiLogout } from "../lib/api";
 
-// Lazy-loaded only when a guide is actively running (0 kB loaded for returning users).
+// Lazy-loaded only when a guide is running or offered (0 kB loaded for returning users).
 const GuideOverlay = lazy(() => import("../features/guide/GuideOverlay"));
 
 function GuideHost() {
-  const { overlayVisible } = useGuide();
-  if (!overlayVisible) return null;
+  const { overlayVisible, offer } = useGuide();
+  if (!overlayVisible && !offer) return null;
   return (
     <Suspense fallback={null}>
       <GuideOverlay />

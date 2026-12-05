@@ -144,15 +144,19 @@ test.describe('Auth — unauthenticated, login & demo flows', () => {
     }))
     expect(tokens).toEqual({ access: null, refresh: null })
 
-    // Account menu shows Signed in as (demo), Connect extension, and Log out (no old stubs)
+    // Account menu shows Signed in as (demo) and Log out (no old stubs; the extension moved to the top bar)
     await page.getByRole('button', { name: 'Account menu' }).click()
     await expect(page.getByText(/signed in as \(demo\)/i)).toBeVisible()
-    await expect(page.getByRole('link', { name: /connect extension/i })).toBeVisible()
     await expect(page.getByRole('button', { name: /log out/i })).toBeVisible()
+    await expect(page.getByRole('link', { name: /connect extension/i })).toHaveCount(0)
     await expect(page.getByRole('button', { name: /^profile$/i })).toHaveCount(0)
+    await page.keyboard.press('Escape')
 
-    // Navigating to /connect-extension as demo shows the restriction notice
-    await page.getByRole('link', { name: /connect extension/i }).click()
+    // The top bar's extension button takes the demo (which never asks the extension) to
+    // /connect-extension, which shows the restriction notice
+    const extensionButton = page.getByTestId('extension-button')
+    await expect(extensionButton).toHaveAttribute('data-extension-status', 'unknown')
+    await extensionButton.click()
     await expect(page).toHaveURL(/\/connect-extension$/)
     await expect(page.getByRole('alert')).toContainText(/demo account can't connect/i)
     await expect(page.getByRole('button', { name: /^connect extension$/i })).toHaveCount(0)
@@ -185,10 +189,12 @@ test.describe('Auth — signed-in user & /connect-extension', () => {
     expect(errors).toEqual([])
   })
 
-  test('sidebar shows whether the extension in this browser is connected, and follows connect & revoke', async ({ page }) => {
+  test('top-bar extension button shows the connection, connects, then opens the side panel', async ({ page }) => {
     const errors = collectErrors(page)
     // Playwright's Chromium has no PaperPal extension: fake the part the page talks to
-    // (chrome.runtime.sendMessage to the pinned id), keeping its token in sessionStorage.
+    // (chrome.runtime.sendMessage to the pinned id), keeping its token in sessionStorage. The
+    // side-panel request is logged, and refused while `pp-e2e-refuse-panel` is set (an older
+    // release, or Chrome refusing without a click).
     await page.addInitScript(() => {
       const KEY = 'pp-e2e-fake-extension-token'
       const runtime = {
@@ -205,6 +211,13 @@ test.describe('Auth — signed-in user & /connect-extension', () => {
             if (!message.tokenPrefix || !token || token.startsWith(message.tokenPrefix)) sessionStorage.removeItem(KEY)
             reply = { ok: true }
           }
+          if (message.type === 'PAPERPAL_OPEN_SIDE_PANEL') {
+            const w = window as unknown as { __panelRequests?: number }
+            w.__panelRequests = (w.__panelRequests ?? 0) + 1
+            reply = sessionStorage.getItem('pp-e2e-refuse-panel')
+              ? { ok: false, error: 'sidePanel.open() may only be called in response to a user gesture.' }
+              : { ok: true }
+          }
           setTimeout(() => cb?.(reply), 10)
         },
       }
@@ -212,30 +225,48 @@ test.describe('Auth — signed-in user & /connect-extension', () => {
     })
 
     await page.goto('/library')
-    const footerLink = page.locator('[data-guide="library-extension"]')
-    await expect(footerLink).toHaveAttribute('data-extension-status', 'installed')
-    await expect(footerLink).toContainText('Connect')
+    const button = page.getByTestId('extension-button')
+    await expect(button).toHaveAttribute('data-extension-status', 'installed')
+    await expect(button).toHaveAccessibleName(/connect it/i)
+    // The sidebar no longer carries the extension link
+    await expect(page.locator('[data-guide="library-extension"]')).toHaveCount(0)
 
-    // Connect from /connect-extension: the token reaches the (fake) extension
-    await footerLink.click()
+    // Not connected yet: the button goes to /connect-extension, where the token reaches the (fake) extension
+    await button.click()
     await expect(page).toHaveURL(/\/connect-extension$/)
     await page.getByRole('button', { name: /^connect extension$/i }).click()
     await expect(page.getByRole('status')).toContainText(/your chrome extension is connected/i)
 
     await page.getByRole('link', { name: /back to library/i }).click()
-    await expect(footerLink).toHaveAttribute('data-extension-status', 'connected')
-    await expect(footerLink).toContainText('Connected')
+    await expect(button).toHaveAttribute('data-extension-status', 'connected')
+    await expect(button).toHaveAccessibleName(/open side panel/i)
 
     // A reload asks the extension again rather than trusting memory
     await page.reload()
-    await expect(footerLink).toHaveAttribute('data-extension-status', 'connected')
+    await expect(button).toHaveAttribute('data-extension-status', 'connected')
 
-    // Revoking that connection disconnects the extension, and the sidebar follows
-    await footerLink.click()
+    // Connected: a click asks the extension to open its side panel and stays on the library
+    await button.click()
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __panelRequests?: number }).__panelRequests ?? 0)).toBe(1)
+    await expect(page).toHaveURL(/\/library$/)
+    await expect(page.getByText(/open paperpal from chrome's toolbar/i)).toHaveCount(0)
+
+    // Refused (older release / no gesture): a toast points at the toolbar icon and the settings
+    await page.evaluate(() => sessionStorage.setItem('pp-e2e-refuse-panel', '1'))
+    await button.click()
+    await expect(page.getByText(/open paperpal from chrome's toolbar/i)).toBeVisible()
+    await page.getByRole('button', { name: /extension settings/i }).click()
+    await expect(page).toHaveURL(/\/connect-extension$/)
+
+    // Revoking that connection disconnects the extension, and the button follows
     await page.getByRole('button', { name: /revoke/i }).first().click()
     await expect(page.getByText(/active connections/i)).toContainText('(0)')
     await page.getByRole('link', { name: /back to library/i }).click()
-    await expect(footerLink).toHaveAttribute('data-extension-status', 'installed')
+    await expect(button).toHaveAttribute('data-extension-status', 'installed')
+
+    // Phones: no extension button (the extension runs in desktop Chrome)
+    await page.setViewportSize({ width: 390, height: 844 })
+    await expect(button).toHaveCount(0)
 
     expect(errors).toEqual([])
   })

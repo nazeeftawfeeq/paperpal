@@ -10,7 +10,6 @@ import {
   FolderUp,
   Home,
   Plus,
-  Puzzle,
   Users,
 } from "lucide-react";
 
@@ -33,7 +32,6 @@ import {
 import { Tip } from "../../components/ui/tooltip";
 import { useUsage } from "../../contexts/UsageContext";
 import { useUser } from "../../contexts/useUser";
-import { useExtensionStatus } from "../../hooks/useExtensionStatus";
 import { cn } from "../../lib/utils";
 import { FolderTree, type FolderTreeActions } from "./FolderTree";
 import { useFolderTreeState } from "./folderTreeState";
@@ -63,8 +61,6 @@ function SidebarBody({
 }) {
   const { currentUser, isDemo } = useUser();
   const { usage } = useUsage();
-  // The shared demo account can't connect the extension, so it never asks.
-  const extensionStatus = useExtensionStatus(!isDemo);
 
   const activeFolderId = props.route.kind === "folder" ? props.route.folderId : null;
   const treeState = useFolderTreeState({
@@ -429,32 +425,6 @@ function SidebarBody({
             </div>
           </div>
         </nav>
-      </div>
-
-      {/* Quiet pinned footer: where the Chrome extension is installed and connected */}
-      <div className="shrink-0 border-t border-border/70 px-2.5 py-2">
-        <Link
-          to="/connect-extension"
-          data-guide="library-extension"
-          data-extension-status={extensionStatus}
-          onClick={() => onNavigateDone?.()}
-          className={cn(
-            navItemClass(false),
-            "text-muted-foreground hover:text-foreground",
-          )}
-        >
-          <Puzzle className="size-4 shrink-0" aria-hidden />
-          <span className="min-w-0 flex-1 truncate">Chrome extension</span>
-          {extensionStatus === "connected" && (
-            <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-muted-foreground">
-              <span aria-hidden className="size-1.5 rounded-full bg-emerald-500" />
-              Connected
-            </span>
-          )}
-          {extensionStatus === "installed" && (
-            <span className="shrink-0 text-[11px] font-medium text-primary">Connect</span>
-          )}
-        </Link>
       </div>
     </div>
   );
