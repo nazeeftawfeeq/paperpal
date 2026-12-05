@@ -95,6 +95,27 @@ export async function pingExtension(
   return statusFromPing(result);
 }
 
+/**
+ * Ask the extension to open its side panel in this window. Chrome opens a side panel only in
+ * response to a user action, so call this straight from a click handler, before any `await`: the
+ * message is sent synchronously, carrying the click with it. False when the extension isn't
+ * reachable, is an older release without this message, or Chrome refused to open the panel.
+ */
+export async function openExtensionSidePanel(
+  runtime: ChromeRuntime | null = getChromeRuntime(),
+  timeoutMs: number = PING_TIMEOUT_MS * 2,
+): Promise<boolean> {
+  if (!runtime) return false;
+  const timeout = new Promise<SendResult>((resolve) =>
+    setTimeout(() => resolve({ delivered: false, reason: "timeout" }), timeoutMs),
+  );
+  const result = await Promise.race([
+    sendMessageToExtension({ type: "PAPERPAL_OPEN_SIDE_PANEL" }, runtime),
+    timeout,
+  ]);
+  return result.delivered && result.response?.ok === true;
+}
+
 // ---------------------------------------------------------------------------
 // A tiny shared store so every view (sidebar, sheet, connect page) shows the same answer.
 // ---------------------------------------------------------------------------

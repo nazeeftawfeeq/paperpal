@@ -15,9 +15,7 @@ export interface GuideStepAction {
     | "sign-in-own"
     | "open-panel-ai"
     | "open-panel-annotations"
-    | "open-panel-notes"
-    | "open-extension-download"
-    | "open-connect-extension";
+    | "open-panel-notes";
   label: string;
   /** Optional secondary label when toggled (e.g. "Switch back" for Sepia preview). */
   activeLabel?: string;
@@ -85,7 +83,7 @@ export function resolveTrackSteps(
     const onReissue = isReissueMarketPaper(runtime);
 
     return [
-      // Chapter 1: The Library (Beats 1–4)
+      // Chapter 1: The Library (Beats 1–3)
       {
         id: "demo-1-archive",
         chapter: "Chapter 1 of 2 · The Library",
@@ -118,20 +116,7 @@ export function resolveTrackSteps(
         },
       },
       {
-        id: "demo-3-extension",
-        chapter: "Chapter 1 of 2 · The Library",
-        title: "Bring the Web to Your Desk",
-        body:
-          "Save arXiv and PubMed PDFs in one click, or file clean web articles straight into folders, with the Chrome side-panel extension — then read them in PaperPal's distraction-free reader or chat with live pages.",
-        targets: ["library-extension", "library-sidebar"],
-        placement: "right",
-        action: {
-          id: "open-extension-download",
-          label: "Get Chrome extension",
-        },
-      },
-      {
-        id: "demo-4-open",
+        id: "demo-3-open",
         chapter: "Chapter 1 of 2 · The Library",
         title: "Step Inside a Paper",
         body:
@@ -141,9 +126,9 @@ export function resolveTrackSteps(
         nextLabel: runtime.flagshipDocId ? "Open Reissue Market →" : "Next",
       },
 
-      // Chapter 2: Inside the Reader (Beats 5–9)
+      // Chapter 2: Inside the Reader (Beats 4–8)
       {
-        id: "demo-5-ai",
+        id: "demo-4-ai",
         chapter: "Chapter 2 of 2 · Inside the Reader",
         title: "AI Answers with Receipts",
         body: seededAI
@@ -166,7 +151,7 @@ export function resolveTrackSteps(
         },
       },
       {
-        id: "demo-6-annotate",
+        id: "demo-5-annotate",
         chapter: "Chapter 2 of 2 · Inside the Reader",
         title: "Think in Color & Collaborate",
         body:
@@ -180,7 +165,7 @@ export function resolveTrackSteps(
         },
       },
       {
-        id: "demo-7-notes",
+        id: "demo-6-notes",
         chapter: "Chapter 2 of 2 · Inside the Reader",
         title: "Private Notebook with Live Quotes",
         body:
@@ -195,7 +180,7 @@ export function resolveTrackSteps(
         },
       },
       {
-        id: "demo-8-comfort",
+        id: "demo-7-comfort",
         chapter: "Chapter 2 of 2 · Inside the Reader",
         title: "Reading Comfort & Power Tools",
         body:
@@ -215,7 +200,7 @@ export function resolveTrackSteps(
         },
       },
       {
-        id: "demo-9-done",
+        id: "demo-8-done",
         chapter: "Chapter 2 of 2 · Tour Complete",
         title: "You're Ready to Explore",
         body:
@@ -239,7 +224,8 @@ export function resolveTrackSteps(
         title: "Drop your first PDF or folder",
         body:
           "Upload single PDFs or an entire folder — or drag files straight onto the page. PaperPal runs local OCR on scans, extracts metadata and summaries, and indexes every page for search.",
-        targets: ["library-upload", "empty-upload"],
+        // On phones the sidebar lives in a sheet, so fall back to the ☰ button that opens it.
+        targets: ["library-upload", "empty-upload", "library-menu"],
         placement: "right",
       },
       {
@@ -248,7 +234,7 @@ export function resolveTrackSteps(
         title: "Organize & share",
         body:
           "Keep projects tidy with nested folders and smart views like Continue reading. Share any paper or folder with collaborators as Viewer or Commenter.",
-        targets: ["library-sidebar"],
+        targets: ["library-sidebar", "library-menu"],
         placement: "right",
       },
       {
@@ -259,20 +245,6 @@ export function resolveTrackSteps(
           "Press / to filter titles and articles instantly, hit Enter for hybrid semantic search across passages, or open the command palette for quick actions.",
         targets: ["library-search"],
         placement: "bottom",
-      },
-      {
-        id: "new-lib-4-extension",
-        chapter: "Getting started · Your Library",
-        title: "Capture from Chrome",
-        body:
-          "Install the Chrome side-panel extension to capture arXiv, PubMed, or direct PDFs in one click, save clean web articles into folders, and ask AI about live pages.",
-        targets: ["library-extension", "library-sidebar"],
-        placement: "right",
-        action: {
-          id: "open-connect-extension",
-          label: "Connect Chrome extension",
-        },
-        nextLabel: "Got it",
       },
     ];
   }

@@ -335,7 +335,8 @@ function Layout({
   onDocumentUpdated: (updated: Document) => void;
   backUrl: string;
 }) {
-  const { doc, me, role, theme, setTheme, openPanel } = useViewer();
+  const { doc, me, role, theme, setTheme, openPanel, panelOpen, setPanelOpen } = useViewer();
+  const { isPhone } = useViewport();
   const navigate = useNavigate();
   const location = useLocation();
   const guide = useOptionalGuide();
@@ -376,10 +377,19 @@ function Layout({
     });
   }, [doc.file, doc.id, doc.processing_status, guideUpdateRuntime, role, theme, title]);
 
+  // On phones the panel is a sheet over everything: the guide shows a slim bar above it instead.
+  const phoneSheetOpen = isPhone && panelOpen;
+  useEffect(() => {
+    if (!guideUpdateRuntime) return;
+    guideUpdateRuntime({ viewerPhoneSheetOpen: phoneSheetOpen });
+    return () => guideUpdateRuntime({ viewerPhoneSheetOpen: false });
+  }, [guideUpdateRuntime, phoneSheetOpen]);
+
   const flagshipDocId = guide?.runtime.flagshipDocId ?? null;
   useEffect(() => {
     return registerGuideActions("viewer", {
       openPanel,
+      closePanel: () => setPanelOpen(false),
       getTheme: () => themeRef.current,
       setTheme,
       openFlagshipDemoPaper: () => {
@@ -392,7 +402,7 @@ function Layout({
         return true;
       },
     });
-  }, [doc.id, flagshipDocId, location.state, me.id, navigate, openPanel, setTheme]);
+  }, [doc.id, flagshipDocId, location.state, me.id, navigate, openPanel, setPanelOpen, setTheme]);
 
   const topBarProps = {
     onShare: () => setShareOpen(true),

@@ -1,13 +1,13 @@
 export type GuideTrackId = "demo" | "new-user-library" | "new-user-viewer";
 
 export const TRACK_STEP_COUNTS: Record<GuideTrackId, number> = {
-  demo: 9,
-  "new-user-library": 4,
+  demo: 8,
+  "new-user-library": 3,
   "new-user-viewer": 4,
 };
 
-/** 0-based step index where the Demo track transitions from Library (0..3) to Viewer (4..8). */
-export const DEMO_VIEWER_START_STEP = 4;
+/** 0-based step index where the Demo track transitions from Library (0..2) to Viewer (3..7). */
+export const DEMO_VIEWER_START_STEP = 3;
 
 export type GuideScope = "library" | "viewer";
 
@@ -36,6 +36,7 @@ export interface LibraryGuideActions {
 
 export interface ViewerGuideActions {
   openPanel: (tab: "ai" | "notes" | "annotations" | "comments") => void;
+  closePanel: () => void;
   getTheme: () => "light" | "sepia" | "dark";
   setTheme: (theme: "light" | "sepia" | "dark") => void;
   openFlagshipDemoPaper?: () => boolean;
@@ -62,6 +63,8 @@ export interface GuideRuntimeInfo {
   viewerReady: boolean;
   viewerHasConversation: boolean | null;
   viewerNotesLoaded: boolean;
+  /** A phone's panel sheet is open (it covers the page and dims everything else). */
+  viewerPhoneSheetOpen: boolean;
   viewerTheme: "light" | "sepia" | "dark" | null;
   viewerCanAnnotate: boolean;
 }
@@ -82,6 +85,7 @@ export const INITIAL_RUNTIME_INFO: GuideRuntimeInfo = {
   viewerReady: false,
   viewerHasConversation: null,
   viewerNotesLoaded: false,
+  viewerPhoneSheetOpen: false,
   viewerTheme: null,
   viewerCanAnnotate: true,
 };

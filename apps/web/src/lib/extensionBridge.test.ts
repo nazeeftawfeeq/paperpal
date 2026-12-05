@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   EXTENSION_ID,
+  openExtensionSidePanel,
   pingExtension,
   sendMessageToExtension,
   statusFromPing,
@@ -71,5 +72,28 @@ describe("extension bridge", () => {
       delivered: false,
       reason: "unavailable",
     });
+  });
+
+  it("asks the extension to open its side panel, sending the message synchronously", async () => {
+    const runtime = fakeRuntime(() => ({ ok: true }));
+    const pending = openExtensionSidePanel(runtime);
+    // Sent before the first await, so Chrome still sees the click that triggered it.
+    expect(runtime.sendMessage).toHaveBeenCalledWith(
+      EXTENSION_ID,
+      { type: "PAPERPAL_OPEN_SIDE_PANEL" },
+      expect.any(Function),
+    );
+    expect(await pending).toBe(true);
+  });
+
+  it("reports false when the panel can't be opened", async () => {
+    expect(await openExtensionSidePanel(null)).toBe(false);
+    // An older release answers unknown message types with ok: false.
+    const old = fakeRuntime(() => ({ ok: false, error: "Unknown external message type." }));
+    expect(await openExtensionSidePanel(old)).toBe(false);
+    const refused = fakeRuntime(() => undefined, "Could not establish connection.");
+    expect(await openExtensionSidePanel(refused)).toBe(false);
+    // An answer without ok (never sent by the extension) isn't taken as success either.
+    expect(await openExtensionSidePanel(fakeRuntime(() => undefined))).toBe(false);
   });
 });
