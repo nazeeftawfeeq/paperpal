@@ -1,41 +1,281 @@
-// Background service worker - handles extension messages, external web-app handoff, and API communication
-
-import axios from 'axios';
-import {
-  AuthStatusData,
-  ExtensionMessage,
-  ExternalExtensionMessage,
-  ExternalExtensionResponse,
-  MessageResponse,
-} from '../shared/types/messages';
+/**
+ * PaperPal Chrome Extension MV3 Background Service Worker.
+ *
+ * Responsibilities:
+ * - Side-Panel-First action behavior (`openPanelOnActionClick: true`)
+ * - 3 right-click context menus with `chrome.storage.session` intent handoff
+ * - `quick-save` (`Alt+Shift+S`) keyboard command with toolbar badge feedback (`…` -> `✓` / `!`)
+ * - `externally_connectable` token/disconnect/ping handoff from `/connect-extension`
+ * - Session-cached `/library/index/` and `/accounts/usage/` (`libraryCache.ts`)
+ * - Dynamic `PDF` toolbar badge (`tabState.ts`)
+ * - On-demand programmatic content extraction via CRXJS `?script` asset
+ */
+import extractScript from '../content/extract?script';
+import { extractArxivIdFromUrl } from '../extract/academicMeta';
+import { findDuplicateInIndex } from '../extract/duplicateMatch';
 import {
   aiApi,
   authApi,
   citationsApi,
   getApiErrorMessage,
+  isApiError,
+  LEGACY_AUTH_KEYS,
   libraryApi,
   storage,
 } from '../shared/api/client';
+import {
+  base64ToBytes,
+  DEFAULT_MAX_UPLOAD_MB,
+  fetchPdfBytesWithCredentials,
+  PdfCaptureError,
+  uploadPdfBytes,
+} from '../shared/api/pdfUpload';
 import { isAllowedWebOrigin } from '../shared/config';
+import type { CitationPayload, ClipFromWebPayload } from '../shared/types/api';
+import type {
+  AuthStatusData,
+  CitationMetadata,
+  DuplicateCheckRequest,
+  ExtensionMessage,
+  ExternalExtensionMessage,
+  ExternalExtensionResponse,
+  ExtractedPageData,
+  MessageResponse,
+  PendingSidePanelIntent,
+  SavePdfRequest,
+} from '../shared/types/messages';
+import {
+  getCachedLibraryIndex,
+  getCachedUsage,
+  invalidateAllCaches,
+  invalidateLibraryIndex,
+} from './libraryCache';
+import {
+  classifyUrlQuick,
+  clearTabState,
+  getTabState,
+  isRestrictedUrl,
+  setTabClassification,
+  showActionFeedback,
+  updateTabFromUrl,
+} from './tabState';
 
-// Drop legacy JWT storage keys on install/update so upgraded installs start clean.
-chrome.runtime.onInstalled.addListener(() => {
-  void chrome.storage.local.remove(['access', 'refresh']);
-});
+const EXTRACT_SCRIPT_FILE = extractScript.replace(/^\/+/, '');
 
-// Handle messages from the PaperPal web app (/connect-extension) via externally_connectable
-chrome.runtime.onMessageExternal.addListener(
-  (
-    message: ExternalExtensionMessage,
-    sender: chrome.runtime.MessageSender,
-    sendResponse: (response: ExternalExtensionResponse) => void
-  ) => {
-    handleExternalMessage(message, sender).then(sendResponse);
-    return true; // Keep channel open for async response
+export const CONTEXT_MENU_IDS = {
+  ASK_SELECTION: 'paperpal-ask-selection',
+  SEARCH_SELECTION: 'paperpal-search-selection',
+  SAVE_PAGE: 'paperpal-save-page',
+} as const;
+
+export const PENDING_INTENT_SESSION_KEY = 'pp_pending_intent';
+const PENDING_INTENT_MAX_AGE_MS = 60_000;
+
+// ---------------------------------------------------------------------------
+// Lifecycle & Side Panel / Context Menu setup
+// ---------------------------------------------------------------------------
+
+export async function configureSidePanelBehavior(): Promise<void> {
+  if (typeof chrome === 'undefined' || !chrome.sidePanel?.setPanelBehavior) return;
+  try {
+    await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
+  } catch {
+    // Ignore on older Chromium builds without setPanelBehavior
   }
-);
+}
 
-async function handleExternalMessage(
+export async function registerContextMenus(): Promise<void> {
+  if (typeof chrome === 'undefined' || !chrome.contextMenus) return;
+  await new Promise<void>((resolve) => {
+    chrome.contextMenus.removeAll(() => {
+      chrome.contextMenus.create({
+        id: CONTEXT_MENU_IDS.ASK_SELECTION,
+        title: 'Ask PaperPal about selection',
+        contexts: ['selection'],
+      });
+      chrome.contextMenus.create({
+        id: CONTEXT_MENU_IDS.SEARCH_SELECTION,
+        title: 'Search my library for selection',
+        contexts: ['selection'],
+      });
+      chrome.contextMenus.create({
+        id: CONTEXT_MENU_IDS.SAVE_PAGE,
+        title: 'Save to PaperPal',
+        contexts: ['page', 'link'],
+      });
+      resolve();
+    });
+  });
+}
+
+async function storePendingIntent(intent: PendingSidePanelIntent): Promise<void> {
+  try {
+    if (chrome.storage?.session) {
+      await chrome.storage.session.set({ [PENDING_INTENT_SESSION_KEY]: intent });
+    }
+  } catch {
+    // Ignore session storage errors
+  }
+  // Notify any already-open side panel immediately; ignore when panel is still booting.
+  try {
+    chrome.runtime.sendMessage({ type: 'PAPERPAL_PENDING_INTENT', intent }, () => {
+      void chrome.runtime.lastError;
+    });
+  } catch {
+    // Panel not open yet — it will read PENDING_INTENT_SESSION_KEY on mount.
+  }
+}
+
+export async function consumePendingIntent(): Promise<PendingSidePanelIntent | null> {
+  try {
+    if (!chrome.storage?.session) return null;
+    const result = await chrome.storage.session.get([PENDING_INTENT_SESSION_KEY]);
+    const intent = result[PENDING_INTENT_SESSION_KEY] as PendingSidePanelIntent | undefined;
+    if (!intent) return null;
+    await chrome.storage.session.remove([PENDING_INTENT_SESSION_KEY]);
+    if (Date.now() - intent.createdAt > PENDING_INTENT_MAX_AGE_MS) {
+      return null;
+    }
+    return intent;
+  } catch {
+    return null;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Programmatic content script extraction
+// ---------------------------------------------------------------------------
+
+async function sleep(ms: number): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function ensureExtractorInjected(tabId: number): Promise<void> {
+  await chrome.scripting.executeScript({
+    target: { tabId },
+    files: [EXTRACT_SCRIPT_FILE],
+  });
+}
+
+function buildDirectPdfPageData(tab: chrome.tabs.Tab): ExtractedPageData {
+  const url = tab.url || '';
+  let domain = '';
+  let fallbackTitle = 'Untitled PDF';
+  try {
+    const parsed = new URL(url);
+    domain = parsed.hostname;
+    const segment = decodeURIComponent(parsed.pathname.split('/').filter(Boolean).pop() || '');
+    if (segment) {
+      fallbackTitle = segment.replace(/\.pdf$/i, '') || fallbackTitle;
+    }
+  } catch {
+    // Keep defaults
+  }
+
+  const cleanTabTitle = tab.title?.replace(/\.pdf$/i, '').trim();
+  const title = cleanTabTitle && !/^https?:\/\//i.test(cleanTabTitle) ? cleanTabTitle : fallbackTitle;
+  const arxivId = extractArxivIdFromUrl(url);
+
+  return {
+    pageKind: 'direct_pdf',
+    url,
+    canonicalUrl: url,
+    title,
+    content: '',
+    contentMarkdown: '',
+    excerpt: '',
+    readingTimeMinutes: 0,
+    selection: '',
+    pdfUrl: url,
+    metadata: {
+      domain,
+    },
+    academic: arxivId
+      ? {
+          arxivId,
+          pdfUrl: url,
+        }
+      : {
+          pdfUrl: url,
+        },
+  };
+}
+
+export async function extractTabData(tabId?: number): Promise<ExtractedPageData> {
+  let targetTab: chrome.tabs.Tab | undefined;
+  if (typeof tabId === 'number') {
+    targetTab = await chrome.tabs.get(tabId);
+  } else {
+    const [active] = await chrome.tabs.query({ active: true, currentWindow: true });
+    targetTab = active;
+  }
+
+  if (!targetTab?.id) {
+    throw new Error('No active tab available.');
+  }
+  if (isRestrictedUrl(targetTab.url)) {
+    throw new Error('This page cannot be read by browser extensions.');
+  }
+
+  const resolvedTabId = targetTab.id;
+
+  // Chrome's built-in PDF viewer does not permit content script injection; synthesize metadata directly.
+  if (classifyUrlQuick(targetTab.url) === 'direct_pdf') {
+    const directData = buildDirectPdfPageData(targetTab);
+    await setTabClassification(resolvedTabId, {
+      url: directData.url,
+      pageKind: 'direct_pdf',
+      pdfUrl: directData.pdfUrl,
+    });
+    return directData;
+  }
+
+  const trySendExtract = async (): Promise<MessageResponse<ExtractedPageData> | null> => {
+    try {
+      return (await chrome.tabs.sendMessage(resolvedTabId, {
+        action: 'extractPageData',
+      })) as MessageResponse<ExtractedPageData>;
+    } catch {
+      return null;
+    }
+  };
+
+  let response = await trySendExtract();
+
+  if (!response) {
+    await ensureExtractorInjected(resolvedTabId);
+
+    // CRXJS's production loader dynamically imports the module chunk, so retry briefly
+    // until `extract.ts` registers its message listener.
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      await sleep(35);
+      response = await trySendExtract();
+      if (response) break;
+    }
+  }
+
+  if (!response || !response.success) {
+    throw new Error(
+      response && !response.success
+        ? response.error
+        : 'Could not extract content from this page. Try reloading the tab.'
+    );
+  }
+
+  await setTabClassification(resolvedTabId, {
+    url: response.data.url,
+    pageKind: response.data.pageKind,
+    pdfUrl: response.data.pdfUrl,
+  });
+
+  return response.data;
+}
+
+// ---------------------------------------------------------------------------
+// External message handler (`/connect-extension`)
+// ---------------------------------------------------------------------------
+
+export async function handleExternalMessage(
   message: ExternalExtensionMessage | undefined,
   sender: chrome.runtime.MessageSender
 ): Promise<ExternalExtensionResponse> {
@@ -59,6 +299,7 @@ async function handleExternalMessage(
       }
       try {
         await authApi.connectWithToken(message.token);
+        await invalidateAllCaches();
         return { ok: true };
       } catch (error) {
         return {
@@ -72,6 +313,7 @@ async function handleExternalMessage(
       const current = await storage.getToken();
       if (!message.tokenPrefix || !current || current.startsWith(message.tokenPrefix)) {
         await storage.clearAuth();
+        await invalidateAllCaches();
       }
       return { ok: true };
     }
@@ -81,52 +323,10 @@ async function handleExternalMessage(
   }
 }
 
-// Handle internal messages from popup/sidepanel/content scripts
-chrome.runtime.onMessage.addListener((message: ExtensionMessage, _sender, sendResponse) => {
-  switch (message.action) {
-    case 'getAuthStatus':
-      handleGetAuthStatus(Boolean(message.verify)).then(sendResponse);
-      return true;
+// ---------------------------------------------------------------------------
+// Internal message handlers
+// ---------------------------------------------------------------------------
 
-    case 'connectWithToken':
-      handleConnectWithToken(message.token).then(sendResponse);
-      return true;
-
-    case 'disconnect':
-      handleDisconnect().then(sendResponse);
-      return true;
-
-    case 'clipPage':
-      handleClipPage(message.data).then(sendResponse);
-      return true;
-
-    case 'searchLibrary':
-      handleSearchLibrary(message.query).then(sendResponse);
-      return true;
-
-    case 'chatWithPage':
-      handleChatWithPage(message.pageData, message.query).then(sendResponse);
-      return true;
-
-    case 'generateCitation':
-      handleGenerateCitation(message.data).then(sendResponse);
-      return true;
-
-    case 'openSidePanel':
-      handleOpenSidePanel().then(sendResponse);
-      return true;
-
-    case 'getLibraryStats':
-      handleGetLibraryStats().then(sendResponse);
-      return true;
-
-    default:
-      sendResponse({ success: false, error: 'Unknown action' });
-      return false;
-  }
-});
-
-// Get authentication status (optionally verifying the stored token against /accounts/me/)
 async function handleGetAuthStatus(verify: boolean): Promise<MessageResponse<AuthStatusData>> {
   try {
     const [token, cachedUser] = await Promise.all([
@@ -155,14 +355,14 @@ async function handleGetAuthStatus(verify: boolean): Promise<MessageResponse<Aut
         data: { isAuthenticated: true, user: freshUser },
       };
     } catch (error) {
-      if (axios.isAxiosError(error) && error.response?.status === 401) {
-        // Response interceptor already cleared storage; inform UI it was revoked.
+      if (isApiError(error) && error.status === 401) {
+        await invalidateAllCaches();
         return {
           success: true,
           data: { isAuthenticated: false, user: null, revoked: true },
         };
       }
-      // Network/server outage: keep local connection so temporary glitches don't sign out the user.
+      // Network/server outage: preserve local connection so transient issues don't sign out the user.
       return {
         success: true,
         data: { isAuthenticated: true, user: cachedUser, offline: true },
@@ -171,15 +371,15 @@ async function handleGetAuthStatus(verify: boolean): Promise<MessageResponse<Aut
   } catch (error) {
     return {
       success: false,
-      error: getApiErrorMessage(error, 'Failed to get auth status'),
+      error: getApiErrorMessage(error, 'Failed to get auth status.'),
     };
   }
 }
 
-// Validate and store a manually pasted one-time extension token
 async function handleConnectWithToken(rawToken: string): Promise<MessageResponse<AuthStatusData>> {
   try {
     const user = await authApi.connectWithToken(rawToken);
+    await invalidateAllCaches();
     return {
       success: true,
       data: { isAuthenticated: true, user },
@@ -188,157 +388,630 @@ async function handleConnectWithToken(rawToken: string): Promise<MessageResponse
     return {
       success: false,
       error: getApiErrorMessage(error, 'Invalid or revoked connection token.'),
+      code: isApiError(error) ? error.code : undefined,
     };
   }
 }
 
-// Revoke token server-side and clear local credentials
 async function handleDisconnect(): Promise<MessageResponse<null>> {
   try {
     await authApi.disconnect();
+    await invalidateAllCaches();
     return { success: true, data: null };
   } catch (error) {
     return {
       success: false,
-      error: getApiErrorMessage(error, 'Disconnect failed'),
+      error: getApiErrorMessage(error, 'Disconnect failed.'),
     };
   }
 }
 
-// Handle clip page
-async function handleClipPage(pageData: any): Promise<MessageResponse> {
+async function handleSaveArticle(payload: ClipFromWebPayload): Promise<MessageResponse> {
   try {
-    await chrome.storage.local.set({
-      clippingStatus: 'loading',
-      clippingMessage: '',
-    });
-
-    const result = await libraryApi.clipFromWeb(pageData);
-
-    const { recentClips = [] } = await chrome.storage.local.get(['recentClips']);
-    const newClips = [
-      { ...result, clipped_at: new Date().toISOString() },
-      ...recentClips.slice(0, 9),
-    ];
-    await chrome.storage.local.set({
-      recentClips: newClips,
-      clippingStatus: 'success',
-      clippingMessage: result.is_duplicate ? 'Page already in library' : 'Page clipped successfully',
-    });
-
-    setTimeout(async () => {
-      await chrome.storage.local.set({
-        clippingStatus: 'idle',
-        clippingMessage: '',
-      });
-    }, 3000);
-
-    return { success: true, data: result };
-  } catch (error) {
-    const message = getApiErrorMessage(error, 'Failed to clip page');
-    await chrome.storage.local.set({
-      clippingStatus: 'error',
-      clippingMessage: message,
-    });
-
-    return {
-      success: false,
-      error: message,
-    };
-  }
-}
-
-// Handle library search
-async function handleSearchLibrary(query: string): Promise<MessageResponse> {
-  try {
-    const results = await libraryApi.searchDocuments(query);
-    return { success: true, data: results };
-  } catch (error) {
-    return {
-      success: false,
-      error: getApiErrorMessage(error, 'Search failed'),
-    };
-  }
-}
-
-// Handle chat with page
-async function handleChatWithPage(pageData: any, query: string): Promise<MessageResponse> {
-  try {
-    const result = await aiApi.chatWithContent(pageData, query, true);
+    const result = await libraryApi.clipFromWeb(payload);
+    await invalidateAllCaches();
     return { success: true, data: result };
   } catch (error) {
     return {
       success: false,
-      error: getApiErrorMessage(error, 'Chat failed'),
+      error: getApiErrorMessage(error, 'Failed to save article.'),
+      code: isApiError(error) ? error.code : undefined,
     };
   }
 }
 
-// Handle citation generation
-async function handleGenerateCitation(data: any): Promise<MessageResponse> {
+async function resolveMaxUploadMb(): Promise<number> {
   try {
-    const result = await citationsApi.generateCitation(data);
-    return { success: true, data: result };
-  } catch (error) {
-    return {
-      success: false,
-      error: getApiErrorMessage(error, 'Citation generation failed'),
-    };
-  }
-}
-
-// Open side panel
-async function handleOpenSidePanel(): Promise<MessageResponse> {
-  try {
-    const currentWindow = await chrome.windows.getCurrent();
-    if (currentWindow.id !== undefined) {
-      await chrome.sidePanel.open({ windowId: currentWindow.id });
+    const usage = await getCachedUsage();
+    const limit = usage.limits?.max_upload_mb;
+    if (typeof limit === 'number' && Number.isFinite(limit) && limit > 0) {
+      return limit;
     }
-    return { success: true, data: null };
-  } catch (error) {
-    console.error('Failed to open side panel:', error);
-    return {
-      success: false,
-      error: getApiErrorMessage(error, 'Failed to open side panel'),
-    };
+  } catch {
+    // Fall back to default limit if usage endpoint is unreachable
   }
+  return DEFAULT_MAX_UPLOAD_MB;
 }
 
-// Get library statistics (document and web clip counts)
-async function handleGetLibraryStats(): Promise<MessageResponse> {
-  try {
-    let webClipCount = 0;
+async function fetchPdfViaTabOrWorker(
+  pdfUrl: string,
+  maxUploadMb: number,
+  tabId?: number
+): Promise<{ bytes: Uint8Array; filename?: string }> {
+  const maxBytes = Math.max(1, maxUploadMb) * 1024 * 1024;
+
+  // Attempt tab-context fetch first when on a regular HTML page (preserves same-origin cookies + Referer)
+  if (typeof tabId === 'number') {
+    let tab: chrome.tabs.Tab | undefined;
     try {
-      const webClipsResponse = await libraryApi.getWebClips();
-      webClipCount = Array.isArray(webClipsResponse)
-        ? webClipsResponse.length
-        : (webClipsResponse.results?.length || 0);
-    } catch (err) {
-      console.error('[Background] Error fetching web clips:', err);
+      tab = await chrome.tabs.get(tabId);
+    } catch {
+      tab = undefined;
     }
+    if (tab && !isRestrictedUrl(tab.url) && classifyUrlQuick(tab.url) !== 'direct_pdf') {
+      const tryTabFetch = async (): Promise<
+        MessageResponse<{ base64: string; byteLength: number; filename?: string }> | null
+      > => {
+        try {
+          return (await chrome.tabs.sendMessage(tabId, {
+            action: 'fetchPdfBytes',
+            url: pdfUrl,
+            maxBytes,
+          })) as MessageResponse<{ base64: string; byteLength: number; filename?: string }>;
+        } catch {
+          return null;
+        }
+      };
 
-    let documentCount = 0;
-    try {
-      const documentsResponse = await libraryApi.getDocuments();
-      documentCount = Array.isArray(documentsResponse)
-        ? documentsResponse.length
-        : (documentsResponse.results?.length || 0);
-    } catch (err) {
-      console.error('[Background] Error fetching documents:', err);
+      let tabResp = await tryTabFetch();
+      if (!tabResp) {
+        try {
+          await ensureExtractorInjected(tabId);
+          for (let i = 0; i < 6; i += 1) {
+            await sleep(35);
+            tabResp = await tryTabFetch();
+            if (tabResp) break;
+          }
+        } catch {
+          tabResp = null;
+        }
+      }
+
+      if (tabResp?.success) {
+        return {
+          bytes: base64ToBytes(tabResp.data.base64),
+          filename: tabResp.data.filename,
+        };
+      }
+      if (tabResp && !tabResp.success && tabResp.code === 'file_too_large') {
+        throw new PdfCaptureError('file_too_large', tabResp.error);
+      }
+      // For `cors_blocked` or `not_pdf`, fall through to service-worker fetch with host permissions
     }
+  }
 
-    return {
-      success: true,
-      data: {
-        document_count: documentCount,
-        web_clip_count: webClipCount,
+  return fetchPdfBytesWithCredentials(pdfUrl, maxUploadMb);
+}
+
+export async function handleSavePdf(
+  request: SavePdfRequest,
+  senderTabId?: number
+): Promise<MessageResponse> {
+  try {
+    const maxUploadMb = await resolveMaxUploadMb();
+    const effectiveFolderId =
+      request.folderId !== undefined ? request.folderId : await storage.getLastFolderId();
+
+    const { bytes, filename } = await fetchPdfViaTabOrWorker(
+      request.pdfUrl,
+      maxUploadMb,
+      request.tabId ?? senderTabId
+    );
+
+    const uploaded = await uploadPdfBytes(
+      bytes,
+      {
+        title: request.title,
+        pageUrl: request.pageUrl,
+        pdfUrl: request.pdfUrl,
+        folderId: effectiveFolderId,
+        author: request.author,
+        academic: request.academic,
+        headerFilename: filename,
       },
-    };
+      { maxUploadMb }
+    );
+
+    await invalidateAllCaches();
+    return { success: true, data: uploaded };
   } catch (error) {
-    console.error('[Background] Failed to get library stats:', error);
+    if (error instanceof PdfCaptureError) {
+      return {
+        success: false,
+        error: error.message,
+        code: error.code,
+      };
+    }
     return {
       success: false,
-      error: getApiErrorMessage(error, 'Failed to get library stats'),
+      error: getApiErrorMessage(error, 'Failed to save PDF.'),
+      code: isApiError(error) ? error.code : undefined,
     };
   }
+}
+
+async function handleCheckDuplicate(query: DuplicateCheckRequest): Promise<MessageResponse> {
+  try {
+    const token = await storage.getToken();
+    if (!token) {
+      return { success: true, data: null };
+    }
+    const index = await getCachedLibraryIndex();
+    const match = findDuplicateInIndex(query, index);
+    return { success: true, data: match };
+  } catch {
+    // Non-fatal: pill/strip can still proceed without duplicate badge
+    return { success: true, data: null };
+  }
+}
+
+export async function handleQuickSaveActiveTab(tabId?: number): Promise<MessageResponse> {
+  let targetTabId = tabId;
+  if (targetTabId === undefined) {
+    const [active] = await chrome.tabs.query({ active: true, currentWindow: true });
+    targetTabId = active?.id;
+  }
+  if (targetTabId === undefined) {
+    return { success: false, error: 'No active tab to save.' };
+  }
+
+  const token = await storage.getToken();
+  if (!token) {
+    await showActionFeedback(targetTabId, 'error');
+    return { success: false, error: 'Connect your PaperPal account first.' };
+  }
+
+  await showActionFeedback(targetTabId, 'saving');
+  try {
+    const extracted = await extractTabData(targetTabId);
+    const folderId = await storage.getLastFolderId();
+
+    if (
+      (extracted.pageKind === 'direct_pdf' || extracted.pageKind === 'academic_paper') &&
+      extracted.pdfUrl
+    ) {
+      const pdfResult = await handleSavePdf(
+        {
+          pdfUrl: extracted.pdfUrl,
+          title: extracted.title,
+          pageUrl: extracted.canonicalUrl || extracted.url,
+          folderId,
+          author: extracted.metadata.author,
+          academic: extracted.academic,
+          tabId: targetTabId,
+        },
+        targetTabId
+      );
+      if (pdfResult.success) {
+        await showActionFeedback(targetTabId, 'saved');
+      } else {
+        await showActionFeedback(targetTabId, 'error');
+      }
+      return pdfResult;
+    }
+
+    const result = await libraryApi.clipFromWeb({
+      url: extracted.url,
+      title: extracted.title,
+      content: extracted.content,
+      content_markdown: extracted.contentMarkdown || undefined,
+      site_name: extracted.metadata.siteName,
+      published_date: extracted.metadata.publishedDate,
+      excerpt: extracted.excerpt || undefined,
+      folder: folderId,
+      metadata: {
+        author: extracted.metadata.author,
+        description: extracted.metadata.description,
+        domain: extracted.metadata.domain,
+      },
+    });
+    await invalidateAllCaches();
+    await showActionFeedback(targetTabId, 'saved');
+    return { success: true, data: result };
+  } catch (error) {
+    await showActionFeedback(targetTabId, 'error');
+    return {
+      success: false,
+      error: getApiErrorMessage(error, 'Quick-save failed.'),
+      code: isApiError(error) ? error.code : undefined,
+    };
+  }
+}
+
+function normalizeCitationPayload(data: CitationMetadata): CitationPayload {
+  return {
+    url: data.url,
+    title: data.title,
+    author: data.author,
+    publication_date: data.publication_date ?? data.publicationDate,
+    access_date: data.access_date ?? data.accessDate ?? new Date().toISOString().split('T')[0],
+    style: data.style,
+    journal: data.journal,
+    doi: data.doi,
+    volume: data.volume,
+    issue: data.issue,
+    pages: data.pages,
+    publisher: data.publisher,
+    site_name: data.site_name,
+  };
+}
+
+export async function handleInternalMessage(
+  message: ExtensionMessage,
+  sender: chrome.runtime.MessageSender
+): Promise<MessageResponse> {
+  switch (message.action) {
+    case 'getAuthStatus':
+      return handleGetAuthStatus(Boolean(message.verify));
+
+    case 'connectWithToken':
+      return handleConnectWithToken(message.token);
+
+    case 'disconnect':
+      return handleDisconnect();
+
+    case 'getLibraryIndex':
+      try {
+        const index = await getCachedLibraryIndex({ force: Boolean(message.force) });
+        return { success: true, data: index };
+      } catch (error) {
+        return {
+          success: false,
+          error: getApiErrorMessage(error, 'Failed to load library index.'),
+          code: isApiError(error) ? error.code : undefined,
+        };
+      }
+
+    case 'invalidateLibraryCache':
+      await invalidateAllCaches();
+      return { success: true, data: null };
+
+    case 'getUsage':
+      try {
+        const usage = await getCachedUsage({ force: Boolean(message.force) });
+        return { success: true, data: usage };
+      } catch (error) {
+        return {
+          success: false,
+          error: getApiErrorMessage(error, 'Failed to load usage.'),
+          code: isApiError(error) ? error.code : undefined,
+        };
+      }
+
+    case 'getLibraryStats':
+      try {
+        const index = await getCachedLibraryIndex();
+        return {
+          success: true,
+          data: {
+            document_count: index.documents.length,
+            web_clip_count: index.web_clips.length,
+          },
+        };
+      } catch (error) {
+        return {
+          success: false,
+          error: getApiErrorMessage(error, 'Failed to load library stats.'),
+          code: isApiError(error) ? error.code : undefined,
+        };
+      }
+
+    case 'extractTab':
+      try {
+        const extracted = await extractTabData(message.tabId);
+        return { success: true, data: extracted };
+      } catch (error) {
+        return {
+          success: false,
+          error: getApiErrorMessage(error, 'Failed to extract page content.'),
+        };
+      }
+
+    case 'clipPage':
+    case 'saveArticle':
+      return handleSaveArticle(message.data);
+
+    case 'saveCurrentTabArticle':
+      try {
+        const extracted = await extractTabData(sender.tab?.id);
+        const folderId = await storage.getLastFolderId();
+        return await handleSaveArticle({
+          url: extracted.url,
+          title: extracted.title,
+          content: extracted.content,
+          content_markdown: extracted.contentMarkdown || undefined,
+          site_name: extracted.metadata.siteName,
+          published_date: extracted.metadata.publishedDate,
+          excerpt: extracted.excerpt || undefined,
+          folder: folderId,
+          metadata: {
+            author: extracted.metadata.author,
+            description: extracted.metadata.description,
+            domain: extracted.metadata.domain,
+          },
+        });
+      } catch (error) {
+        return {
+          success: false,
+          error: getApiErrorMessage(error, 'Failed to save article.'),
+          code: isApiError(error) ? error.code : undefined,
+        };
+      }
+
+    case 'savePdf':
+      return handleSavePdf(message.data, sender.tab?.id);
+
+    case 'checkDuplicate':
+      return handleCheckDuplicate(message.data);
+
+    case 'quickSaveActiveTab':
+      return handleQuickSaveActiveTab(message.tabId);
+
+    case 'searchLibrary':
+      try {
+        const results = await libraryApi.searchDocuments(message.query, {
+          folderId: message.folderId,
+        });
+        return { success: true, data: results };
+      } catch (error) {
+        return {
+          success: false,
+          error: getApiErrorMessage(error, 'Search failed.'),
+          code: isApiError(error) ? error.code : undefined,
+        };
+      }
+
+    case 'chatWithPage':
+      try {
+        const result = await aiApi.chatWithContent({
+          url: message.pageData.url,
+          title: message.pageData.title,
+          content: message.pageData.content,
+          metadata: message.pageData.metadata,
+          query: message.query,
+          include_library: message.includeLibrary ?? true,
+        });
+        if (result.is_new_clip) {
+          await invalidateLibraryIndex();
+        }
+        return { success: true, data: result };
+      } catch (error) {
+        return {
+          success: false,
+          error: getApiErrorMessage(error, 'Chat failed.'),
+          code: isApiError(error) ? error.code : undefined,
+        };
+      }
+
+    case 'generateCitation':
+      try {
+        const result = await citationsApi.generateCitation(normalizeCitationPayload(message.data));
+        return { success: true, data: result };
+      } catch (error) {
+        return {
+          success: false,
+          error: getApiErrorMessage(error, 'Citation generation failed.'),
+          code: isApiError(error) ? error.code : undefined,
+        };
+      }
+
+    case 'openSidePanel':
+      try {
+        if (message.intent) {
+          await storePendingIntent(message.intent);
+        }
+        const tabId = sender.tab?.id;
+        const windowId = sender.tab?.windowId ?? (await chrome.windows.getCurrent()).id;
+        if (typeof tabId === 'number') {
+          await chrome.sidePanel.open({ tabId });
+        } else if (typeof windowId === 'number') {
+          await chrome.sidePanel.open({ windowId });
+        }
+        return { success: true, data: null };
+      } catch (error) {
+        return {
+          success: false,
+          error: getApiErrorMessage(error, 'Failed to open side panel.'),
+        };
+      }
+
+    case 'consumePendingIntent': {
+      const intent = await consumePendingIntent();
+      return { success: true, data: intent };
+    }
+
+    case 'reportTabClassification': {
+      const tabId = sender.tab?.id;
+      const url = sender.tab?.url;
+      if (typeof tabId === 'number' && url) {
+        await setTabClassification(tabId, {
+          url,
+          pageKind: message.pageKind,
+          pdfUrl: message.pdfUrl ?? null,
+        });
+      }
+      return { success: true, data: null };
+    }
+
+    case 'getTabState': {
+      let tabId = message.tabId;
+      if (tabId === undefined) {
+        const [active] = await chrome.tabs.query({ active: true, currentWindow: true });
+        tabId = active?.id;
+      }
+      if (tabId === undefined) {
+        return { success: true, data: null };
+      }
+      let state = getTabState(tabId);
+      if (!state) {
+        const tab = await chrome.tabs.get(tabId);
+        state = await updateTabFromUrl(tabId, tab.url);
+      }
+      return { success: true, data: state };
+    }
+
+    case 'getPillSettings': {
+      const [token, mode, mutedOrigins] = await Promise.all([
+        storage.getToken(),
+        storage.getPillMode(),
+        storage.getMutedOrigins(),
+      ]);
+      return {
+        success: true,
+        data: {
+          mode,
+          mutedOrigins,
+          isAuthenticated: Boolean(token),
+        },
+      };
+    }
+
+    case 'muteOrigin': {
+      const next = await storage.addMutedOrigin(message.origin);
+      return { success: true, data: next };
+    }
+
+    default:
+      return { success: false, error: 'Unknown action.' };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Context menu & keyboard command handlers
+// ---------------------------------------------------------------------------
+
+export function handleContextMenuClick(
+  info: chrome.contextMenus.OnClickData,
+  tab?: chrome.tabs.Tab
+): void {
+  // Open the side panel immediately inside the user-gesture turn before any await!
+  if (typeof tab?.windowId === 'number') {
+    void chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {});
+  } else if (typeof tab?.id === 'number') {
+    void chrome.sidePanel.open({ tabId: tab.id }).catch(() => {});
+  }
+
+  let intent: PendingSidePanelIntent | null = null;
+  const now = Date.now();
+
+  if (info.menuItemId === CONTEXT_MENU_IDS.ASK_SELECTION && info.selectionText?.trim()) {
+    intent = {
+      type: 'ask_selection',
+      text: info.selectionText.trim(),
+      pageUrl: info.pageUrl || tab?.url,
+      tabId: tab?.id,
+      createdAt: now,
+    };
+  } else if (info.menuItemId === CONTEXT_MENU_IDS.SEARCH_SELECTION && info.selectionText?.trim()) {
+    intent = {
+      type: 'search_selection',
+      text: info.selectionText.trim(),
+      createdAt: now,
+    };
+  } else if (info.menuItemId === CONTEXT_MENU_IDS.SAVE_PAGE) {
+    intent = {
+      type: 'save_page',
+      pageUrl: info.linkUrl || info.pageUrl || tab?.url,
+      tabId: tab?.id,
+      createdAt: now,
+    };
+  }
+
+  if (intent) {
+    void storePendingIntent(intent);
+  }
+}
+
+export function handleCommand(command: string, tab?: chrome.tabs.Tab): void {
+  if (command === 'quick-save') {
+    void handleQuickSaveActiveTab(tab?.id);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Chrome event listener registration (guarded for unit tests)
+// ---------------------------------------------------------------------------
+
+export function registerBackgroundListeners(): void {
+  if (typeof chrome === 'undefined' || !chrome.runtime) return;
+
+  void configureSidePanelBehavior();
+
+  chrome.runtime.onInstalled?.addListener(() => {
+    void chrome.storage.local.remove([...LEGACY_AUTH_KEYS]);
+    void configureSidePanelBehavior();
+    void registerContextMenus();
+  });
+
+  chrome.runtime.onStartup?.addListener(() => {
+    void configureSidePanelBehavior();
+    void registerContextMenus();
+  });
+
+  chrome.contextMenus?.onClicked?.addListener(handleContextMenuClick);
+  chrome.commands?.onCommand?.addListener(handleCommand);
+
+  chrome.runtime.onMessageExternal?.addListener(
+    (
+      message: ExternalExtensionMessage,
+      sender: chrome.runtime.MessageSender,
+      sendResponse: (response: ExternalExtensionResponse) => void
+    ) => {
+      void handleExternalMessage(message, sender).then(sendResponse);
+      return true;
+    }
+  );
+
+  chrome.runtime.onMessage?.addListener(
+    (
+      message: ExtensionMessage,
+      sender: chrome.runtime.MessageSender,
+      sendResponse: (response: MessageResponse) => void
+    ) => {
+      if (!message || typeof message !== 'object' || !('action' in message)) {
+        return false;
+      }
+      void handleInternalMessage(message, sender).then(sendResponse);
+      return true;
+    }
+  );
+
+  // Dynamic toolbar badge updates
+  chrome.tabs?.onActivated?.addListener(({ tabId }) => {
+    void chrome.tabs
+      .get(tabId)
+      .then((tab) => updateTabFromUrl(tabId, tab.url))
+      .catch(() => {});
+  });
+
+  chrome.tabs?.onUpdated?.addListener((tabId, changeInfo, tab) => {
+    if (changeInfo.url || changeInfo.status === 'complete') {
+      void updateTabFromUrl(tabId, changeInfo.url || tab.url);
+    }
+  });
+
+  chrome.tabs?.onRemoved?.addListener((tabId) => {
+    clearTabState(tabId);
+  });
+
+  // Invalidate session caches if the stored token changes externally
+  chrome.storage?.onChanged?.addListener((changes, areaName) => {
+    if (areaName === 'local' && changes.extensionToken) {
+      void invalidateAllCaches();
+    }
+  });
+}
+
+if (typeof chrome !== 'undefined' && chrome.runtime?.id) {
+  registerBackgroundListeners();
 }

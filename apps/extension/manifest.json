@@ -2,14 +2,15 @@
   "manifest_version": 3,
   "name": "PaperPal Research Assistant",
   "version": "1.0.0",
-  "description": "AI-powered research assistant with library integration",
+  "description": "Save papers and articles, search your library, and ask AI from Chrome's side panel",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA1QXVfUa7vpSuDSFtcIavprkvrT3vhntj0/SDPbS4OwXDz+bBDO1a/+MNeUsgU1HY5j36tY8TQkPFHLrLTjhambFS6I7GQU8e9RrnmiIlcdJFw7tjrdjlMmWXga6F/Cp/JKmReerrvxsYwKVcPaW50slbSpJPO//GdT7rgQ6UjfAl1XSHIfDda79Xa2u0u8kKqha5lGuGEiqu8ULnKZz7Bf09FULCIJetYzT+0IKeImlJiQn916mdYUlbH4bETfQxCe95DrVMRl6q166fkrj1kn2uJHPfsJFofFW06IowXRBHVxJNaYmc7uYfqeJ7XYblg5Wh93rFwcicmx0PZC2UBwIDAQAB",
   "permissions": [
     "activeTab",
     "storage",
     "sidePanel",
     "tabs",
-    "scripting"
+    "scripting",
+    "contextMenus"
   ],
   "host_permissions": [
     "http://localhost:8000/*",
@@ -27,7 +28,7 @@
     "type": "module"
   },
   "action": {
-    "default_popup": "popup.html",
+    "default_title": "Open PaperPal",
     "default_icon": {
       "16": "icons/icon16.png",
       "32": "icons/icon32.png",
@@ -38,10 +39,26 @@
   "side_panel": {
     "default_path": "sidepanel.html"
   },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Alt+Shift+P",
+        "mac": "Alt+Shift+P"
+      },
+      "description": "Toggle the PaperPal side panel"
+    },
+    "quick-save": {
+      "suggested_key": {
+        "default": "Alt+Shift+S",
+        "mac": "Alt+Shift+S"
+      },
+      "description": "Quick-save the current paper PDF or article to PaperPal"
+    }
+  },
   "content_scripts": [
     {
-      "matches": ["<all_urls>"],
-      "js": ["src/content/index.ts"],
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["src/content/savePill.ts"],
       "run_at": "document_idle"
     }
   ],

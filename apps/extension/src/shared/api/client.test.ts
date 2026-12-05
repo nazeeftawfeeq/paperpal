@@ -1,0 +1,191 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  ApiError,
+  apiFetch,
+  authApi,
+  isApiError,
+  parseRetryAfter,
+  storage,
+  STORAGE_KEYS,
+} from './client';
+import { installChromeMock } from '../../test/chromeMock';
+
+function jsonResponse(
+  body: unknown,
+  init: { status?: number; headers?: Record<string, string> } = {}
+): Response {
+  return new Response(JSON.stringify(body), {
+    status: init.status ?? 200,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(init.headers ?? {}),
+    },
+  });
+}
+
+describe('native fetch apiClient', () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    installChromeMock();
+    fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+  });
+
+  it('attaches Authorization: Token from chrome.storage.local', async () => {
+    await storage.setAuth('pp_ext_live_token', { id: 1, username: 'alice', email: 'a@example.com' });
+    fetchMock.mockResolvedValueOnce(jsonResponse({ ok: true }));
+
+    const data = await apiFetch<{ ok: boolean }>('/library/index/');
+    expect(data).toEqual({ ok: true });
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toMatch(/\/api\/v1\/library\/index\/$/);
+    expect(new Headers(init.headers).get('Authorization')).toBe('Token pp_ext_live_token');
+  });
+
+  it('clears stored auth on 401 ONLY when the rejected request used the stored token', async () => {
+    await storage.setAuth('pp_ext_good_token', { id: 1, username: 'alice', email: 'a@example.com' });
+
+    // A rejected validation attempt with a DIFFERENT token must NOT wipe the stored session
+    fetchMock.mockResolvedValueOnce(jsonResponse({ detail: 'Invalid token.' }, { status: 401 }));
+    await expect(authApi.connectWithToken('pp_ext_wrong_token')).rejects.toMatchObject({
+      status: 401,
+      code: 'unauthorized',
+    });
+    expect(await storage.getToken()).toBe('pp_ext_good_token');
+
+    // A 401 using the stored token MUST clear local auth
+    fetchMock.mockResolvedValueOnce(jsonResponse({ detail: 'Token revoked.' }, { status: 401 }));
+    await expect(apiFetch('/accounts/me/')).rejects.toMatchObject({
+      status: 401,
+      code: 'unauthorized',
+    });
+    expect(await storage.getToken()).toBeNull();
+    expect(await storage.getStoredUser()).toBeNull();
+  });
+
+  it('parses structured 429 quota_exceeded and Retry-After headers', async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(
+        {
+          detail: "You've used all 25 of today's AI questions.",
+          code: 'quota_exceeded',
+          quota: 'ai_questions',
+          limit: 25,
+          used: 25,
+          resets_at: '2026-12-06T00:00:00Z',
+        },
+        { status: 429, headers: { 'Retry-After': '3600' } }
+      )
+    );
+
+    try {
+      await apiFetch('/library/ai-conversations/chat_with_content/', { method: 'POST', body: {} });
+      expect.unreachable('should have thrown ApiError');
+    } catch (err) {
+      expect(isApiError(err)).toBe(true);
+      const apiErr = err as ApiError;
+      expect(apiErr.status).toBe(429);
+      expect(apiErr.code).toBe('quota_exceeded');
+      expect(apiErr.quota).toBe('ai_questions');
+      expect(apiErr.limit).toBe(25);
+      expect(apiErr.used).toBe(25);
+      expect(apiErr.resetsAt).toBe('2026-12-06T00:00:00Z');
+      expect(apiErr.retryAfterSeconds).toBe(3600);
+    }
+  });
+
+  it('parses 503 ai_unavailable, uploads_paused, and 429 throttled responses', async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(
+        { detail: 'AI is paused for today.', code: 'ai_unavailable', reason: 'budget' },
+        { status: 503 }
+      )
+    );
+    await expect(apiFetch('/test')).rejects.toMatchObject({
+      status: 503,
+      code: 'ai_unavailable',
+      reason: 'budget',
+    });
+
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(
+        { detail: 'Uploads are paused.', code: 'uploads_paused', reason: 'disabled' },
+        { status: 503 }
+      )
+    );
+    await expect(apiFetch('/test')).rejects.toMatchObject({
+      status: 503,
+      code: 'uploads_paused',
+      reason: 'disabled',
+    });
+
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(
+        { detail: 'Slow down.', code: 'throttled', retry_after: 42 },
+        { status: 429 }
+      )
+    );
+    await expect(apiFetch('/test')).rejects.toMatchObject({
+      status: 429,
+      code: 'throttled',
+      retryAfterSeconds: 42,
+    });
+  });
+
+  it('preserves FormData bodies without forcing Content-Type: application/json', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ id: 9, title: 'paper.pdf' }, { status: 201 }));
+    const fd = new FormData();
+    fd.append('title', 'Test Paper');
+
+    await apiFetch('/library/documents/', { method: 'POST', body: fd });
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(init.body).toBe(fd);
+    expect(new Headers(init.headers).has('Content-Type')).toBe(false);
+  });
+
+  it('maps network errors and AbortError into typed ApiErrors', async () => {
+    fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    await expect(apiFetch('/accounts/me/')).rejects.toMatchObject({
+      status: 0,
+      code: 'network',
+    });
+
+    const controller = new AbortController();
+    controller.abort();
+    fetchMock.mockRejectedValueOnce(new DOMException('Aborted', 'AbortError'));
+    await expect(apiFetch('/accounts/me/', { signal: controller.signal })).rejects.toMatchObject({
+      status: 0,
+      code: 'aborted',
+    });
+  });
+
+  it('disconnects cleanly and clears local storage even if the server fails', async () => {
+    await chrome.storage.local.set({
+      [STORAGE_KEYS.TOKEN]: 'pp_ext_old',
+      [STORAGE_KEYS.USER]: { id: 1, username: 'alice', email: 'a@example.com' },
+      access: 'legacy-jwt',
+    });
+    fetchMock.mockRejectedValueOnce(new TypeError('Offline'));
+
+    await authApi.disconnect();
+    expect(await storage.getToken()).toBeNull();
+    expect(await storage.getStoredUser()).toBeNull();
+    const raw = await chrome.storage.local.get(['access']);
+    expect(raw.access).toBeUndefined();
+  });
+
+  it('parses Retry-After seconds and HTTP-date values', () => {
+    expect(parseRetryAfter('120')).toBe(120);
+    expect(parseRetryAfter('0')).toBe(0);
+    expect(parseRetryAfter('')).toBeUndefined();
+    expect(parseRetryAfter(null)).toBeUndefined();
+
+    const futureDate = new Date(Date.now() + 60_000).toUTCString();
+    const parsed = parseRetryAfter(futureDate);
+    expect(parsed).toBeDefined();
+    expect(parsed!).toBeGreaterThanOrEqual(55);
+    expect(parsed!).toBeLessThanOrEqual(65);
+  });
+});
