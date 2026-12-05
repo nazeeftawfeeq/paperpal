@@ -2,12 +2,14 @@
  * Pure, React-free data model and search/sort/tree helpers over `/api/v1/library/index/`.
  * Everything here is deterministic and 100% unit-tested in `libraryIndex.test.ts`.
  */
-import type { IndexDocument, IndexFolder, LibraryIndex } from "../../lib/api";
+import type { IndexDocument, IndexFolder, IndexWebClip, LibraryIndex } from "../../lib/api";
 
 export const RECENT_DAYS = 30;
 export const RECENT_LIMIT = 50;
 export const READING_LIMIT = 30;
 export const STUCK_PROCESSING_MS = 15 * 60 * 1000;
+
+export type LibraryTypeFilter = "all" | "papers" | "articles";
 
 export type LibraryRouteKind =
   | "library"
@@ -15,8 +17,7 @@ export type LibraryRouteKind =
   | "shared"
   | "recent"
   | "reading"
-  | "attention"
-  | "clips";
+  | "attention";
 
 export type LibraryRoute =
   | { kind: "library" }
@@ -24,8 +25,7 @@ export type LibraryRoute =
   | { kind: "shared" }
   | { kind: "recent" }
   | { kind: "reading" }
-  | { kind: "attention" }
-  | { kind: "clips" };
+  | { kind: "attention" };
 
 export function parseLibraryRoute(pathname: string, folderIdParam?: string): LibraryRoute {
   const normalized = pathname.replace(/\/+$/, "") || "/library";
@@ -47,8 +47,6 @@ export function parseLibraryRoute(pathname: string, folderIdParam?: string): Lib
       return { kind: "reading" };
     case "/library/attention":
       return { kind: "attention" };
-    case "/library/clips":
-      return { kind: "clips" };
     default:
       return { kind: "library" };
   }
@@ -68,8 +66,6 @@ export function libraryRoutePath(route: LibraryRoute): string {
       return "/library/reading";
     case "attention":
       return "/library/attention";
-    case "clips":
-      return "/library/clips";
   }
 }
 
@@ -86,8 +82,6 @@ export function libraryRouteLabel(route: LibraryRoute): string {
       return "Continue reading";
     case "attention":
       return "Needs attention";
-    case "clips":
-      return "Web Clips";
   }
 }
 
@@ -127,6 +121,21 @@ export function parseLibrarySort(
 export function displayTitle(doc: Pick<IndexDocument, "title" | "extracted_title">): string {
   const extracted = (doc.extracted_title || "").trim();
   return extracted || (doc.title || "").trim();
+}
+
+export function clipDisplayTitle(clip: Pick<IndexWebClip, "title" | "domain">): string {
+  return (clip.title || "").trim() || (clip.domain || "").trim() || "Untitled article";
+}
+
+export function clipPublishedYear(clip: Pick<IndexWebClip, "published_date">): number | null {
+  const match = /\b(\d{4})\b/.exec(clip.published_date || "");
+  return match ? Number(match[1]) : null;
+}
+
+export function isClipNeedsAttention(
+  clip: Pick<IndexWebClip, "my_role" | "processing_status">,
+): boolean {
+  return clip.my_role === "owner" && clip.processing_status === "failed";
 }
 
 export function isOwnedFolder(folder: Pick<IndexFolder, "my_role">): boolean {
@@ -205,6 +214,7 @@ function compareNames(a: string, b: string): number {
 export function buildFolderTrees(
   folders: readonly IndexFolder[],
   documents: readonly IndexDocument[] = [],
+  webClips: readonly IndexWebClip[] = [],
 ): FolderTrees {
   const byId = new Map<number, IndexFolder>();
   for (const f of folders) byId.set(f.id, f);
@@ -217,6 +227,13 @@ export function buildFolderTrees(
     else sharedDocCount += 1;
     if (d.folder !== null) {
       directCounts.set(d.folder, (directCounts.get(d.folder) ?? 0) + 1);
+    }
+  }
+  for (const c of webClips) {
+    if (c.my_role === "owner") ownedDocCount += 1;
+    else sharedDocCount += 1;
+    if (c.folder !== null) {
+      directCounts.set(c.folder, (directCounts.get(c.folder) ?? 0) + 1);
     }
   }
 
@@ -417,6 +434,99 @@ export function sortRows(
   return { folders: sortedFolders, documents: sortedDocs };
 }
 
+export type SortableContentRow =
+  | { kind: "doc"; doc: IndexDocument }
+  | { kind: "webclip"; clip: IndexWebClip };
+
+function rowCreatedTs(row: SortableContentRow): number {
+  return ts(row.kind === "doc" ? row.doc.created_at : row.clip.created_at);
+}
+
+function rowTitleText(row: SortableContentRow): string {
+  return row.kind === "doc" ? displayTitle(row.doc) : clipDisplayTitle(row.clip);
+}
+
+function rowAuthorText(row: SortableContentRow): string {
+  return (row.kind === "doc" ? row.doc.author : row.clip.author || "").trim();
+}
+
+function rowYearVal(row: SortableContentRow): number | null {
+  return row.kind === "doc" ? row.doc.publication_year : clipPublishedYear(row.clip);
+}
+
+function rowReadTs(row: SortableContentRow): number {
+  return row.kind === "doc" ? ts(row.doc.last_read_at) : 0;
+}
+
+function rowIdNum(row: SortableContentRow): number {
+  return row.kind === "doc" ? row.doc.id : row.clip.id;
+}
+
+function compareContentByAddedDesc(a: SortableContentRow, b: SortableContentRow): number {
+  const diff = rowCreatedTs(b) - rowCreatedTs(a);
+  if (diff !== 0) return diff;
+  const titleDiff = compareNames(rowTitleText(a), rowTitleText(b));
+  if (titleDiff !== 0) return titleDiff;
+  return rowIdNum(b) - rowIdNum(a);
+}
+
+/** Sort papers and articles together in a unified list according to `sort`. */
+export function sortContentRows(
+  documents: readonly IndexDocument[],
+  webClips: readonly IndexWebClip[],
+  sort: LibrarySort,
+): SortableContentRow[] {
+  const combined: SortableContentRow[] = [
+    ...documents.map((doc): SortableContentRow => ({ kind: "doc", doc })),
+    ...webClips.map((clip): SortableContentRow => ({ kind: "webclip", clip })),
+  ];
+
+  return combined.sort((a, b) => {
+    switch (sort) {
+      case "added": {
+        const diff = rowCreatedTs(a) - rowCreatedTs(b);
+        return diff !== 0 ? diff : compareNames(rowTitleText(a), rowTitleText(b));
+      }
+      case "-added":
+        return compareContentByAddedDesc(a, b);
+      case "title":
+        return compareNames(rowTitleText(a), rowTitleText(b)) || rowIdNum(a) - rowIdNum(b);
+      case "-title":
+        return compareNames(rowTitleText(b), rowTitleText(a)) || rowIdNum(b) - rowIdNum(a);
+      case "author":
+      case "-author": {
+        const aAuth = rowAuthorText(a);
+        const bAuth = rowAuthorText(b);
+        if (!aAuth && !bAuth) return compareNames(rowTitleText(a), rowTitleText(b));
+        if (!aAuth) return 1;
+        if (!bAuth) return -1;
+        const cmp = compareNames(aAuth, bAuth);
+        if (cmp !== 0) return sort === "author" ? cmp : -cmp;
+        return compareNames(rowTitleText(a), rowTitleText(b));
+      }
+      case "year":
+      case "-year": {
+        const aYear = rowYearVal(a);
+        const bYear = rowYearVal(b);
+        if (aYear === null && bYear === null) return compareNames(rowTitleText(a), rowTitleText(b));
+        if (aYear === null) return 1;
+        if (bYear === null) return -1;
+        if (aYear !== bYear) return sort === "year" ? aYear - bYear : bYear - aYear;
+        return compareNames(rowTitleText(a), rowTitleText(b));
+      }
+      case "-read": {
+        const aRead = rowReadTs(a);
+        const bRead = rowReadTs(b);
+        if (aRead === 0 && bRead === 0) return compareContentByAddedDesc(a, b);
+        if (aRead === 0) return 1;
+        if (bRead === 0) return -1;
+        if (bRead !== aRead) return bRead - aRead;
+        return compareContentByAddedDesc(a, b);
+      }
+    }
+  });
+}
+
 /* ---------------- Route view selection ---------------- */
 
 export interface SelectViewOptions {
@@ -429,9 +539,10 @@ export function selectViewItems(
   index: LibraryIndex,
   route: LibraryRoute,
   opts: SelectViewOptions = {},
-): { folders: IndexFolder[]; documents: IndexDocument[] } {
+): { folders: IndexFolder[]; documents: IndexDocument[]; webClips: IndexWebClip[] } {
   const nowMs = opts.nowMs ?? Date.now();
   const includeSubfolders = Boolean(opts.includeSubfolders);
+  const allClips = index.web_clips ?? [];
 
   switch (route.kind) {
     case "library": {
@@ -439,29 +550,33 @@ export function selectViewItems(
         return {
           folders: [],
           documents: index.documents.filter((d) => d.my_role === "owner"),
+          webClips: allClips.filter((c) => c.my_role === "owner"),
         };
       }
       return {
         folders: index.folders.filter((f) => f.my_role === "owner" && f.parent === null),
         documents: index.documents.filter((d) => d.my_role === "owner" && d.folder === null),
+        webClips: allClips.filter((c) => c.my_role === "owner" && c.folder === null),
       };
     }
 
     case "folder": {
-      const trees = opts.trees ?? buildFolderTrees(index.folders, index.documents);
+      const trees = opts.trees ?? buildFolderTrees(index.folders, index.documents, allClips);
       if (!trees.byId.has(route.folderId)) {
-        return { folders: [], documents: [] };
+        return { folders: [], documents: [], webClips: [] };
       }
       if (includeSubfolders) {
         const scope = trees.descendantFolderIds(route.folderId);
         return {
           folders: [],
           documents: index.documents.filter((d) => d.folder !== null && scope.has(d.folder)),
+          webClips: allClips.filter((c) => c.folder !== null && scope.has(c.folder)),
         };
       }
       return {
         folders: index.folders.filter((f) => f.parent === route.folderId),
         documents: index.documents.filter((d) => d.folder === route.folderId),
+        webClips: allClips.filter((c) => c.folder === route.folderId),
       };
     }
 
@@ -469,15 +584,23 @@ export function selectViewItems(
       return {
         folders: index.folders.filter((f) => f.my_role !== "owner" && f.parent === null),
         documents: index.documents.filter((d) => d.my_role !== "owner" && d.folder === null),
+        webClips: allClips.filter((c) => c.my_role !== "owner" && c.folder === null),
       };
 
     case "recent": {
       const cutoff = nowMs - RECENT_DAYS * 86_400_000;
-      const recentDocs = index.documents
-        .filter((d) => ts(d.created_at) >= cutoff)
-        .sort(compareDocsByAddedDesc)
-        .slice(0, RECENT_LIMIT);
-      return { folders: [], documents: recentDocs };
+      const recentCombined = sortContentRows(
+        index.documents.filter((d) => ts(d.created_at) >= cutoff),
+        allClips.filter((c) => ts(c.created_at) >= cutoff),
+        "-added",
+      ).slice(0, RECENT_LIMIT);
+      const recentDocs: IndexDocument[] = [];
+      const recentClips: IndexWebClip[] = [];
+      for (const item of recentCombined) {
+        if (item.kind === "doc") recentDocs.push(item.doc);
+        else recentClips.push(item.clip);
+      }
+      return { folders: [], documents: recentDocs, webClips: recentClips };
     }
 
     case "reading": {
@@ -486,18 +609,18 @@ export function selectViewItems(
         index.documents.filter(isInProgressReading),
         "-read",
       ).documents.slice(0, READING_LIMIT);
-      return { folders: [], documents: readingDocs };
+      return { folders: [], documents: readingDocs, webClips: [] };
     }
 
     case "attention": {
       const attentionDocs = index.documents
         .filter((d) => isNeedsAttention(d, nowMs))
         .sort(compareDocsByAddedDesc);
-      return { folders: [], documents: attentionDocs };
+      const attentionClips = allClips
+        .filter((c) => isClipNeedsAttention(c))
+        .sort((a, b) => ts(b.created_at) - ts(a.created_at));
+      return { folders: [], documents: attentionDocs, webClips: attentionClips };
     }
-
-    case "clips":
-      return { folders: [], documents: [] };
   }
 }
 
@@ -635,11 +758,19 @@ export interface SearchDocumentMatch {
   authorRanges: HighlightRange[];
 }
 
+export interface SearchWebClipMatch {
+  clip: IndexWebClip;
+  rank: number;
+  titleRanges: HighlightRange[];
+  authorRanges: HighlightRange[];
+}
+
 export interface SearchIndexResult {
   query: string;
   tokens: string[];
   folders: SearchFolderMatch[];
   documents: SearchDocumentMatch[];
+  webClips: SearchWebClipMatch[];
 }
 
 /**
@@ -649,7 +780,7 @@ export interface SearchIndexResult {
  * - NFD accent-folding, case-insensitive, multi-word AND across all searchable fields.
  * - Ranked: 0 = title-prefix, 1 = title-word-prefix (every token starts a word in title),
  *   2 = title-contains (every token in title), 3 = metadata match; tie-break `-added`.
- * - When `scopeFolderIds` is `descendantFolderIds(folderId)`, matches documents in that
+ * - When `scopeFolderIds` is `descendantFolderIds(folderId)`, matches papers & articles in that
  *   folder or its descendants, and subfolders strictly inside that folder.
  */
 export function searchIndex(
@@ -659,7 +790,7 @@ export function searchIndex(
 ): SearchIndexResult {
   const tokens = tokenizeQuery(query);
   if (tokens.length === 0) {
-    return { query, tokens: [], folders: [], documents: [] };
+    return { query, tokens: [], folders: [], documents: [], webClips: [] };
   }
   const normalizedPhrase = tokens.join(" ");
 
@@ -725,10 +856,54 @@ export function searchIndex(
 
   matchedDocs.sort((a, b) => a.rank - b.rank || compareDocsByAddedDesc(a.doc, b.doc));
 
+  const matchedClips: SearchWebClipMatch[] = [];
+  for (const clip of index.web_clips ?? []) {
+    if (scopeFolderIds) {
+      if (clip.folder === null || !scopeFolderIds.has(clip.folder)) continue;
+    }
+
+    const titleText = clipDisplayTitle(clip);
+    const foldedTitle = foldForSearch(titleText);
+    const foldedHaystack = [
+      foldedTitle,
+      foldForSearch(clip.author),
+      foldForSearch(clip.site_name),
+      foldForSearch(clip.domain),
+      foldForSearch(clip.url),
+      foldForSearch(clip.excerpt),
+    ].join(" ");
+
+    if (!tokens.every((t) => foldedHaystack.includes(t))) continue;
+
+    let rank = 3;
+    if (foldedTitle.startsWith(normalizedPhrase)) {
+      rank = 0;
+    } else if (tokens.every((t) => hasWordPrefixMatch(foldedTitle, t))) {
+      rank = 1;
+    } else if (tokens.every((t) => foldedTitle.includes(t))) {
+      rank = 2;
+    }
+
+    matchedClips.push({
+      clip,
+      rank,
+      titleRanges: findHighlightRanges(titleText, tokens),
+      authorRanges: findHighlightRanges(clip.author, tokens),
+    });
+  }
+
+  matchedClips.sort(
+    (a, b) =>
+      a.rank - b.rank ||
+      ts(b.clip.created_at) - ts(a.clip.created_at) ||
+      compareNames(clipDisplayTitle(a.clip), clipDisplayTitle(b.clip)),
+  );
+
   return {
     query,
     tokens,
     folders: matchedFolders,
     documents: matchedDocs,
+    webClips: matchedClips,
   };
 }

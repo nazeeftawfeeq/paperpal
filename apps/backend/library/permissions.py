@@ -12,6 +12,8 @@ from .models import (
     FolderShare,
     DocumentShare,
     ShareRole,
+    WebClip,
+    WebClipShare,
 )
 
 
@@ -60,6 +62,14 @@ def effective_role_for_document(user: AbstractBaseUser, document: Document) -> O
     if document.owner_id == user.id:
         return ShareRole.COMMENTER  # Owners have all permissions, but for role comparison use COMMENTER
     return highest_role(DocumentShare.objects.filter(document=document, user=user).values_list("role", flat=True))
+
+
+def effective_role_for_web_clip(user: AbstractBaseUser, web_clip: WebClip) -> Optional[str]:
+    if not user.is_authenticated:
+        return None
+    if web_clip.owner_id == user.id:
+        return ShareRole.COMMENTER
+    return highest_role(WebClipShare.objects.filter(web_clip=web_clip, user=user).values_list("role", flat=True))
 
 # ---- DRF permission classes -------------------------------------------------
 
@@ -180,4 +190,30 @@ class AnnotationPermission(permissions.BasePermission):
             # handled in has_permission
             return False
 
+        return False
+
+
+class WebClipPermission(permissions.BasePermission):
+    """
+    SAFE (GET/HEAD/OPTIONS): owner or shared viewer+ (chat_history is checked owner-only in the view).
+    PATCH/DELETE: owner only (demo account cannot modify or delete).
+    """
+
+    def has_permission(self, request, view) -> bool:
+        if not request.user.is_authenticated:
+            return False
+        if request.method not in permissions.SAFE_METHODS and is_demo_user(request.user):
+            self.message = "The demo account cannot modify or delete articles."
+            return False
+        return True
+
+    def has_object_permission(self, request, view, obj: WebClip) -> bool:
+        if request.method in permissions.SAFE_METHODS:
+            role = effective_role_for_web_clip(request.user, obj)
+            return role_at_least(role, ShareRole.VIEWER)
+        if is_demo_user(request.user):
+            self.message = "The demo account cannot modify or delete articles."
+            return False
+        if request.method in ("PATCH", "PUT", "DELETE"):
+            return obj.owner_id == request.user.id
         return False

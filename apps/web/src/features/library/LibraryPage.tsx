@@ -23,8 +23,9 @@ import {
   type DocumentMetadataPatch,
   type IndexDocument,
   type IndexFolder,
-  type WebClip,
+  type IndexWebClip,
 } from "../../lib/api";
+import { formatAllArticleCitations } from "../article/articleCitations";
 import { useExports, type ExportOptions } from "../export/useExports";
 import { emitGuideEvent, registerGuideActions, useOptionalGuide } from "../guide/GuideContext";
 import { SettingsModal, type SettingsTab } from "../settings/SettingsModal";
@@ -44,9 +45,11 @@ import { LibraryCommandPalette } from "./LibraryCommandPalette";
 import { LibraryDialogs, useLibraryDialogState } from "./LibraryDialogs";
 import {
   buildFolderTrees,
+  clipDisplayTitle,
   displayTitle,
   folderAncestors,
   folderPathLabel,
+  isClipNeedsAttention,
   isNeedsAttention,
   libraryRouteLabel,
   parseLibraryRoute,
@@ -54,9 +57,11 @@ import {
   searchIndex,
   selectContinueReading,
   selectViewItems,
+  sortContentRows,
   sortRows,
   type HighlightRange,
   type LibrarySort,
+  type LibraryTypeFilter,
 } from "./libraryIndex";
 import {
   readLibraryDensity,
@@ -71,42 +76,15 @@ import { SearchBar, SemanticSearchResults } from "./SearchBar";
 import type { LibraryDensity, LibraryRow } from "./types";
 import { placeholderItemsForView } from "./uploads/queue";
 import { UploadTray } from "./uploads/UploadTray";
-import { useDocumentDetail, useFolderShares } from "./useDocumentDetail";
+import { useDocumentDetail, useFolderShares, useWebClipDetail } from "./useDocumentDetail";
 import { useLibraryActions } from "./useLibraryActions";
 import { useLibraryIndex } from "./useLibraryIndex";
 import { LibraryDndContext, useLibraryDndController } from "./useLibraryDnd";
 import { useLibrarySelection } from "./useLibrarySelection";
 import { useLibraryShortcuts } from "./useLibraryShortcuts";
 import { useSemanticSearch } from "./useSemanticSearch";
-import { useWebClips } from "./useWebClips";
 
 let viewerChunkPrefetched = false;
-
-function sortWebClips(clips: readonly WebClip[], sort: LibrarySort): WebClip[] {
-  const ts = (iso: string) => {
-    const t = Date.parse(iso);
-    return Number.isFinite(t) ? t : 0;
-  };
-  const cmpStr = (a: string, b: string) =>
-    a.localeCompare(b, undefined, { sensitivity: "base", numeric: true });
-  return [...clips].sort((a, b) => {
-    switch (sort) {
-      case "added":
-        return ts(a.created_at) - ts(b.created_at);
-      case "title":
-        return cmpStr(a.title || a.domain, b.title || b.domain);
-      case "-title":
-        return cmpStr(b.title || b.domain, a.title || a.domain);
-      case "author":
-        return cmpStr(a.author || a.domain, b.author || b.domain);
-      case "-author":
-        return cmpStr(b.author || b.domain, a.author || a.domain);
-      case "-added":
-      default:
-        return ts(b.created_at) - ts(a.created_at);
-    }
-  });
-}
 
 export default function LibraryPage() {
   const navigate = useNavigate();
@@ -133,8 +111,6 @@ export default function LibraryPage() {
   const currentFolderId = route.kind === "folder" ? route.folderId : null;
   const fromPath = `${location.pathname}${location.search}`;
 
-  const webClips = useWebClips(route.kind === "clips");
-
   // Layout chrome state
   const [sidebarOpen, setSidebarOpen] = useState(() => !viewport.isOverlay);
   const [inspectorOpen, setInspectorOpen] = useState(false);
@@ -144,6 +120,7 @@ export default function LibraryPage() {
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("profile");
   const [density, setDensity] = useState<LibraryDensity>(() => readLibraryDensity());
   const [searchActiveIndex, setSearchActiveIndex] = useState(-1);
+  const [typeFilter, setTypeFilter] = useState<LibraryTypeFilter>("all");
 
   const openSettings = useCallback((tab: SettingsTab = "profile") => {
     setSettingsTab(tab);
@@ -193,6 +170,7 @@ export default function LibraryPage() {
       buildFolderTrees(
         libraryIndex.index?.folders ?? [],
         libraryIndex.index?.documents ?? [],
+        libraryIndex.index?.web_clips ?? [],
       ),
     [libraryIndex.index],
   );
@@ -207,7 +185,9 @@ export default function LibraryPage() {
     route.kind === "folder" ? (trees.byId.get(route.folderId) ?? null) : null;
 
   const attentionCount = useMemo(
-    () => (libraryIndex.index?.documents ?? []).filter((d) => isNeedsAttention(d)).length,
+    () =>
+      (libraryIndex.index?.documents ?? []).filter((d) => isNeedsAttention(d)).length +
+      (libraryIndex.index?.web_clips ?? []).filter((c) => isClipNeedsAttention(c)).length,
     [libraryIndex.index],
   );
 
@@ -225,8 +205,15 @@ export default function LibraryPage() {
     return false;
   }, [route, trees]);
 
-  // Compute rows (global search vs clips vs route view) + placeholder deduplication
-  const { visibleRows, placeholders, searchFolderRanges, searchDocRanges } = useMemo(() => {
+  // Compute rows (global search vs route view) + type filter + placeholder deduplication
+  const {
+    visibleRows,
+    placeholders,
+    hasArticles,
+    searchFolderRanges,
+    searchDocRanges,
+    searchClipRanges,
+  } = useMemo(() => {
     const idx = libraryIndex.index;
     const scopeFolderIds =
       inFolderScope && route.kind === "folder"
@@ -234,8 +221,12 @@ export default function LibraryPage() {
         : null;
 
     let rawRows: LibraryRow[] = [];
+    let articlesInView = 0;
     let folderRanges: Map<number, readonly HighlightRange[]> | undefined;
     let docRanges:
+      | Map<number, { title: readonly HighlightRange[]; author: readonly HighlightRange[] }>
+      | undefined;
+    let clipRanges:
       | Map<number, { title: readonly HighlightRange[]; author: readonly HighlightRange[] }>
       | undefined;
 
@@ -243,31 +234,51 @@ export default function LibraryPage() {
       const result = searchIndex(idx, deferredQuery, scopeFolderIds);
       folderRanges = new Map();
       docRanges = new Map();
-      rawRows = [
-        ...result.folders.map((m): LibraryRow => {
-          folderRanges!.set(m.folder.id, m.nameRanges);
-          return { kind: "folder", folder: m.folder };
+      clipRanges = new Map();
+      articlesInView = result.webClips.length;
+
+      const folderRows = result.folders.map((m): LibraryRow => {
+        folderRanges!.set(m.folder.id, m.nameRanges);
+        return { kind: "folder", folder: m.folder };
+      });
+      const contentMatches: Array<{ rank: number; createdAt: number; row: LibraryRow }> = [
+        ...result.documents.map((m) => {
+          docRanges!.set(m.doc.id, { title: m.titleRanges, author: m.authorRanges });
+          return {
+            rank: m.rank,
+            createdAt: Date.parse(m.doc.created_at) || 0,
+            row: { kind: "doc" as const, doc: m.doc },
+          };
         }),
-        ...result.documents.map((m): LibraryRow => {
-          docRanges!.set(m.doc.id, {
-            title: m.titleRanges,
-            author: m.authorRanges,
-          });
-          return { kind: "doc", doc: m.doc };
+        ...result.webClips.map((m) => {
+          clipRanges!.set(m.clip.id, { title: m.titleRanges, author: m.authorRanges });
+          return {
+            rank: m.rank,
+            createdAt: Date.parse(m.clip.created_at) || 0,
+            row: { kind: "webclip" as const, clip: m.clip },
+          };
         }),
-      ];
-    } else if (route.kind === "clips") {
-      rawRows = sortWebClips(webClips.clips, effectiveSort).map(
-        (clip): LibraryRow => ({ kind: "webclip", clip }),
-      );
+      ].sort((a, b) => a.rank - b.rank || b.createdAt - a.createdAt);
+
+      rawRows = [...folderRows, ...contentMatches.map((m) => m.row)];
     } else if (idx) {
       const items = selectViewItems(idx, route, { includeSubfolders, trees });
-      const sorted = sortRows(items.folders, items.documents, effectiveSort);
+      articlesInView = items.webClips.length;
+      const sortedFolders = sortRows(items.folders, [], effectiveSort).folders;
+      const sortedContent = sortContentRows(items.documents, items.webClips, effectiveSort);
       rawRows = [
-        ...sorted.folders.map((folder): LibraryRow => ({ kind: "folder", folder })),
-        ...sorted.documents.map((doc): LibraryRow => ({ kind: "doc", doc })),
+        ...sortedFolders.map((folder): LibraryRow => ({ kind: "folder", folder })),
+        ...sortedContent,
       ];
     }
+
+    const effectiveTypeFilter: LibraryTypeFilter = articlesInView > 0 ? typeFilter : "all";
+    const filteredRows =
+      effectiveTypeFilter === "all"
+        ? rawRows
+        : effectiveTypeFilter === "papers"
+          ? rawRows.filter((r) => r.kind === "doc")
+          : rawRows.filter((r) => r.kind === "webclip");
 
     // Active upload placeholders disappear once the real document reaches a terminal state
     // (`completed` or `failed`) in the index; while still non-terminal, suppress the duplicate
@@ -281,15 +292,18 @@ export default function LibraryPage() {
       }
     }
 
-    const activePlaceholders = placeholderItemsForView(uploadQueue.items, {
-      route,
-      existingDocIds: terminalDocIds,
-      query: isTextSearching ? deferredQuery : "",
-      includeSubfolders,
-      descendantFolderIds:
-        route.kind === "folder" ? trees.descendantFolderIds(route.folderId) : null,
-      inFolderScope,
-    });
+    const activePlaceholders =
+      effectiveTypeFilter === "articles"
+        ? []
+        : placeholderItemsForView(uploadQueue.items, {
+            route,
+            existingDocIds: terminalDocIds,
+            query: isTextSearching ? deferredQuery : "",
+            includeSubfolders,
+            descendantFolderIds:
+              route.kind === "folder" ? trees.descendantFolderIds(route.folderId) : null,
+            inFolderScope,
+          });
 
     const activePlaceholderDocIds = new Set<number>();
     for (const p of activePlaceholders) {
@@ -298,8 +312,8 @@ export default function LibraryPage() {
 
     const dedupedRows =
       activePlaceholderDocIds.size === 0
-        ? rawRows
-        : rawRows.filter(
+        ? filteredRows
+        : filteredRows.filter(
             (r) =>
               !(
                 r.kind === "doc" &&
@@ -312,8 +326,10 @@ export default function LibraryPage() {
     return {
       visibleRows: dedupedRows,
       placeholders: activePlaceholders,
+      hasArticles: articlesInView > 0,
       searchFolderRanges: folderRanges,
       searchDocRanges: docRanges,
+      searchClipRanges: clipRanges,
     };
   }, [
     deferredQuery,
@@ -324,8 +340,8 @@ export default function LibraryPage() {
     libraryIndex.index,
     route,
     trees,
+    typeFilter,
     uploadQueue.items,
-    webClips.clips,
   ]);
 
   const orderedKeys = useMemo(() => visibleRows.map(rowKey), [visibleRows]);
@@ -354,6 +370,10 @@ export default function LibraryPage() {
     generatedAt: libraryIndex.index?.generated_at ?? "",
     sharesVersion: dialogs.sharesVersion,
   });
+  const clipDetail = useWebClipDetail(focusedWebClip, {
+    enabled: inspectorOpen && !showMultiInspector && Boolean(focusedWebClip),
+    generatedAt: libraryIndex.index?.generated_at ?? "",
+  });
 
   // Actions hook
   const actions = useLibraryActions({
@@ -361,6 +381,7 @@ export default function LibraryPage() {
     refresh: libraryIndex.refresh,
     patchDocument: libraryIndex.patchDocument,
     patchFolder: libraryIndex.patchFolder,
+    patchClip: libraryIndex.patchClip,
     onClearSelection: selection.clearSelection,
   });
 
@@ -371,6 +392,7 @@ export default function LibraryPage() {
     const ownedDocIds: number[] = [];
     const ownedFolderIds: number[] = [];
     const clipIds: number[] = [];
+    const ownedClipIds: number[] = [];
     const sampleNames: string[] = [];
     const locations = new Set<number | null>();
     let ownedCount = 0;
@@ -386,7 +408,7 @@ export default function LibraryPage() {
             ? displayTitle(row.doc)
             : row.kind === "folder"
               ? row.folder.name
-              : row.clip.title || row.clip.domain,
+              : clipDisplayTitle(row.clip),
         );
       }
       if (row.kind === "doc") {
@@ -410,7 +432,13 @@ export default function LibraryPage() {
         }
       } else {
         clipIds.push(row.clip.id);
-        ownedCount += 1;
+        if (row.clip.my_role === "owner") {
+          ownedClipIds.push(row.clip.id);
+          locations.add(row.clip.folder);
+          ownedCount += 1;
+        } else {
+          sharedCount += 1;
+        }
       }
     }
 
@@ -431,6 +459,7 @@ export default function LibraryPage() {
       ownedDocIds,
       ownedFolderIds,
       clipIds,
+      ownedClipIds,
       ownedCount,
       sharedCount,
       breakdown,
@@ -472,8 +501,10 @@ export default function LibraryPage() {
     setCreateFolderTarget,
     setRenameFolderTarget,
     setRenameDocTarget,
+    setRenameClipTarget,
     setMoveFolderTarget,
     setMoveDocTarget,
+    setMoveClipTarget,
     setMoveBulkOpen,
     setShareTarget,
     setCiteDoc,
@@ -494,11 +525,6 @@ export default function LibraryPage() {
     moveItems,
     dismissConfirm: dismissActionConfirm,
   } = actions;
-  const {
-    requestDeleteClip,
-    requestBulkDeleteClips,
-    dismissConfirm: dismissClipConfirm,
-  } = webClips;
 
   const docDetailDocRef = useRef<Document | null>(docDetail.doc);
   docDetailDocRef.current = docDetail.doc;
@@ -508,13 +534,13 @@ export default function LibraryPage() {
   const scrollMetaRef = useRef({
     userId: currentUser?.id ?? null,
     pathKey: fromPath,
-    hadWarmCache: route.kind !== "clips" && !libraryIndex.loading && libraryIndex.index !== null,
+    hadWarmCache: !libraryIndex.loading && libraryIndex.index !== null,
     semanticShowing: semantic.showing,
   });
   scrollMetaRef.current = {
     userId: currentUser?.id ?? null,
     pathKey: fromPath,
-    hadWarmCache: route.kind !== "clips" && !libraryIndex.loading && libraryIndex.index !== null,
+    hadWarmCache: !libraryIndex.loading && libraryIndex.index !== null,
     semanticShowing: semantic.showing,
   };
 
@@ -571,6 +597,7 @@ export default function LibraryPage() {
     focusKey(null);
     clearSemantic();
     setSearchActiveIndex(-1);
+    setTypeFilter("all");
   }, [clearSelection, clearSemantic, focusKey, location.pathname]);
 
   // Reset search active highlight whenever the query text or folder scope changes
@@ -706,17 +733,20 @@ export default function LibraryPage() {
     [fromPath, navigate],
   );
 
-  const openWebClip = useCallback((clip: WebClip) => {
-    window.open(clip.url, "_blank", "noopener,noreferrer");
-  }, []);
+  const openArticle = useCallback(
+    (clipId: number) => {
+      navigate(`/article/${clipId}`, { state: { from: fromPath } });
+    },
+    [fromPath, navigate],
+  );
 
   const openRow = useCallback(
     (row: LibraryRow) => {
       if (row.kind === "folder") openFolder(row.folder.id);
       else if (row.kind === "doc") openDocument(row.doc.id);
-      else openWebClip(row.clip);
+      else openArticle(row.clip.id);
     },
-    [openDocument, openFolder, openWebClip],
+    [openArticle, openDocument, openFolder],
   );
 
   // Hybrid click preview: auto-opens docked Inspector on desktop (>= 1200px), updates live if already open
@@ -747,12 +777,27 @@ export default function LibraryPage() {
   );
 
   const handleInspectWebClip = useCallback(
-    (clip: WebClip) => {
+    (clip: IndexWebClip) => {
       focusKey(`webclip:${clip.id}`);
       setInspector(true);
     },
     [focusKey, setInspector],
   );
+
+  const handleCiteWebClip = useCallback((clip: IndexWebClip) => {
+    const apa = formatAllArticleCitations({
+      url: clip.url,
+      title: clip.title,
+      author: clip.author,
+      site_name: clip.site_name,
+      domain: clip.domain,
+      published_date: clip.published_date,
+    }).apa;
+    void navigator.clipboard
+      ?.writeText(apa)
+      .then(() => toast.success("APA citation copied"))
+      .catch(() => toast.error("Couldn't copy citation to clipboard."));
+  }, []);
 
   // Cite dialog: open immediately with stub/cached doc and hydrate full metadata in background
   const handleOpenCite = useCallback(
@@ -810,7 +855,6 @@ export default function LibraryPage() {
   const redirectOnUploadAccepted = useMemo(
     () =>
       route.kind === "shared" ||
-      route.kind === "clips" ||
       (route.kind === "folder" && currentFolder?.my_role !== "owner")
         ? () => navigate("/library")
         : undefined,
@@ -888,7 +932,7 @@ export default function LibraryPage() {
   );
 
   const handleRemoveShared = useCallback(
-    (kind: "folder" | "document", id: number, label: string) => {
+    (kind: "folder" | "document" | "web_clip", id: number, label: string) => {
       removeShared(kind, id, label, () => {
         if (kind === "folder" && currentFolderId === id) {
           navigate("/library/shared");
@@ -899,12 +943,10 @@ export default function LibraryPage() {
   );
 
   const handleDeleteWebClip = useCallback(
-    (clip: WebClip) => {
-      requestDeleteClip(clip, () => {
-        focusKey(null);
-      });
+    (clip: IndexWebClip) => {
+      deleteItems({ clipIds: [clip.id] });
     },
-    [focusKey, requestDeleteClip],
+    [deleteItems],
   );
 
   const handleRetryProcessing = useCallback(
@@ -922,29 +964,18 @@ export default function LibraryPage() {
   );
 
   const handleBulkDelete = useCallback(() => {
-    if (
-      selectionSummary.clipIds.length > 0 &&
-      selectionSummary.docIds.length === 0 &&
-      selectionSummary.folderIds.length === 0
-    ) {
-      requestBulkDeleteClips(selectionSummary.clipIds, clearSelection);
-      return;
-    }
     deleteItems(
-      { docIds: selectionSummary.docIds, folderIds: selectionSummary.folderIds },
+      {
+        docIds: selectionSummary.docIds,
+        folderIds: selectionSummary.folderIds,
+        clipIds: selectionSummary.clipIds,
+      },
       {
         currentFolderId,
         onCurrentFolderDeleted: () => navigate("/library"),
       },
     );
-  }, [
-    clearSelection,
-    currentFolderId,
-    deleteItems,
-    navigate,
-    requestBulkDeleteClips,
-    selectionSummary,
-  ]);
+  }, [currentFolderId, deleteItems, navigate, selectionSummary]);
 
   // Semantic search runner
   const runSemanticForCurrentQuery = useCallback(
@@ -993,6 +1024,10 @@ export default function LibraryPage() {
     () => new Map((libraryIndex.index?.documents ?? []).map((d) => [d.id, d.folder] as const)),
     [libraryIndex.index],
   );
+  const clipFolderById = useMemo(
+    () => new Map((libraryIndex.index?.web_clips ?? []).map((c) => [c.id, c.folder] as const)),
+    [libraryIndex.index],
+  );
   const dnd = useLibraryDndController({
     enabled: finePointer && !viewport.isPhone && !isDemo,
     uploadsBlocked: isDemo || Boolean(usage && !usage.uploads.enabled),
@@ -1000,10 +1035,14 @@ export default function LibraryPage() {
     dropContext: () => ({
       foldersById: trees.byId,
       docFolderById,
+      clipFolderById,
       descendantFolderIds: trees.descendantFolderIds,
     }),
     onMove: (payload: DragPayload, dest) => {
-      void moveItems({ docIds: payload.docs, folderIds: payload.folders }, dest);
+      void moveItems(
+        { docIds: payload.docs, folderIds: payload.folders, clipIds: payload.clips },
+        dest,
+      );
     },
     onUpload: (files, dest) => {
       void uploadFiles(files, dest);
@@ -1113,7 +1152,8 @@ export default function LibraryPage() {
 
   const handleCiteFocused = useCallback(() => {
     if (focusedIndexDoc) handleOpenCite(focusedIndexDoc);
-  }, [focusedIndexDoc, handleOpenCite]);
+    else if (focusedWebClip) handleCiteWebClip(focusedWebClip);
+  }, [focusedIndexDoc, focusedWebClip, handleCiteWebClip, handleOpenCite]);
 
   useLibraryShortcuts({
     paletteOpen,
@@ -1138,7 +1178,8 @@ export default function LibraryPage() {
   const isLibraryEmpty = Boolean(
     libraryIndex.index &&
       libraryIndex.index.documents.length === 0 &&
-      libraryIndex.index.folders.length === 0,
+      libraryIndex.index.folders.length === 0 &&
+      (libraryIndex.index.web_clips?.length ?? 0) === 0,
   );
   const flagshipDoc = useMemo(() => {
     const docs = libraryIndex.index?.documents ?? [];
@@ -1197,32 +1238,28 @@ export default function LibraryPage() {
     });
   }, [aiPaused, flagshipDoc, handleQueryChange, openDocument, runSemanticForCurrentQuery]);
 
-  const listLoading = route.kind === "clips" ? webClips.loading : libraryIndex.loading;
-  const listError = route.kind === "clips" ? webClips.error : libraryIndex.error;
+  const listLoading = libraryIndex.loading;
+  const listError = libraryIndex.error;
   const retryLoad = useCallback(() => {
-    if (route.kind === "clips") void webClips.refresh();
-    else void refreshIndex();
-  }, [refreshIndex, route.kind, webClips]);
+    void refreshIndex();
+  }, [refreshIndex]);
 
   const semanticScopeLabel =
     semantic.activeFolderId !== null
       ? (trees.byId.get(semantic.activeFolderId)?.name ?? null)
       : null;
 
-  const activeConfirm = actions.confirmPrompt ?? webClips.confirmPrompt;
-  const dismissActiveConfirm = useCallback(() => {
-    if (actions.confirmPrompt) dismissActionConfirm();
-    else dismissClipConfirm();
-  }, [actions.confirmPrompt, dismissActionConfirm, dismissClipConfirm]);
+  const activeConfirm = actions.confirmPrompt;
+  const dismissActiveConfirm = dismissActionConfirm;
 
-  // Inspector contents: multi-select summary, folder, paper, web clip, or the empty state.
+  // Inspector contents: multi-select summary, folder, paper, article, or the empty state.
   const aiPausedMessage = usage?.ai.message ?? null;
   let inspectorBody: ReactNode;
   if (showMultiInspector) {
     inspectorBody = (
       <MultiSelectInspector
         selection={selectionSummary.breakdown}
-        canMove={route.kind !== "clips" && selectionSummary.ownedCount > 0 && !isDemo}
+        canMove={selectionSummary.ownedCount > 0 && !isDemo}
         isDemo={isDemo}
         onMove={() => setMoveBulkOpen(true)}
         onDelete={handleBulkDelete}
@@ -1285,8 +1322,29 @@ export default function LibraryPage() {
       />
     );
   } else if (focusedWebClip) {
+    const detailMatches = clipDetail.clip?.id === focusedWebClip.id;
     inspectorBody = (
-      <WebClipInspector clip={focusedWebClip} isDemo={isDemo} onDelete={handleDeleteWebClip} />
+      <WebClipInspector
+        key={focusedWebClip.id}
+        clip={focusedWebClip}
+        detail={detailMatches ? clipDetail.clip : null}
+        loading={clipDetail.loading}
+        error={clipDetail.error}
+        onRetry={clipDetail.refresh}
+        locationLabel={folderPathLabel(
+          focusedWebClip.folder,
+          trees.byId,
+          focusedWebClip.my_role === "owner" ? "My Library" : "Shared with me",
+        )}
+        isDemo={isDemo}
+        onRead={openArticle}
+        onMove={setMoveClipTarget}
+        onCite={handleCiteWebClip}
+        onDelete={handleDeleteWebClip}
+        onRemoveShared={(clip) =>
+          handleRemoveShared("web_clip", clip.id, clipDisplayTitle(clip))
+        }
+      />
     );
   } else {
     inspectorBody = <EmptyInspector />;
@@ -1407,12 +1465,16 @@ export default function LibraryPage() {
                 includeSubfolders={includeSubfolders}
                 hasSubfolders={hasSubfolders}
                 onToggleSubfolders={handleToggleSubfolders}
+                typeFilter={hasArticles ? typeFilter : "all"}
+                hasArticles={hasArticles}
+                onTypeFilterChange={setTypeFilter}
                 retryableAttentionCount={retryableAttentionDocIds.length}
                 onRetryAllAttention={() => void retryAllAttention(retryableAttentionDocIds)}
                 searchQuery={rawQuery}
                 isSearching={isTextSearching}
                 searchFolderRanges={searchFolderRanges}
                 searchDocRanges={searchDocRanges}
+                searchClipRanges={searchClipRanges}
                 scopeFolderName={currentFolder?.name ?? null}
                 inFolderScope={inFolderScope}
                 onToggleFolderScope={handleToggleFolderScope}
@@ -1433,15 +1495,17 @@ export default function LibraryPage() {
                 fromPath={fromPath}
                 onOpenFolder={openFolder}
                 onOpenDoc={openDocument}
-                onOpenWebClip={openWebClip}
+                onOpenWebClip={openArticle}
                 onInspectFolder={handleInspectFolder}
                 onInspectDoc={handleInspectDoc}
                 onInspectWebClip={handleInspectWebClip}
                 onNewSubfolder={handleNewSubfolder}
                 onRenameFolder={setRenameFolderTarget}
                 onRenameDoc={setRenameDocTarget}
+                onRenameWebClip={setRenameClipTarget}
                 onMoveFolder={setMoveFolderTarget}
                 onMoveDoc={setMoveDocTarget}
+                onMoveWebClip={setMoveClipTarget}
                 onBulkMove={() => setMoveBulkOpen(true)}
                 onBulkDelete={handleBulkDelete}
                 onDeleteFolder={handleDeleteFolder}
@@ -1450,6 +1514,7 @@ export default function LibraryPage() {
                 onRemoveShared={handleRemoveShared}
                 onShare={setShareTarget}
                 onCite={handleOpenCite}
+                onCiteWebClip={handleCiteWebClip}
                 onExport={setExportDoc}
                 onRetryProcessing={handleRetryProcessing}
                 onCancelProcessing={handleCancelProcessing}
@@ -1484,6 +1549,7 @@ export default function LibraryPage() {
           trees={trees}
           selectedOwnedDocIds={selectionSummary.ownedDocIds}
           selectedOwnedFolderIds={selectionSummary.ownedFolderIds}
+          selectedOwnedClipIds={selectionSummary.ownedClipIds}
           bulkSourceFolderId={selectionSummary.sourceFolderId}
           confirmPrompt={activeConfirm}
           onDismissConfirm={dismissActiveConfirm}
@@ -1507,6 +1573,7 @@ export default function LibraryPage() {
           onNavigatePath={(path) => navigate(path)}
           onOpenFolder={openFolder}
           onOpenDocument={openDocument}
+          onOpenArticle={openArticle}
           onUploadFiles={() => filesInputRef.current?.click()}
           onUploadFolder={() => folderInputRef.current?.click()}
           onNewFolder={handleNewFolderAtCurrent}

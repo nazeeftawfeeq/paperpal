@@ -2,12 +2,15 @@ import { useCallback, useEffect, useState } from "react";
 
 import {
   getDocument,
+  getWebClip,
   listDocumentShares,
   listFolderShares,
   type Document,
   type IndexDocument,
   type IndexFolder,
+  type IndexWebClip,
   type ShareRecord,
+  type WebClip,
 } from "../../lib/api";
 import { apiErrorMessage } from "../../lib/errors";
 
@@ -25,6 +28,12 @@ interface CachedFolderSharesEntry {
   shares: ShareRecord[];
 }
 
+interface CachedWebClipEntry {
+  generatedAt: string;
+  fetchedAt: number;
+  clip: WebClip;
+}
+
 /** R2 presigned file URLs live for 60 min; reuse cached `Document`s safely within 45 min. */
 export const DOC_FILE_URL_TTL_MS = 45 * 60 * 1000;
 
@@ -32,6 +41,25 @@ export const DOC_FILE_URL_TTL_MS = 45 * 60 * 1000;
 const docDetailCache = new Map<number, CachedDocEntry>();
 /** Per-session folder share cache for Folder Inspector, keyed by folder ID. */
 const folderSharesCache = new Map<number, CachedFolderSharesEntry>();
+/** Per-session article detail cache for InspectorPanel and ArticleReaderPage. */
+const webClipDetailCache = new Map<number, CachedWebClipEntry>();
+
+export function readCachedWebClip(clipId: number): WebClip | null {
+  return webClipDetailCache.get(clipId)?.clip ?? null;
+}
+
+export function cacheWebClipDetail(clip: WebClip, generatedAt = ""): void {
+  const existing = webClipDetailCache.get(clip.id);
+  webClipDetailCache.set(clip.id, {
+    generatedAt: generatedAt || existing?.generatedAt || "",
+    fetchedAt: Date.now(),
+    clip,
+  });
+}
+
+export function invalidateCachedWebClip(clipId: number): void {
+  webClipDetailCache.delete(clipId);
+}
 
 /**
  * Returns a fresh cached `Document` for instant ViewerPage open (skipping `GET /documents/:id/`
@@ -85,6 +113,7 @@ export function invalidateCachedDocument(docId: number): void {
 export function clearDocumentDetailCache(): void {
   docDetailCache.clear();
   folderSharesCache.clear();
+  webClipDetailCache.clear();
 }
 
 function isAbortError(err: unknown): boolean {
@@ -283,4 +312,98 @@ export function useFolderShares(
   }, [enabled, folderId, generatedAt, needsShares, sharesVersion]);
 
   return { shares, loading };
+}
+
+export interface UseWebClipDetailResult {
+  clip: WebClip | null;
+  loading: boolean;
+  error: string | null;
+  setCachedClip: (updated: WebClip) => void;
+  refresh: () => void;
+}
+
+/**
+ * Lazy-loads full `WebClip` (article) details (`summary`, `extracted_text`, `content_markdown`)
+ * when an article is previewed in `InspectorPanel`, caching per session so opening `/article/:id`
+ * can hydrate immediately.
+ */
+export function useWebClipDetail(
+  clipSummary: IndexWebClip | null,
+  { enabled, generatedAt }: { enabled: boolean; generatedAt: string },
+): UseWebClipDetailResult {
+  const clipId = clipSummary?.id ?? null;
+
+  const [clip, setClip] = useState<WebClip | null>(() => {
+    if (!enabled || clipId === null) return null;
+    return webClipDetailCache.get(clipId)?.clip ?? null;
+  });
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [reloadNonce, setReloadNonce] = useState(0);
+
+  useEffect(() => {
+    if (!enabled || clipId === null) {
+      setClip(null);
+      setLoading(false);
+      setError(null);
+      return;
+    }
+
+    const cached = webClipDetailCache.get(clipId);
+    if (cached && cached.generatedAt === generatedAt && generatedAt !== "") {
+      setClip(cached.clip);
+      setLoading(false);
+      setError(null);
+      return;
+    }
+
+    setClip(cached ? cached.clip : null);
+    const controller = new AbortController();
+    let alive = true;
+    setLoading(true);
+    setError(null);
+
+    getWebClip(clipId, controller.signal)
+      .then((full) => {
+        if (!alive) return;
+        webClipDetailCache.set(clipId, {
+          generatedAt,
+          fetchedAt: Date.now(),
+          clip: full,
+        });
+        setClip(full);
+        setLoading(false);
+      })
+      .catch((err) => {
+        if (!alive || isAbortError(err)) return;
+        setError(apiErrorMessage(err, "Couldn't load article details."));
+        setLoading(false);
+      });
+
+    return () => {
+      alive = false;
+      controller.abort();
+    };
+  }, [clipId, enabled, generatedAt, reloadNonce]);
+
+  const setCachedClip = useCallback(
+    (updated: WebClip) => {
+      webClipDetailCache.set(updated.id, {
+        generatedAt,
+        fetchedAt: Date.now(),
+        clip: updated,
+      });
+      if (updated.id === clipId) {
+        setClip(updated);
+      }
+    },
+    [clipId, generatedAt],
+  );
+
+  const refresh = useCallback(() => {
+    if (clipId !== null) webClipDetailCache.delete(clipId);
+    setReloadNonce((n) => n + 1);
+  }, [clipId]);
+
+  return { clip, loading, error, setCachedClip, refresh };
 }

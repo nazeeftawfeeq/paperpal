@@ -7,11 +7,13 @@ import {
   getLibraryIndex,
   type IndexDocument,
   type IndexFolder,
+  type IndexWebClip,
   type LibraryIndex,
 } from "../../lib/api";
 import { apiErrorMessage } from "../../lib/errors";
 import {
   commitLibraryIndex,
+  patchCachedLibraryClip,
   patchCachedLibraryDocument,
   patchCachedLibraryFolder,
   readCachedLibraryFetchedAt,
@@ -30,7 +32,12 @@ export interface UseLibraryIndexResult {
   refresh: () => Promise<LibraryIndex | null>;
   patchDocument: (id: number, patch: Partial<IndexDocument>) => void;
   patchFolder: (id: number, patch: Partial<IndexFolder>) => void;
-  removeItemsLocally: (ids: { docIds?: readonly number[]; folderIds?: readonly number[] }) => void;
+  patchClip: (id: number, patch: Partial<IndexWebClip>) => void;
+  removeItemsLocally: (ids: {
+    docIds?: readonly number[];
+    folderIds?: readonly number[];
+    clipIds?: readonly number[];
+  }) => void;
 }
 
 function isAbortError(err: unknown): boolean {
@@ -211,21 +218,53 @@ export function useLibraryIndex(): UseLibraryIndexResult {
     [userId],
   );
 
-  const removeItemsLocally = useCallback(
-    ({ docIds, folderIds }: { docIds?: readonly number[]; folderIds?: readonly number[] }) => {
+  const patchClip = useCallback(
+    (id: number, patch: Partial<IndexWebClip>) => {
       if (userId !== null && readCachedLibraryIndex(userId)) {
-        removeCachedLibraryItems(userId, { docIds, folderIds });
+        patchCachedLibraryClip(userId, id, patch);
+        return;
+      }
+      setIndex((prev) => {
+        if (!prev) return prev;
+        let changed = false;
+        const web_clips = (prev.web_clips ?? []).map((c) => {
+          if (c.id !== id) return c;
+          changed = true;
+          return { ...c, ...patch };
+        });
+        return changed ? { ...prev, web_clips } : prev;
+      });
+    },
+    [userId],
+  );
+
+  const removeItemsLocally = useCallback(
+    ({
+      docIds,
+      folderIds,
+      clipIds,
+    }: {
+      docIds?: readonly number[];
+      folderIds?: readonly number[];
+      clipIds?: readonly number[];
+    }) => {
+      if (userId !== null && readCachedLibraryIndex(userId)) {
+        removeCachedLibraryItems(userId, { docIds, folderIds, clipIds });
         return;
       }
       const docSet = docIds?.length ? new Set(docIds) : null;
       const folderSet = folderIds?.length ? new Set(folderIds) : null;
-      if (!docSet && !folderSet) return;
+      const clipSet = clipIds?.length ? new Set(clipIds) : null;
+      if (!docSet && !folderSet && !clipSet) return;
       setIndex((prev) => {
         if (!prev) return prev;
         return {
           ...prev,
           documents: docSet ? prev.documents.filter((d) => !docSet.has(d.id)) : prev.documents,
           folders: folderSet ? prev.folders.filter((f) => !folderSet.has(f.id)) : prev.folders,
+          web_clips: clipSet
+            ? (prev.web_clips ?? []).filter((c) => !clipSet.has(c.id))
+            : prev.web_clips,
         };
       });
     },
@@ -240,6 +279,7 @@ export function useLibraryIndex(): UseLibraryIndexResult {
     refresh,
     patchDocument,
     patchFolder,
+    patchClip,
     removeItemsLocally,
   };
 }

@@ -151,7 +151,7 @@ export default function ConnectExtensionPage() {
         if (result.delivered) {
           setStatusMessage({
             kind: "success",
-            text: "Your Chrome extension is connected. You can close this tab and return to the extension.",
+            text: "Your Chrome extension is connected. Click the PaperPal toolbar icon or press Alt+Shift+P to open the side panel.",
           });
           return;
         }
@@ -300,7 +300,8 @@ export default function ConnectExtensionPage() {
                 Connect Chrome extension
               </h1>
               <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
-                Clip web pages, search your library, and ask questions about articles from Chrome.
+                Save papers and articles, search your library, and ask AI questions right from
+                Chrome&apos;s side panel.
               </p>
             </div>
           </div>
@@ -344,7 +345,7 @@ export default function ConnectExtensionPage() {
                 <AlertCircle className="mt-0.5 size-4 shrink-0 text-foreground/70" />
                 <p>
                   The shared demo account can&apos;t connect the browser extension. Sign in with
-                  Google or GitHub to clip pages into your own library.
+                  Google or GitHub to save papers and articles into your own library.
                 </p>
               </div>
               <Button
@@ -425,6 +426,17 @@ export default function ConnectExtensionPage() {
                   )}
                   <span>{connecting ? "Connecting…" : "Connect extension"}</span>
                 </Button>
+                <p className="text-center text-xs leading-relaxed text-muted-foreground">
+                  Once connected, click the PaperPal toolbar icon or press{" "}
+                  <kbd className="rounded border border-border bg-muted px-1 py-0.5 font-sans text-[11px] font-medium text-foreground">
+                    Alt+Shift+P
+                  </kbd>{" "}
+                  to open the side panel, or{" "}
+                  <kbd className="rounded border border-border bg-muted px-1 py-0.5 font-sans text-[11px] font-medium text-foreground">
+                    Alt+Shift+S
+                  </kbd>{" "}
+                  to quick-save a paper or article.
+                </p>
               </div>
 
               {/* Active connections list */}

@@ -8,6 +8,8 @@ from .models import (
     Folder,
     FolderShare,
     UsageEvent,
+    WebClip,
+    WebClipShare,
 )
 
 
@@ -57,6 +59,20 @@ class DocumentShareAdmin(admin.ModelAdmin):
     list_display = ("id", "document", "user", "role", "can_reshare", "created_by", "created_at")
     list_filter = ("role", "can_reshare")
     search_fields = ("document__title", "user__username", "created_by__username")
+
+
+@admin.register(WebClip)
+class WebClipAdmin(admin.ModelAdmin):
+    list_display = ("id", "title", "owner", "folder", "domain", "processing_status", "reading_time_minutes", "created_at")
+    list_filter = ("processing_status",)
+    search_fields = ("title", "url", "domain", "owner__username", "owner__email")
+
+
+@admin.register(WebClipShare)
+class WebClipShareAdmin(admin.ModelAdmin):
+    list_display = ("id", "web_clip", "user", "role", "can_reshare", "created_by", "created_at")
+    list_filter = ("role", "can_reshare")
+    search_fields = ("web_clip__title", "user__username", "created_by__username")
 
 
 @admin.register(UsageEvent)

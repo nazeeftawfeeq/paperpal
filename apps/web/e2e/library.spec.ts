@@ -1,7 +1,7 @@
 /**
  * The library workspace against the real seeded index (specs/library-revamp.md §7, Phase 8):
  * - Canonical routes (`/library`, `/library/f/:id`, `/library/shared`, `/library/recent`,
- *   `/library/reading`, `/library/attention`, `/library/clips`) that survive a reload
+ *   `/library/reading`, `/library/attention`) that survive a reload (and `/library/clips` redirects to `/library`)
  * - Folder create / rename / move / delete with zero native dialogs, and the sidebar folder menus
  * - Continue reading strip (the seeded part-read paper) and the viewer's context-keeping Back
  * - Hybrid click (title opens the PDF, row body previews the Details inspector), keyboard shortcuts
@@ -104,7 +104,6 @@ test.describe('Library (owner, seeded index)', () => {
       { path: '/library/recent', crumb: 'Recently added', link: 'Recently added', row: `doc:${s.documents.progress}` },
       { path: '/library/reading', crumb: 'Continue reading', link: 'Continue reading', row: `doc:${s.documents.progress}` },
       { path: '/library/attention', crumb: 'Needs attention', link: 'Needs attention', row: `doc:${s.documents.failed}` },
-      { path: '/library/clips', crumb: 'Web Clips', link: 'Web Clips' },
     ]
     for (const view of views) {
       await page.goto(view.path)
@@ -121,6 +120,10 @@ test.describe('Library (owner, seeded index)', () => {
       }
       await expect(page).toHaveURL(new RegExp(`${view.path.replace(/\//g, '\\/')}$`))
     }
+    // Legacy `/library/clips` redirects cleanly to `/library`.
+    await page.goto('/library/clips')
+    await expect(page).toHaveURL(/\/library$/)
+    await expect(sidebar.getByRole('link', { name: /web clips/i })).toHaveCount(0)
     // The seeded subfolder is in the Lab folder, not at the root.
     await page.goto('/library')
     await expect(rowOf(page, `folder:${s.folders.shared_subfolder}`)).toHaveCount(0)
@@ -1445,6 +1448,335 @@ test.describe('Uploads: queue and tray (owner, stubbed)', () => {
 
     await trayItem.getByRole('button', { name: 'Open', exact: true }).click()
     await expect(page).toHaveURL(new RegExp(`/doc/${id}$`))
+    expect(errors).toEqual([])
+  })
+})
+
+test.describe('Articles & Editorial Reader View', () => {
+  test.use({ storageState: storageState('owner') })
+
+  test.afterEach(async ({ page }) => {
+    await page.evaluate(() => {
+      localStorage.setItem('pp-theme', 'light')
+      localStorage.removeItem('pp-viewer-theme')
+    }).catch(() => undefined)
+  })
+
+  test('renders articles in folders, filters with All/Papers/Articles pill, and supports move & delete', async ({ page }) => {
+    const errors = collectErrors(page)
+    const s = seed()
+    const clipId = 77001
+    let clipFolder: number | null = s.folders.lab
+    let clipDeleted = false
+
+    const baseIndexRes = await apiAs<Record<string, unknown>>('owner', 'GET', '/library/index/')
+
+    await page.route('**/api/v1/library/index/', async (route) => {
+      const data = {
+        ...baseIndexRes.data,
+        web_clips: clipDeleted
+          ? []
+          : [
+              {
+                id: clipId,
+                url: 'https://distill.pub/2020/circuits/zoom-in/',
+                title: 'Zoom In: An Introduction to Circuits',
+                author: 'Chris Olah',
+                domain: 'distill.pub',
+                site_name: 'Distill',
+                published_date: '2020-03-10',
+                excerpt: 'An editorial guide to mechanistic interpretability.',
+                reading_time_minutes: 8,
+                folder: clipFolder,
+                created_at: new Date().toISOString(),
+                my_role: 'owner',
+                is_shared: false,
+                owner_name: null,
+                processing_status: 'completed',
+                has_embeddings: true,
+              },
+            ],
+      }
+      await route.fulfill({ json: data })
+    })
+
+    await page.route(`**/api/v1/library/web-clips/${clipId}/`, async (route) => {
+      const method = route.request().method()
+      if (method === 'GET') {
+        await route.fulfill({
+          json: {
+            id: clipId,
+            owner: 'e2e_owner',
+            url: 'https://distill.pub/2020/circuits/zoom-in/',
+            title: 'Zoom In: An Introduction to Circuits',
+            author: 'Chris Olah',
+            domain: 'distill.pub',
+            site_name: 'Distill',
+            published_date: '2020-03-10',
+            excerpt: 'An editorial guide to mechanistic interpretability.',
+            reading_time_minutes: 8,
+            folder: clipFolder,
+            summary: 'Circuits in vision models form meaningful visual features.',
+            extracted_text: 'Circuits in vision models.',
+            content_markdown: '## Circuits\n\nCircuits in vision models.',
+            created_at: new Date().toISOString(),
+            last_accessed: new Date().toISOString(),
+            access_count: 1,
+            has_embeddings: true,
+            processing_status: 'completed',
+            my_role: 'owner',
+            is_shared: false,
+          },
+        })
+        return
+      }
+      if (method === 'PATCH') {
+        const body = route.request().postDataJSON() as { folder?: number | null }
+        if ('folder' in body) clipFolder = body.folder ?? null
+        await route.fulfill({
+          json: {
+            id: clipId,
+            owner: 'e2e_owner',
+            url: 'https://distill.pub/2020/circuits/zoom-in/',
+            title: 'Zoom In: An Introduction to Circuits',
+            author: 'Chris Olah',
+            domain: 'distill.pub',
+            site_name: 'Distill',
+            published_date: '2020-03-10',
+            excerpt: 'An editorial guide to mechanistic interpretability.',
+            reading_time_minutes: 8,
+            folder: clipFolder,
+            summary: 'Circuits in vision models form meaningful visual features.',
+            created_at: new Date().toISOString(),
+            last_accessed: new Date().toISOString(),
+            access_count: 1,
+            has_embeddings: true,
+            processing_status: 'completed',
+            my_role: 'owner',
+            is_shared: false,
+          },
+        })
+        return
+      }
+      if (method === 'DELETE') {
+        clipDeleted = true
+        await route.fulfill({ status: 204, body: '' })
+        return
+      }
+      await route.continue()
+    })
+
+    // Visit folder containing both a paper and the article.
+    await page.goto(`/library/f/${s.folders.lab}`)
+    const pill = page.getByTestId('type-filter-pill')
+    await expect(pill).toBeVisible()
+    await expect(rowOf(page, `webclip:${clipId}`)).toBeVisible()
+    await expect(rowOf(page, `doc:${s.documents.nested_shared}`)).toBeVisible()
+
+    // Filter to Articles only -> hides paper, keeps article.
+    await pill.getByRole('button', { name: 'Articles' }).click()
+    await expect(rowOf(page, `webclip:${clipId}`)).toBeVisible()
+    await expect(rowOf(page, `doc:${s.documents.nested_shared}`)).toHaveCount(0)
+
+    // Filter to Papers only -> hides article, keeps paper.
+    await pill.getByRole('button', { name: 'Papers' }).click()
+    await expect(rowOf(page, `doc:${s.documents.nested_shared}`)).toBeVisible()
+    await expect(rowOf(page, `webclip:${clipId}`)).toHaveCount(0)
+
+    // Back to All -> click article row to open Article Inspector.
+    await pill.getByRole('button', { name: 'All' }).click()
+    await rowOf(page, `webclip:${clipId}`).click()
+    await expect(page.getByText('Circuits in vision models form meaningful visual features.')).toBeVisible()
+
+    // Move article to My Library root via row menu.
+    await page.getByRole('button', { name: 'More actions for Zoom In: An Introduction to Circuits' }).click()
+    await page.getByRole('menuitem', { name: /^Move/i }).click()
+    const moveDlg = page.getByRole('dialog', { name: /Move/i })
+    await expect(moveDlg).toBeVisible()
+    await moveDlg.getByRole('treeitem', { name: /My Library/i }).first().click()
+    await moveDlg.getByRole('button', { name: /Move here/i }).click()
+    await expect(moveDlg).toBeHidden()
+    await expect(rowOf(page, `webclip:${clipId}`)).toHaveCount(0)
+
+    // Visit My Library root -> article appears -> delete it cleanly.
+    await page.goto('/library')
+    await expect(rowOf(page, `webclip:${clipId}`)).toBeVisible()
+    await page.getByRole('button', { name: 'More actions for Zoom In: An Introduction to Circuits' }).click()
+    await page.getByRole('menuitem', { name: /^Delete$/i }).click()
+    const delDlg = page.getByRole('dialog')
+    await delDlg.getByRole('button', { name: /Delete/i }).click()
+    await expect(rowOf(page, `webclip:${clipId}`)).toHaveCount(0)
+    // Filter pill disappears automatically when no articles remain.
+    await expect(page.getByTestId('type-filter-pill')).toHaveCount(0)
+    expect(errors).toEqual([])
+  })
+
+  test('Editorial Reader View renders Markdown, switches themes, streams synced AI with library links, cites, and returns cleanly', async ({
+    page,
+  }) => {
+    const errors = collectErrors(page)
+    const s = seed()
+    const clipId = 77002
+    let currentTitle = 'Mechanistic Interpretability Notes'
+
+    const baseIndexRes = await apiAs<Record<string, unknown>>('owner', 'GET', '/library/index/')
+
+    await page.route('**/api/v1/library/index/', async (route) => {
+      const data = {
+        ...baseIndexRes.data,
+        web_clips: [
+          {
+            id: clipId,
+            url: 'https://transformer-circuits.pub/2022/toy_model/index.html',
+            title: currentTitle,
+            author: 'Nelson Elhage, Chris Olah',
+            domain: 'transformer-circuits.pub',
+            site_name: 'Transformer Circuits',
+            published_date: '2022-09-14',
+            excerpt: 'How neural networks represent more features than dimensions.',
+            reading_time_minutes: 12,
+            folder: s.folders.lab,
+            created_at: new Date().toISOString(),
+            my_role: 'owner',
+            is_shared: false,
+            owner_name: null,
+            processing_status: 'completed',
+            has_embeddings: true,
+          },
+        ],
+      }
+      await route.fulfill({ json: data })
+    })
+
+    await page.route(`**/api/v1/library/web-clips/${clipId}/`, async (route) => {
+      if (route.request().method() === 'PATCH') {
+        const body = route.request().postDataJSON() as { title?: string }
+        if (body.title) currentTitle = body.title
+      }
+      await route.fulfill({
+        json: {
+          id: clipId,
+          owner: 'e2e_owner',
+          url: 'https://transformer-circuits.pub/2022/toy_model/index.html',
+          title: currentTitle,
+          author: 'Nelson Elhage, Chris Olah',
+          domain: 'transformer-circuits.pub',
+          site_name: 'Transformer Circuits',
+          published_date: '2022-09-14',
+          excerpt: 'How neural networks represent more features than dimensions.',
+          reading_time_minutes: 12,
+          folder: s.folders.lab,
+          summary: 'Superposition lets models pack sparse features into fewer dimensions.',
+          extracted_text: 'Superposition in toy models.',
+          content_markdown:
+            '## Superposition Hypothesis\n\nNeural networks can represent **more features than dimensions** when features are sparse.\n\n> Polysemantic neurons arise naturally from superposition.',
+          created_at: new Date().toISOString(),
+          last_accessed: new Date().toISOString(),
+          access_count: 2,
+          has_embeddings: true,
+          processing_status: 'completed',
+          my_role: 'owner',
+          is_shared: false,
+        },
+      })
+    })
+
+    await page.route(`**/api/v1/library/web-clips/${clipId}/chat_history/`, async (route) => {
+      await route.fulfill({
+        json: [
+          {
+            id: 901,
+            user_question: 'Synced question from extension',
+            ai_response: 'Previously answered in the Chrome extension.',
+            related_documents: [],
+            created_at: new Date().toISOString(),
+          },
+        ],
+      })
+    })
+
+    await page.route('**/api/v1/library/ai-conversations/chat_with_content/', async (route) => {
+      const sse = [
+        `event: related\ndata: ${JSON.stringify({
+          related_documents: [
+            {
+              id: s.documents.nested_shared,
+              title: 'Related Lab Paper',
+              type: 'document',
+              similarity_score: 0.91,
+              best_page: 2,
+            },
+          ],
+        })}\n\n`,
+        `event: delta\ndata: ${JSON.stringify({ text: 'Superposition packs sparse features ' })}\n\n`,
+        `event: delta\ndata: ${JSON.stringify({ text: 'into shared directions.' })}\n\n`,
+        `event: done\ndata: ${JSON.stringify({
+          conversation_id: 902,
+          web_clip_id: clipId,
+          is_new_clip: false,
+          ai_response: 'Superposition packs sparse features into shared directions.',
+          related_documents: [
+            {
+              id: s.documents.nested_shared,
+              title: 'Related Lab Paper',
+              type: 'document',
+              similarity_score: 0.91,
+              best_page: 2,
+            },
+          ],
+        })}\n\n`,
+      ].join('')
+      await route.fulfill({
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream' },
+        body: sse,
+      })
+    })
+
+    // Navigate from the Lab folder into `/article/:id`.
+    await page.goto(`/library/f/${s.folders.lab}`)
+    await rowOf(page, `webclip:${clipId}`).getByRole('link', { name: currentTitle }).click()
+    await expect(page).toHaveURL(new RegExp(`/article/${clipId}$`))
+
+    // Editorial prose & summary tab render cleanly.
+    const prose = page.getByTestId('article-prose')
+    await expect(prose.getByRole('heading', { name: 'Superposition Hypothesis' })).toBeVisible()
+    await expect(prose).toContainText('Polysemantic neurons arise naturally')
+    await expect(page.getByText('Superposition lets models pack sparse features')).toBeVisible()
+
+    // Inline title edit persists via PATCH.
+    await page.locator('header').getByRole('button', { name: currentTitle }).click()
+    const titleInput = page.getByRole('textbox', { name: 'Article title' })
+    await titleInput.fill('Superposition Study Notes')
+    await titleInput.press('Enter')
+    await expect(page.getByRole('heading', { level: 1, name: 'Superposition Study Notes' })).toBeVisible()
+
+    // Reading theme switches to Sepia and stays isolated to the reader.
+    const themeGroup = page.getByRole('radiogroup', { name: 'Reading theme' })
+    await themeGroup.getByRole('radio', { name: 'Sepia theme' }).click()
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'sepia')
+
+    // Ask AI tab shows extension-synced history and streams a new answer with clickable library link.
+    await page.getByRole('tab', { name: 'Ask AI' }).click()
+    await expect(page.getByText('Synced question from extension')).toBeVisible()
+    await expect(page.getByText('Previously answered in the Chrome extension.')).toBeVisible()
+    await page.getByPlaceholder('Ask about this article…').fill('Why does superposition happen?')
+    await page.getByRole('button', { name: 'Send question' }).click()
+    await expect(page.getByText('Superposition packs sparse features into shared directions.')).toBeVisible()
+    const relLink = page.getByRole('link', { name: /Related Lab Paper.*p\. 2/i })
+    await expect(relLink).toBeVisible()
+    await expect(relLink).toHaveAttribute('href', `/doc/${s.documents.nested_shared}?page=2`)
+
+    // Cite tab switches styles instantaneously.
+    await page.getByRole('tab', { name: 'Cite' }).click()
+    await expect(page.getByTestId('article-citation-text')).toContainText('Elhage, N., & Olah, C.')
+    await page.getByRole('radio', { name: 'BibTeX' }).click()
+    await expect(page.getByTestId('article-citation-text')).toContainText('@online{elhage2022,')
+
+    // Back button returns to the originating folder and clears the Sepia theme override.
+    await page.getByRole('link', { name: 'Back to library' }).click()
+    await expect(page).toHaveURL(new RegExp(`/library/f/${s.folders.lab}$`))
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
     expect(errors).toEqual([])
   })
 })

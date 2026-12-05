@@ -1,4 +1,5 @@
 import {
+  BookOpen,
   ExternalLink,
   FileDown,
   FileText,
@@ -21,8 +22,8 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
 } from "../../components/ui/dropdown-menu";
-import type { IndexDocument, IndexFolder, WebClip } from "../../lib/api";
-import { displayTitle } from "./libraryIndex";
+import type { IndexDocument, IndexFolder, IndexWebClip } from "../../lib/api";
+import { clipDisplayTitle, displayTitle } from "./libraryIndex";
 import { isItemOwner } from "./libraryUtils";
 
 export interface FolderRowMenuItemsProps {
@@ -238,12 +239,16 @@ export function DocumentRowMenuItems({
 }
 
 export interface WebClipRowMenuItemsProps {
-  clip: WebClip;
+  clip: IndexWebClip;
   asContext: boolean;
   isDemo: boolean;
-  onOpen: (clip: WebClip) => void;
-  onInspect: (clip: WebClip) => void;
-  onDelete: (clip: WebClip) => void;
+  onOpen: (clipId: number) => void;
+  onInspect: (clip: IndexWebClip) => void;
+  onCite: (clip: IndexWebClip) => void;
+  onRename: (clip: IndexWebClip) => void;
+  onMove: (clip: IndexWebClip) => void;
+  onDelete: (clip: IndexWebClip) => void;
+  onRemoveShared: (kind: "web_clip", id: number, label: string) => void;
 }
 
 export function WebClipRowMenuItems({
@@ -252,30 +257,69 @@ export function WebClipRowMenuItems({
   isDemo,
   onOpen,
   onInspect,
+  onCite,
+  onRename,
+  onMove,
   onDelete,
+  onRemoveShared,
 }: WebClipRowMenuItemsProps) {
   const Item = asContext ? ContextMenuItem : DropdownMenuItem;
   const Sep = asContext ? ContextMenuSeparator : DropdownMenuSeparator;
+  const owned = clip.my_role === "owner";
+  const label = clipDisplayTitle(clip);
 
   return (
     <>
-      <Item onSelect={() => onOpen(clip)}>
+      <Item onSelect={() => onOpen(clip.id)}>
+        <BookOpen aria-hidden />
+        Read article
+      </Item>
+      <Item onSelect={() => window.open(clip.url, "_blank", "noopener,noreferrer")}>
         <ExternalLink aria-hidden />
-        Open URL
+        Open original
       </Item>
       <Item onSelect={() => onInspect(clip)}>
         <Info aria-hidden />
         Details
       </Item>
       <Sep />
-      <Item
-        variant="destructive"
-        disabled={isDemo}
-        onSelect={() => onDelete(clip)}
-      >
-        <Trash2 aria-hidden />
-        Delete
+      <Item onSelect={() => onCite(clip)}>
+        <TextQuote aria-hidden />
+        Copy citation
       </Item>
+      {owned && (
+        <>
+          <Sep />
+          <Item disabled={isDemo} onSelect={() => onRename(clip)}>
+            <Pencil aria-hidden />
+            Rename
+          </Item>
+          <Item disabled={isDemo} onSelect={() => onMove(clip)}>
+            <FolderInput aria-hidden />
+            Move
+          </Item>
+        </>
+      )}
+      <Sep />
+      {owned ? (
+        <Item
+          variant="destructive"
+          disabled={isDemo}
+          onSelect={() => onDelete(clip)}
+        >
+          <Trash2 aria-hidden />
+          Delete
+        </Item>
+      ) : (
+        <Item
+          variant="destructive"
+          disabled={isDemo}
+          onSelect={() => onRemoveShared("web_clip", clip.id, label)}
+        >
+          <Trash2 aria-hidden />
+          Remove from shared
+        </Item>
+      )}
     </>
   );
 }

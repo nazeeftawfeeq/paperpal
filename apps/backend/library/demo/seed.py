@@ -46,6 +46,7 @@ from library.models import (
     ReadingState,
     Tag,
     WebClip,
+    WebClipShare,
 )
 from library.serializers import extract_tiptap_text
 
@@ -383,8 +384,10 @@ def _clear_visitor_changes(user) -> None:
     # Nothing may be shared with or by the demo account (every visitor would see it).
     DocumentShare.objects.filter(user=user).delete()
     FolderShare.objects.filter(user=user).delete()
+    WebClipShare.objects.filter(user=user).delete()
     DocumentShare.objects.filter(document__owner=user).delete()
     FolderShare.objects.filter(folder__owner=user).delete()
+    WebClipShare.objects.filter(web_clip__owner=user).delete()
     Document.objects.filter(owner=user).update(folder=None)
     Folder.objects.filter(owner=user).delete()
 

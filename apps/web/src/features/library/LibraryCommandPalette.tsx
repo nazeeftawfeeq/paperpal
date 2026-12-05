@@ -9,9 +9,9 @@ import {
   Folder as FolderIcon,
   FolderPlus,
   FolderUp,
-  Globe,
   Home,
   Moon,
+  Newspaper,
   PanelLeft,
   PanelRight,
   Puzzle,
@@ -37,6 +37,7 @@ import { useUser } from "../../contexts/useUser";
 import type { LibraryIndex } from "../../lib/api";
 import { commandScore, keyLabels } from "../viewer/commands/keys";
 import {
+  clipDisplayTitle,
   displayTitle,
   folderPathLabel,
   searchIndex,
@@ -53,6 +54,7 @@ export interface LibraryCommandPaletteProps {
   onNavigatePath: (path: string) => void;
   onOpenFolder: (folderId: number) => void;
   onOpenDocument: (docId: number) => void;
+  onOpenArticle: (clipId: number) => void;
   onUploadFiles: () => void;
   onUploadFolder: () => void;
   onNewFolder: () => void;
@@ -89,6 +91,7 @@ export function LibraryCommandPalette({
   onNavigatePath,
   onOpenFolder,
   onOpenDocument,
+  onOpenArticle,
   onUploadFiles,
   onUploadFolder,
   onNewFolder,
@@ -121,6 +124,19 @@ export function LibraryCommandPalette({
     return sortRows([], index.documents, "-added").documents.slice(0, 8);
   }, [index, trimmed]);
 
+  const topArticles = useMemo(() => {
+    const clips = index?.web_clips ?? [];
+    if (!index || clips.length === 0) return [];
+    if (trimmed) {
+      return searchIndex(index, trimmed)
+        .webClips.slice(0, 6)
+        .map((m) => m.clip);
+    }
+    return [...clips]
+      .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
+      .slice(0, 6);
+  }, [index, trimmed]);
+
   const run = (fn: () => void) => {
     onOpenChange(false);
     setQuery("");
@@ -135,11 +151,11 @@ export function LibraryCommandPalette({
         if (!next) setQuery("");
       }}
       title="Library commands"
-      description="Jump to views, folders, or papers, run actions, or search semantically"
+      description="Jump to views, folders, papers, or articles, run actions, or search semantically"
       commandProps={{ loop: true, filter: commandScore, vimBindings: false }}
     >
       <CommandInput
-        placeholder="Jump to a view, folder, paper, action, or semantic search…"
+        placeholder="Jump to a view, folder, paper, article, action, or semantic search…"
         value={query}
         onValueChange={setQuery}
       />
@@ -189,14 +205,6 @@ export function LibraryCommandPalette({
               <span>Needs attention</span>
             </CommandItem>
           )}
-          <CommandItem
-            value="Web Clips"
-            keywords={["clips", "extension", "web"]}
-            onSelect={() => run(() => onNavigatePath("/library/clips"))}
-          >
-            <Globe />
-            <span>Web Clips</span>
-          </CommandItem>
         </CommandGroup>
 
         {folders.length > 0 && (
@@ -240,6 +248,32 @@ export function LibraryCommandPalette({
                   <span className="truncate">{title}</span>
                   {meta && (
                     <span className="ml-auto max-w-[180px] shrink-0 truncate text-xs text-muted-foreground tabular-nums">
+                      {meta}
+                    </span>
+                  )}
+                </CommandItem>
+              );
+            })}
+          </CommandGroup>
+        )}
+
+        {topArticles.length > 0 && (
+          <CommandGroup heading="Articles" forceMount>
+            {topArticles.map((clip) => {
+              const title = clipDisplayTitle(clip);
+              const meta = [clip.site_name || clip.domain, clip.author].filter(Boolean).join(" · ");
+              return (
+                <CommandItem
+                  key={clip.id}
+                  value={`article ${clip.id} ${title}`}
+                  keywords={[title, clip.author, clip.site_name, clip.domain]}
+                  forceMount
+                  onSelect={() => run(() => onOpenArticle(clip.id))}
+                >
+                  <Newspaper />
+                  <span className="truncate">{title}</span>
+                  {meta && (
+                    <span className="ml-auto max-w-[180px] shrink-0 truncate text-xs text-muted-foreground">
                       {meta}
                     </span>
                   )}

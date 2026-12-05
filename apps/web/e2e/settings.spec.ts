@@ -116,7 +116,7 @@ test.describe('Settings modal & owner display name (owner)', () => {
       'OCR pages',
       'AI questions',
       'Voice questions',
-      'Web clips',
+      'Articles',
     ]) {
       await expect(dialog.getByText(label, { exact: true })).toBeVisible()
     }

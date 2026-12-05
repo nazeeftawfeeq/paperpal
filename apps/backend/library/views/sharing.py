@@ -9,21 +9,29 @@ from rest_framework.views import APIView
 from accounts.demo import DisallowDemoWrite
 from accounts.serializers import user_display_name
 
-from ..models import Document, DocumentShare, Folder, FolderShare
-from ..permissions import effective_role_for_document, effective_role_for_folder
+from ..models import Document, DocumentShare, Folder, FolderShare, WebClip, WebClipShare
+from ..permissions import (
+    effective_role_for_document,
+    effective_role_for_folder,
+    effective_role_for_web_clip,
+)
 from ..serializers import (
     DocumentSerializer,
     DocumentShareSerializer,
     FolderSerializer,
     FolderShareSerializer,
+    WebClipListSerializer,
+    WebClipShareSerializer,
 )
 from ._helpers import (
     _get_all_descendant_documents,
     _get_all_descendant_folders,
+    _get_all_descendant_web_clips,
     _get_ancestor_folders,
     _share_folder_hierarchy,
     _shared_document_ids_for,
     _shared_folder_ids_for,
+    _shared_web_clip_ids_for,
     _should_unshare_folder,
 )
 
@@ -112,6 +120,19 @@ class FolderShareViewSet(viewsets.ModelViewSet):
                 }
             )
 
+        # CASCADE: Create shares for all web clips (articles) in folder tree
+        web_clips = _get_all_descendant_web_clips(folder)
+        for clip in web_clips:
+            WebClipShare.objects.get_or_create(
+                web_clip=clip,
+                user=target_user,
+                defaults={
+                    'role': role,
+                    'can_reshare': can_reshare,
+                    'created_by': self.request.user,
+                }
+            )
+
         return folder_share
 
     @transaction.atomic
@@ -136,6 +157,13 @@ class FolderShareViewSet(viewsets.ModelViewSet):
         documents = _get_all_descendant_documents(folder)
         DocumentShare.objects.filter(
             document__in=documents,
+            user=target_user
+        ).delete()
+
+        # CASCADE: Delete shares for all web clips (articles) in folder tree
+        web_clips = _get_all_descendant_web_clips(folder)
+        WebClipShare.objects.filter(
+            web_clip__in=web_clips,
             user=target_user
         ).delete()
 
@@ -171,6 +199,10 @@ class FolderShareViewSet(viewsets.ModelViewSet):
         if documents:
             DocumentShare.objects.filter(document__in=documents, user=request.user).delete()
 
+        web_clips = _get_all_descendant_web_clips(folder)
+        if web_clips:
+            WebClipShare.objects.filter(web_clip__in=web_clips, user=request.user).delete()
+
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     @action(detail=False, methods=['get'], url_path='folder/(?P<folder_id>[^/.]+)/all-shares')
@@ -194,9 +226,10 @@ class FolderShareViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_403_FORBIDDEN
             )
 
-        # Get all descendant folders and documents
+        # Get all descendant folders, documents, and web clips
         all_folders = [folder] + _get_all_descendant_folders(folder)
         all_documents = _get_all_descendant_documents(folder)
+        all_web_clips = _get_all_descendant_web_clips(folder)
 
         # Get all shares for these items
         folder_shares = FolderShare.objects.filter(
@@ -207,6 +240,10 @@ class FolderShareViewSet(viewsets.ModelViewSet):
             document__in=all_documents
         ).select_related('document', 'user', 'created_by')
 
+        web_clip_shares = WebClipShare.objects.filter(
+            web_clip__in=all_web_clips
+        ).select_related('web_clip', 'user', 'created_by')
+
         # Serialize
         folder_share_data = FolderShareSerializer(
             folder_shares, many=True, context={'request': request}
@@ -216,11 +253,17 @@ class FolderShareViewSet(viewsets.ModelViewSet):
             document_shares, many=True, context={'request': request}
         ).data
 
+        web_clip_share_data = WebClipShareSerializer(
+            web_clip_shares, many=True, context={'request': request}
+        ).data
+
         return Response({
             'folder_shares': folder_share_data,
             'document_shares': document_share_data,
+            'web_clip_shares': web_clip_share_data,
             'total_folder_shares': len(folder_share_data),
             'total_document_shares': len(document_share_data),
+            'total_web_clip_shares': len(web_clip_share_data),
         })
 
 
@@ -339,6 +382,94 @@ class DocumentShareViewSet(viewsets.ModelViewSet):
             )
 
 
+class WebClipShareViewSet(viewsets.ModelViewSet):
+    serializer_class = WebClipShareSerializer
+    permission_classes = [permissions.IsAuthenticated, DisallowDemoWrite]
+
+    def get_queryset(self):
+        u = self.request.user
+        web_clip_id = self.request.query_params.get('web_clip')
+        if web_clip_id:
+            try:
+                web_clip = WebClip.objects.get(id=web_clip_id)
+                is_owner = web_clip.owner_id == u.id
+                has_shared_access = effective_role_for_web_clip(u, web_clip) is not None
+                if is_owner or has_shared_access:
+                    return (
+                        WebClipShare.objects
+                        .select_related("web_clip", "user", "created_by")
+                        .filter(web_clip_id=web_clip_id)
+                        .order_by("-created_at")
+                    )
+            except WebClip.DoesNotExist:
+                pass
+            return WebClipShare.objects.none()
+
+        return (
+            WebClipShare.objects
+            .select_related("web_clip", "user", "created_by")
+            .filter(Q(created_by=u) | Q(web_clip__owner=u))
+            .order_by("-created_at")
+        )
+
+    def perform_create(self, serializer):
+        web_clip = serializer.validated_data["web_clip"]
+        if web_clip.owner_id != self.request.user.id:
+            raise PermissionDenied("Only the owner can share an article.")
+
+        share = serializer.save(created_by=self.request.user)
+        if web_clip.folder:
+            _share_folder_hierarchy(
+                folder=web_clip.folder,
+                user=share.user,
+                role=share.role,
+                can_reshare=share.can_reshare,
+                created_by=self.request.user,
+            )
+
+    def perform_destroy(self, instance):
+        web_clip = instance.web_clip
+        user = instance.user
+        instance.delete()
+
+        if web_clip.folder:
+            folders_to_check = [web_clip.folder] + _get_ancestor_folders(web_clip.folder)
+            for folder in folders_to_check:
+                if _should_unshare_folder(folder, user):
+                    FolderShare.objects.filter(folder=folder, user=user).delete()
+
+    @action(detail=False, methods=['delete'], url_path='web-clip/(?P<web_clip_id>[^/.]+)/remove-my-access')
+    def remove_my_access(self, request, web_clip_id=None):
+        """
+        Remove current user's access to an article (delete their own share record)
+        DELETE /api/v1/library/web-clip-shares/web-clip/{web_clip_id}/remove-my-access/
+        """
+        try:
+            web_clip = WebClip.objects.get(id=web_clip_id)
+        except WebClip.DoesNotExist:
+            return Response(
+                {"detail": "Article not found"},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        try:
+            share = WebClipShare.objects.get(web_clip=web_clip, user=request.user)
+            share.delete()
+
+            if web_clip.folder:
+                folders_to_check = [web_clip.folder] + _get_ancestor_folders(web_clip.folder)
+                for folder in folders_to_check:
+                    if _should_unshare_folder(folder, request.user):
+                        FolderShare.objects.filter(folder=folder, user=request.user).delete()
+
+            return Response(status=status.HTTP_204_NO_CONTENT)
+        except WebClipShare.DoesNotExist:
+            return Response(
+                {"detail": "You don't have access to this article"},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+
 class SharedWithMeView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
@@ -350,6 +481,9 @@ class SharedWithMeView(APIView):
 
         # Get directly shared documents
         shared_doc_ids = _shared_document_ids_for(u)
+
+        # Get directly shared web clips
+        shared_clip_ids = _shared_web_clip_ids_for(u)
 
         # Folders
         folders = (
@@ -403,9 +537,33 @@ class SharedWithMeView(APIView):
             }
             doc_data.append(serialized)
 
+        clips = (
+            WebClip.objects
+            .select_related("owner", "folder")
+            .defer("extracted_text", "content_markdown")
+            .filter(id__in=shared_clip_ids)
+            .exclude(owner=u)
+            .order_by("-id")[:500]
+        )
+        clip_data = []
+        for clip in clips:
+            share = WebClipShare.objects.filter(
+                web_clip=clip, user=u
+            ).select_related('created_by').first()
+            serialized = WebClipListSerializer(clip, context={"request": request}).data
+            serialized['share_info'] = {
+                'shared_by': share.created_by.username if share else None,
+                'shared_by_display_name': user_display_name(share.created_by) if share else None,
+                'shared_by_email': share.created_by.email if share else None,
+                'role': share.role if share else None,
+                'shared_at': share.created_at.isoformat() if share else None,
+            }
+            clip_data.append(serialized)
+
         return Response({
             "folders": folder_data,
-            "documents": doc_data
+            "documents": doc_data,
+            "web_clips": clip_data,
         })
 
 
@@ -423,7 +581,16 @@ class SharedByMeView(APIView):
             DocumentShare.objects.select_related("document", "user")
             .filter(created_by=u).order_by("-created_at")
         )
+        wshares = (
+            WebClipShare.objects.select_related("web_clip", "user")
+            .filter(created_by=u).order_by("-created_at")
+        )
 
         fser = FolderShareSerializer(fshares, many=True, context={"request": request})
         dser = DocumentShareSerializer(dshares, many=True, context={"request": request})
-        return Response({"folder_shares": fser.data, "document_shares": dser.data})
+        wser = WebClipShareSerializer(wshares, many=True, context={"request": request})
+        return Response({
+            "folder_shares": fser.data,
+            "document_shares": dser.data,
+            "web_clip_shares": wser.data,
+        })

@@ -496,7 +496,7 @@ describe("placeholderItemsForView", () => {
       }).map((i) => i.key),
     ).toEqual(["root-up", "f5-proc", "f6-proc"]);
 
-    for (const kind of ["shared", "reading", "attention", "clips"] as const) {
+    for (const kind of ["shared", "reading", "attention"] as const) {
       expect(
         placeholderItemsForView(items, {
           route: { kind },

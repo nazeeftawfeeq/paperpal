@@ -8,12 +8,18 @@ from django.contrib.auth import get_user_model
 from .models import (
     AnnotationKind,
     Document, Annotation, AnnotationComment, Folder, FolderShare, DocumentShare, ShareRole,
-    AIConversation, WebClip, WebClipChunk, ReadingState, ZoomMode,
+    AIConversation, WebClip, WebClipChunk, WebClipShare, ReadingState, ZoomMode,
     DocumentNote, Tag, ANNOTATION_COLOR_MEANINGS,
 )
 from accounts.demo import is_demo_user
 from accounts.serializers import user_display_name
-from .permissions import effective_role_for_folder, effective_role_for_document, ShareRole as SR, ROLE_ORDER
+from .permissions import (
+    effective_role_for_folder,
+    effective_role_for_document,
+    effective_role_for_web_clip,
+    ShareRole as SR,
+    ROLE_ORDER,
+)
 
 User = get_user_model()
 
@@ -55,7 +61,7 @@ class DocumentSerializer(serializers.ModelSerializer):
     volume = serializers.CharField(max_length=50, required=False, allow_blank=True)
     issue = serializers.CharField(max_length=50, required=False, allow_blank=True)
     pages = serializers.CharField(max_length=50, required=False, allow_blank=True)
-    url = serializers.URLField(max_length=200, required=False, allow_blank=True)
+    url = serializers.URLField(max_length=2000, required=False, allow_blank=True)
     publisher = serializers.CharField(max_length=300, required=False, allow_blank=True)
     
     # NEW FIELDS:
@@ -649,6 +655,7 @@ class FolderSerializer(serializers.ModelSerializer):
     owner_display_name = serializers.SerializerMethodField()
     children_count = serializers.SerializerMethodField()
     documents_count = serializers.SerializerMethodField()
+    web_clips_count = serializers.SerializerMethodField()
     # NEW FIELDS:
     is_shared = serializers.SerializerMethodField()
     share_count = serializers.SerializerMethodField()
@@ -658,11 +665,15 @@ class FolderSerializer(serializers.ModelSerializer):
         model = Folder
         fields = [
             "id", "name", "parent", "path", "owner", "owner_display_name",
-            "children_count", "documents_count",
+            "children_count", "documents_count", "web_clips_count",
             "is_shared", "share_count", "my_role",  # NEW
             "created_at"
         ]
-        read_only_fields = ["owner", "owner_display_name", "path", "children_count", "documents_count", "created_at"]
+        read_only_fields = [
+            "owner", "owner_display_name", "path",
+            "children_count", "documents_count", "web_clips_count",
+            "created_at",
+        ]
 
     def get_owner_display_name(self, obj) -> str:
         return user_display_name(obj.owner)
@@ -717,6 +728,27 @@ class FolderSerializer(serializers.ModelSerializer):
         documents = obj.documents.filter(processing_status='completed')
         shared_doc_ids = DocumentShare.objects.filter(user=user).values_list('document_id', flat=True)
         return documents.filter(id__in=shared_doc_ids).count()
+
+    def get_web_clips_count(self, obj):
+        """Count only articles (web clips) the current user has access to."""
+        request = self.context.get('request')
+        if not request or not request.user or not request.user.is_authenticated:
+            return 0
+
+        user = request.user
+        if obj.owner_id == user.id:
+            annotated = getattr(obj, "_owned_web_clips_count", None)
+            if annotated is not None:
+                return int(annotated)
+            return obj.web_clips.count()
+
+        annotated = getattr(obj, "_shared_web_clips_count", None)
+        if annotated is not None:
+            return int(annotated)
+
+        clips = obj.web_clips.filter(processing_status='completed')
+        shared_clip_ids = WebClipShare.objects.filter(user=user).values_list('web_clip_id', flat=True)
+        return clips.filter(id__in=shared_clip_ids).count()
 
     def get_is_shared(self, obj):
         """Check if this folder has any shares"""
@@ -836,6 +868,30 @@ class DocumentShareSerializer(NoDemoRecipientMixin, serializers.ModelSerializer)
         return super().create(validated)
 
 
+class WebClipShareSerializer(NoDemoRecipientMixin, serializers.ModelSerializer):
+    user = SimpleUserSerializer(read_only=True)
+    user_id = serializers.PrimaryKeyRelatedField(
+        source="user", queryset=User.objects.all(), write_only=True
+    )
+    created_by = SimpleUserSerializer(read_only=True)
+    role_choices = serializers.SerializerMethodField(read_only=True)
+
+    class Meta:
+        model = WebClipShare
+        fields = [
+            "id", "web_clip", "user", "user_id", "role", "can_reshare",
+            "created_by", "created_at", "role_choices"
+        ]
+        read_only_fields = ["id", "created_by", "created_at", "user", "role_choices"]
+
+    def get_role_choices(self, obj):
+        return [{"value": c.value, "label": c.label} for c in ShareRole]
+
+    def create(self, validated):
+        validated["created_by"] = self.context["request"].user
+        return super().create(validated)
+
+
 class AIConversationSerializer(serializers.ModelSerializer):
     """Serializer for user-private AI Q&A conversations"""
     user = SimpleUserSerializer(read_only=True)
@@ -858,28 +914,88 @@ class AIConversationSerializer(serializers.ModelSerializer):
 
 
 # ============================================================================
-# WEB CLIP SERIALIZERS
+# WEB CLIP (ARTICLE) SERIALIZERS
 # ============================================================================
 
-class WebClipSerializer(serializers.ModelSerializer):
-    """Serializer for WebClip model"""
+class WebClipListSerializer(serializers.ModelSerializer):
+    """Lightweight serializer for article lists (omits extracted_text & content_markdown)."""
     owner = serializers.ReadOnlyField(source="owner.username")
+    owner_display_name = serializers.SerializerMethodField()
+    folder = serializers.PrimaryKeyRelatedField(
+        queryset=Folder.objects.all(),
+        required=False,
+        allow_null=True,
+    )
+    folder_path = serializers.ReadOnlyField(source="folder.path")
+    my_role = serializers.SerializerMethodField()
+    is_shared = serializers.SerializerMethodField()
+
+    title = serializers.CharField(max_length=500, allow_blank=False)
+    author = serializers.CharField(max_length=500, required=False, allow_blank=True)
+    site_name = serializers.CharField(max_length=200, required=False, allow_blank=True)
+    published_date = serializers.CharField(max_length=32, required=False, allow_blank=True)
 
     class Meta:
         model = WebClip
         fields = [
-            "id", "owner", "url", "title", "author", "domain",
-            "extracted_text", "summary", "created_at", "last_accessed",
-            "access_count", "has_embeddings", "processing_status"
+            "id", "owner", "owner_display_name", "url", "title", "author", "domain",
+            "site_name", "published_date", "excerpt", "reading_time_minutes",
+            "folder", "folder_path", "summary",
+            "created_at", "last_accessed", "access_count",
+            "has_embeddings", "processing_status",
+            "my_role", "is_shared",
         ]
         read_only_fields = [
-            "owner", "created_at", "last_accessed", "access_count", "has_embeddings", "processing_status"
+            "owner", "owner_display_name", "url", "domain", "excerpt",
+            "reading_time_minutes", "folder_path", "summary",
+            "created_at", "last_accessed", "access_count",
+            "has_embeddings", "processing_status",
+            "my_role", "is_shared",
         ]
+
+    def get_owner_display_name(self, obj) -> str:
+        return user_display_name(obj.owner)
+
+    def get_is_shared(self, obj) -> bool:
+        annotated = getattr(obj, "_has_shares", None)
+        if annotated is not None:
+            return bool(annotated)
+        return WebClipShare.objects.filter(web_clip=obj).exists()
+
+    def get_my_role(self, obj):
+        request = self.context.get("request")
+        if not request or not request.user or not request.user.is_authenticated:
+            return None
+        if obj.owner_id == request.user.id:
+            return "owner"
+        if hasattr(obj, "_user_share_role"):
+            return obj._user_share_role
+        return effective_role_for_web_clip(request.user, obj)
+
+    def validate_folder(self, folder):
+        if folder is None:
+            return folder
+        request = self.context.get("request")
+        if request and folder.owner_id == request.user.id:
+            return folder
+        raise serializers.ValidationError("You don't have permission to place this article in that folder.")
+
+
+class WebClipDetailSerializer(WebClipListSerializer):
+    """Full serializer for article detail & reader view (includes extracted_text & content_markdown)."""
+
+    class Meta(WebClipListSerializer.Meta):
+        fields = WebClipListSerializer.Meta.fields + ["extracted_text", "content_markdown"]
+        read_only_fields = WebClipListSerializer.Meta.read_only_fields + ["extracted_text", "content_markdown"]
+
+
+# Backward-compatible alias for detail serialization
+WebClipSerializer = WebClipDetailSerializer
 
 
 class WebClipSearchResultSerializer(serializers.Serializer):
     """Serializer for web clip search results with similarity score"""
-    web_clip = WebClipSerializer()
+    web_clip = WebClipListSerializer()
     similarity_score = serializers.FloatField()
     matching_chunks = serializers.ListField(
         child=serializers.DictField(),
@@ -944,6 +1060,24 @@ class WebPageMetadataSerializer(serializers.Serializer):
     author = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     domain = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     description = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    site_name = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    published_date = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    excerpt = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+
+
+def _normalize_web_page_fields(attrs: dict) -> dict:
+    metadata = attrs.get("metadata") or {}
+    if attrs.get("title"):
+        attrs["title"] = attrs["title"][:WebClip._meta.get_field("title").max_length]
+    attrs["author"] = (metadata.get("author") or "")[:WebClip._meta.get_field("author").max_length]
+    attrs["domain"] = (metadata.get("domain") or "")[:WebClip._meta.get_field("domain").max_length]
+    raw_site = attrs.get("site_name") or metadata.get("site_name") or ""
+    attrs["site_name"] = raw_site[:WebClip._meta.get_field("site_name").max_length]
+    raw_pub = attrs.get("published_date") or metadata.get("published_date") or ""
+    attrs["published_date"] = raw_pub[:WebClip._meta.get_field("published_date").max_length]
+    raw_excerpt = attrs.get("excerpt") or metadata.get("excerpt") or metadata.get("description") or ""
+    attrs["excerpt"] = raw_excerpt[:WebClip._meta.get_field("excerpt").max_length]
+    return attrs
 
 
 class WebPageInputSerializer(serializers.Serializer):
@@ -951,14 +1085,34 @@ class WebPageInputSerializer(serializers.Serializer):
     url = serializers.CharField(max_length=WebClip._meta.get_field("url").max_length)
     title = serializers.CharField()
     metadata = WebPageMetadataSerializer(required=False, allow_null=True)
+    folder = serializers.PrimaryKeyRelatedField(
+        queryset=Folder.objects.all(),
+        required=False,
+        allow_null=True,
+        default=None,
+    )
+    content_markdown = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        default="",
+        trim_whitespace=False,
+        validators=[max_chars_validator("MAX_CLIP_MARKDOWN_CHARS", "Article markdown")],
+    )
+    site_name = serializers.CharField(required=False, allow_blank=True, allow_null=True, default="")
+    published_date = serializers.CharField(required=False, allow_blank=True, allow_null=True, default="")
+    excerpt = serializers.CharField(required=False, allow_blank=True, allow_null=True, default="")
+
+    def validate_folder(self, folder):
+        if folder is None:
+            return None
+        request = self.context.get("request")
+        if request and folder.owner_id == request.user.id:
+            return folder
+        raise serializers.ValidationError("You don't have permission to place this article in that folder.")
 
     def validate(self, attrs):
         # Truncate display fields to the model's column sizes instead of failing the request.
-        metadata = attrs.get("metadata") or {}
-        attrs["title"] = attrs["title"][:WebClip._meta.get_field("title").max_length]
-        attrs["author"] = (metadata.get("author") or "")[:WebClip._meta.get_field("author").max_length]
-        attrs["domain"] = (metadata.get("domain") or "")[:WebClip._meta.get_field("domain").max_length]
-        return attrs
+        return _normalize_web_page_fields(attrs)
 
 
 class ClipFromWebSerializer(WebPageInputSerializer):
@@ -968,18 +1122,116 @@ class ClipFromWebSerializer(WebPageInputSerializer):
     )
 
 
-class ChatWithContentSerializer(WebPageInputSerializer):
+# Most AI conversation history ask_ai / chat_with_content may put in a prompt (cost control).
+MAX_HISTORY_LIMIT = 10
+
+
+class EphemeralHistoryTurnSerializer(serializers.Serializer):
+    user_question = serializers.CharField(
+        validators=[max_chars_validator("MAX_QUERY_CHARS", "History question")],
+    )
+    ai_response = serializers.CharField(
+        validators=[max_chars_validator("MAX_CHAT_CONTENT_CHARS", "History response")],
+    )
+
+
+class ChatWithContentSerializer(serializers.Serializer):
+    """
+    Body of POST ai-conversations/chat_with_content/ (JSON or SSE when stream=True).
+
+    Accepts either:
+    - ``web_clip_id`` (for the web Editorial Reader View to chat against an already-saved article), OR
+    - ``url``, ``title``, and ``content`` (for the Chrome extension, either saved or ephemeral).
+    """
+    web_clip_id = serializers.IntegerField(required=False, allow_null=True, default=None, min_value=1)
+    url = serializers.CharField(
+        required=False, allow_blank=True, default="",
+        max_length=WebClip._meta.get_field("url").max_length,
+    )
+    title = serializers.CharField(required=False, allow_blank=True, default="")
     content = serializers.CharField(
+        required=False, allow_blank=True, default="",
         validators=[max_chars_validator("MAX_CHAT_CONTENT_CHARS", "Page content")],
     )
+    metadata = WebPageMetadataSerializer(required=False, allow_null=True)
+    folder = serializers.PrimaryKeyRelatedField(
+        queryset=Folder.objects.all(),
+        required=False,
+        allow_null=True,
+        default=None,
+    )
+    content_markdown = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        default="",
+        trim_whitespace=False,
+        validators=[max_chars_validator("MAX_CLIP_MARKDOWN_CHARS", "Article markdown")],
+    )
+    site_name = serializers.CharField(required=False, allow_blank=True, allow_null=True, default="")
+    published_date = serializers.CharField(required=False, allow_blank=True, allow_null=True, default="")
+    excerpt = serializers.CharField(required=False, allow_blank=True, allow_null=True, default="")
+
     query = serializers.CharField(
         validators=[max_chars_validator("MAX_QUERY_CHARS", "Question")],
     )
+    quote = serializers.CharField(
+        required=False, allow_blank=True, default="", trim_whitespace=True,
+        validators=[max_chars_validator("MAX_QUOTE_CHARS", "Quote")],
+    )
     include_library = serializers.BooleanField(required=False, default=True)
+    save_clip = serializers.BooleanField(required=False, default=True)
+    include_history = serializers.BooleanField(required=False, default=True)
+    history_limit = serializers.IntegerField(required=False, default=5, min_value=0)
+    history = serializers.ListField(
+        child=EphemeralHistoryTurnSerializer(),
+        required=False,
+        default=list,
+        max_length=MAX_HISTORY_LIMIT,
+    )
+    stream = serializers.BooleanField(required=False, default=False)
 
+    def _has_web_clip_id(self) -> bool:
+        raw = getattr(self, "initial_data", None)
+        return isinstance(raw, dict) and raw.get("web_clip_id") not in (None, "")
 
-# Most AI conversation history ask_ai may put in a prompt (cost control).
-MAX_HISTORY_LIMIT = 10
+    def validate_url(self, value: str) -> str:
+        if not self._has_web_clip_id() and not (value or "").strip():
+            raise serializers.ValidationError("This field may not be blank.")
+        return value
+
+    def validate_title(self, value: str) -> str:
+        if not self._has_web_clip_id() and not (value or "").strip():
+            raise serializers.ValidationError("This field may not be blank.")
+        return value
+
+    def validate_content(self, value: str) -> str:
+        if not self._has_web_clip_id() and not (value or "").strip():
+            raise serializers.ValidationError("This field may not be blank.")
+        return value
+
+    def validate_folder(self, folder):
+        if folder is None:
+            return None
+        request = self.context.get("request")
+        if request and folder.owner_id == request.user.id:
+            return folder
+        raise serializers.ValidationError("You don't have permission to place this article in that folder.")
+
+    def validate_history_limit(self, value: int) -> int:
+        return min(value, MAX_HISTORY_LIMIT)
+
+    def validate(self, attrs):
+        if attrs.get("web_clip_id") is None:
+            errors = {}
+            if not (attrs.get("url") or "").strip():
+                errors["url"] = ["This field may not be blank."]
+            if not (attrs.get("title") or "").strip():
+                errors["title"] = ["This field may not be blank."]
+            if not (attrs.get("content") or "").strip():
+                errors["content"] = ["This field may not be blank."]
+            if errors:
+                raise serializers.ValidationError(errors)
+        return _normalize_web_page_fields(attrs)
 
 
 class AskAISerializer(serializers.Serializer):

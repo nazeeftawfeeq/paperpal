@@ -26,7 +26,7 @@ from django.db import DEFAULT_DB_ALIAS, connections, transaction
 from django.db.models import Case, IntegerField, Q, QuerySet, Value, When
 from pgvector.django import CosineDistance
 
-from ..models import DocumentChunk, DocumentShare
+from ..models import DocumentChunk, DocumentShare, WebClipChunk, WebClipShare
 from . import llm
 
 logger = logging.getLogger(__name__)
@@ -117,6 +117,15 @@ def library_chunks(user) -> QuerySet:
     if shared_ids:
         visible |= Q(document_id__in=shared_ids)
     return DocumentChunk.objects.filter(visible, document__has_embeddings=True)
+
+
+def library_web_clip_chunks(user) -> QuerySet:
+    """Embedded chunks of every article (web clip) the user owns or that is shared with them directly."""
+    shared_ids = list(WebClipShare.objects.filter(user=user).values_list("web_clip_id", flat=True))
+    visible = Q(web_clip__owner=user)
+    if shared_ids:
+        visible |= Q(web_clip_id__in=shared_ids)
+    return WebClipChunk.objects.filter(visible, web_clip__has_embeddings=True)
 
 
 # Standard Reciprocal Rank Fusion constant (Cormack et al.).
@@ -403,11 +412,17 @@ def strip_citations(text: str) -> str:
 
 
 def format_history(conversations: Iterable[Any]) -> str:
-    """'User: ... / AI: ...' lines for AIConversation rows, oldest first, without citation marks."""
+    """'User: ... / AI: ...' lines for AIConversation rows or {user_question, ai_response} dicts, oldest first."""
     lines = []
     for conv in conversations:
-        lines.append(f"User: {conv.user_question}")
-        lines.append(f"AI: {strip_citations(conv.ai_response)}")
+        if isinstance(conv, dict):
+            q = conv.get("user_question", "")
+            a = conv.get("ai_response", "")
+        else:
+            q = conv.user_question
+            a = conv.ai_response
+        lines.append(f"User: {q}")
+        lines.append(f"AI: {strip_citations(a)}")
     return "\n".join(lines)
 
 
@@ -490,20 +505,33 @@ def build_page_messages(
     content: str,
     question: str,
     related: Sequence[RetrievedChunk] = (),
+    history: str = "",
+    quote: str = "",
 ) -> list[dict]:
-    """Messages for answering ``question`` about a web page, with related library documents."""
+    """Messages for answering ``question`` about a web article/page, with related library documents."""
     system_prompt = (
         "You are a helpful research assistant. "
-        "Answer the user's question based on the provided content."
+        "Answer the user's question based on the provided content and any related papers from their library.\n"
+        "- Be concise, accurate, and grounded in the provided text.\n"
+        "- If the answer cannot be found in the content, say so clearly.\n"
+        "- Format the answer in Markdown: short paragraphs, lists where they help, **bold** for key terms, "
+        "a table only for comparisons, and no headings in a short answer."
     )
-    context = f"Content from {title} ({url}):\n{content[:PAGE_CONTEXT_CHARS]}"
+    parts = [f"Content from {title} ({url}):\n{content[:PAGE_CONTEXT_CHARS]}"]
     if related:
         lines = [f"- {chunk.document_title}: {chunk.text[:EXCERPT_CHARS]}" for chunk in related]
-        context += "\n\nRelated documents from user's library:\n" + "\n".join(lines)
+        parts.append("Related documents from user's library:\n" + "\n".join(lines))
+    if history:
+        parts.append(f"Previous conversation with this user:\n{history}")
+    if quote:
+        parts.append(
+            f'The reader selected this passage and is asking about it:\n"""\n{quote}\n"""'
+        )
+    parts.append(f"Question: {question}")
 
     return [
         {"role": "system", "content": system_prompt},
-        {"role": "user", "content": f"{context}\n\nQuestion: {question}"},
+        {"role": "user", "content": "\n\n".join(parts)},
     ]
 
 

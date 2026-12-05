@@ -77,7 +77,7 @@ const LIBRARY_QUOTAS: ReadonlyArray<{ key: QuotaName; label: string }> = [
 const DAILY_QUOTAS: ReadonlyArray<{ key: QuotaName; label: string }> = [
   { key: "ai_questions", label: "AI questions" },
   { key: "voice", label: "Voice questions" },
-  { key: "clips", label: "Web clips" },
+  { key: "clips", label: "Articles" },
 ];
 
 function QuotaRow({ label, quota }: { label: string; quota: QuotaUsage }) {
@@ -568,7 +568,7 @@ export function SettingsModal({
               </DialogTitle>
               <DialogDescription>
                 This permanently deletes your account, all uploaded PDFs, folders, annotations,
-                comments, private notebooks, web clips, and Chrome extension connections. This
+                comments, private notebooks, saved articles, and Chrome extension connections. This
                 action cannot be undone.
               </DialogDescription>
             </DialogHeader>

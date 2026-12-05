@@ -1,4 +1,4 @@
-import type { IndexDocument, IndexFolder, LibraryIndex } from "../../lib/api";
+import type { IndexDocument, IndexFolder, IndexWebClip, LibraryIndex } from "../../lib/api";
 
 export type OptimisticDocPatch = Partial<IndexDocument>;
 
@@ -109,19 +109,54 @@ function patchFolderInIndex(
   return changed ? { ...index, folders } : index;
 }
 
+function patchClipInIndex(
+  index: LibraryIndex,
+  clipId: number,
+  entries: ReadonlyArray<[keyof IndexWebClip, IndexWebClip[keyof IndexWebClip]]>,
+): LibraryIndex {
+  const clips = index.web_clips ?? [];
+  if (entries.length === 0 || clips.length === 0) return index;
+  let changed = false;
+  const web_clips = clips.map((clip) => {
+    if (clip.id !== clipId) return clip;
+    let clipChanged = false;
+    for (const [field, value] of entries) {
+      if (!Object.is(clip[field], value)) {
+        clipChanged = true;
+        break;
+      }
+    }
+    if (!clipChanged) return clip;
+    changed = true;
+    const next: IndexWebClip = { ...clip };
+    for (const [field, value] of entries) {
+      (next as Record<keyof IndexWebClip, unknown>)[field] = value;
+    }
+    return next;
+  });
+  return changed ? { ...index, web_clips } : index;
+}
+
 function removeFromIndex(
   index: LibraryIndex,
   docSet: ReadonlySet<number> | null,
   folderSet: ReadonlySet<number> | null,
+  clipSet: ReadonlySet<number> | null,
 ): LibraryIndex {
   const nextDocs = docSet ? index.documents.filter((d) => !docSet.has(d.id)) : index.documents;
   const nextFolders = folderSet
     ? index.folders.filter((f) => !folderSet.has(f.id))
     : index.folders;
-  if (nextDocs.length === index.documents.length && nextFolders.length === index.folders.length) {
+  const curClips = index.web_clips ?? [];
+  const nextClips = clipSet ? curClips.filter((c) => !clipSet.has(c.id)) : curClips;
+  if (
+    nextDocs.length === index.documents.length &&
+    nextFolders.length === index.folders.length &&
+    nextClips.length === curClips.length
+  ) {
     return index;
   }
-  return { ...index, documents: nextDocs, folders: nextFolders };
+  return { ...index, documents: nextDocs, folders: nextFolders, web_clips: nextClips };
 }
 
 function pruneSettledOverlays(userId: number, fetchStartedAt: number): void {
@@ -298,18 +333,37 @@ export function patchCachedLibraryFolder(
   notifyListeners();
 }
 
-/** Remove deleted documents and/or folders from the cached index. */
+/** Immutably patch one article (`IndexWebClip`) in the cached index (instant return from `/article/:id`). */
+export function patchCachedLibraryClip(
+  userId: number,
+  clipId: number,
+  patch: Partial<IndexWebClip>,
+): void {
+  if (!cachedEntry || cachedEntry.userId !== userId) return;
+  const entries = definedEntries(patch);
+  if (entries.length === 0) return;
+
+  const nextBase = patchClipInIndex(cachedEntry.baseData, clipId, entries);
+  const nextData = patchClipInIndex(cachedEntry.data, clipId, entries);
+  if (nextBase === cachedEntry.baseData && nextData === cachedEntry.data) return;
+
+  cachedEntry = { ...cachedEntry, baseData: nextBase, data: nextData };
+  notifyListeners();
+}
+
+/** Remove deleted documents, folders, and/or articles from the cached index. */
 export function removeCachedLibraryItems(
   userId: number,
-  ids: { docIds?: readonly number[]; folderIds?: readonly number[] },
+  ids: { docIds?: readonly number[]; folderIds?: readonly number[]; clipIds?: readonly number[] },
 ): void {
   if (!cachedEntry || cachedEntry.userId !== userId) return;
   const docSet = ids.docIds?.length ? new Set(ids.docIds) : null;
   const folderSet = ids.folderIds?.length ? new Set(ids.folderIds) : null;
-  if (!docSet && !folderSet) return;
+  const clipSet = ids.clipIds?.length ? new Set(ids.clipIds) : null;
+  if (!docSet && !folderSet && !clipSet) return;
 
-  const nextBase = removeFromIndex(cachedEntry.baseData, docSet, folderSet);
-  const nextData = removeFromIndex(cachedEntry.data, docSet, folderSet);
+  const nextBase = removeFromIndex(cachedEntry.baseData, docSet, folderSet, clipSet);
+  const nextData = removeFromIndex(cachedEntry.data, docSet, folderSet, clipSet);
   if (nextBase === cachedEntry.baseData && nextData === cachedEntry.data) return;
 
   cachedEntry = { ...cachedEntry, baseData: nextBase, data: nextData };

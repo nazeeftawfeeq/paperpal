@@ -6,7 +6,7 @@
 import type { IndexFolder } from "../../lib/api";
 import type { LibraryRow } from "./types";
 
-/** Custom MIME type carrying `{ docs: number[], folders: number[] }` as JSON. */
+/** Custom MIME type carrying `{ docs: number[], folders: number[], clips?: number[] }` as JSON. */
 export const LIBRARY_DRAG_MIME = "application/x-paperpal-items";
 
 /** How long a drag must hover a collapsed folder before it expands. */
@@ -15,6 +15,7 @@ export const DRAG_AUTO_EXPAND_MS = 600;
 export interface DragPayload {
   docs: number[];
   folders: number[];
+  clips?: number[];
 }
 
 export type DropRejection =
@@ -31,6 +32,8 @@ export interface DropContext {
   foldersById: ReadonlyMap<number, Pick<IndexFolder, "id" | "parent" | "my_role">>;
   /** `document id -> folder id` (null at the root). */
   docFolderById: ReadonlyMap<number, number | null>;
+  /** `web clip (article) id -> folder id` (null at the root). */
+  clipFolderById?: ReadonlyMap<number, number | null>;
   /** The folder itself plus all its descendants. */
   descendantFolderIds: (folderId: number) => ReadonlySet<number>;
 }
@@ -43,20 +46,31 @@ function isPositiveIdList(value: unknown): value is number[] {
 }
 
 export function encodeDragPayload(payload: DragPayload): string {
-  return JSON.stringify({ docs: payload.docs, folders: payload.folders });
+  const clips = payload.clips ?? [];
+  return clips.length > 0
+    ? JSON.stringify({ docs: payload.docs, folders: payload.folders, clips })
+    : JSON.stringify({ docs: payload.docs, folders: payload.folders });
 }
 
 /** Parses a dropped payload, returning null for anything malformed or empty. */
 export function decodeDragPayload(raw: string | null | undefined): DragPayload | null {
   if (!raw) return null;
   try {
-    const parsed = JSON.parse(raw) as { docs?: unknown; folders?: unknown } | null;
+    const parsed = JSON.parse(raw) as { docs?: unknown; folders?: unknown; clips?: unknown } | null;
     if (!parsed || typeof parsed !== "object") return null;
     const docs = parsed.docs ?? [];
     const folders = parsed.folders ?? [];
-    if (!isPositiveIdList(docs) || !isPositiveIdList(folders)) return null;
-    if (docs.length === 0 && folders.length === 0) return null;
-    return { docs: [...new Set(docs)], folders: [...new Set(folders)] };
+    const clips = parsed.clips ?? [];
+    if (!isPositiveIdList(docs) || !isPositiveIdList(folders) || !isPositiveIdList(clips)) {
+      return null;
+    }
+    if (docs.length === 0 && folders.length === 0 && clips.length === 0) return null;
+    const result: DragPayload = {
+      docs: [...new Set(docs)],
+      folders: [...new Set(folders)],
+    };
+    if (clips.length > 0) result.clips = [...new Set(clips)];
+    return result;
   } catch {
     return null;
   }
@@ -64,8 +78,8 @@ export function decodeDragPayload(raw: string | null | undefined): DragPayload |
 
 /**
  * The items a drag that starts on `key` carries: the whole current selection when the row is
- * selected, otherwise that row alone. Only the user's own papers and folders can move, so
- * shared items and web clips are dropped; returns null when nothing movable remains.
+ * selected, otherwise that row alone. Only the user's own papers, articles, and folders can move,
+ * so shared items are dropped; returns null when nothing movable remains.
  */
 export function dragPayloadForRow(
   key: string,
@@ -75,14 +89,16 @@ export function dragPayloadForRow(
   const keys = selectedKeys.has(key) ? [...selectedKeys] : [key];
   const docs: number[] = [];
   const folders: number[] = [];
+  const clips: number[] = [];
   for (const k of keys) {
     const row = rowByKey.get(k);
     if (!row) continue;
     if (row.kind === "doc" && row.doc.my_role === "owner") docs.push(row.doc.id);
     else if (row.kind === "folder" && row.folder.my_role === "owner") folders.push(row.folder.id);
+    else if (row.kind === "webclip" && row.clip.my_role === "owner") clips.push(row.clip.id);
   }
-  if (docs.length === 0 && folders.length === 0) return null;
-  return { docs, folders };
+  if (docs.length === 0 && folders.length === 0 && clips.length === 0) return null;
+  return clips.length > 0 ? { docs, folders, clips } : { docs, folders };
 }
 
 /**
@@ -95,7 +111,10 @@ export function dropRejection(
   destFolderId: number | null,
   ctx: DropContext,
 ): DropRejection | null {
-  if (!payload || (payload.docs.length === 0 && payload.folders.length === 0)) return "empty";
+  const clips = payload?.clips ?? [];
+  if (!payload || (payload.docs.length === 0 && payload.folders.length === 0 && clips.length === 0)) {
+    return "empty";
+  }
 
   if (destFolderId !== null) {
     const dest = ctx.foldersById.get(destFolderId);
@@ -113,13 +132,21 @@ export function dropRejection(
   const folderMoves = payload.folders.some(
     (id) => (ctx.foldersById.get(id)?.parent ?? null) !== destFolderId,
   );
-  return docMoves || folderMoves ? null : "already-here";
+  const clipMoves = clips.some(
+    (id) => (ctx.clipFolderById?.get(id) ?? null) !== destFolderId,
+  );
+  return docMoves || folderMoves || clipMoves ? null : "already-here";
 }
 
-/** Text for the drag badge: "Moving 1 paper", "Moving 1 folder", "Moving 3 items". */
+/** Text for the drag badge: "Moving 1 paper", "Moving 1 article", "Moving 1 folder", "Moving 3 items". */
 export function dragBadgeLabel(payload: DragPayload): string {
-  const total = payload.docs.length + payload.folders.length;
-  if (total === 1) return payload.folders.length === 1 ? "Moving 1 folder" : "Moving 1 paper";
+  const clipsCount = payload.clips?.length ?? 0;
+  const total = payload.docs.length + payload.folders.length + clipsCount;
+  if (total === 1) {
+    if (payload.folders.length === 1) return "Moving 1 folder";
+    if (clipsCount === 1) return "Moving 1 article";
+    return "Moving 1 paper";
+  }
   return `Moving ${total} items`;
 }
 

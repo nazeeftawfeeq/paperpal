@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
-import type { IndexDocument, IndexFolder, LibraryIndex } from "../../lib/api";
+import type { IndexDocument, IndexFolder, IndexWebClip, LibraryIndex } from "../../lib/api";
 import {
   buildFolderTrees,
   findHighlightRanges,
   folderAncestors,
   folderPathLabel,
+  isClipNeedsAttention,
   isInProgressReading,
   isNeedsAttention,
   isStuckProcessing,
@@ -15,6 +16,7 @@ import {
   searchIndex,
   selectContinueReading,
   selectViewItems,
+  sortContentRows,
   sortRows,
   STUCK_PROCESSING_MS,
 } from "./libraryIndex";
@@ -413,7 +415,7 @@ describe("parseLibraryRoute, libraryRoutePath & libraryRouteLabel", () => {
     expect(parseLibraryRoute("/library/recent")).toEqual({ kind: "recent" });
     expect(parseLibraryRoute("/library/reading")).toEqual({ kind: "reading" });
     expect(parseLibraryRoute("/library/attention")).toEqual({ kind: "attention" });
-    expect(parseLibraryRoute("/library/clips")).toEqual({ kind: "clips" });
+    expect(parseLibraryRoute("/library/clips")).toEqual({ kind: "library" });
     expect(parseLibraryRoute("/library/unknown")).toEqual({ kind: "library" });
 
     expect(libraryRoutePath({ kind: "library" })).toBe("/library");
@@ -422,11 +424,130 @@ describe("parseLibraryRoute, libraryRoutePath & libraryRouteLabel", () => {
     expect(libraryRoutePath({ kind: "recent" })).toBe("/library/recent");
     expect(libraryRoutePath({ kind: "reading" })).toBe("/library/reading");
     expect(libraryRoutePath({ kind: "attention" })).toBe("/library/attention");
-    expect(libraryRoutePath({ kind: "clips" })).toBe("/library/clips");
 
     expect(libraryRouteLabel({ kind: "recent" })).toBe("Recently added");
     expect(libraryRouteLabel({ kind: "reading" })).toBe("Continue reading");
     expect(libraryRouteLabel({ kind: "attention" })).toBe("Needs attention");
-    expect(libraryRouteLabel({ kind: "clips" })).toBe("Web Clips");
+  });
+});
+
+function makeClip(overrides: Partial<IndexWebClip> & { id: number; title: string }): IndexWebClip {
+  return {
+    url: `https://example.com/article-${overrides.id}`,
+    domain: "example.com",
+    site_name: "Example",
+    author: "",
+    published_date: "",
+    excerpt: "",
+    reading_time_minutes: 5,
+    folder: null,
+    created_at: "2026-11-26T10:00:00Z",
+    my_role: "owner",
+    is_shared: false,
+    owner_name: null,
+    processing_status: "completed",
+    has_embeddings: true,
+    ...overrides,
+  };
+}
+
+describe("articles (web_clips) in libraryIndex", () => {
+  const fOwned = makeFolder({ id: 10, name: "Reading List" });
+  const fSub = makeFolder({ id: 11, name: "Sub", parent: 10 });
+  const fShared = makeFolder({ id: 20, name: "Lab Shared", my_role: "viewer", is_shared: true });
+
+  const cRoot = makeClip({ id: 101, title: "Root Article", folder: null, created_at: "2026-11-28T10:00:00Z" });
+  const cInFolder = makeClip({
+    id: 102,
+    title: "Transformer Interpretability",
+    author: "Ada Lovelace",
+    site_name: "Distill",
+    published_date: "2024-05-01",
+    folder: 10,
+    created_at: "2026-11-27T10:00:00Z",
+  });
+  const cInSub = makeClip({ id: 103, title: "Subfolder Essay", folder: 11, created_at: "2026-11-26T10:00:00Z" });
+  const cFailed = makeClip({
+    id: 104,
+    title: "Broken Clip",
+    folder: 10,
+    processing_status: "failed",
+    has_embeddings: false,
+  });
+  const cShared = makeClip({
+    id: 105,
+    title: "Shared Blog Post",
+    folder: null,
+    my_role: "viewer",
+    is_shared: true,
+    owner_name: "Sam",
+  });
+
+  const index: LibraryIndex = {
+    generated_at: "2026-11-30T18:00:00Z",
+    folders: [fOwned, fSub, fShared],
+    documents: [
+      makeDoc({
+        id: 1,
+        title: "Alpha Paper",
+        publication_year: 2025,
+        folder: 10,
+        created_at: "2026-11-29T10:00:00Z",
+      }),
+    ],
+    web_clips: [cRoot, cInFolder, cInSub, cFailed, cShared],
+  };
+
+  it("includes articles in folder direct & subtree counts", () => {
+    const trees = buildFolderTrees(index.folders, index.documents, index.web_clips);
+    // fOwned has 1 doc + 2 direct clips (102, 104) = 3 direct, plus 1 clip in fSub = 4 total
+    expect(trees.nodeById.get(10)?.directDocCount).toBe(3);
+    expect(trees.nodeById.get(10)?.totalDocCount).toBe(4);
+    expect(trees.nodeById.get(11)?.directDocCount).toBe(1);
+    expect(trees.nodeById.get(11)?.totalDocCount).toBe(1);
+  });
+
+  it("selects articles for library root, folders, subfolders, shared, recent, and attention views", () => {
+    const trees = buildFolderTrees(index.folders, index.documents, index.web_clips);
+
+    expect(selectViewItems(index, { kind: "library" }, { trees, nowMs: NOW }).webClips.map((c) => c.id)).toEqual([101]);
+    expect(
+      selectViewItems(index, { kind: "library" }, { trees, includeSubfolders: true, nowMs: NOW }).webClips.map((c) => c.id),
+    ).toEqual([101, 102, 103, 104]);
+
+    expect(
+      selectViewItems(index, { kind: "folder", folderId: 10 }, { trees, nowMs: NOW }).webClips.map((c) => c.id),
+    ).toEqual([102, 104]);
+    expect(
+      selectViewItems(index, { kind: "folder", folderId: 10 }, { trees, includeSubfolders: true, nowMs: NOW }).webClips.map(
+        (c) => c.id,
+      ),
+    ).toEqual([102, 103, 104]);
+
+    expect(selectViewItems(index, { kind: "shared" }, { trees, nowMs: NOW }).webClips.map((c) => c.id)).toEqual([105]);
+    expect(selectViewItems(index, { kind: "attention" }, { trees, nowMs: NOW }).webClips.map((c) => c.id)).toEqual([104]);
+    expect(selectViewItems(index, { kind: "reading" }, { trees, nowMs: NOW }).webClips).toEqual([]);
+    expect(isClipNeedsAttention(cFailed)).toBe(true);
+    expect(isClipNeedsAttention(cRoot)).toBe(false);
+  });
+
+  it("searches articles by title, author, site_name and respects folder subtree scope", () => {
+    const trees = buildFolderTrees(index.folders, index.documents, index.web_clips);
+    const all = searchIndex(index, "distill lovelace");
+    expect(all.webClips.map((m) => m.clip.id)).toEqual([102]);
+    expect(all.webClips[0].authorRanges).toEqual([[4, 12]]);
+
+    const scoped = searchIndex(index, "root", trees.descendantFolderIds(10));
+    expect(scoped.webClips).toEqual([]);
+    const scopedSub = searchIndex(index, "essay", trees.descendantFolderIds(10));
+    expect(scopedSub.webClips.map((m) => m.clip.id)).toEqual([103]);
+  });
+
+  it("interleaves papers and articles cleanly in sortContentRows", () => {
+    const rows = sortContentRows(index.documents, [cInFolder], "-year");
+    expect(rows.map((r) => (r.kind === "doc" ? `d:${r.doc.id}` : `c:${r.clip.id}`))).toEqual(["d:1", "c:102"]);
+
+    const byTitle = sortContentRows(index.documents, [cInFolder], "title");
+    expect(byTitle.map((r) => (r.kind === "doc" ? `d:${r.doc.id}` : `c:${r.clip.id}`))).toEqual(["d:1", "c:102"]);
   });
 });
