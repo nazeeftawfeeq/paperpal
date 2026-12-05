@@ -163,6 +163,19 @@ function defaultMessageForStatus(status: number, code: ApiErrorCode): string {
   }
 }
 
+function firstFieldError(data: Record<string, unknown> | undefined): string | undefined {
+  if (!data) return undefined;
+  for (const [key, value] of Object.entries(data)) {
+    if (key === 'code' || key === 'status') continue;
+    if (typeof value === 'string' && value.trim()) return value.trim();
+    if (Array.isArray(value)) {
+      const first = value.find((item) => typeof item === 'string' && item.trim());
+      if (typeof first === 'string') return first.trim();
+    }
+  }
+  return undefined;
+}
+
 export async function parseErrorResponse(response: Response): Promise<ApiError> {
   const status = response.status;
   let data: Record<string, unknown> | undefined;
@@ -191,6 +204,7 @@ export async function parseErrorResponse(response: Response): Promise<ApiError> 
   const rawDetail =
     (typeof data?.detail === 'string' && data.detail.trim()) ||
     (typeof data?.error === 'string' && data.error.trim()) ||
+    firstFieldError(data) ||
     defaultMessageForStatus(status, code);
 
   const retryHeader = parseRetryAfter(response.headers.get('Retry-After'));

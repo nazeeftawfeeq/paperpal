@@ -508,20 +508,28 @@ export function AskTab({
     );
   }
 
-  // Direct PDF tab state (Chrome PDF viewer has no DOM text to scrape)
-  if (pageData?.pageKind === 'direct_pdf' && !pageData.content) {
+  // Direct PDF or HTML-wrapped PDF viewer tab with no readable HTML prose to scrape
+  const hasReadableContent = Boolean(pageData?.content && pageData.content.trim().length >= 40);
+  const isPdfViewerWithoutText =
+    Boolean(pageData) &&
+    !ownedArticleId &&
+    !hasReadableContent &&
+    (pageData!.pageKind === 'direct_pdf' ||
+      (pageData!.pageKind === 'academic_paper' && Boolean(pageData!.pdfUrl)));
+
+  if (isPdfViewerWithoutText) {
     const savedDoc = duplicate?.kind === 'document' ? duplicate : null;
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
         <FileText className="size-6 text-primary/70" aria-hidden="true" />
         <div className="space-y-1">
           <p className="text-xs font-medium text-foreground">
-            {savedDoc ? 'This PDF is in your library' : 'Import this PDF to chat with it'}
+            {savedDoc ? 'This PDF is in your library' : 'Save this PDF to chat with it'}
           </p>
           <p className="text-[11.5px] leading-relaxed text-muted-foreground">
             {savedDoc
               ? 'Open it in PaperPal’s PDF viewer for page-cited RAG chat, annotations, and private notes.'
-              : 'Chrome’s built-in PDF viewer doesn’t expose page text. Import it into PaperPal to read, annotate, and ask AI with citations.'}
+              : 'Embedded PDF viewers don’t expose page text to extensions. Save this PDF into PaperPal to read, annotate, and ask AI with citations.'}
           </p>
         </div>
         {savedDoc ? (
@@ -540,9 +548,32 @@ export function AskTab({
             className="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground hover:opacity-90"
           >
             <FileDown className="size-3.5" aria-hidden="true" />
-            <span>Import PDF</span>
+            <span>{pageData!.pageKind === 'direct_pdf' ? 'Import PDF' : 'Save PDF'}</span>
           </button>
         )}
+      </div>
+    );
+  }
+
+  // Empty non-PDF page with no extractable text (e.g. canvas/image-only pages)
+  if (pageData && !ownedArticleId && !pageData.content.trim()) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
+        <Sparkles className="size-6 text-muted-foreground/60" aria-hidden="true" />
+        <div className="space-y-1">
+          <p className="text-xs font-medium text-foreground">No readable text on this page</p>
+          <p className="text-[11.5px] leading-relaxed text-muted-foreground">
+            Open an article, abstract page, or saved paper to chat with its content—or search your
+            library instead.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onSwitchToLibrary}
+          className="inline-flex h-7 items-center rounded-md border border-border bg-secondary px-3 text-xs font-medium text-secondary-foreground hover:bg-accent"
+        >
+          Go to Library
+        </button>
       </div>
     );
   }
