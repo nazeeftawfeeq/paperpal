@@ -7,7 +7,10 @@
  *
  * Never mutates the live DOM.
  */
-import { extractPageMetadata } from '../extract/academicMeta';
+import {
+  extractEmbeddedPdfUrlFromHtml,
+  extractPageMetadata,
+} from '../extract/academicMeta';
 import { classifyPage, collectProseSignals } from '../extract/pageClassifier';
 import { extractReadableContent } from '../extract/readability';
 import { getAllowedWebOrigins } from '../shared/config';
@@ -72,11 +75,14 @@ function filenameFromContentDisposition(header: string | null): string | undefin
 
 /**
  * Fetch a PDF in the host page's authenticated browser context (`credentials: 'include'`),
- * validating the `%PDF-` magic header and maximum byte size.
+ * validating the `%PDF-` magic header and maximum byte size. If the response is a publisher
+ * HTML PDF-viewer wrapper (e.g. Wiley `/doi/pdf/` or IEEE `stamp.jsp`), follows the embedded
+ * PDF URL once (`depth = 1`).
  */
 export async function fetchPdfInTab(
   pdfUrl: string,
-  maxBytes: number
+  maxBytes: number,
+  depth = 0
 ): Promise<MessageResponse<TabPdfFetchResult>> {
   try {
     const response = await fetch(pdfUrl, {
@@ -114,6 +120,15 @@ export async function fetchPdfInTab(
 
     const bytes = new Uint8Array(buffer);
     if (!hasPdfMagicHeader(bytes)) {
+      if (depth === 0) {
+        const htmlSnippet = new TextDecoder('utf-8', { fatal: false }).decode(
+          bytes.subarray(0, 65_536)
+        );
+        const embeddedUrl = extractEmbeddedPdfUrlFromHtml(htmlSnippet, response.url || pdfUrl);
+        if (embeddedUrl) {
+          return fetchPdfInTab(embeddedUrl, maxBytes, 1);
+        }
+      }
       return {
         success: false,
         code: 'not_pdf',

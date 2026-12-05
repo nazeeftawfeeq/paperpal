@@ -361,8 +361,129 @@ function dedupeAuthors(authors: string[]): string[] {
 }
 
 /**
- * Resolve the direct PDF URL for an academic paper page from Highwire Press metadata,
- * deterministic platform rules, or DOM PDF links.
+ * Rewrite known publisher HTML-wrapper PDF URLs (e.g. Wiley `/doi/pdf/` or `/doi/epdf/`)
+ * into their actual raw PDF stream URL (`/doi/pdfdirect/...`).
+ */
+export function rewriteKnownWrapperPdfUrl(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    if (host === 'onlinelibrary.wiley.com' || host.endsWith('.onlinelibrary.wiley.com')) {
+      const match = /^\/doi\/(?:pdf|epdf|abs|full)\/(10\.[^?#]+)/i.exec(parsed.pathname);
+      if (match) {
+        return `${parsed.origin}/doi/pdfdirect/${match[1]}?download=true`;
+      }
+    }
+  } catch {
+    // Keep original URL on parse error
+  }
+  return rawUrl;
+}
+
+const EMBEDDED_PDF_URL_HINT =
+  /(?:\.pdf(?:$|[?#])|\/pdfdirect\/|\/getPDF|\/stampPDF|\/pdf\/|[?&]download=true|[?&]format=pdf)/i;
+
+const ANTI_BOT_HTML_SIGNAL =
+  /(?:cf-turnstile|challenge-platform|cdn-cgi\/challenge|g-recaptcha|h-captcha|just a moment\.\.\.)/i;
+
+function decodeHtmlAttr(raw: string): string {
+  return raw
+    .replace(/&amp;/gi, '&')
+    .replace(/&#38;/g, '&')
+    .replace(/&quot;/gi, '"')
+    .trim();
+}
+
+/**
+ * Inspect the live DOM for an embedded PDF viewer (`<embed type="application/pdf">`,
+ * `<object type="application/pdf">`, `<iframe src="...pdf...">`, or Wiley `pdfdirect` links).
+ */
+export function findEmbeddedPdfUrlInDom(doc: Document, baseUrl: string): string | null {
+  const embed = doc.querySelector<HTMLEmbedElement>('embed[type*="pdf" i][src]');
+  const embedUrl = resolveHttpUrl(embed?.getAttribute('src'), baseUrl);
+  if (embedUrl) return rewriteKnownWrapperPdfUrl(embedUrl);
+
+  const obj = doc.querySelector<HTMLObjectElement>('object[type*="pdf" i][data]');
+  const objUrl = resolveHttpUrl(obj?.getAttribute('data'), baseUrl);
+  if (objUrl) return rewriteKnownWrapperPdfUrl(objUrl);
+
+  const iframes = doc.querySelectorAll<HTMLIFrameElement>('iframe[src]');
+  for (let i = 0; i < iframes.length; i += 1) {
+    const src = resolveHttpUrl(iframes[i].getAttribute('src'), baseUrl);
+    if (src && src !== baseUrl && EMBEDDED_PDF_URL_HINT.test(src)) {
+      return rewriteKnownWrapperPdfUrl(src);
+    }
+  }
+
+  const pdfDirectLink = doc.querySelector<HTMLAnchorElement>('a[href*="/doi/pdfdirect/"]');
+  const directUrl = resolveHttpUrl(pdfDirectLink?.getAttribute('href'), baseUrl);
+  if (directUrl) return directUrl;
+
+  return null;
+}
+
+/**
+ * Pure (DOMParser-free, safe in MV3 Service Workers) 1-hop extractor for publisher HTML
+ * PDF-viewer wrapper pages (e.g. Wiley `/doi/pdf/` embedding `/doi/pdfdirect/`, IEEE `stamp.jsp`).
+ * Refuses to follow anti-bot / CAPTCHA challenge pages.
+ */
+export function extractEmbeddedPdfUrlFromHtml(html: string, baseUrl: string): string | null {
+  if (!html || !baseUrl) return null;
+  const snippet = html.slice(0, 65_536);
+  if (ANTI_BOT_HTML_SIGNAL.test(snippet)) return null;
+
+  const tryResolve = (rawAttr: string | undefined): string | null => {
+    if (!rawAttr) return null;
+    const resolved = resolveHttpUrl(decodeHtmlAttr(rawAttr), baseUrl);
+    if (!resolved) return null;
+    const rewritten = rewriteKnownWrapperPdfUrl(resolved);
+    return rewritten !== baseUrl ? rewritten : null;
+  };
+
+  // 1. <embed ... type="application/pdf" ... src="..."> (any attribute order)
+  const embedTags = snippet.match(/<embed\b[^>]*>/gi) ?? [];
+  for (const tag of embedTags) {
+    if (!/type\s*=\s*["'][^"']*application\/pdf[^"']*["']/i.test(tag)) continue;
+    const srcMatch = /\bsrc\s*=\s*["']([^"']+)["']/i.exec(tag);
+    const resolved = tryResolve(srcMatch?.[1]);
+    if (resolved) return resolved;
+  }
+
+  // 2. <object ... type="application/pdf" ... data="...">
+  const objectTags = snippet.match(/<object\b[^>]*>/gi) ?? [];
+  for (const tag of objectTags) {
+    if (!/type\s*=\s*["'][^"']*application\/pdf[^"']*["']/i.test(tag)) continue;
+    const dataMatch = /\bdata\s*=\s*["']([^"']+)["']/i.exec(tag);
+    const resolved = tryResolve(dataMatch?.[1]);
+    if (resolved) return resolved;
+  }
+
+  // 3. <iframe ... src="..."> pointing to a PDF stream
+  const iframeTags = snippet.match(/<iframe\b[^>]*>/gi) ?? [];
+  for (const tag of iframeTags) {
+    const srcMatch = /\bsrc\s*=\s*["']([^"']+)["']/i.exec(tag);
+    const resolved = tryResolve(srcMatch?.[1]);
+    if (resolved && EMBEDDED_PDF_URL_HINT.test(resolved)) {
+      return resolved;
+    }
+  }
+
+  // 4. <meta http-equiv="refresh" content="0;url=..."> pointing to a PDF stream
+  const metaTags = snippet.match(/<meta\b[^>]*http-equiv\s*=\s*["']?refresh["']?[^>]*>/gi) ?? [];
+  for (const tag of metaTags) {
+    const urlMatch = /url\s*=\s*([^"';\s>]+)/i.exec(tag);
+    const resolved = tryResolve(urlMatch?.[1]);
+    if (resolved && EMBEDDED_PDF_URL_HINT.test(resolved)) {
+      return resolved;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Resolve the direct PDF URL for an academic paper page from embedded PDF viewers,
+ * Highwire Press metadata, deterministic platform rules, or DOM PDF links.
  */
 export function resolveAcademicPdfUrl(
   url: string,
@@ -374,9 +495,13 @@ export function resolveAcademicPdfUrl(
     return url;
   }
 
-  // 2. Explicit Highwire Press `citation_pdf_url`
+  // 2. Already on an HTML PDF viewer wrapper page (e.g. Wiley /doi/pdf/, IEEE stamp.jsp)
+  const fromEmbedded = findEmbeddedPdfUrlInDom(doc, url);
+  if (fromEmbedded) return fromEmbedded;
+
+  // 3. Explicit Highwire Press `citation_pdf_url` (rewriting known HTML wrappers like Wiley)
   const fromMeta = resolveHttpUrl(citationPdfUrl, url);
-  if (fromMeta) return fromMeta;
+  if (fromMeta) return rewriteKnownWrapperPdfUrl(fromMeta);
 
   let parsed: URL;
   try {
@@ -386,6 +511,14 @@ export function resolveAcademicPdfUrl(
   }
   const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
   const path = parsed.pathname;
+
+  // 3b. Wiley Online Library (*.onlinelibrary.wiley.com)
+  if (host === 'onlinelibrary.wiley.com' || host.endsWith('.onlinelibrary.wiley.com')) {
+    const match = /^\/doi\/(?:pdfdirect|pdf|epdf|abs|full)\/(10\.[^?#]+)/i.exec(path);
+    if (match) {
+      return `${parsed.origin}/doi/pdfdirect/${match[1]}?download=true`;
+    }
+  }
 
   // 3. arXiv & ar5iv
   const arxivId = extractArxivIdFromUrl(url);

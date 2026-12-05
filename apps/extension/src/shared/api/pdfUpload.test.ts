@@ -111,6 +111,35 @@ describe('pdfUpload', () => {
     await expect(
       fetchPdfBytesWithCredentials('https://publisher.example/huge.pdf', 25)
     ).rejects.toBeInstanceOf(PdfCaptureError);
+
+    // 4. HTML PDF-viewer wrapper (e.g. Wiley /doi/pdf/ embedding /doi/pdfdirect/) -> 1-hop unwrap succeeds
+    fetchMock
+      .mockResolvedValueOnce(
+        new Response(
+          '<html><body><iframe src="/doi/pdfdirect/10.1049/htl2.12039?download=true"></iframe></body></html>',
+          { status: 200, headers: { 'Content-Type': 'text/html' } }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(VALID_PDF_BYTES, {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/pdf',
+            'Content-Disposition': 'inline; filename="htl2.12039.pdf"',
+          },
+        })
+      );
+
+    const unwrapped = await fetchPdfBytesWithCredentials(
+      'https://ietresearch.onlinelibrary.wiley.com/doi/pdf/10.1049/htl2.12039',
+      25
+    );
+    expect(hasPdfMagicHeader(unwrapped.bytes)).toBe(true);
+    expect(unwrapped.filename).toBe('htl2.12039.pdf');
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      'https://ietresearch.onlinelibrary.wiley.com/doi/pdfdirect/10.1049/htl2.12039?download=true',
+      expect.objectContaining({ credentials: 'include' })
+    );
   });
 
   it('uploads PDF bytes and polls processing_statuses until completed with openable check', async () => {
