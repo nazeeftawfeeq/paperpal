@@ -17,6 +17,12 @@ import {
 import { formatCitation } from '../../extract/citations';
 import { isApiError, libraryApi } from '../../shared/api/client';
 import { WEB_URL } from '../../shared/config';
+import {
+  findSemanticHighlightRanges,
+  semanticHighlightTokens,
+  semanticMatchTier,
+  type HighlightRange,
+} from '../../shared/semanticDisplay';
 import type {
   IndexDocument,
   IndexWebClip,
@@ -95,6 +101,47 @@ function parseTimestamp(iso: string | null | undefined): number {
   return Number.isNaN(ts) ? 0 : ts;
 }
 
+function HighlightedText({
+  text,
+  ranges,
+}: {
+  text: string;
+  ranges: readonly HighlightRange[];
+}) {
+  if (ranges.length === 0 || !text) return <>{text}</>;
+  const parts: Array<{ value: string; match: boolean; key: number }> = [];
+  let cursor = 0;
+  for (let i = 0; i < ranges.length; i += 1) {
+    const [start, end] = ranges[i];
+    if (start > cursor) {
+      parts.push({ value: text.slice(cursor, start), match: false, key: cursor });
+    }
+    if (end > start) {
+      parts.push({ value: text.slice(start, end), match: true, key: start });
+    }
+    cursor = Math.max(cursor, end);
+  }
+  if (cursor < text.length) {
+    parts.push({ value: text.slice(cursor), match: false, key: cursor });
+  }
+  return (
+    <>
+      {parts.map((part) =>
+        part.match ? (
+          <mark
+            key={`m-${part.key}`}
+            className="rounded-xs bg-primary/15 text-foreground"
+          >
+            {part.value}
+          </mark>
+        ) : (
+          <React.Fragment key={`t-${part.key}`}>{part.value}</React.Fragment>
+        ),
+      )}
+    </>
+  );
+}
+
 function toSemanticItems(data: SemanticSearchResponse): SemanticItem[] {
   const docs: SemanticItem[] = (data.documents ?? []).map((doc) => ({
     kind: 'document',
@@ -103,7 +150,8 @@ function toSemanticItems(data: SemanticSearchResponse): SemanticItem[] {
     subtitle: doc.author || '',
     similarityScore: doc.similarity_score,
     excerpt: doc.matching_chunks?.[0]?.text || '',
-    bestPage: doc.best_page,
+    // semantic_search returns 0-based page_number; convert to 1-based for display & ?page=N.
+    bestPage: doc.best_page != null ? doc.best_page + 1 : undefined,
   }));
 
   const articles: SemanticItem[] = (data.web_clips ?? []).map((entry) => {
@@ -139,6 +187,10 @@ export function LibraryTab({
   const [semanticResults, setSemanticResults] = useState<SemanticItem[]>([]);
   const [semanticLoading, setSemanticLoading] = useState(false);
   const [semanticError, setSemanticError] = useState<string | null>(null);
+  const semanticTokens = useMemo(
+    () => (semanticMode === 'query' ? semanticHighlightTokens(semanticLabel) : []),
+    [semanticMode, semanticLabel],
+  );
 
   const [citingKey, setCitingKey] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -577,6 +629,7 @@ export function LibraryTab({
               <div className="space-y-2">
                 {filteredSemanticResults.map((item) => {
                   const citeKey = `${item.kind === 'document' ? 'doc' : 'clip'}-${item.id}`;
+                  const matchTier = semanticMatchTier(item.similarityScore);
                   return (
                     <div
                       key={`${item.kind}-${item.id}`}
@@ -610,11 +663,17 @@ export function LibraryTab({
                           </span>
                           <div className="min-w-0">
                             <p className="line-clamp-2 text-xs font-medium leading-snug text-foreground">
-                              {item.title}
+                              <HighlightedText
+                                text={item.title}
+                                ranges={findSemanticHighlightRanges(item.title, semanticTokens)}
+                              />
                             </p>
                             {item.subtitle && (
                               <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
-                                {item.subtitle}
+                                <HighlightedText
+                                  text={item.subtitle}
+                                  ranges={findSemanticHighlightRanges(item.subtitle, semanticTokens)}
+                                />
                               </p>
                             )}
                           </div>
@@ -653,8 +712,16 @@ export function LibraryTab({
                       </div>
 
                       <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                        <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">
-                          {Math.round(item.similarityScore * 100)}% match
+                        <span
+                          className={
+                            matchTier.tier === 'strong'
+                              ? 'rounded border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary'
+                              : matchTier.tier === 'good'
+                                ? 'rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-foreground'
+                                : 'rounded border border-border px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground'
+                          }
+                        >
+                          {matchTier.label}
                         </span>
                         <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
                           {item.kind === 'document' ? 'Paper' : 'Article'}
@@ -668,7 +735,12 @@ export function LibraryTab({
 
                       {item.excerpt && (
                         <p className="mt-1.5 line-clamp-2 text-[11px] leading-relaxed text-muted-foreground">
-                          “{item.excerpt}”
+                          “
+                          <HighlightedText
+                            text={item.excerpt}
+                            ranges={findSemanticHighlightRanges(item.excerpt, semanticTokens)}
+                          />
+                          ”
                         </p>
                       )}
                     </div>

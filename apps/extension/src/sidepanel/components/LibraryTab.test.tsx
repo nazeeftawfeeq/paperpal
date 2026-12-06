@@ -201,12 +201,14 @@ describe('LibraryTab', () => {
     await waitFor(() => expect(semanticSpy).toHaveBeenCalledTimes(1));
     expect(semanticSpy.mock.calls[0][0]).toContain('Interactive Neural World Simulators');
 
-    expect(await screen.findByText('92% match')).toBeInTheDocument();
-    expect(screen.getByText('p. 4')).toBeInTheDocument();
+    expect(await screen.findByText('Strong match')).toBeInTheDocument();
+    expect(screen.getByText('Good match')).toBeInTheDocument();
+    // Backend semantic_search returns 0-based best_page (4 -> page 5).
+    expect(screen.getByText('p. 5')).toBeInTheDocument();
 
-    // Clicking semantic paper jumps to ?page=4
+    // Clicking semantic paper jumps to ?page=5
     fireEvent.click(screen.getByText('Diffusion Models Are Real-Time Game Engines'));
-    expect(mockChrome.tabs.create).toHaveBeenCalledWith({ url: `${WEB_URL}/doc/101?page=4` });
+    expect(mockChrome.tabs.create).toHaveBeenCalledWith({ url: `${WEB_URL}/doc/101?page=5` });
 
     // Clicking semantic article opens /article/202, external icon opens original URL
     fireEvent.click(screen.getByText('LLM Powered Autonomous Agents'));
@@ -218,5 +220,13 @@ describe('LibraryTab', () => {
     expect(mockChrome.tabs.create).toHaveBeenCalledWith({
       url: 'https://lilianweng.github.io/posts/2023-06-23-agent/',
     });
+
+    // Explicit query highlights matching terms in title/excerpt
+    const input = screen.getByLabelText('Search your library');
+    fireEvent.change(input, { target: { value: 'GameNGen' } });
+    fireEvent.submit(input.closest('form')!);
+    await waitFor(() => expect(semanticSpy).toHaveBeenCalledTimes(2));
+    const marks = document.querySelectorAll('mark');
+    expect(Array.from(marks).map((m) => m.textContent)).toContain('GameNGen');
   });
 });
