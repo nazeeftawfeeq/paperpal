@@ -90,6 +90,8 @@ export default function GuideOverlay() {
   const [signingOut, setSigningOut] = useState(false);
   const [contentWaitExpired, setContentWaitExpired] = useState(false);
   const [waitingForSearchAdvance, setWaitingForSearchAdvance] = useState(false);
+  const [searchCompletePending, setSearchCompletePending] = useState(false);
+  const [vanishing, setVanishing] = useState(false);
   const searchSubmitSeqRef = useRef<number>(0);
 
   // Smooth position glide only after the card has rendered at least once on the current route.
@@ -194,6 +196,49 @@ export default function GuideOverlay() {
     runtime.librarySemanticShowing,
     waitingForSearchAdvance,
   ]);
+
+  // New-User Library Beat 3 ("Search across every page"): once the user searches (either presses
+  // Enter for semantic search or types a non-empty filter query and pauses briefly), tick green,
+  // hold briefly so they see the confirmation, then smoothly fade out and complete the library tour.
+  useEffect(() => {
+    if (!overlayVisible || step?.id !== "new-lib-3-search") {
+      setSearchCompletePending(false);
+      setVanishing(false);
+      return;
+    }
+    return subscribeGuideEvents((event) => {
+      if (event === "search-submitted") {
+        markTaskCompleted("new-lib-3-search");
+        setSearchCompletePending(true);
+      }
+    });
+  }, [markTaskCompleted, overlayVisible, step?.id]);
+
+  useEffect(() => {
+    if (!overlayVisible || step?.id !== "new-lib-3-search" || searchCompletePending) return;
+    const trimmed = runtime.librarySearchQuery.trim();
+    if (!trimmed) return;
+    const timer = window.setTimeout(() => {
+      markTaskCompleted("new-lib-3-search");
+      setSearchCompletePending(true);
+    }, 700);
+    return () => window.clearTimeout(timer);
+  }, [markTaskCompleted, overlayVisible, runtime.librarySearchQuery, searchCompletePending, step?.id]);
+
+  useEffect(() => {
+    if (!overlayVisible || step?.id !== "new-lib-3-search" || !searchCompletePending) return;
+    let completeTimer: number | null = null;
+    const fadeTimer = window.setTimeout(() => {
+      setVanishing(true);
+      completeTimer = window.setTimeout(() => {
+        completeGuide();
+      }, 480);
+    }, 1350);
+    return () => {
+      window.clearTimeout(fadeTimer);
+      if (completeTimer !== null) window.clearTimeout(completeTimer);
+    };
+  }, [completeGuide, overlayVisible, searchCompletePending, step?.id]);
 
   const waitingForAutoPanelContent = Boolean(
     !isPhone &&
@@ -323,7 +368,7 @@ export default function GuideOverlay() {
   const handleBack = useCallback(() => {
     if (!step) return;
     runGuideProgrammatic(() => {
-      if (step.id === "demo-3-open") {
+      if (step.id === "demo-3-open" || step.id === "new-lib-3-search") {
         getGuideActions("library")?.clearSearch();
       } else if (step.id === "demo-2-search") {
         const lib = getGuideActions("library");
@@ -612,7 +657,10 @@ export default function GuideOverlay() {
       aria-hidden="true"
       data-testid="guide-spotlight"
       data-guide-target={target.key ?? undefined}
-      className="pp-guide-spotlight pointer-events-none fixed z-[1040] rounded-xl ring-2 ring-primary/85 animate-in fade-in-0 duration-150 motion-reduce:animate-none"
+      className={cn(
+        "pp-guide-spotlight pointer-events-none fixed z-[1040] rounded-xl ring-2 ring-primary/85 animate-in fade-in-0 duration-150 motion-reduce:animate-none transition-opacity",
+        vanishing && "opacity-0 duration-500",
+      )}
       style={{
         top: Math.max(2, target.rect.top - 4),
         left: Math.max(2, target.rect.left - 4),
@@ -775,9 +823,11 @@ export default function GuideOverlay() {
           data-guide-track={activeTrack}
           data-guide-step={step.id}
           data-guide-dock={dockTop ? "top" : "bottom"}
+          data-guide-vanishing={vanishing ? "true" : undefined}
           className={cn(
-            "fixed inset-x-2 z-[1050] overflow-hidden rounded-2xl animate-in fade-in-0 duration-150 motion-reduce:animate-none",
+            "fixed inset-x-2 z-[1050] overflow-hidden rounded-2xl animate-in fade-in-0 duration-150 motion-reduce:animate-none transition-all",
             CARD_SURFACE_CLASS,
+            vanishing && "pointer-events-none translate-y-1 opacity-0 duration-500 ease-out",
             bodyExpanded && "max-h-[60dvh] overflow-y-auto",
             !dockTop &&
               (onViewer
@@ -909,10 +959,12 @@ export default function GuideOverlay() {
         data-testid="guide-card"
         data-guide-track={activeTrack}
         data-guide-step={step.id}
+        data-guide-vanishing={vanishing ? "true" : undefined}
         className={cn(
           "fixed z-[1050] w-[348px] max-w-[calc(100vw-2rem)] rounded-2xl animate-in fade-in-0 duration-150 motion-reduce:animate-none",
           CARD_SURFACE_CLASS,
-          glideEnabled && "transition-[top,left] duration-200 ease-out motion-reduce:transition-none",
+          glideEnabled && !vanishing && "transition-[top,left] duration-200 ease-out motion-reduce:transition-none",
+          vanishing && "pointer-events-none translate-y-1 opacity-0 transition-all duration-500 ease-out motion-reduce:transition-none",
         )}
         style={{ top: position.top, left: position.left }}
       >

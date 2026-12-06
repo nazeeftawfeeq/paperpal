@@ -43,6 +43,9 @@ export interface GuideEventMap {
   "theme-changed": { theme: string };
   "focus-mode-entered": undefined;
   "export-opened": undefined;
+  "upload-started": undefined;
+  "new-folder-opened": undefined;
+  "sidebar-navigated": { pathname: string };
   "ai-input-engaged": undefined;
   "note-edited": undefined;
   "offscript-action": { source: string };
@@ -96,6 +99,7 @@ export interface GuideRuntimeInfo {
   librarySemanticLoading: boolean;
   librarySemanticError: string | null;
   librarySemanticSeq: number;
+  librarySearchQuery: string;
   aiPaused: boolean;
   flagshipDocId: number | null;
   flagshipDocTitle: string | null;
@@ -122,6 +126,7 @@ export const INITIAL_RUNTIME_INFO: GuideRuntimeInfo = {
   librarySemanticLoading: false,
   librarySemanticError: null,
   librarySemanticSeq: 0,
+  librarySearchQuery: "",
   aiPaused: false,
   flagshipDocId: null,
   flagshipDocTitle: null,

@@ -617,6 +617,14 @@ describe("guide track progression, back/next, dismiss/restart & route sync", () 
     expect(shouldAutoPauseOnEvent("new-viewer-4-comfort", "focus-mode-entered")).toBe(false);
     expect(shouldAutoPauseOnEvent("new-viewer-4-comfort", "export-opened")).toBe(false);
 
+    // New-User Library beats invite upload on Beat 1 and sidebar/folder actions on Beat 2
+    expect(shouldAutoPauseOnEvent("new-lib-1-upload", "upload-started")).toBe(false);
+    expect(shouldAutoPauseOnEvent("new-lib-2-organize", "upload-started")).toBe(true);
+    expect(shouldAutoPauseOnEvent("new-lib-2-organize", "sidebar-navigated", { pathname: "/library/shared" })).toBe(false);
+    expect(shouldAutoPauseOnEvent("new-lib-2-organize", "new-folder-opened")).toBe(false);
+    expect(shouldAutoPauseOnEvent("new-lib-1-upload", "new-folder-opened")).toBe(true);
+    expect(shouldAutoPauseOnEvent("demo-1-archive", "new-folder-opened")).toBe(true);
+
     // Modals and typing in AI or Notes always pause
     expect(shouldAutoPauseOnEvent("demo-4-ai", "ai-input-engaged")).toBe(true);
     expect(shouldAutoPauseOnEvent("demo-6-notes", "note-edited")).toBe(true);

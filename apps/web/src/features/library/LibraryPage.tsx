@@ -900,7 +900,7 @@ export default function LibraryPage() {
 
   const handleUploadFiles = useCallback(
     async (files: File[]) => {
-      emitGuideEvent("offscript-action", { source: "upload" });
+      emitGuideEvent("upload-started");
       await uploadFiles(files, uploadTargetFolderId, {
         onAccepted: redirectOnUploadAccepted,
       });
@@ -910,7 +910,7 @@ export default function LibraryPage() {
 
   const handleUploadFolderFiles = useCallback(
     async (files: File[]) => {
-      emitGuideEvent("offscript-action", { source: "upload" });
+      emitGuideEvent("upload-started");
       await uploadFolderFiles(files, uploadTargetFolderId, {
         onAccepted: redirectOnUploadAccepted,
       });
@@ -920,7 +920,7 @@ export default function LibraryPage() {
 
   // Folder & item action handlers
   const handleNewFolderAtCurrent = useCallback(() => {
-    emitGuideEvent("offscript-action", { source: "new-folder" });
+    emitGuideEvent("new-folder-opened");
     const ownedCurrent =
       route.kind === "folder" && currentFolder?.my_role === "owner" ? currentFolder : null;
     setCreateFolderTarget({
@@ -931,6 +931,7 @@ export default function LibraryPage() {
 
   const handleNewSubfolder = useCallback(
     (folder: IndexFolder) => {
+      emitGuideEvent("new-folder-opened");
       setCreateFolderTarget({
         parentId: folder.id,
         parentName: folder.name,
@@ -1241,6 +1242,7 @@ export default function LibraryPage() {
       librarySemanticLoading: semantic.loading,
       librarySemanticError: semantic.error,
       librarySemanticSeq: semantic.completedSeq,
+      librarySearchQuery: rawQuery,
       aiPaused,
       flagshipDocId: flagshipDoc?.id ?? null,
       flagshipDocTitle: flagshipDoc ? displayTitle(flagshipDoc) : null,
@@ -1252,6 +1254,7 @@ export default function LibraryPage() {
     guideUpdateRuntime,
     libraryIndex.index,
     libraryIndex.loading,
+    rawQuery,
     semantic.completedSeq,
     semantic.error,
     semantic.loading,

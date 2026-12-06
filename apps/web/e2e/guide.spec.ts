@@ -778,6 +778,83 @@ test.describe('New-user interactive guide — empty Library & first Viewer', () 
 
     expect(errors).toEqual([])
   })
+
+  test('celebrates upload on Beat 1, sidebar exploration on Beat 2, and ticks then fades out after searching on Beat 3', async ({ page }) => {
+    const errors = collectErrors(page)
+    const ownerId = seed().userIds.owner
+    const guideKey = `pp-guide:v1:${ownerId}`
+
+    await page.setViewportSize({ width: 1280, height: 860 })
+    await page.route('**/library/index/', (route: Route) =>
+      route.fulfill({
+        status: 200,
+        json: { generated_at: NOW, folders: [], documents: [], web_clips: [] },
+      }),
+    )
+    await page.route('**/library/documents/', (route: Route) => {
+      if (route.request().method() === 'POST') {
+        return route.fulfill({
+          status: 201,
+          json: {
+            id: 9901,
+            title: 'sample.pdf',
+            processing_status: 'pending',
+            size_bytes: 1024,
+            created_at: NOW,
+          },
+        })
+      }
+      return route.continue()
+    })
+    await page.route('**/library/documents/processing_statuses/*', (route: Route) =>
+      route.fulfill({ status: 200, json: { statuses: {}, missing: [] } }),
+    )
+
+    await page.goto('/privacy')
+    await page.evaluate((k) => {
+      localStorage.removeItem(k)
+      sessionStorage.removeItem('pp-guide:demo:v1')
+    }, guideKey)
+
+    await page.goto('/library')
+    const card = page.getByTestId('guide-card')
+    await expect(card).toHaveAttribute('data-guide-step', 'new-lib-1-upload')
+
+    // Beat 1: uploading a PDF ticks green instead of pausing the tour
+    const fileInput = page.locator('input[type="file"][accept*="pdf"]').first()
+    await fileInput.setInputFiles({
+      name: 'sample.pdf',
+      mimeType: 'application/pdf',
+      buffer: Buffer.from('%PDF-1.4\n%%EOF\n'),
+    })
+    await expect(card).toHaveAttribute('data-guide-step', 'new-lib-1-upload')
+    await expect(page.getByTestId('guide-celebration')).toContainText(/upload started/i)
+    await expect(page.getByTestId('guide-pause-notice')).toHaveCount(0)
+
+    // Beat 2: checking sidebar sections (Shared with me / Continue reading) ticks green instead of pausing
+    await page.getByTestId('guide-next').click()
+    await expect(card).toHaveAttribute('data-guide-step', 'new-lib-2-organize')
+    await page.getByRole('navigation', { name: 'Library navigation' }).getByText('Shared with me').click()
+    await expect(page).toHaveURL(/\/library\/shared$/)
+    await expect(card).toHaveAttribute('data-guide-step', 'new-lib-2-organize')
+    await expect(page.getByTestId('guide-celebration')).toContainText(/exploring your library views/i)
+    await page.getByRole('navigation', { name: 'Library navigation' }).getByText('Continue reading').click()
+    await expect(page).toHaveURL(/\/library\/reading$/)
+    await expect(card).toHaveAttribute('data-guide-step', 'new-lib-2-organize')
+    await expect(page.getByTestId('guide-pause-notice')).toHaveCount(0)
+
+    // Beat 3: typing a non-empty query ticks green and then slowly vanishes & completes the library tour
+    await page.getByTestId('guide-next').click()
+    await expect(card).toHaveAttribute('data-guide-step', 'new-lib-3-search')
+    await page.locator('[data-guide="library-search"] input').fill('attention')
+    await expect(page.getByTestId('guide-celebration')).toContainText(/search ready/i, { timeout: 3000 })
+    await expect(card).toHaveCount(0, { timeout: 5000 })
+
+    const saved = await page.evaluate((k) => JSON.parse(localStorage.getItem(k) || '{}'), guideKey)
+    expect(saved).toEqual({ libraryDone: true, viewerDone: false, dismissed: false })
+
+    expect(errors).toEqual([])
+  })
 })
 
 test.describe('Interactive guide on phones', () => {

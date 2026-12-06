@@ -377,7 +377,14 @@ export function GuideProvider({ children }: { children: ReactNode }) {
         if (libraryAnchorPathRef.current === null) {
           libraryAnchorPathRef.current = pathname;
         } else if (libraryAnchorPathRef.current !== pathname) {
-          pauseGuide("auto");
+          const stepId = TRACK_STEP_IDS["new-user-library"][stepIndex];
+          if (stepId === "new-lib-2-organize") {
+            // Beat 2 invites exploring sidebar views & folders — keep the tour running and celebrate.
+            libraryAnchorPathRef.current = pathname;
+            emitGuideEvent("sidebar-navigated", { pathname });
+          } else {
+            pauseGuide("auto");
+          }
         }
         return;
       }
@@ -455,6 +462,7 @@ export function GuideProvider({ children }: { children: ReactNode }) {
     runtime.libraryFolderCount,
     runtime.libraryLoaded,
     runtime.viewerDocId,
+    stepIndex,
   ]);
 
   // Auto-pause whenever the user performs a clear off-script domain action while a guide is active.

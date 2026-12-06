@@ -285,9 +285,14 @@ export function resolveTrackSteps(
         title: "Drop your first PDF or folder",
         body:
           "Upload single PDFs or an entire folder — or drag files straight onto the page. PaperPal runs local OCR on scans, extracts metadata and summaries, and indexes every page.",
+        tryHint: "Upload or drop a PDF or folder to get started",
         // On phones the sidebar lives in a sheet, so fall back to the ☰ button that opens it.
         targets: ["library-upload", "empty-upload", "library-menu"],
         placement: "right",
+        reactTo: {
+          event: "upload-started",
+          message: "Upload started — PaperPal is reading it now!",
+        },
       },
       {
         id: "new-lib-2-organize",
@@ -295,8 +300,19 @@ export function resolveTrackSteps(
         title: "Organize & share",
         body:
           "Keep projects tidy with nested folders and smart views like Continue reading. Share any paper or folder with collaborators as Viewer or Commenter.",
+        tryHint: "Try clicking a sidebar view or creating a folder",
         targets: ["library-sidebar", "library-menu"],
         placement: "right",
+        reactTo: [
+          {
+            event: "sidebar-navigated",
+            message: "Nice — exploring your library views!",
+          },
+          {
+            event: "new-folder-opened",
+            message: "Nice — organizing with folders!",
+          },
+        ],
       },
       {
         id: "new-lib-3-search",
@@ -304,8 +320,13 @@ export function resolveTrackSteps(
         title: "Search across every page",
         body:
           "Press / to filter titles and articles instantly, hit Enter for hybrid semantic search across passages, or open the command palette for quick actions.",
+        tryHint: "Type in the search bar or press Enter to try it",
         targets: ["library-search"],
         placement: "bottom",
+        reactTo: {
+          event: "search-submitted",
+          message: "Search ready — you're all set!",
+        },
       },
     ];
   }

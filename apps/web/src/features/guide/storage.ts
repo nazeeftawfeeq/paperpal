@@ -247,6 +247,11 @@ export function shouldAutoPauseOnEvent(
     case "focus-mode-entered":
     case "export-opened":
       return !COMFORT_STEPS.has(stepId);
+    case "upload-started":
+      return stepId !== "new-lib-1-upload";
+    case "new-folder-opened":
+    case "sidebar-navigated":
+      return stepId !== "new-lib-2-organize";
     case "inspector-opened":
       return stepId !== "demo-1-archive";
     case "search-submitted":
