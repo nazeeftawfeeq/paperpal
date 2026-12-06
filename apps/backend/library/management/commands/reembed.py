@@ -46,8 +46,9 @@ class Command(BaseCommand):
         totals = {"items": 0, "chunks": 0, "tokens": 0, "failed": 0}
 
         for document in documents.iterator():
-            full_text, _page_count, page_texts = extract_text_with_page_count(document)
-            if not full_text.strip():
+            full_text, page_count, page_texts = extract_text_with_page_count(document)
+            fresh_extract = bool(full_text.strip())
+            if not fresh_extract:
                 full_text, page_texts = document.full_text or "", None
             if not full_text.strip():
                 self.stdout.write(f"  document {document.id}: no text, skipped")
@@ -58,10 +59,20 @@ class Command(BaseCommand):
                     chunk_text_with_pages(ai_pages(page_texts), settings.CHUNK_SIZE, settings.CHUNK_OVERLAP) if page_texts
                     else chunk_text(full_text, settings.CHUNK_SIZE, settings.CHUNK_OVERLAP)
                 )
-                self._count(totals, f"document {document.id}", len(chunks), sum(c[1] for c in chunks))
+                self._count(totals, f"document {document.id}", len(chunks), sum(c[1] for c in chunks), dry_run=True)
                 continue
             try:
                 count = generate_embeddings_for_document(document, full_text, page_texts)
+                if fresh_extract:
+                    update_fields = []
+                    if document.full_text != full_text:
+                        document.full_text = full_text
+                        update_fields.append("full_text")
+                    if page_count and document.page_count != page_count:
+                        document.page_count = page_count
+                        update_fields.append("page_count")
+                    if update_fields:
+                        document.save(update_fields=update_fields)
             except Exception as exc:
                 self._failed(totals, f"document {document.id}", exc)
                 continue
@@ -69,8 +80,8 @@ class Command(BaseCommand):
 
         for clip in clips.iterator():
             if dry_run:
-                chunks = chunk_text(clip.extracted_text)
-                self._count(totals, f"web clip {clip.id}", len(chunks), sum(c[1] for c in chunks))
+                chunks = chunk_text(clip.extracted_text, settings.CHUNK_SIZE, settings.CHUNK_OVERLAP)
+                self._count(totals, f"web clip {clip.id}", len(chunks), sum(c[1] for c in chunks), dry_run=True)
                 continue
             try:
                 count = embed_web_clip(clip)
@@ -86,11 +97,12 @@ class Command(BaseCommand):
             summary += f", {totals['failed']} failed"
         self.stdout.write((self.style.WARNING if totals["failed"] else self.style.SUCCESS)(summary))
 
-    def _count(self, totals, label, chunks, tokens=0):
+    def _count(self, totals, label, chunks, tokens=0, *, dry_run=False):
         totals["items"] += 1
         totals["chunks"] += chunks
         totals["tokens"] += tokens
-        self.stdout.write(f"  {label}: {chunks} chunk(s)")
+        suffix = f" (~{tokens:,} tokens)" if dry_run else ""
+        self.stdout.write(f"  {label}: {chunks} chunk(s){suffix}")
 
     def _failed(self, totals, label, exc):
         totals["failed"] += 1

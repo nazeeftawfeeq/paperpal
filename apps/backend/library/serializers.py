@@ -239,7 +239,12 @@ class DocumentSerializer(serializers.ModelSerializer):
 class SearchResultSerializer(DocumentSerializer):
     """
     Extended Document serializer for search results with similarity scores and matching chunks.
+
+    Skips R2/storage URL signing on ``file`` / ``file_url`` (callers open the viewer by ``id``)
+    and omits deferred JSON blobs (``technical_terms``, ``suggested_questions``) so search stays
+    constant-query with zero extra DB or storage work.
     """
+    file = serializers.SerializerMethodField()
     similarity_score = serializers.FloatField(read_only=True)
     matching_chunks = serializers.ListField(
         child=serializers.DictField(),
@@ -250,6 +255,18 @@ class SearchResultSerializer(DocumentSerializer):
 
     class Meta(DocumentSerializer.Meta):
         fields = DocumentSerializer.Meta.fields + ['similarity_score', 'matching_chunks', 'best_page']
+
+    def get_file(self, obj) -> str:
+        return ""
+
+    def get_file_url(self, obj) -> str:
+        return ""
+
+    def get_key_terms(self, obj) -> list[str]:
+        return []
+
+    def get_suggested_questions(self, obj) -> list[str]:
+        return []
 
 
 def max_chars_validator(setting_name: str, label: str):

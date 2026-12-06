@@ -602,8 +602,22 @@ if not isinstance(LLM_PROVIDER_PREFERENCES, dict):
 LLM_REASONING_EFFORT = os.getenv('LLM_REASONING_EFFORT', 'none').strip()
 
 # Embeddings (semantic search and RAG retrieval) also run on OpenRouter, with the same
-# LLM_BASE_URL / LLM_API_KEY and LLM_PROVIDER_PREFERENCES as chat.
+# LLM_BASE_URL / LLM_API_KEY. Batch document ingestion uses LLM_PROVIDER_PREFERENCES (cheapest),
+# while interactive single-query embeddings use EMBED_QUERY_PROVIDER_PREFERENCES (lowest latency,
+# still enforcing data_collection="deny" per the privacy page).
 EMBED_MODEL = os.getenv('EMBED_MODEL', 'qwen/qwen3-embedding-8b')
+DEFAULT_EMBED_QUERY_PROVIDER_PREFERENCES = '{"sort": "latency", "data_collection": "deny"}'
+try:
+    EMBED_QUERY_PROVIDER_PREFERENCES = json.loads(
+        os.getenv('EMBED_QUERY_PROVIDER_PREFERENCES', DEFAULT_EMBED_QUERY_PROVIDER_PREFERENCES) or '{}'
+    )
+except json.JSONDecodeError as exc:
+    raise ImproperlyConfigured(f"EMBED_QUERY_PROVIDER_PREFERENCES must be a JSON object: {exc}") from exc
+if not isinstance(EMBED_QUERY_PROVIDER_PREFERENCES, dict):
+    raise ImproperlyConfigured("EMBED_QUERY_PROVIDER_PREFERENCES must be a JSON object")
+# Redis TTL (seconds) for cached single-query embeddings (SHA-256 keyed; 0 disables).
+# Disabled by default during `manage.py test` so tests stay isolated unless overridden.
+EMBED_QUERY_CACHE_TTL = 0 if TESTING else max(0, int(os.getenv('EMBED_QUERY_CACHE_TTL', '86400')))
 # Vector size stored in DocumentChunk/WebClipChunk.embedding (library.models.EMBEDDING_DIMENSIONS).
 # Changing it needs a migration; the library.E001 system check refuses to start on a mismatch.
 EMBED_DIMENSIONS = int(os.getenv('EMBED_DIMENSIONS', '1024'))
@@ -673,6 +687,8 @@ MAX_PAGES_PER_DOC = max(1, int(os.getenv('MAX_PAGES_PER_DOC', '60')))  # later p
 # uploads get HTTP 503 and everything else keeps working.
 AI_ENABLED = env_bool('AI_ENABLED', True)
 AI_DAILY_BUDGET_USD = float(os.getenv('AI_DAILY_BUDGET_USD', '0.10'))  # all users, 00:00–24:00 UTC
+# Short Redis cache TTL (seconds) for today's summed AI spend; invalidated on every paid UsageEvent.
+AI_SPEND_CACHE_TTL = 0 if TESTING else max(0, int(os.getenv('AI_SPEND_CACHE_TTL', '60')))
 UPLOADS_ENABLED = env_bool('UPLOADS_ENABLED', True)
 MAX_TOTAL_STORAGE_MB = float(os.getenv('MAX_TOTAL_STORAGE_MB', '8000'))  # all PDFs (R2 free tier is 10 GB)
 
@@ -722,8 +738,8 @@ TERMS_CHARS_LIMIT = int(os.getenv('TERMS_CHARS_LIMIT', '8000'))
 # Embedding configuration for semantic search (the model is EMBED_MODEL, above)
 ENABLE_EMBEDDINGS = os.getenv('ENABLE_EMBEDDINGS', '1') == '1'
 
-# Text chunking parameters for embedding generation
-CHUNK_SIZE = int(os.getenv('CHUNK_SIZE', '500'))  # tokens per chunk
+# Text chunking parameters for embedding generation (sentence/paragraph-aware)
+CHUNK_SIZE = int(os.getenv('CHUNK_SIZE', '300'))  # tokens per chunk
 CHUNK_OVERLAP = int(os.getenv('CHUNK_OVERLAP', '50'))  # token overlap between chunks
 
 # Maximum number of search results to return

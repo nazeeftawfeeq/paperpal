@@ -3,8 +3,8 @@ from pathlib import Path
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Count, Exists, IntegerField, OuterRef, Q, Subquery, Value
-from django.db.models.functions import Coalesce
+from django.db.models import Count, Exists, F, IntegerField, OuterRef, Q, Subquery, Value, Window
+from django.db.models.functions import Coalesce, RowNumber
 from pgvector.django import CosineDistance
 from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
@@ -705,107 +705,140 @@ class DocumentViewSet(ThrottledActionsMixin, viewsets.ModelViewSet):
 
         user = request.user
 
-        # Check the folder filter before paying for the query embedding.
+        # Check the folder filter (and expand to subtree) before paying for the query embedding.
+        subtree_folder_ids = None
         if folder_id is not None:
-            folder = Folder.objects.filter(id=folder_id).first()
+            folder = Folder.objects.only("id", "owner_id", "path").filter(id=folder_id).first()
             if folder is None:
                 return Response(
                     {'detail': 'Invalid folder_id'},
                     status=status.HTTP_400_BAD_REQUEST
                 )
-            shared_folder_ids = _shared_folder_ids_for(user)
-            if folder.owner_id != user.id and folder_id not in shared_folder_ids:
-                return Response(
-                    {'detail': 'You do not have access to this folder'},
-                    status=status.HTTP_403_FORBIDDEN
-                )
+            if folder.owner_id == user.id:
+                if folder.path:
+                    subtree_folder_ids = list(
+                        Folder.objects.filter(
+                            Q(id=folder.id) | Q(owner_id=folder.owner_id, path__startswith=f"{folder.path}/")
+                        ).values_list("id", flat=True)
+                    )
+                else:
+                    subtree_folder_ids = [folder.id]
+            else:
+                shared_folder_ids = _shared_folder_ids_for(user)
+                if folder_id not in shared_folder_ids:
+                    return Response(
+                        {'detail': 'You do not have access to this folder'},
+                        status=status.HTTP_403_FORBIDDEN
+                    )
+                if folder.path:
+                    subtree_folder_ids = list(
+                        Folder.objects.filter(
+                            Q(id=folder.id) | Q(owner_id=folder.owner_id, path__startswith=f"{folder.path}/"),
+                            id__in=shared_folder_ids,
+                        ).values_list("id", flat=True)
+                    )
+                else:
+                    subtree_folder_ids = [folder.id]
 
         try:
-            # Step 1: Generate embedding for the query
+            # Step 1: Generate embedding for the query (Redis-cached)
             query_embedding = generate_embedding(query, user=user)
 
-            # Step 2: Search documents
+            # Step 2 & 3: Search documents and web clips inside a single vector_search() transaction,
+            # keeping at most 2 chunks per item so one long paper cannot crowd out other results,
+            # and fetching only lightweight chunk columns (never Document.full_text / WebClip text).
             accessible_chunks = rag.library_chunks(user)
+            if subtree_folder_ids is not None:
+                accessible_chunks = accessible_chunks.filter(document__folder_id__in=subtree_folder_ids)
 
-            if folder_id is not None:
-                accessible_chunks = accessible_chunks.filter(document__folder_id=folder_id)
+            accessible_web_clip_chunks = rag.library_web_clip_chunks(user) if include_web_clips else None
+            if accessible_web_clip_chunks is not None and subtree_folder_ids is not None:
+                accessible_web_clip_chunks = accessible_web_clip_chunks.filter(
+                    web_clip__folder_id__in=subtree_folder_ids
+                )
 
             with rag.vector_search():
                 similar_doc_chunks = list(
                     accessible_chunks
-                    .annotate(distance=CosineDistance('embedding', query_embedding))
+                    .annotate(
+                        distance=CosineDistance('embedding', query_embedding),
+                        doc_rank=Window(
+                            expression=RowNumber(),
+                            partition_by=[F('document_id')],
+                            order_by=F('distance').asc(),
+                        ),
+                    )
+                    .filter(doc_rank__lte=2)
                     .order_by('distance')
-                    .select_related('document')[:limit * 3]
+                    .only('id', 'document_id', 'page_number', 'text')[:limit * 2]
+                )
+                similar_web_clip_chunks = (
+                    list(
+                        accessible_web_clip_chunks
+                        .annotate(
+                            distance=CosineDistance('embedding', query_embedding),
+                            clip_rank=Window(
+                                expression=RowNumber(),
+                                partition_by=[F('web_clip_id')],
+                                order_by=F('distance').asc(),
+                            ),
+                        )
+                        .filter(clip_rank__lte=2)
+                        .order_by('distance')
+                        .only('id', 'web_clip_id', 'text')[:limit * 2]
+                    )
+                    if accessible_web_clip_chunks is not None
+                    else []
                 )
 
-            # Group document chunks by document
+            # Group document chunks by document_id (ordered by distance, so first chunk is best)
             doc_results = {}
             for chunk in similar_doc_chunks:
                 doc_id = chunk.document_id
-                similarity = 1 - chunk.distance
+                similarity = float(1 - chunk.distance)
 
                 if doc_id not in doc_results:
                     doc_results[doc_id] = {
-                        'document': chunk.document,
+                        'id': doc_id,
                         'max_similarity': similarity,
                         'matching_chunks': [],
                         'best_page': chunk.page_number,
-                        'type': 'document'
+                        'type': 'document',
                     }
-                else:
-                    doc_results[doc_id]['max_similarity'] = max(
-                        doc_results[doc_id]['max_similarity'],
-                        similarity
-                    )
+                elif similarity > doc_results[doc_id]['max_similarity']:
+                    doc_results[doc_id]['max_similarity'] = similarity
+                    doc_results[doc_id]['best_page'] = chunk.page_number
 
                 if len(doc_results[doc_id]['matching_chunks']) < 2:
-                    chunk_text = chunk.text[:300] + '...' if len(chunk.text) > 300 else chunk.text
+                    chunk_text = rag.best_excerpt(chunk.text, query=query, limit=rag.SEARCH_EXCERPT_CHARS)
                     doc_results[doc_id]['matching_chunks'].append({
                         'text': chunk_text,
-                        'page_number': chunk.page_number
+                        'page_number': chunk.page_number,
                     })
 
-            # Step 3: Search web clips / articles (owned + shared, scoped by folder_id if given)
+            # Group web clip chunks by web_clip_id
             web_clip_results = {}
-            if include_web_clips:
-                accessible_web_clip_chunks = rag.library_web_clip_chunks(user)
-                if folder_id is not None:
-                    accessible_web_clip_chunks = accessible_web_clip_chunks.filter(
-                        web_clip__folder_id=folder_id
-                    )
+            for chunk in similar_web_clip_chunks:
+                web_clip_id = chunk.web_clip_id
+                similarity = float(1 - chunk.distance)
 
-                with rag.vector_search():
-                    similar_web_clip_chunks = list(
-                        accessible_web_clip_chunks
-                        .annotate(distance=CosineDistance('embedding', query_embedding))
-                        .order_by('distance')
-                        .select_related('web_clip', 'web_clip__owner', 'web_clip__folder')[:limit * 3]
-                    )
+                if web_clip_id not in web_clip_results:
+                    web_clip_results[web_clip_id] = {
+                        'id': web_clip_id,
+                        'max_similarity': similarity,
+                        'matching_chunks': [],
+                        'type': 'web_clip',
+                    }
+                elif similarity > web_clip_results[web_clip_id]['max_similarity']:
+                    web_clip_results[web_clip_id]['max_similarity'] = similarity
 
-                for chunk in similar_web_clip_chunks:
-                    web_clip_id = chunk.web_clip_id
-                    similarity = 1 - chunk.distance
+                if len(web_clip_results[web_clip_id]['matching_chunks']) < 2:
+                    chunk_text = rag.best_excerpt(chunk.text, query=query, limit=rag.SEARCH_EXCERPT_CHARS)
+                    web_clip_results[web_clip_id]['matching_chunks'].append({
+                        'text': chunk_text,
+                    })
 
-                    if web_clip_id not in web_clip_results:
-                        web_clip_results[web_clip_id] = {
-                            'web_clip': chunk.web_clip,
-                            'max_similarity': similarity,
-                            'matching_chunks': [],
-                            'type': 'web_clip'
-                        }
-                    else:
-                        web_clip_results[web_clip_id]['max_similarity'] = max(
-                            web_clip_results[web_clip_id]['max_similarity'],
-                            similarity
-                        )
-
-                    if len(web_clip_results[web_clip_id]['matching_chunks']) < 2:
-                        chunk_text = chunk.text[:300] + '...' if len(chunk.text) > 300 else chunk.text
-                        web_clip_results[web_clip_id]['matching_chunks'].append({
-                            'text': chunk_text
-                        })
-
-            # Step 4: Combine and sort all results
+            # Step 4: Combine and sort all results, then hydrate only the winning rows (constant queries)
             all_results = list(doc_results.values()) + list(web_clip_results.values())
             sorted_results = sorted(
                 all_results,
@@ -813,23 +846,50 @@ class DocumentViewSet(ThrottledActionsMixin, viewsets.ModelViewSet):
                 reverse=True
             )[:limit]
 
-            # Step 5: Serialize results
+            top_doc_ids = [r['id'] for r in sorted_results if r['type'] == 'document']
+            docs_by_id = {}
+            if top_doc_ids:
+                docs_qs = DocumentViewSet._annotate_for_read(
+                    Document.objects.filter(id__in=top_doc_ids)
+                    .select_related('owner', 'folder')
+                    .defer('full_text', 'technical_terms', 'suggested_questions'),
+                    user,
+                )
+                docs_by_id = {doc.id: doc for doc in docs_qs}
+
+            top_clip_ids = [r['id'] for r in sorted_results if r['type'] == 'web_clip']
+            clips_by_id = {}
+            if top_clip_ids:
+                from .web_clips import WebClipViewSet
+                clips_qs = WebClipViewSet._annotate_for_read(
+                    WebClip.objects.filter(id__in=top_clip_ids)
+                    .select_related('owner', 'folder')
+                    .defer('extracted_text', 'content_markdown'),
+                    user,
+                )
+                clips_by_id = {clip.id: clip for clip in clips_qs}
+
+            # Step 5: Serialize results in ranked order
             documents = []
             web_clips = []
 
             for result in sorted_results:
                 if result['type'] == 'document':
-                    doc = result['document']
+                    doc = docs_by_id.get(result['id'])
+                    if doc is None:
+                        continue
                     doc.similarity_score = result['max_similarity']
                     doc.matching_chunks = result['matching_chunks']
                     doc.best_page = result['best_page']
                     documents.append(doc)
                 else:
-                    web_clip = result['web_clip']
+                    web_clip = clips_by_id.get(result['id'])
+                    if web_clip is None:
+                        continue
                     web_clips.append({
                         'web_clip': web_clip,
                         'similarity_score': result['max_similarity'],
-                        'matching_chunks': result['matching_chunks']
+                        'matching_chunks': result['matching_chunks'],
                     })
 
             doc_serializer = SearchResultSerializer(
@@ -845,7 +905,7 @@ class DocumentViewSet(ThrottledActionsMixin, viewsets.ModelViewSet):
             )
 
             return Response({
-                'count': len(sorted_results),
+                'count': len(documents) + len(web_clips),
                 'documents': doc_serializer.data,
                 'web_clips': web_clip_serializer.data
             })

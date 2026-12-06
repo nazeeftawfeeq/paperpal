@@ -74,7 +74,7 @@ class AIConversationViewSet(ThrottledActionsMixin, viewsets.ModelViewSet):
         if document_id:
             # Verify user has access to this document
             try:
-                document = Document.objects.get(id=document_id)
+                document = Document.objects.only("id", "owner_id", "folder_id").get(id=document_id)
                 role = effective_role_for_document(user, document)
                 if not role and document.owner_id != user.id:
                     # User doesn't have access to this document
@@ -145,9 +145,9 @@ class AIConversationViewSet(ThrottledActionsMixin, viewsets.ModelViewSet):
         include_history, history_limit = data['include_history'], data['history_limit']
         want_stream = data['stream'] or request.accepted_media_type == EventStreamRenderer.media_type
 
-        # Check user has access to document
+        # Check user has access to document (defer full_text so it isn't pulled over the WAN)
         try:
-            document = Document.objects.get(id=document_id)
+            document = Document.objects.defer("full_text").get(id=document_id)
             role = effective_role_for_document(request.user, document)
             if not role and document.owner_id != request.user.id:
                 raise PermissionDenied("You don't have access to this document")
@@ -198,7 +198,7 @@ class AIConversationViewSet(ThrottledActionsMixin, viewsets.ModelViewSet):
                     query=query,
                     quote=quote,
                     quote_page=quote_page,
-                    limit=5,
+                    limit=6,
                 )
             except Exception:
                 logger.exception("ask_ai: chunk search failed for document %s", document_id)
@@ -225,7 +225,7 @@ class AIConversationViewSet(ThrottledActionsMixin, viewsets.ModelViewSet):
             history = rag.format_history(reversed(list(recent_conversations)))
 
         # Step 4: Build the prompt (prioritizing any technical terms mentioned in the quote or question)
-        sources = rag.sources_for(relevant_chunks)
+        sources = rag.sources_for(relevant_chunks, query=query, quote=quote)
         terms = rag.prioritize_terms(get_document_terms(document), quote, query, limit=30)
         messages = rag.build_document_messages(
             document, relevant_chunks, query,
@@ -425,7 +425,7 @@ class AIConversationViewSet(ThrottledActionsMixin, viewsets.ModelViewSet):
                     'type': 'document',
                     'similarity_score': chunk.similarity,
                     'best_page': chunk.page_number,
-                    'excerpt': chunk.text[:rag.EXCERPT_CHARS],
+                    'excerpt': rag.best_excerpt(chunk.text, query=query, quote=quote, limit=rag.EXCERPT_CHARS),
                 }
                 for chunk in related_chunks
             ]

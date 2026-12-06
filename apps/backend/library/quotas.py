@@ -155,6 +155,11 @@ def record_usage(usage: llm.Usage) -> None:
             cost_usd=cost,
             cost_estimated=estimated,
         )
+    if cost > 0:
+        try:
+            cache.delete(_spent_today_cache_key())
+        except Exception:
+            logger.warning("Failed to invalidate spent_today cache", exc_info=True)
 
 
 def record_clip(user) -> None:
@@ -312,10 +317,34 @@ def ocr_pages_left(user) -> Optional[int]:
 # Circuit breaker (llm.py call guard)
 # ---------------------------------------------------------------------------
 
+def _spent_today_cache_key(now: Optional[datetime] = None) -> str:
+    return f"ai-spent-today:v1:{day_start(now).date().isoformat()}"
+
+
 def spent_today(now: Optional[datetime] = None) -> Decimal:
     """What every AI call since 00:00 UTC cost, in USD (recorded and estimated)."""
+    ttl = getattr(settings, "AI_SPEND_CACHE_TTL", 0)
+    use_cache = now is None and ttl > 0
+    cache_key = _spent_today_cache_key() if use_cache else None
+    if use_cache and cache_key:
+        try:
+            cached = cache.get(cache_key)
+        except Exception:
+            logger.warning("Failed to read spent_today cache", exc_info=True)
+            cached = None
+        if cached is not None:
+            try:
+                return Decimal(str(cached))
+            except Exception:
+                pass
     total = UsageEvent.objects.filter(created_at__gte=day_start(now)).aggregate(total=Sum("cost_usd"))["total"]
-    return total or Decimal("0")
+    amount = total or Decimal("0")
+    if use_cache and cache_key:
+        try:
+            cache.set(cache_key, str(amount), timeout=ttl)
+        except Exception:
+            logger.warning("Failed to write spent_today cache", exc_info=True)
+    return amount
 
 
 def budget_exceeded(now: Optional[datetime] = None) -> bool:

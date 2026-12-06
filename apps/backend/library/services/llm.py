@@ -656,8 +656,13 @@ def embed(
     params: dict[str, Any] = {
         "model": model, "input": inputs, "encoding_format": "float", "dimensions": dimensions,
     }
-    if _is_openrouter() and settings.LLM_PROVIDER_PREFERENCES:
-        params["extra_body"] = {"provider": dict(settings.LLM_PROVIDER_PREFERENCES)}
+    provider_prefs = (
+        settings.EMBED_QUERY_PROVIDER_PREFERENCES
+        if input_type == "query"
+        else settings.LLM_PROVIDER_PREFERENCES
+    )
+    if _is_openrouter() and provider_prefs:
+        params["extra_body"] = {"provider": dict(provider_prefs)}
     response = get_client("embed").embeddings.create(**params)
     usage = getattr(response, "usage", None)
     host = _text(getattr(response, "provider", None))

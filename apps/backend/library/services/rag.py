@@ -23,7 +23,7 @@ from typing import Any, Iterable, Optional, Sequence
 
 from django.contrib.postgres.search import SearchQuery, SearchRank, SearchVector
 from django.db import DEFAULT_DB_ALIAS, connections, transaction
-from django.db.models import Case, IntegerField, Q, QuerySet, Value, When
+from django.db.models import Case, Exists, IntegerField, OuterRef, Q, QuerySet, Value, When
 from pgvector.django import CosineDistance
 
 from ..models import DocumentChunk, DocumentShare, WebClipChunk, WebClipShare
@@ -34,9 +34,11 @@ logger = logging.getLogger(__name__)
 # How much of the posted page text goes into the page-chat prompt.
 PAGE_CONTEXT_CHARS = 5000
 # Length of the library excerpts shown in page chat (prompt and API response).
-EXCERPT_CHARS = 200
+EXCERPT_CHARS = 240
+# Length of matching chunk snippets returned by library semantic_search.
+SEARCH_EXCERPT_CHARS = 320
 # Length of a source's excerpt as ask_ai returns and stores it (the prompt gets the whole chunk).
-SOURCE_EXCERPT_CHARS = 500
+SOURCE_EXCERPT_CHARS = 650
 # Inline citations in an answer: [1], [2, 3], [1-3]. Stripped from the history the model sees,
 # because they point at the sources of an earlier question, not the current ones.
 CITATION_MARK = re.compile(r"[ \t]?\[\d+(?:\s*[,–-]\s*\d+)*\]")
@@ -61,6 +63,19 @@ def document_chunks(document) -> QuerySet:
     return DocumentChunk.objects.filter(document_id=document.id)
 
 
+# Only columns needed to construct a RetrievedChunk (avoids loading Document.full_text / embedding).
+_CHUNK_ONLY_FIELDS = (
+    "id",
+    "document_id",
+    "page_number",
+    "chunk_index",
+    "text",
+    "document__id",
+    "document__title",
+    "document__extracted_title",
+)
+
+
 def page_chunks(document, page_number: int, *, limit: int = 8) -> list[RetrievedChunk]:
     """
     Chunks from one 1-based ``page_number`` of ``document``, in reading order.
@@ -73,7 +88,8 @@ def page_chunks(document, page_number: int, *, limit: int = 8) -> list[Retrieved
     rows = (
         DocumentChunk.objects.filter(document_id=document.id, page_number=page_number - 1)
         .order_by("chunk_index")
-        .select_related("document")[:limit]
+        .select_related("document")
+        .only(*_CHUNK_ONLY_FIELDS)[:limit]
     )
     return [
         RetrievedChunk(
@@ -112,20 +128,20 @@ def prioritize_terms(terms: Sequence[str], *texts: str, limit: int = 30) -> list
 
 def library_chunks(user) -> QuerySet:
     """Embedded chunks of every document the user owns or that is shared with them directly."""
-    shared_ids = list(DocumentShare.objects.filter(user=user).values_list("document_id", flat=True))
-    visible = Q(document__owner=user)
-    if shared_ids:
-        visible |= Q(document_id__in=shared_ids)
-    return DocumentChunk.objects.filter(visible, document__has_embeddings=True)
+    shared = DocumentShare.objects.filter(user=user, document_id=OuterRef("document_id"))
+    return DocumentChunk.objects.filter(
+        Q(document__owner=user) | Exists(shared),
+        document__has_embeddings=True,
+    )
 
 
 def library_web_clip_chunks(user) -> QuerySet:
     """Embedded chunks of every article (web clip) the user owns or that is shared with them directly."""
-    shared_ids = list(WebClipShare.objects.filter(user=user).values_list("web_clip_id", flat=True))
-    visible = Q(web_clip__owner=user)
-    if shared_ids:
-        visible |= Q(web_clip_id__in=shared_ids)
-    return WebClipChunk.objects.filter(visible, web_clip__has_embeddings=True)
+    shared = WebClipShare.objects.filter(user=user, web_clip_id=OuterRef("web_clip_id"))
+    return WebClipChunk.objects.filter(
+        Q(web_clip__owner=user) | Exists(shared),
+        web_clip__has_embeddings=True,
+    )
 
 
 # Standard Reciprocal Rank Fusion constant (Cormack et al.).
@@ -251,7 +267,8 @@ def retrieve_chunks(query_embedding: Sequence[float], chunks: QuerySet, *, limit
     rows = (
         chunks.annotate(distance=CosineDistance("embedding", query_embedding))
         .order_by("distance")
-        .select_related("document")[:limit]
+        .select_related("document")
+        .only(*_CHUNK_ONLY_FIELDS)[:limit]
     )
     return [_row_to_chunk(row) for row in rows]
 
@@ -284,7 +301,8 @@ def hybrid_retrieve_chunks(
     dense_rows = list(
         chunks.annotate(distance=CosineDistance("embedding", query_embedding))
         .order_by("distance")
-        .select_related("document")[:candidate_limit]
+        .select_related("document")
+        .only(*_CHUNK_ONLY_FIELDS)[:candidate_limit]
     )
     if not dense_rows:
         return []
@@ -304,7 +322,8 @@ def hybrid_retrieve_chunks(
             )
             .filter(rank__gt=0)
             .order_by("-rank", "distance")
-            .select_related("document")[:candidate_limit]
+            .select_related("document")
+            .only(*_CHUNK_ONLY_FIELDS)[:candidate_limit]
         )
         for rank, row in enumerate(lex_rows, start=1):
             lex_rank[row.id] = rank
@@ -329,7 +348,7 @@ def hybrid_retrieve_chunks(
                 ).order_by("on_quote_page", "distance")
             else:
                 anchor_qs = anchor_qs.order_by("distance")
-            for row in anchor_qs.select_related("document")[:MAX_QUOTE_ANCHORS]:
+            for row in anchor_qs.select_related("document").only(*_CHUNK_ONLY_FIELDS)[:MAX_QUOTE_ANCHORS]:
                 anchor_ids.append(row.id)
                 if row.id not in by_id:
                     by_id[row.id] = _row_to_chunk(row)
@@ -342,6 +361,7 @@ def hybrid_retrieve_chunks(
                 .annotate(distance=CosineDistance("embedding", query_embedding))
                 .order_by("distance")
                 .select_related("document")
+                .only(*_CHUNK_ONLY_FIELDS)
                 .first()
             )
             if page_row is not None:
@@ -398,10 +418,108 @@ def excerpt(text: str, limit: int = SOURCE_EXCERPT_CHARS) -> str:
     return cut.rstrip() + "…"
 
 
-def sources_for(chunks: Sequence[RetrievedChunk]) -> list[dict]:
+def _meaningful_tokens(text: str) -> set[str]:
+    if not text:
+        return set()
+    tokens: set[str] = set()
+    for raw in re.findall(r"[A-Za-z0-9][A-Za-z0-9\-']*", text):
+        low = raw.lower().strip("-'")
+        if len(low) >= 2 and low not in _LEXICAL_STOPWORDS:
+            tokens.add(low)
+    return tokens
+
+
+def best_excerpt(
+    text: str,
+    *,
+    query: str = "",
+    quote: str = "",
+    limit: int = SOURCE_EXCERPT_CHARS,
+) -> str:
+    """
+    Pick a complete-sentence, query/quote-anchored excerpt from ``text`` within ``limit`` chars.
+
+    - If the entire chunk fits within ``limit``, returns it verbatim (whitespace-collapsed, no ``…``).
+    - Otherwise splits into complete sentences, scores each sentence against meaningful tokens in
+      ``quote`` (2× weight + verbatim substring bonus) and ``query`` (1× weight), and expands
+      outward from the top-scoring sentence taking contiguous complete sentences up to ``limit``.
+    - Falls back to the opening complete sentences when no query/quote terms match, and only
+      cuts a single oversized sentence at a word boundary with ``…``.
+    """
+    from ..embedding_utils import split_sentences
+
+    flat = " ".join((text or "").split())
+    if not flat:
+        return ""
+    if len(flat) <= limit:
+        return flat
+
+    sentences = split_sentences(text)
+    if not sentences:
+        return excerpt(flat, limit=limit)
+
+    quote_tokens = _meaningful_tokens(quote)
+    query_tokens = _meaningful_tokens(query)
+    norm_quote = " ".join((quote or "").lower().split())
+
+    scores: list[float] = []
+    for sent in sentences:
+        sent_tokens = _meaningful_tokens(sent)
+        score = 2.0 * len(sent_tokens & quote_tokens) + 1.0 * len(sent_tokens & query_tokens)
+        if len(norm_quote) >= 4 and norm_quote in sent.lower():
+            score += 3.0
+        scores.append(score)
+
+    best_score = max(scores)
+    anchor = scores.index(best_score) if best_score > 0 else 0
+
+    def render(lo: int, hi: int) -> str:
+        prefix = "… " if lo > 0 else ""
+        suffix = "…" if hi < len(sentences) - 1 else ""
+        return f"{prefix}{' '.join(sentences[lo:hi + 1])}{suffix}"
+
+    # Single best sentence itself exceeds limit: trim cleanly at a word boundary.
+    if len(render(anchor, anchor)) > limit:
+        prefix = "… " if anchor > 0 else ""
+        avail = max(10, limit - len(prefix))
+        trimmed = excerpt(sentences[anchor], limit=avail)
+        if not trimmed.endswith("…") and anchor < len(sentences) - 1 and len(prefix) + len(trimmed) + 1 <= limit:
+            trimmed += "…"
+        return f"{prefix}{trimmed}"
+
+    lo = hi = anchor
+    while True:
+        can_right = hi + 1 < len(sentences) and len(render(lo, hi + 1)) <= limit
+        can_left = lo - 1 >= 0 and len(render(lo - 1, hi)) <= limit
+        if not can_right and not can_left:
+            break
+        if can_right and can_left:
+            # Prefer higher-scoring neighbor; break ties forward (reads naturally left-to-right).
+            if scores[lo - 1] > scores[hi + 1]:
+                lo -= 1
+            else:
+                hi += 1
+        elif can_right:
+            hi += 1
+        else:
+            lo -= 1
+
+    return render(lo, hi)
+
+
+def sources_for(
+    chunks: Sequence[RetrievedChunk],
+    *,
+    query: str = "",
+    quote: str = "",
+) -> list[dict]:
     """The retrieved chunks as numbered sources, in prompt order: what ``[n]`` in an answer means."""
     return [
-        {"index": i, "page": chunk.page_number, "text": excerpt(chunk.text)}
+        {
+            "index": i,
+            "page": chunk.page_number,
+            "text": best_excerpt(chunk.text, query=query, quote=quote, limit=SOURCE_EXCERPT_CHARS),
+        }
         for i, chunk in enumerate(chunks, start=1)
     ]
 
@@ -519,7 +637,10 @@ def build_page_messages(
     )
     parts = [f"Content from {title} ({url}):\n{content[:PAGE_CONTEXT_CHARS]}"]
     if related:
-        lines = [f"- {chunk.document_title}: {chunk.text[:EXCERPT_CHARS]}" for chunk in related]
+        lines = [
+            f"- {chunk.document_title}: {best_excerpt(chunk.text, query=question, quote=quote, limit=EXCERPT_CHARS)}"
+            for chunk in related
+        ]
         parts.append("Related documents from user's library:\n" + "\n".join(lines))
     if history:
         parts.append(f"Previous conversation with this user:\n{history}")

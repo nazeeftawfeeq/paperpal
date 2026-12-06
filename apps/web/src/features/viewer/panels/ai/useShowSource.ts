@@ -5,9 +5,9 @@ import { useSearch } from "@embedpdf/react/search";
 import { stageScrollBehavior } from "../../shell/a11y";
 import { OVERLAY_QUERY } from "../../shell/layout";
 import { useViewer } from "../../store";
-import { passageEnd, passageQueries, type Source } from "./citations";
+import { isSamePassageColumn, passageEnd, passageQueries, type PassageRect, type Source } from "./citations";
 
-type Rect = { x: number; y: number; width: number; height: number };
+type Rect = PassageRect;
 type Search = ReturnType<typeof useSearch>;
 
 /** How long a jump waits for the passage before going to the page and flashing it instead. */
@@ -39,8 +39,7 @@ async function findPassage(search: Search, source: Source, signal: AbortSignal):
     if (!start) continue;
     const endQuery = passageEnd(source.text);
     const end = endQuery ? await find(search, endQuery, pageIndex, signal) : null;
-    const sameColumn = end && end.y >= start.y && end.x < start.x + start.width && start.x < end.x + end.width;
-    return sameColumn ? union(start, end) : start;
+    return end && isSamePassageColumn(start, end) ? union(start, end) : start;
   }
   return null;
 }

@@ -20,7 +20,7 @@ from tenacity import retry, stop_after_attempt, wait_exponential
 import pypdf
 import ocrmypdf
 from . import quotas
-from .services import llm
+from .services import llm, pdf_text
 
 from .models import Document, DocumentChunk, ProcessingStatus, Annotation, AnnotationKind, WebClip, WebClipChunk
 
@@ -60,30 +60,22 @@ def update_status(document: Document, status: str, progress: int):
 
 def extract_text_with_page_count(document: Document) -> tuple[str, int, list[str]]:
     """
-    Extract text from PDF using pypdf and return page count and per-page text.
+    Extract cleaned per-page text from a PDF using ``pypdfium2`` (with ``pypdf`` fallback).
 
     Returns:
         tuple[str, int, list[str]]: (extracted_text, page_count, page_texts)
     """
     try:
         with document.file.open('rb') as f:
-            reader = pypdf.PdfReader(f)
-            page_count = len(reader.pages)
-            page_texts = []
-
-            for page in reader.pages:
-                text = page.extract_text()
-                page_texts.append(text if text else "")
-
-            full_text = '\n\n'.join(page_texts)
-            chars_per_page = len(full_text) / page_count if page_count > 0 else 0
-            logger.info(
-                f"Document {document.id}: Extracted {len(full_text)} characters "
-                f"from {page_count} pages ({chars_per_page:.1f} chars/page)"
-            )
-            return full_text, page_count, page_texts
+            full_text, page_count, page_texts = pdf_text.extract_pdf_pages(f)
+        chars_per_page = len(full_text) / page_count if page_count > 0 else 0
+        logger.info(
+            f"Document {document.id}: Extracted {len(full_text)} characters "
+            f"from {page_count} pages ({chars_per_page:.1f} chars/page)"
+        )
+        return full_text, page_count, page_texts
     except Exception as e:
-        logger.error(f"Document {document.id}: pypdf extraction failed: {e}")
+        logger.error(f"Document {document.id}: PDF text extraction failed: {e}")
         return "", 0, []
 
 
@@ -504,35 +496,33 @@ def generate_embeddings_for_document(document: Document, full_text: str, page_te
 
         logger.info(f"Document {document.id}: Generated {len(chunks)} chunks (page_aware={has_page_info})")
 
-        # Step 2: Generate embeddings in batch
-        chunk_texts = [text for text, _, _ in chunks]
-        logger.info(f"Document {document.id}: Generating embeddings for {len(chunk_texts)} chunks")
+        # Step 2: Generate contextualized embeddings in batch (stored chunk.text stays clean prose)
+        doc_title = (document.extracted_title or document.title or "").strip()
+        embed_inputs = [_contextualize_chunk(doc_title, text) for text, _, _ in chunks]
+        logger.info(f"Document {document.id}: Generating embeddings for {len(embed_inputs)} chunks")
 
-        embeddings = generate_embeddings_batch(chunk_texts, user=document.owner_id)
+        embeddings = generate_embeddings_batch(embed_inputs, user=document.owner_id)
 
-        # Step 3: Delete existing chunks (if any) and create new ones
-        logger.info(f"Document {document.id}: Deleting old chunks and creating new ones")
-        document.chunks.all().delete()
-
-        chunk_objects = []
-        for idx, ((text, token_count, page_number), embedding) in enumerate(zip(chunks, embeddings)):
-            chunk_objects.append(DocumentChunk(
+        # Step 3 & 4: Atomically replace chunks and update document metadata
+        logger.info(f"Document {document.id}: Replacing chunks and updating metadata")
+        chunk_objects = [
+            DocumentChunk(
                 document=document,
                 chunk_index=idx,
                 page_number=page_number,
                 text=text,
                 embedding=embedding,
-                token_count=token_count
-            ))
-
-        # Bulk create for efficiency
-        DocumentChunk.objects.bulk_create(chunk_objects)
-
-        # Step 4: Update document metadata
-        document.has_embeddings = True
-        document.embeddings_generated_at = timezone.now()
-        document.chunk_count = len(chunk_objects)
-        document.save(update_fields=['has_embeddings', 'embeddings_generated_at', 'chunk_count'])
+                token_count=token_count,
+            )
+            for idx, ((text, token_count, page_number), embedding) in enumerate(zip(chunks, embeddings))
+        ]
+        with transaction.atomic():
+            document.chunks.all().delete()
+            DocumentChunk.objects.bulk_create(chunk_objects)
+            document.has_embeddings = True
+            document.embeddings_generated_at = timezone.now()
+            document.chunk_count = len(chunk_objects)
+            document.save(update_fields=['has_embeddings', 'embeddings_generated_at', 'chunk_count'])
 
         logger.info(
             f"Document {document.id}: Successfully created {len(chunk_objects)} chunks with embeddings"
@@ -1107,6 +1097,19 @@ def reset_demo_account():
     }
 
 
+CONTEXT_TITLE_MAX_CHARS = 160
+
+
+def _contextualize_chunk(title: str, text: str) -> str:
+    """
+    Prepend a compact document/article title to the text sent to the embedding model so
+    cross-document retrieval knows which paper a chunk belongs to, while stored chunk.text
+    remains clean, verbatim prose.
+    """
+    clean_title = " ".join((title or "").split())[:CONTEXT_TITLE_MAX_CHARS].strip()
+    return f"{clean_title}\n\n{text}" if clean_title else text
+
+
 def embed_web_clip(clip: WebClip) -> int:
     """
     Chunk and embed a web clip's text into WebClipChunks, replacing any it had.
@@ -1115,9 +1118,11 @@ def embed_web_clip(clip: WebClip) -> int:
     from .embedding_utils import chunk_text, generate_embeddings_batch
 
     content = (clip.extracted_text or "").strip()
-    chunks = [(text.strip(), tokens) for text, tokens in chunk_text(content) if text and text.strip()]
+    raw_chunks = chunk_text(content, chunk_size=settings.CHUNK_SIZE, overlap=settings.CHUNK_OVERLAP)
+    chunks = [(text.strip(), tokens) for text, tokens in raw_chunks if text and text.strip()]
+    embed_inputs = [_contextualize_chunk(clip.title, text) for text, _ in chunks]
     embeddings = generate_embeddings_batch(
-        [text for text, _ in chunks], purpose="web_clip_embeddings", user=clip.owner_id
+        embed_inputs, purpose="web_clip_embeddings", user=clip.owner_id
     ) if chunks else []
     chunk_objects = [
         WebClipChunk(web_clip=clip, chunk_index=index, text=text, embedding=embedding, token_count=tokens)

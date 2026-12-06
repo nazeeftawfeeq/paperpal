@@ -112,10 +112,10 @@ def ensure_pdf(paper: Paper, papers_dir: Path, *, download: bool = True) -> Path
 
 
 def read_pages(path: Path) -> list[str]:
-    import pypdf
+    from ..services.pdf_text import extract_pdf_pages
 
-    reader = pypdf.PdfReader(str(path))
-    return [page.extract_text() or "" for page in reader.pages]
+    _full_text, _page_count, pages = extract_pdf_pages(path)
+    return pages
 
 
 # ---------------------------------------------------------------------------

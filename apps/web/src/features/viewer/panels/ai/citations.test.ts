@@ -2,7 +2,16 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { answerAsMarkdown, citationNumbers, citesSources, passageEnd, passageQueries, safeUrl, splitCitations } from "./citations";
+import {
+  answerAsMarkdown,
+  citationNumbers,
+  citesSources,
+  isSamePassageColumn,
+  passageEnd,
+  passageQueries,
+  safeUrl,
+  splitCitations,
+} from "./citations";
 import { MarkdownView } from "./Markdown";
 
 const upTo = (n: number) => (k: number) => k <= n;
@@ -68,11 +77,17 @@ describe("answerAsMarkdown", () => {
 describe("passage search words", () => {
   const excerpt = "5. gradient baseline corpus zebrafish retrieval attention transformer embedding gradient baseline 6. corpus token retrieval attention transformer embedding gradient baseline corpus token";
 
-  it("starts after the first word, then tries further in", () => {
+  it("starts at index 0, then falls back to index 1 and further in", () => {
     const queries = passageQueries(excerpt);
-    expect(queries[0]).toBe("gradient baseline corpus zebrafish retrieval attention");
-    expect(queries.length).toBeGreaterThan(1);
+    expect(queries[0]).toBe("5. gradient baseline corpus zebrafish retrieval");
+    expect(queries[1]).toBe("gradient baseline corpus zebrafish retrieval attention");
+    expect(queries.length).toBeGreaterThan(2);
     expect(new Set(queries).size).toBe(queries.length);
+  });
+
+  it("strips leading/trailing ellipses, ligatures, and soft hyphens", () => {
+    const queries = passageQueries("… The ﬁrst ﬁndings in auto\u00adregressive models show gains on benchmarks…");
+    expect(queries[0]).toBe("The first findings in autoregressive models");
   });
 
   it("uses a short excerpt whole, and nothing for a single word", () => {
@@ -80,9 +95,24 @@ describe("passage search words", () => {
     expect(passageQueries("one")).toEqual([]);
   });
 
-  it("gives the end of a long excerpt without its last word", () => {
+  it("drops the last word for truncated excerpts and keeps closing words for complete sentences", () => {
     expect(passageEnd(`${excerpt} cut…`)).toBe("transformer embedding gradient baseline corpus token");
+    expect(passageEnd(excerpt)).toBe("transformer embedding gradient baseline corpus token");
     expect(passageEnd("too short to have an end")).toBeNull();
+  });
+
+  it("guards passage union bounds to the same column and a reasonable vertical span", () => {
+    const start = { x: 72, y: 120, width: 220, height: 12 };
+    // Same column, 60pt below
+    expect(isSamePassageColumn(start, { x: 74, y: 180, width: 210, height: 12 })).toBe(true);
+    // Above start -> rejected
+    expect(isSamePassageColumn(start, { x: 72, y: 100, width: 220, height: 12 })).toBe(false);
+    // Different column (second column of a 2-column paper) -> rejected
+    expect(isSamePassageColumn(start, { x: 320, y: 180, width: 220, height: 12 })).toBe(false);
+    // Barely touching horizontal edge (< 30% overlap) -> rejected
+    expect(isSamePassageColumn(start, { x: 280, y: 180, width: 200, height: 12 })).toBe(false);
+    // Oversized vertical span (> 360pt) -> rejected
+    expect(isSamePassageColumn(start, { x: 72, y: 520, width: 220, height: 12 })).toBe(false);
   });
 });
 

@@ -33,9 +33,11 @@ class PaperPalTestRunner(DiscoverRunner):
 
     def setup_test_environment(self, **kwargs):
         super().setup_test_environment(**kwargs)
+        from library import embedding_utils
         from library.services import llm
 
         llm._client_for.cache_clear()
+        embedding_utils._get_encoding.cache_clear()
         self._network_patchers = [
             mock.patch("library.services.llm._client_for", side_effect=_block_ai_network),
             mock.patch("openai.OpenAI", side_effect=_block_ai_network),
