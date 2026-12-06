@@ -20,6 +20,7 @@ import { Button } from "../../components/ui/button";
 import { TooltipProvider } from "../../components/ui/tooltip";
 import { getDocument, getReadingState, listAnnotations, type Annotation, type Document, type ReadingState } from "../../lib/api";
 import { cn } from "../../lib/utils";
+import { useTheme } from "../../contexts/ThemeContext";
 import { useUser } from "../../contexts/useUser";
 import { usePageTitle } from "../../hooks/usePageTitle";
 import { COARSE_POINTER_QUERY, useTouchSelectionMode } from "../../hooks/useTouchSelectionMode";
@@ -336,6 +337,7 @@ function Layout({
   backUrl: string;
 }) {
   const { doc, me, role, theme, setTheme, focusMode, setFocusMode, openPanel, panelOpen, setPanelOpen } = useViewer();
+  const { theme: appTheme } = useTheme();
   const { isPhone } = useViewport();
   const navigate = useNavigate();
   const location = useLocation();
@@ -359,6 +361,8 @@ function Layout({
   // Interactive guide integration: report current document & theme, and expose 1-click actions.
   const themeRef = useRef(theme);
   themeRef.current = theme;
+  const appThemeRef = useRef(appTheme);
+  appThemeRef.current = appTheme;
   const focusModeRef = useRef(focusMode);
   focusModeRef.current = focusMode;
   const guideUpdateRuntime = guide?.updateRuntime;
@@ -394,6 +398,7 @@ function Layout({
       openPanel,
       closePanel: () => setPanelOpen(false),
       getTheme: () => themeRef.current,
+      getAppTheme: () => appThemeRef.current,
       setTheme,
       getFocusMode: () => focusModeRef.current,
       setFocusMode,

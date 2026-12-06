@@ -129,7 +129,7 @@ function stored<T extends string>(key: string, allowed: readonly T[], fallback: 
 
 export function ViewerProvider({ doc, me, children }: { doc: Document; me: User; children: ReactNode }) {
   const viewport = useViewport();
-  const { theme: appTheme, setTheme: setAppTheme, setViewerOverride } = useTheme();
+  const { theme: appTheme, preference: appPreference, setTheme: setAppTheme, setViewerOverride } = useTheme();
   const [sepia, setSepia] = useState<boolean>(() => localStorage.getItem(VIEWER_THEME_STORAGE_KEY) === "sepia");
   const theme: Theme = sepia ? "sepia" : appTheme;
   const [focusMode, setFocusModeState] = useState(false);
@@ -199,16 +199,23 @@ export function ViewerProvider({ doc, me, children }: { doc: Document; me: User;
 
   const setTheme = useCallback(
     (t: Theme) => {
-      localStorage.setItem(VIEWER_THEME_STORAGE_KEY, t);
       emitGuideEvent("theme-changed", { theme: t });
       if (t === "sepia") {
+        localStorage.setItem(VIEWER_THEME_STORAGE_KEY, t);
         setSepia(true);
       } else {
         setSepia(false);
-        setAppTheme(t);
+        // Exiting Sepia back to the resolved system theme keeps global preference on "system"
+        // instead of pinning pp-theme to an explicit light/dark override.
+        if (appPreference === "system" && t === appTheme) {
+          localStorage.removeItem(VIEWER_THEME_STORAGE_KEY);
+        } else {
+          localStorage.setItem(VIEWER_THEME_STORAGE_KEY, t);
+          setAppTheme(t);
+        }
       }
     },
-    [setAppTheme],
+    [appPreference, appTheme, setAppTheme],
   );
   const setRailOpen = useCallback((open: boolean) => {
     const tier = viewportTierForWidth(currentViewportWidth());

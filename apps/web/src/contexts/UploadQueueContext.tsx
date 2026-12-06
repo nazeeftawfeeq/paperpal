@@ -27,6 +27,7 @@ import {
   uploadDocumentToFolder,
 } from "../lib/api";
 import { apiErrorMessage } from "../lib/errors";
+import { removeCachedLibraryItems } from "../features/library/libraryCache";
 import {
   DEFAULT_MAX_BULK_FILES,
   DEFAULT_MAX_BULK_MB,
@@ -300,6 +301,9 @@ export function UploadQueueProvider({ children }: { children: ReactNode }) {
             missing: res.missing,
             now: new Date().toISOString(),
           });
+          if (res.missing.length > 0) {
+            removeCachedLibraryItems(userId, { docIds: res.missing });
+          }
           for (const item of ready) emitReady(item);
         }
       } catch (error) {
@@ -697,12 +701,15 @@ export function UploadQueueProvider({ children }: { children: ReactNode }) {
       }
 
       if (item.phase !== "processing" || item.docId === null) return;
+      const docId = item.docId;
       try {
-        await cancelDocumentProcessing(item.docId);
+        await cancelDocumentProcessing(docId);
+        if (userId !== null) removeCachedLibraryItems(userId, { docIds: [docId] });
         remove(key);
         void refreshUsageRef.current();
       } catch (error) {
         if (errorStatus(error) === 404) {
+          if (userId !== null) removeCachedLibraryItems(userId, { docIds: [docId] });
           remove(key);
           return;
         }
@@ -710,7 +717,7 @@ export function UploadQueueProvider({ children }: { children: ReactNode }) {
         wakeRef.current(); // it may have just finished: the next poll says so
       }
     },
-    [remove],
+    [remove, userId],
   );
 
   const retry = useCallback(
@@ -765,19 +772,22 @@ export function UploadQueueProvider({ children }: { children: ReactNode }) {
     async (key: string) => {
       const item = itemsRef.current.find((i) => i.key === key);
       if (!item || item.docId === null) return;
+      const docId = item.docId;
       try {
-        await deleteDocument(item.docId);
+        await deleteDocument(docId);
+        if (userId !== null) removeCachedLibraryItems(userId, { docIds: [docId] });
         remove(key);
         void refreshUsageRef.current();
       } catch (error) {
         if (errorStatus(error) === 404) {
+          if (userId !== null) removeCachedLibraryItems(userId, { docIds: [docId] });
           remove(key);
           return;
         }
         toast.error(apiErrorMessage(error, "Couldn't delete the paper."));
       }
     },
-    [remove],
+    [remove, userId],
   );
 
   const clearFinished = useCallback(() => {

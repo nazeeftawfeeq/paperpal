@@ -967,6 +967,62 @@ test.describe('Uploads: queue and tray (owner, stubbed)', () => {
     expect(errors).toEqual([])
   })
 
+  test('cancelling a processing upload from the tray immediately removes its cached library row', async ({ page }) => {
+    const errors = collectErrors(page)
+    const id = 99992
+    let indexFetches = 0
+    await page.route('**/library/index/', async (route: Route) => {
+      indexFetches += 1
+      const response = await route.fetch()
+      const data = await response.json()
+      if (indexFetches >= 2) {
+        data.documents.push({
+          id,
+          title: 'ghost-check',
+          extracted_title: '',
+          author: '',
+          publication_year: null,
+          page_count: null,
+          size_bytes: 1024,
+          folder: null,
+          created_at: new Date().toISOString(),
+          my_role: 'owner',
+          is_shared: false,
+          owner_name: null,
+          processing_status: 'pending',
+          processing_error: '',
+          ai_skipped: false,
+          last_read_at: null,
+          last_read_page: null,
+          has_note: false,
+          annotation_count: 0,
+        })
+      }
+      return route.fulfill({ response, json: data })
+    })
+    await stubSingleUpload(page, id, 'ghost-check')
+    await stubStatuses(page, () => ({ statuses: [statusEntry(id, { status: 'extracting' })], missing: [] }))
+    let cancels = 0
+    await page.route(`**/library/documents/${id}/cancel_processing/`, (route: Route) => {
+      cancels += 1
+      return route.fulfill({ status: 200, json: { message: 'Document processing canceled and deleted' } })
+    })
+
+    await page.goto('/library')
+    await page.locator('input[type="file"][accept*="pdf"]').setInputFiles(PDF('ghost-check.pdf'))
+    const item = tray(page).getByTestId('upload-item')
+    await expect(item).toContainText('Reading text')
+    // Wait until the post-upload index refresh has cached the pending document row underneath.
+    await expect.poll(() => indexFetches).toBeGreaterThanOrEqual(2)
+
+    await item.getByRole('button', { name: /^Cancel/ }).click()
+    await expect(tray(page)).toBeHidden()
+    await expect(page.locator(`[data-row-key="doc:${id}"]`)).toHaveCount(0)
+    await expect(page.getByTestId('upload-placeholder-row')).toHaveCount(0)
+    expect(cancels).toBe(1)
+    expect(errors).toEqual([])
+  })
+
   test('a document deleted while processing leaves the tray quietly (missing)', async ({ page }) => {
     const errors = collectErrors(page)
     const id = 99993

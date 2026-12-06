@@ -48,6 +48,7 @@ export interface LibraryActionsDeps {
   patchDocument: (id: number, patch: Partial<IndexDocument>) => void;
   patchFolder: (id: number, patch: Partial<IndexFolder>) => void;
   patchClip?: (id: number, patch: Partial<IndexWebClip>) => void;
+  removeItemsLocally?: (ids: DeleteTargetItems) => void;
   onClearSelection?: () => void;
 }
 
@@ -118,6 +119,7 @@ export function useLibraryActions({
   patchDocument,
   patchFolder,
   patchClip,
+  removeItemsLocally,
   onClearSelection,
 }: LibraryActionsDeps): UseLibraryActionsResult {
   const uploadQueue = useUploadQueue();
@@ -665,14 +667,23 @@ export function useLibraryActions({
       try {
         await cancelDocumentProcessing(docId);
         forget(docId);
+        removeItemsLocally?.({ docIds: [docId] });
         toast.success("Processing cancelled");
         void refresh();
         void refreshUsage();
       } catch (err) {
+        const status = (err as { response?: { status?: number } })?.response?.status;
+        if (status === 404) {
+          forget(docId);
+          removeItemsLocally?.({ docIds: [docId] });
+          void refresh();
+          void refreshUsage();
+          return;
+        }
         toast.error(apiErrorMessage(err, "Couldn't cancel processing."));
       }
     },
-    [forget, refresh, refreshUsage],
+    [forget, refresh, refreshUsage, removeItemsLocally],
   );
 
   return {

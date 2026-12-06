@@ -78,6 +78,7 @@ export interface ViewerGuideActions {
   openPanel: (tab: "ai" | "notes" | "annotations" | "comments") => void;
   closePanel: () => void;
   getTheme: () => "light" | "sepia" | "dark";
+  getAppTheme: () => "light" | "dark";
   setTheme: (theme: "light" | "sepia" | "dark") => void;
   getFocusMode: () => boolean;
   setFocusMode: (on: boolean) => void;

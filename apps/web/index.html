@@ -43,6 +43,31 @@
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff" />
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#161619" />
 
+    <!-- Pre-paint theme initialization (matches ThemeContext / theme.ts to prevent light flash on dark OS) -->
+    <script>
+      (function () {
+        try {
+          var app = localStorage.getItem("pp-theme");
+          var viewer = localStorage.getItem("pp-viewer-theme");
+          var pref =
+            app === "light" || app === "dark" || app === "system"
+              ? app
+              : viewer === "light" || viewer === "dark"
+                ? viewer
+                : "system";
+          var dark =
+            pref === "dark" ||
+            (pref === "system" &&
+              window.matchMedia &&
+              window.matchMedia("(prefers-color-scheme: dark)").matches);
+          var t = dark ? "dark" : "light";
+          var r = document.documentElement;
+          r.setAttribute("data-theme", t);
+          r.style.colorScheme = t;
+        } catch (_) {}
+      })();
+    </script>
+
     <style>
       /* Safe area variables for iPhone notch/home indicator */
       :root {

@@ -424,7 +424,9 @@ export default function GuideOverlay() {
             const current = viewer.getTheme();
             if (current === "sepia") {
               const restore =
-                sepiaPreviewedFrom && sepiaPreviewedFrom !== "sepia" ? sepiaPreviewedFrom : "light";
+                sepiaPreviewedFrom && sepiaPreviewedFrom !== "sepia"
+                  ? sepiaPreviewedFrom
+                  : viewer.getAppTheme();
               viewer.setTheme(restore);
               setSepiaPreviewedFrom(null);
             } else {

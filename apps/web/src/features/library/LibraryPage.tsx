@@ -415,6 +415,7 @@ export default function LibraryPage() {
     patchDocument: libraryIndex.patchDocument,
     patchFolder: libraryIndex.patchFolder,
     patchClip: libraryIndex.patchClip,
+    removeItemsLocally: libraryIndex.removeItemsLocally,
     onClearSelection: selection.clearSelection,
   });
 
