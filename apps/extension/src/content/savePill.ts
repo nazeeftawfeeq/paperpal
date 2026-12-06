@@ -10,7 +10,7 @@
  * - On Google Scholar (`scholar.google.*`), injects subtle inline "Save PDF" links next to
  *   search results that expose a direct PDF link instead of a corner pill.
  */
-import { extractPageMetadata } from '../extract/academicMeta';
+import { extractArxivIdFromUrl, extractPageMetadata } from '../extract/academicMeta';
 import {
   classifyPage,
   collectProseSignals,
@@ -19,8 +19,10 @@ import {
 import { STORAGE_KEYS } from '../shared/api/client';
 import { getAllowedWebOrigins, isAllowedWebOrigin, WEB_URL } from '../shared/config';
 import { isThemePreference, resolveTheme, type ThemePreference } from '../shared/theme';
-import type { InPagePillMode } from '../shared/types/api';
+import type { InPagePillMode, OwnedFolderSummary } from '../shared/types/api';
 import type {
+  AcademicMetadata,
+  DuplicateCheckRequest,
   DuplicateMatchResult,
   LibraryUpdatedBroadcast,
   MessageResponse,
@@ -213,6 +215,153 @@ const PILL_CSS = `
   line-height: 1.35;
 }
 
+.pp-oa-note {
+  max-width: 310px;
+  padding: 5px 10px;
+  border-radius: 9999px;
+  background: var(--pp-bg);
+  color: var(--pp-success);
+  border: 1px solid var(--pp-border);
+  box-shadow: var(--pp-shadow);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.pp-saved-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 6px 0 8px;
+}
+
+.pp-saved-bar[hidden] {
+  display: none;
+}
+
+.pp-saved-label {
+  max-width: 145px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  color: var(--pp-fg);
+}
+
+.pp-dot {
+  color: var(--pp-muted-fg);
+  user-select: none;
+}
+
+.pp-inline-btn {
+  height: 24px;
+  padding: 0 6px;
+  border: none;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--pp-primary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.pp-inline-btn:hover:not(:disabled) {
+  background: var(--pp-hover);
+}
+
+.pp-inline-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.pp-inline-btn:focus-visible,
+.pp-folder-item:focus-visible {
+  outline: 2px solid var(--pp-primary);
+  outline-offset: 1px;
+}
+
+.pp-folder-menu {
+  width: 220px;
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 5px;
+  border-radius: 12px;
+  background: var(--pp-bg);
+  color: var(--pp-fg);
+  border: 1px solid var(--pp-border);
+  box-shadow: var(--pp-shadow);
+}
+
+.pp-folder-menu[hidden] {
+  display: none;
+}
+
+.pp-folder-header {
+  padding: 4px 8px 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--pp-muted-fg);
+}
+
+.pp-folder-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  padding: 5px 8px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--pp-fg);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.pp-folder-item:hover:not(:disabled) {
+  background: var(--pp-hover);
+}
+
+.pp-folder-item[data-active="true"] {
+  background: var(--pp-primary-soft);
+  color: var(--pp-primary);
+  font-weight: 500;
+}
+
+.pp-folder-item-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pp-folder-status {
+  padding: 6px 8px;
+  font-size: 11.5px;
+  color: var(--pp-muted-fg);
+}
+
+.pp-folder-unshare {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 8px;
+  font-size: 11.5px;
+  color: var(--pp-fg);
+}
+
+.pp-folder-unshare-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
 @keyframes pp-spin {
   to { transform: rotate(360deg); }
 }
@@ -261,13 +410,85 @@ export function shouldShowPillForKind(
   return null;
 }
 
+export interface ParsedScholarMeta {
+  authors: string[];
+  author?: string;
+  publicationYear?: number;
+  journal?: string;
+  publisher?: string;
+}
+
+/**
+ * Parse Google Scholar's `.gs_a` metadata line:
+ * e.g. `A Vaswani, N Shazeer, N Parmar… - Advances in neural information processing systems, 2017 - proceedings.neurips.cc`
+ */
+export function parseScholarMetaLine(raw?: string | null): ParsedScholarMeta {
+  if (!raw) return { authors: [] };
+  const normalized = raw.replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!normalized) return { authors: [] };
+
+  const parts = normalized.split(/\s+[-\u2013\u2014]\s+/).map((p) => p.trim()).filter(Boolean);
+  const rawAuthors = (parts[0] || '').replace(/(?:\u2026|\.\.\.)+$/g, '').trim();
+  const authors = rawAuthors
+    .split(',')
+    .map((name) => name.replace(/(?:\u2026|\.\.\.)+$/g, '').trim())
+    .filter((name) => name.length > 0 && !/^\d{4}$/.test(name));
+
+  let publicationYear: number | undefined;
+  let journal: string | undefined;
+  let publisher: string | undefined;
+
+  const extractLastYear = (text: string): number | undefined => {
+    const matches = text.match(/\b(1[4-9]\d{2}|20\d{2}|2100)\b/g);
+    if (!matches || matches.length === 0) return undefined;
+    const yr = Number.parseInt(matches[matches.length - 1], 10);
+    return yr >= 1400 && yr <= 2100 ? yr : undefined;
+  };
+
+  if (parts.length >= 2) {
+    const venuePart = parts[1];
+    publicationYear = extractLastYear(venuePart);
+    const cleanedVenue = venuePart
+      .replace(/,?\s*\b(?:1[4-9]\d{2}|20\d{2}|2100)\b\s*$/g, '')
+      .replace(/(?:\u2026|\.\.\.)+$/g, '')
+      .replace(/,\s*$/g, '')
+      .trim();
+    if (cleanedVenue && !/^\d{4}$/.test(cleanedVenue)) {
+      journal = cleanedVenue;
+    }
+  }
+
+  if (parts.length >= 3) {
+    const pub = parts[2].replace(/(?:\u2026|\.\.\.)+$/g, '').trim();
+    if (pub) publisher = pub;
+  }
+
+  if (!publicationYear) {
+    publicationYear = extractLastYear(normalized);
+  }
+
+  return {
+    authors,
+    author: authors.length > 0 ? authors.join(', ') : undefined,
+    publicationYear,
+    journal,
+    publisher,
+  };
+}
+
 /**
  * Inject subtle inline "Save PDF" links next to Google Scholar search results that
- * expose a direct PDF link (`.gs_or_ggsm a`).
+ * expose a direct PDF link (`.gs_or_ggsm a`), parsing `.gs_a` metadata and running
+ * a single batch duplicate check against the user's library.
  */
 export function enhanceGoogleScholarResults(doc: Document = document): number {
   const cards = doc.querySelectorAll<HTMLElement>('.gs_r.gs_or.gs_scl, .gs_r');
   let added = 0;
+
+  const batchChecks: Array<{
+    query: DuplicateCheckRequest;
+    markDuplicate: (match: DuplicateMatchResult) => void;
+  }> = [];
 
   for (let i = 0; i < cards.length; i += 1) {
     const card = cards[i];
@@ -288,6 +509,26 @@ export function enhanceGoogleScholarResults(doc: Document = document): number {
     const title = rawTitle || 'Untitled Paper';
     const pageUrl = titleAnchor?.href || pdfUrl;
 
+    const metaLineText = card.querySelector('.gs_a')?.textContent || '';
+    const parsedMeta = parseScholarMetaLine(metaLineText);
+    const arxivId = extractArxivIdFromUrl(pdfUrl) || extractArxivIdFromUrl(pageUrl);
+
+    const academic: AcademicMetadata = {
+      ...(parsedMeta.authors.length > 0 ? { authors: parsedMeta.authors } : {}),
+      ...(parsedMeta.publicationYear ? { publicationYear: parsedMeta.publicationYear } : {}),
+      ...(parsedMeta.journal ? { journal: parsedMeta.journal } : {}),
+      ...(parsedMeta.publisher ? { publisher: parsedMeta.publisher } : {}),
+      ...(arxivId ? { arxivId } : {}),
+      pdfUrl,
+    };
+    const hasRichMeta = Boolean(
+      parsedMeta.authors.length > 0 ||
+        parsedMeta.publicationYear ||
+        parsedMeta.journal ||
+        parsedMeta.publisher ||
+        arxivId
+    );
+
     const btn = doc.createElement('button');
     btn.type = 'button';
     btn.textContent = 'Save PDF';
@@ -298,6 +539,25 @@ export function enhanceGoogleScholarResults(doc: Document = document): number {
 
     let savedUrl: string | null = null;
     let busy = false;
+
+    const markDuplicate = (match: DuplicateMatchResult) => {
+      if (savedUrl || busy) return;
+      savedUrl = buildItemOpenUrl(match.kind, match.id);
+      btn.textContent = 'In PaperPal · Open ↗';
+      btn.title = 'Open in PaperPal';
+      btn.style.color = '#1f7a4c';
+      btn.style.borderColor = '#b7e4c7';
+    };
+
+    batchChecks.push({
+      query: {
+        url: pageUrl,
+        pdfUrl,
+        title,
+        arxivId,
+      },
+      markDuplicate,
+    });
 
     btn.addEventListener('click', (event) => {
       event.preventDefault();
@@ -313,10 +573,24 @@ export function enhanceGoogleScholarResults(doc: Document = document): number {
       btn.textContent = 'Saving…';
       btn.disabled = true;
 
+      const payload: {
+        pdfUrl: string;
+        title: string;
+        pageUrl: string;
+        author?: string;
+        academic?: AcademicMetadata;
+      } = {
+        pdfUrl,
+        title,
+        pageUrl,
+        ...(parsedMeta.author ? { author: parsedMeta.author } : {}),
+        ...(hasRichMeta ? { academic } : {}),
+      };
+
       void chrome.runtime
         .sendMessage({
           action: 'savePdf',
-          data: { pdfUrl, title, pageUrl },
+          data: payload,
         })
         .then((response: MessageResponse<{ id: number }>) => {
           busy = false;
@@ -345,6 +619,33 @@ export function enhanceGoogleScholarResults(doc: Document = document): number {
     wrapper.appendChild(btn);
     pdfContainer.appendChild(wrapper);
     added += 1;
+  }
+
+  if (
+    batchChecks.length > 0 &&
+    typeof chrome !== 'undefined' &&
+    chrome.runtime?.sendMessage
+  ) {
+    try {
+      void (
+        chrome.runtime.sendMessage({
+          action: 'checkDuplicates',
+          items: batchChecks.map((entry) => entry.query),
+        }) as Promise<MessageResponse<Array<DuplicateMatchResult | null>>>
+      )
+        .then((response) => {
+          if (!response?.success || !Array.isArray(response.data)) return;
+          for (let i = 0; i < batchChecks.length; i += 1) {
+            const match = response.data[i];
+            if (match) {
+              batchChecks[i].markDuplicate(match);
+            }
+          }
+        })
+        .catch(() => {});
+    } catch {
+      // Non-fatal: Scholar links still work without duplicate badges
+    }
   }
 
   return added;
@@ -433,22 +734,112 @@ export function mountSavePill(options: {
   errorToast.setAttribute('role', 'alert');
   errorToast.hidden = true;
 
+  const oaNote = doc.createElement('div');
+  oaNote.className = 'pp-oa-note';
+  oaNote.hidden = true;
+
+  const folderMenu = doc.createElement('div');
+  folderMenu.className = 'pp-folder-menu';
+  folderMenu.setAttribute('role', 'menu');
+  folderMenu.setAttribute('aria-label', 'Move to folder');
+  folderMenu.hidden = true;
+
+  // Compact post-save bar: "Saved to <Folder> · Change ▾ · Open ↗"
+  const savedBar = doc.createElement('div');
+  savedBar.className = 'pp-saved-bar';
+  savedBar.hidden = true;
+
+  const savedIconSpan = doc.createElement('span');
+  savedIconSpan.className = 'pp-icon';
+  savedIconSpan.innerHTML = SVG_CHECK;
+
+  const savedLabelSpan = doc.createElement('span');
+  savedLabelSpan.className = 'pp-saved-label';
+
+  const dot1 = doc.createElement('span');
+  dot1.className = 'pp-dot';
+  dot1.setAttribute('aria-hidden', 'true');
+  dot1.textContent = '·';
+
+  const changeFolderBtn = doc.createElement('button');
+  changeFolderBtn.type = 'button';
+  changeFolderBtn.className = 'pp-inline-btn pp-change-btn';
+  changeFolderBtn.setAttribute('aria-haspopup', 'menu');
+  changeFolderBtn.setAttribute('aria-expanded', 'false');
+  changeFolderBtn.textContent = 'Change ▾';
+
+  const dot2 = doc.createElement('span');
+  dot2.className = 'pp-dot';
+  dot2.setAttribute('aria-hidden', 'true');
+  dot2.textContent = '·';
+
+  const openSavedBtn = doc.createElement('button');
+  openSavedBtn.type = 'button';
+  openSavedBtn.className = 'pp-inline-btn pp-open-btn';
+  openSavedBtn.textContent = 'Open ↗';
+
+  savedBar.appendChild(savedIconSpan);
+  savedBar.appendChild(savedLabelSpan);
+  savedBar.appendChild(dot1);
+  savedBar.appendChild(changeFolderBtn);
+  savedBar.appendChild(dot2);
+  savedBar.appendChild(openSavedBtn);
+
   pill.appendChild(mainBtn);
+  pill.appendChild(savedBar);
   pill.appendChild(closeBtn);
   pill.appendChild(confirmRow);
+  root.appendChild(folderMenu);
+  root.appendChild(oaNote);
   root.appendChild(errorToast);
   root.appendChild(pill);
   shadow.appendChild(root);
 
   let state: 'idle' | 'saving' | 'saved' | 'duplicate' | 'error' = 'idle';
   let openUrl: string | null = null;
+  let savedItem: {
+    kind: 'document' | 'article';
+    id: number;
+    folder: number | null;
+    folderName: string | null;
+    oaSource?: string;
+  } | null = null;
+  let folderMenuOpen = false;
+  let movingFolder = false;
 
   const defaultLabel =
     options.actionKind === 'pdf' ? 'Save PDF to PaperPal' : 'Save article to PaperPal';
 
+  const closeFolderMenu = () => {
+    folderMenuOpen = false;
+    folderMenu.hidden = true;
+    changeFolderBtn.setAttribute('aria-expanded', 'false');
+  };
+
   const renderState = (errorMessage?: string) => {
     pill.setAttribute('data-state', state);
     mainBtn.disabled = state === 'saving';
+
+    if (state === 'saved' && savedItem) {
+      mainBtn.hidden = true;
+      savedBar.hidden = false;
+      const folderDisplay = savedItem.folderName || 'My Library';
+      savedLabelSpan.textContent = `Saved to ${folderDisplay}`;
+      savedLabelSpan.title = `Saved to ${folderDisplay}`;
+      errorToast.hidden = true;
+      if (savedItem.oaSource) {
+        oaNote.textContent = `Open Access via ${savedItem.oaSource}`;
+        oaNote.hidden = false;
+      } else {
+        oaNote.hidden = true;
+      }
+      return;
+    }
+
+    mainBtn.hidden = false;
+    savedBar.hidden = true;
+    oaNote.hidden = true;
+    closeFolderMenu();
 
     if (state === 'idle') {
       iconSpan.innerHTML = SVG_BOOK;
@@ -457,10 +848,6 @@ export function mountSavePill(options: {
     } else if (state === 'saving') {
       iconSpan.innerHTML = SVG_SPINNER;
       labelSpan.textContent = 'Saving…';
-      errorToast.hidden = true;
-    } else if (state === 'saved') {
-      iconSpan.innerHTML = SVG_CHECK;
-      labelSpan.textContent = 'Saved · Open ↗';
       errorToast.hidden = true;
     } else if (state === 'duplicate') {
       iconSpan.innerHTML = SVG_CHECK;
@@ -476,6 +863,171 @@ export function mountSavePill(options: {
     }
   };
   renderState();
+
+  const performMoveFolder = async (
+    targetFolderId: number | null,
+    targetFolderName: string | null,
+    confirmUnshare = false
+  ) => {
+    if (!savedItem || movingFolder) return;
+    movingFolder = true;
+    changeFolderBtn.disabled = true;
+
+    try {
+      const response = (await chrome.runtime.sendMessage({
+        action: 'moveItem',
+        kind: savedItem.kind,
+        id: savedItem.id,
+        folderId: targetFolderId,
+        confirmUnshare,
+      })) as MessageResponse<{
+        id: number;
+        kind: 'document' | 'article';
+        folder: number | null;
+        folder_name?: string | null;
+      }>;
+
+      if (response?.success) {
+        savedItem = {
+          ...savedItem,
+          folder: targetFolderId,
+          folderName: response.data?.folder_name ?? targetFolderName,
+        };
+        closeFolderMenu();
+        renderState();
+        return;
+      }
+
+      if (response && !response.success && response.code === 'requires_confirmation') {
+        folderMenu.innerHTML = '';
+        const box = doc.createElement('div');
+        box.className = 'pp-folder-unshare';
+        const msg = doc.createElement('span');
+        msg.textContent = 'Moving removes shares on this item.';
+        const actions = doc.createElement('div');
+        actions.className = 'pp-folder-unshare-actions';
+
+        const cancelBtn = doc.createElement('button');
+        cancelBtn.type = 'button';
+        cancelBtn.className = 'pp-confirm-btn';
+        cancelBtn.textContent = 'Cancel';
+        cancelBtn.addEventListener('click', () => closeFolderMenu());
+
+        const proceedBtn = doc.createElement('button');
+        proceedBtn.type = 'button';
+        proceedBtn.className = 'pp-confirm-btn pp-mute';
+        proceedBtn.textContent = 'Move anyway';
+        proceedBtn.addEventListener('click', () => {
+          void performMoveFolder(targetFolderId, targetFolderName, true);
+        });
+
+        actions.appendChild(cancelBtn);
+        actions.appendChild(proceedBtn);
+        box.appendChild(msg);
+        box.appendChild(actions);
+        folderMenu.appendChild(box);
+        return;
+      }
+
+      folderMenu.innerHTML = '';
+      const errEl = doc.createElement('div');
+      errEl.className = 'pp-folder-status';
+      errEl.textContent =
+        response && !response.success ? response.error : 'Could not move item.';
+      folderMenu.appendChild(errEl);
+    } catch {
+      folderMenu.innerHTML = '';
+      const errEl = doc.createElement('div');
+      errEl.className = 'pp-folder-status';
+      errEl.textContent = 'Could not reach PaperPal extension.';
+      folderMenu.appendChild(errEl);
+    } finally {
+      movingFolder = false;
+      changeFolderBtn.disabled = false;
+    }
+  };
+
+  const openFolderMenu = async () => {
+    if (!savedItem) return;
+    folderMenuOpen = true;
+    folderMenu.hidden = false;
+    changeFolderBtn.setAttribute('aria-expanded', 'true');
+    folderMenu.innerHTML = '<div class="pp-folder-status">Loading folders…</div>';
+
+    try {
+      const response = (await chrome.runtime.sendMessage({
+        action: 'getOwnedFolders',
+      })) as MessageResponse<OwnedFolderSummary[]>;
+
+      if (!folderMenuOpen) return;
+      if (!response?.success || !Array.isArray(response.data)) {
+        folderMenu.innerHTML = '<div class="pp-folder-status">Could not load folders.</div>';
+        return;
+      }
+
+      folderMenu.innerHTML = '';
+      const header = doc.createElement('div');
+      header.className = 'pp-folder-header';
+      header.textContent = 'Move to folder';
+      folderMenu.appendChild(header);
+
+      const addOption = (id: number | null, displayName: string, indentDepth: number) => {
+        const itemBtn = doc.createElement('button');
+        itemBtn.type = 'button';
+        itemBtn.className = 'pp-folder-item';
+        itemBtn.setAttribute('role', 'menuitem');
+        const active = savedItem?.folder === id;
+        itemBtn.setAttribute('data-active', String(active));
+        if (indentDepth > 0) {
+          itemBtn.style.paddingLeft = `${8 + indentDepth * 10}px`;
+        }
+
+        const label = doc.createElement('span');
+        label.className = 'pp-folder-item-label';
+        label.textContent = displayName;
+        itemBtn.appendChild(label);
+
+        if (active) {
+          const check = doc.createElement('span');
+          check.setAttribute('aria-hidden', 'true');
+          check.textContent = '✓';
+          itemBtn.appendChild(check);
+        }
+
+        itemBtn.addEventListener('click', () => {
+          if (active) {
+            closeFolderMenu();
+            return;
+          }
+          void performMoveFolder(id, id === null ? null : displayName, false);
+        });
+        folderMenu.appendChild(itemBtn);
+      };
+
+      addOption(null, 'My Library (Root)', 0);
+      for (const folder of response.data) {
+        addOption(folder.id, folder.name, folder.depth);
+      }
+    } catch {
+      if (folderMenuOpen) {
+        folderMenu.innerHTML = '<div class="pp-folder-status">Could not load folders.</div>';
+      }
+    }
+  };
+
+  changeFolderBtn.addEventListener('click', () => {
+    if (folderMenuOpen) {
+      closeFolderMenu();
+    } else {
+      void openFolderMenu();
+    }
+  });
+
+  openSavedBtn.addEventListener('click', () => {
+    if (openUrl) {
+      window.open(openUrl, '_blank', 'noopener,noreferrer');
+    }
+  });
 
   const mediaQuery =
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -499,7 +1051,14 @@ export function mountSavePill(options: {
     state = 'saving';
     renderState();
 
-    const savePromise: Promise<MessageResponse<{ id: number }>> =
+    type SaveResultData = {
+      id: number;
+      folder?: number | null;
+      folder_name?: string | null;
+      oa_source?: string;
+    };
+
+    const savePromise: Promise<MessageResponse<SaveResultData>> =
       options.actionKind === 'pdf' && options.pdfUrl
         ? (chrome.runtime.sendMessage({
             action: 'savePdf',
@@ -510,20 +1069,45 @@ export function mountSavePill(options: {
               author: options.author,
               academic: options.academic,
             },
-          }) as Promise<MessageResponse<{ id: number }>>)
+          }) as Promise<MessageResponse<SaveResultData>>)
         : (chrome.runtime.sendMessage({
             action: 'saveCurrentTabArticle',
-          }) as Promise<MessageResponse<{ id: number }>>);
+          }) as Promise<MessageResponse<SaveResultData>>);
 
     void savePromise
       .then((response) => {
         if (response?.success && response.data?.id) {
-          openUrl = buildItemOpenUrl(
-            options.actionKind === 'pdf' ? 'document' : 'article',
-            response.data.id
-          );
+          const itemKind = options.actionKind === 'pdf' ? 'document' : 'article';
+          const savedFolder = response.data.folder ?? null;
+          const savedFolderName = response.data.folder_name ?? null;
+          openUrl = buildItemOpenUrl(itemKind, response.data.id);
+          savedItem = {
+            kind: itemKind,
+            id: response.data.id,
+            folder: savedFolder,
+            folderName: savedFolderName,
+            oaSource: response.data.oa_source,
+          };
           state = 'saved';
           renderState();
+
+          // If saved into a non-root folder and name wasn't in warm cache, resolve it cleanly
+          if (savedFolder !== null && !savedFolderName) {
+            void (
+              chrome.runtime.sendMessage({
+                action: 'getOwnedFolders',
+              }) as Promise<MessageResponse<OwnedFolderSummary[]>>
+            )
+              .then((foldersRes) => {
+                if (!foldersRes?.success || !Array.isArray(foldersRes.data) || !savedItem) return;
+                const match = foldersRes.data.find((f) => f.id === savedItem?.folder);
+                if (match && savedItem.folder === savedFolder) {
+                  savedItem = { ...savedItem, folderName: match.name };
+                  renderState();
+                }
+              })
+              .catch(() => {});
+          }
         } else {
           state = 'error';
           renderState(
@@ -538,7 +1122,10 @@ export function mountSavePill(options: {
   });
 
   closeBtn.addEventListener('click', () => {
+    closeFolderMenu();
     mainBtn.hidden = true;
+    savedBar.hidden = true;
+    oaNote.hidden = true;
     closeBtn.hidden = true;
     errorToast.hidden = true;
     confirmRow.hidden = false;
@@ -630,7 +1217,7 @@ export async function initSavePill(
   if (typeof token !== 'string' || !token.trim()) return null;
 
   const mode =
-    (stored[STORAGE_KEYS.PILL_MODE] as InPagePillMode | undefined) ?? 'papers_and_articles';
+    (stored[STORAGE_KEYS.PILL_MODE] as InPagePillMode | undefined) ?? 'academic_only';
   if (mode === 'off') return null;
 
   const mutedOrigins = Array.isArray(stored[STORAGE_KEYS.MUTED_ORIGINS])
@@ -699,7 +1286,7 @@ export async function initSavePill(
       if (changes[STORAGE_KEYS.PILL_MODE]) {
         const nextMode =
           (changes[STORAGE_KEYS.PILL_MODE].newValue as InPagePillMode | undefined) ??
-          'papers_and_articles';
+          'academic_only';
         if (!shouldShowPillForKind(pageKind, Boolean(meta.pdfUrl), nextMode)) {
           cleanupAll();
           return;

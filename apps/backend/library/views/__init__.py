@@ -5,6 +5,7 @@ from .documents import DocumentViewSet
 from .exports import CancelExportView, DeleteExportView, ExportStatusView
 from .folders import FolderViewSet
 from .library_index import LibraryIndexView
+from .open_access import OpenAccessLookupView
 from .sharing import (
     DocumentShareViewSet,
     FolderShareViewSet,
@@ -29,6 +30,7 @@ __all__ = [
     "FolderViewSet",
     "GenerateWebCitationView",
     "LibraryIndexView",
+    "OpenAccessLookupView",
     "SharedByMeView",
     "SharedWithMeView",
     "TagViewSet",

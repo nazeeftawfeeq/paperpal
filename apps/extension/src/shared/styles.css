@@ -103,6 +103,13 @@
     height: 100%;
   }
 
+  html:has(body.pp-popup),
+  body.pp-popup,
+  body.pp-popup #root {
+    height: auto;
+    min-height: 0;
+  }
+
   body {
     margin: 0;
     background-color: var(--background);

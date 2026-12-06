@@ -133,8 +133,9 @@ describe('ContextCaptureStrip', () => {
     expect(screen.getByText('arxiv.org · 2408.14837')).toBeInTheDocument();
     expect(screen.getByText(ARXIV_PAGE.title)).toBeInTheDocument();
 
-    // Owned folders included, shared viewer folder excluded
-    const select = screen.getByLabelText(/save to folder/i);
+    // Open collapsible folder picker: owned folders included, shared viewer folder excluded
+    fireEvent.click(screen.getByRole('button', { name: /save to folder/i }));
+    const select = screen.getByLabelText(/^save to folder$/i);
     expect(select).toHaveTextContent('My Library (Root)');
     expect(select).toHaveTextContent('Research');
     expect(select).toHaveTextContent('World Models');

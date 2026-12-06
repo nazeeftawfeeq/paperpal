@@ -505,15 +505,15 @@ interface ExtensionCapability {
 
 const EXTENSION_CAPABILITIES: readonly ExtensionCapability[] = [
   {
-    title: "1-click PDF capture",
+    title: "1-click PDF & Open Access capture",
     description:
-      "Saves arXiv, PubMed, Google Scholar, and institutional PDFs through your own browser session, with DOI and authors intact.",
+      "Saves arXiv, PubMed, IEEE, ScienceDirect, Google Scholar, and direct PDFs through your browser session — with automatic Unpaywall Open Access fallback when a publisher PDF is paywalled.",
     icon: FileDown,
   },
   {
-    title: "Smart in-page save pill",
+    title: "Zero-reflow popup & quiet paper pill",
     description:
-      "A quiet button on papers and long-form blogs (never on web apps), with one-click per-site mute.",
+      "Click the toolbar icon to file any page or create folders without resizing the page; academic pages and Google Scholar get an unobtrusive inline save pill.",
     icon: BookmarkPlus,
   },
   {
@@ -556,9 +556,9 @@ function ExtensionShowcase({ githubRepoUrl }: { githubRepoUrl: string }) {
             Save papers and articles as you browse — read them in calm.
           </h2>
           <p className="mt-3 max-w-xl text-sm leading-relaxed text-muted-foreground">
-            The PaperPal side panel sits beside any page: file the paper or article you&apos;re
-            reading into a folder, ask about it with your library as context, and pick it up later
-            in the web app.
+            Click the PaperPal toolbar icon for a fast, zero-reflow capture popup, or open the
+            persistent side panel to ask AI with your library as context, search papers, and copy
+            citations.
           </p>
 
           <ul className="mt-7 flex flex-col gap-4.5">

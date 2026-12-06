@@ -85,7 +85,7 @@ export function ManualTokenBox({ token }: { token: string }) {
         {token}
       </code>
       <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">
-        Paste it into the extension&apos;s side panel. It won&apos;t be shown again.
+        Paste it into the extension&apos;s popup or side panel. It won&apos;t be shown again.
       </p>
     </div>
   );

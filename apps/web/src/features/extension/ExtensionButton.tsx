@@ -15,7 +15,7 @@ import { shortcutText } from "../viewer/commands/keys";
 import { connectErrorMessage, connectExtension } from "./connect";
 import { InstallSteps, ManualTokenBox } from "./parts";
 
-/** Toggles the extension's side panel (its `_execute_action` command in the manifest). */
+/** Opens the extension's side panel (its `open-side-panel` command in the manifest). */
 const SIDE_PANEL_SHORTCUT = "Alt+Shift+P";
 
 const LABELS: Record<ExtensionStatus, string> = {
@@ -30,7 +30,7 @@ function openPanelOrExplain(onManage: () => void): void {
   void openExtensionSidePanel().then((opened) => {
     if (opened) return;
     toast("Open PaperPal from Chrome's toolbar", {
-      description: `Click the PaperPal icon next to the address bar, or press ${shortcutText(SIDE_PANEL_SHORTCUT)}.`,
+      description: `Click the PaperPal icon next to the address bar for quick capture, or press ${shortcutText(SIDE_PANEL_SHORTCUT)} for the side panel.`,
       action: { label: "Extension settings", onClick: onManage },
     });
   });
@@ -180,7 +180,8 @@ export function ExtensionButton({
                   : "PaperPal for Chrome"}
             </h2>
             <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-              Save papers and articles, search your library and ask AI from Chrome&apos;s side panel.
+              Save papers and articles from the toolbar popup, or open Chrome&apos;s side panel for
+              Ask AI, library search and citations.
             </p>
           </div>
         </div>
@@ -253,8 +254,8 @@ export function ExtensionButton({
                   {connect.kind === "connected"
                     ? `Connected as ${name}.`
                     : "The extension in this browser is connected."}{" "}
-                  Open the side panel here, with the PaperPal toolbar icon, or with{" "}
-                  {shortcutText(SIDE_PANEL_SHORTCUT)}.
+                  Open the side panel here or with {shortcutText(SIDE_PANEL_SHORTCUT)}, and click
+                  the PaperPal toolbar icon for quick capture.
                 </span>
               </p>
               <Button
@@ -275,8 +276,8 @@ export function ExtensionButton({
           {view === "manual" && connect.kind === "manual" && (
             <>
               <p role="status" className="text-xs leading-relaxed text-muted-foreground">
-                We couldn&apos;t reach the extension in this browser. Paste this token into its side
-                panel instead.
+                We couldn&apos;t reach the extension in this browser. Paste this token into its
+                popup or side panel instead.
               </p>
               <ManualTokenBox token={connect.token} />
             </>

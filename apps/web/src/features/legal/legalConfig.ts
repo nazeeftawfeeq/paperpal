@@ -59,6 +59,12 @@ export const PROCESSORS: Processor[] = [
     policyUrl: "https://sentry.io/privacy/",
   },
   {
+    name: "Unpaywall (OurResearch)",
+    receives: "Public paper DOIs only (no account or IP data)",
+    why: "Open-access PDF lookup when a publisher PDF is paywalled",
+    policyUrl: "https://unpaywall.org/legal/privacy",
+  },
+  {
     name: "Google / GitHub",
     receives: "That you signed in to PaperPal",
     why: "Sign-in",

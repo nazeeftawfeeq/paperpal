@@ -10,6 +10,7 @@ import {
 import {
   classifyUrlQuick,
   clearTabState,
+  setTabSaved,
   showActionFeedback,
   updateTabFromUrl,
 } from './tabState';
@@ -17,10 +18,14 @@ import {
   configureSidePanelBehavior,
   consumePendingIntent,
   CONTEXT_MENU_IDS,
+  handleCommand,
   handleContextMenuClick,
   handleExternalMessage,
   handleInternalMessage,
   handleQuickSaveActiveTab,
+  handleSaveLink,
+  handleSavePdf,
+  refreshTabSavedBadge,
   registerContextMenus,
 } from './index';
 
@@ -150,6 +155,28 @@ describe('tabState & dynamic toolbar badge', () => {
     await updateTabFromUrl(10, 'https://example.com/blog');
     expect(chrome.action.setBadgeText).toHaveBeenLastCalledWith({ tabId: 10, text: '' });
   });
+
+  it('shows green ✓ badge with priority over PDF when isSaved is true and preserves it after feedback', async () => {
+    await updateTabFromUrl(11, 'https://arxiv.org/abs/2408.14837');
+    expect(chrome.action.setBadgeText).toHaveBeenLastCalledWith({ tabId: 11, text: 'PDF' });
+
+    await setTabSaved(11, true, 'https://arxiv.org/abs/2408.14837');
+    expect(chrome.action.setBadgeText).toHaveBeenLastCalledWith({ tabId: 11, text: '✓' });
+    expect(chrome.action.setBadgeBackgroundColor).toHaveBeenLastCalledWith({
+      tabId: 11,
+      color: '#2b8a3e',
+    });
+
+    // Stale async update for an old URL must be ignored
+    await setTabSaved(11, false, 'https://other.example/paper');
+    expect(chrome.action.setBadgeText).toHaveBeenLastCalledWith({ tabId: 11, text: '✓' });
+
+    // Transient feedback restores back to green ✓ when saved
+    await showActionFeedback(11, 'saving');
+    await showActionFeedback(11, 'saved');
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(chrome.action.setBadgeText).toHaveBeenLastCalledWith({ tabId: 11, text: '✓' });
+  });
 });
 
 describe('background service worker handlers', () => {
@@ -163,10 +190,10 @@ describe('background service worker handlers', () => {
     await invalidateAllCaches();
   });
 
-  it('configures sidePanel openPanelOnActionClick and registers 3 context menus', async () => {
+  it('configures sidePanel openPanelOnActionClick=false for Hybrid Popup and registers 3 context menus', async () => {
     await configureSidePanelBehavior();
     expect(mockChrome.sidePanel.setPanelBehavior).toHaveBeenCalledWith({
-      openPanelOnActionClick: true,
+      openPanelOnActionClick: false,
     });
 
     await registerContextMenus();
@@ -467,5 +494,298 @@ describe('background service worker handlers', () => {
         matchedBy: 'arxiv',
       },
     });
+  });
+
+  it('falls back to Unpaywall Open Access PDF when publisher PDF is paywalled and preserves publisher metadata', async () => {
+    await storage.setAuth('pp_ext_oa_fallback', null);
+    await storage.setLastFolderId(null);
+
+    const pdfBytes = new TextEncoder().encode('%PDF-1.7\nopen access body\n%%EOF');
+
+    // 1. getUsage -> 2. paywalled publisher HTML -> 3. /library/open-access/?doi=... -> 4. OA PDF -> 5. uploadDocument
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ limits: { max_upload_mb: 25 } }))
+      .mockResolvedValueOnce(
+        new Response('<html><body>Please purchase access</body></html>', {
+          status: 403,
+          headers: { 'Content-Type': 'text/html' },
+        })
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          found: true,
+          doi: '10.1038/s41586-021-03819-2',
+          pdf_url: 'https://www.ncbi.nlm.nih.gov/pmc/articles/PMC8371605/pdf/paper.pdf',
+          source: 'PubMed Central',
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(pdfBytes, {
+          status: 200,
+          headers: { 'Content-Type': 'application/pdf' },
+        })
+      )
+      .mockResolvedValueOnce(
+        jsonResponse(
+          { id: 808, title: 'AlphaFold', processing_status: 'pending', folder: null },
+          201
+        )
+      );
+
+    const res = await handleSavePdf({
+      pdfUrl: 'https://www.nature.com/articles/s41586-021-03819-2.pdf',
+      title: 'Highly accurate protein structure prediction with AlphaFold',
+      pageUrl: 'https://www.nature.com/articles/s41586-021-03819-2',
+      author: 'John Jumper',
+      academic: {
+        doi: '10.1038/s41586-021-03819-2',
+        journal: 'Nature',
+        publicationYear: 2021,
+      },
+    });
+
+    expect(res).toMatchObject({
+      success: true,
+      data: {
+        id: 808,
+        oa_source: 'PubMed Central',
+      },
+    });
+
+    const uploadCall = fetchMock.mock.calls[4] as [string, RequestInit];
+    expect(uploadCall[0]).toMatch(/\/library\/documents\/$/);
+    const fd = uploadCall[1].body as FormData;
+    expect(fd.get('doi')).toBe('10.1038/s41586-021-03819-2');
+    expect(fd.get('journal')).toBe('Nature');
+    expect(fd.get('url')).toBe('https://www.nature.com/articles/s41586-021-03819-2');
+  });
+
+  it('returns structured not_pdf with oaChecked=true when paywalled and Unpaywall finds no OA copy', async () => {
+    await storage.setAuth('pp_ext_oa_miss', null);
+
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ limits: { max_upload_mb: 25 } }))
+      .mockResolvedValueOnce(
+        new Response('<html><body>Paywall</body></html>', {
+          status: 200,
+          headers: { 'Content-Type': 'text/html' },
+        })
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          found: false,
+          doi: '10.1016/j.artint.2023.103999',
+          reason: 'no_oa_pdf',
+        })
+      );
+
+    const res = await handleSavePdf({
+      pdfUrl: 'https://www.sciencedirect.com/science/article/pii/S0004370223001234/pdfft',
+      title: 'Paywalled Paper',
+      pageUrl: 'https://www.sciencedirect.com/science/article/pii/S0004370223001234',
+      academic: { doi: '10.1016/j.artint.2023.103999' },
+    });
+
+    expect(res).toEqual({
+      success: false,
+      code: 'not_pdf',
+      oaChecked: true,
+      error: 'Publisher PDF is paywalled and no Open Access copy was found.',
+    });
+  });
+
+  it('saves clicked academic link headlessly without opening the side panel on right-click Save to PaperPal', async () => {
+    await storage.setAuth('pp_ext_link_save', null);
+    await storage.setLastFolderId(null);
+
+    const pdfBytes = new TextEncoder().encode('%PDF-1.7\narxiv link\n%%EOF');
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ limits: { max_upload_mb: 25 } }))
+      .mockResolvedValueOnce(
+        new Response(pdfBytes, { status: 200, headers: { 'Content-Type': 'application/pdf' } })
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({ id: 901, title: 'GameNGen', processing_status: 'pending' }, 201)
+      );
+
+    mockChrome.sidePanel.open.mockClear();
+    handleContextMenuClick(
+      {
+        menuItemId: CONTEXT_MENU_IDS.SAVE_PAGE,
+        linkUrl: 'https://arxiv.org/abs/2408.14837',
+        pageUrl: 'https://news.ycombinator.com/',
+        editable: false,
+      } as chrome.contextMenus.OnClickData,
+      { id: 77, windowId: 3, url: 'https://news.ycombinator.com/' } as chrome.tabs.Tab
+    );
+
+    // Must NOT open side panel for Save to PaperPal
+    expect(mockChrome.sidePanel.open).not.toHaveBeenCalled();
+
+    await vi.waitFor(() => {
+      expect(mockChrome.action.setBadgeText).toHaveBeenCalledWith({ tabId: 77, text: '✓' });
+    });
+
+    // Verified it fetched the arXiv PDF target (NOT news.ycombinator.com)
+    expect(fetchMock.mock.calls[1][0]).toBe('https://arxiv.org/pdf/2408.14837.pdf');
+
+    // Direct handleSaveLink on a readable HTML article link also works headlessly
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ limits: { max_upload_mb: 25 } }))
+      .mockResolvedValueOnce(
+        new Response(
+          `<html><head><title>Linked Blog Post</title></head><body><article><p>${'Readable content from the linked article. '.repeat(6)}</p></article></body></html>`,
+          { status: 200, headers: { 'Content-Type': 'text/html' } }
+        )
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({ id: 902, title: 'Linked Blog Post', processing_status: 'pending' }, 201)
+      );
+
+    const htmlRes = await handleSaveLink('https://blog.example.org/linked-post', undefined, 78);
+    expect(htmlRes).toMatchObject({ success: true, data: { id: 902 } });
+  });
+
+  it('supports batch checkDuplicates, getOwnedFolders, moveItem, and refreshTabSavedBadge', async () => {
+    await storage.setAuth('pp_ext_batch', null);
+
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({
+        generated_at: '2026-12-06T00:00:00Z',
+        folders: [
+          { id: 1, name: 'Research', parent: null, my_role: 'owner', is_shared: false, owner_name: null, created_at: null },
+          { id: 2, name: 'Sub', parent: 1, my_role: 'owner', is_shared: false, owner_name: null, created_at: null },
+          { id: 3, name: 'Shared With Me', parent: null, my_role: 'viewer', is_shared: true, owner_name: 'Alice', created_at: null },
+        ],
+        documents: [
+          {
+            id: 50,
+            title: 'Attention Is All You Need',
+            extracted_title: 'Attention Is All You Need',
+            author: 'Vaswani',
+            publication_year: 2017,
+            journal: 'NeurIPS',
+            doi: '',
+            url: 'https://arxiv.org/abs/1706.03762',
+            folder: 1,
+            created_at: null,
+            updated_at: null,
+            my_role: 'owner',
+            is_shared: false,
+            owner_name: null,
+            processing_status: 'completed',
+            ai_skipped: false,
+            processing_error: '',
+            page_count: 15,
+            size_bytes: 1000,
+            last_read_at: null,
+            last_read_page: null,
+            annotation_count: 0,
+            has_note: false,
+          },
+        ],
+        web_clips: [],
+      })
+    );
+
+    // Batch duplicate check hits /library/index/ once for 2 items
+    const batch = await handleInternalMessage(
+      {
+        action: 'checkDuplicates',
+        items: [
+          { url: 'https://arxiv.org/abs/1706.03762', arxivId: '1706.03762' },
+          { url: 'https://arxiv.org/abs/9999.99999', arxivId: '9999.99999' },
+        ],
+      },
+      {} as chrome.runtime.MessageSender
+    );
+    expect(batch).toEqual({
+      success: true,
+      data: [
+        {
+          kind: 'document',
+          id: 50,
+          title: 'Attention Is All You Need',
+          folder: 1,
+          matchedBy: 'arxiv',
+        },
+        null,
+      ],
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // getOwnedFolders excludes viewer/shared folders and preserves hierarchy
+    const foldersRes = await handleInternalMessage(
+      { action: 'getOwnedFolders' },
+      {} as chrome.runtime.MessageSender
+    );
+    expect(foldersRes).toEqual({
+      success: true,
+      data: [
+        { id: 1, name: 'Research', parent: null, depth: 0, label: 'Research', pathLabel: 'Research' },
+        { id: 2, name: 'Sub', parent: 1, depth: 1, label: '  Sub', pathLabel: 'Research / Sub' },
+      ],
+    });
+
+    // refreshTabSavedBadge sets green ✓ on matching tab using warm cache (no extra fetch)
+    await updateTabFromUrl(120, 'https://arxiv.org/abs/1706.03762');
+    await refreshTabSavedBadge(120, { url: 'https://arxiv.org/abs/1706.03762' });
+    expect(mockChrome.action.setBadgeText).toHaveBeenLastCalledWith({ tabId: 120, text: '✓' });
+    clearTabState(120);
+
+    // moveItem updates folder + lastFolderId
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ id: 50, title: 'Attention Is All You Need', folder: 2, processing_status: 'completed' })
+    );
+    const moveRes = await handleInternalMessage(
+      { action: 'moveItem', kind: 'document', id: 50, folderId: 2 },
+      {} as chrome.runtime.MessageSender
+    );
+    expect(moveRes).toEqual({
+      success: true,
+      data: { id: 50, kind: 'document', folder: 2, folder_name: 'Sub' },
+    });
+    expect(await storage.getLastFolderId()).toBe(2);
+  });
+
+  it('opens the side panel synchronously on open-side-panel command, stores switch_tab intent, and returns lastMutationAt in ping', async () => {
+    await storage.setAuth('pp_ext_hybrid', null);
+
+    // Command `open-side-panel` must invoke chrome.sidePanel.open synchronously
+    mockChrome.sidePanel.open.mockClear();
+    handleCommand('open-side-panel', { id: 12, windowId: 5 } as chrome.tabs.Tab);
+    expect(mockChrome.sidePanel.open).toHaveBeenCalledWith({ windowId: 5 });
+
+    // `setPendingIntent` stores consumable `switch_tab` intent
+    const intentRes = await handleInternalMessage(
+      {
+        action: 'setPendingIntent',
+        intent: { type: 'switch_tab', tab: 'cite', tabId: 12, createdAt: Date.now() },
+      },
+      {} as chrome.runtime.MessageSender
+    );
+    expect(intentRes).toEqual({ success: true, data: null });
+    expect(await consumePendingIntent()).toMatchObject({
+      type: 'switch_tab',
+      tab: 'cite',
+      tabId: 12,
+    });
+
+    // Creating a folder updates lastMutationAt which is surfaced in PAPERPAL_EXTENSION_PING
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ id: 77, name: 'New Folder', parent: null }, 201)
+    );
+    const createdRes = await handleInternalMessage(
+      { action: 'createFolder', name: 'New Folder' },
+      {} as chrome.runtime.MessageSender
+    );
+    expect(createdRes).toMatchObject({ success: true, data: { id: 77, name: 'New Folder' } });
+
+    const ping = await handleExternalMessage(
+      { type: 'PAPERPAL_EXTENSION_PING' },
+      { origin: 'http://localhost:5173' } as chrome.runtime.MessageSender
+    );
+    expect(ping).toMatchObject({ ok: true, connected: true });
+    expect(ping.ok && typeof ping.lastMutationAt === 'number' && ping.lastMutationAt > 0).toBe(true);
   });
 });

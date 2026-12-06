@@ -190,4 +190,30 @@ describe('pdfUpload', () => {
     const decoded = base64ToBytes(btoa('%PDF-1.7'));
     expect(hasPdfMagicHeader(decoded)).toBe(true);
   });
+
+  it('unwraps IEEE stamp.jsp stampPDF/getPDF.jsp iframe in 1 hop', async () => {
+    fetchMock
+      .mockResolvedValueOnce(
+        new Response(
+          '<html><body><iframe src="/stampPDF/getPDF.jsp?tp=&amp;arnumber=10012345"></iframe></body></html>',
+          { status: 200, headers: { 'Content-Type': 'text/html' } }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(VALID_PDF_BYTES, {
+          status: 200,
+          headers: { 'Content-Type': 'application/pdf' },
+        })
+      );
+
+    const result = await fetchPdfBytesWithCredentials(
+      'https://ieeexplore.ieee.org/stamp/stamp.jsp?tp=&arnumber=10012345',
+      25
+    );
+    expect(hasPdfMagicHeader(result.bytes)).toBe(true);
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      'https://ieeexplore.ieee.org/stampPDF/getPDF.jsp?tp=&arnumber=10012345',
+      expect.objectContaining({ credentials: 'include' })
+    );
+  });
 });

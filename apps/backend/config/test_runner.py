@@ -18,6 +18,13 @@ def _block_ai_network(*_args, **_kwargs):
     )
 
 
+def _block_unpaywall_network(*_args, **_kwargs):
+    raise RuntimeError(
+        "Unmocked Unpaywall lookup blocked during tests. "
+        "Mock library.services.open_access._fetch_unpaywall."
+    )
+
+
 class _OfflineEncoding:
     """Deterministic local tokenizer so tiktoken never downloads BPE files in tests/CI."""
 
@@ -41,6 +48,10 @@ class PaperPalTestRunner(DiscoverRunner):
         self._network_patchers = [
             mock.patch("library.services.llm._client_for", side_effect=_block_ai_network),
             mock.patch("openai.OpenAI", side_effect=_block_ai_network),
+            mock.patch(
+                "library.services.open_access._fetch_unpaywall",
+                side_effect=_block_unpaywall_network,
+            ),
             mock.patch("tiktoken.encoding_for_model", return_value=_OFFLINE_ENCODING),
             mock.patch("tiktoken.get_encoding", return_value=_OFFLINE_ENCODING),
         ]

@@ -12,6 +12,11 @@ import {
 } from "../../lib/api";
 import { apiErrorMessage } from "../../lib/errors";
 import {
+  getChromeRuntime,
+  getExtensionLastMutationAt,
+  refreshExtensionStatus,
+} from "../../lib/extensionBridge";
+import {
   commitLibraryIndex,
   patchCachedLibraryClip,
   patchCachedLibraryDocument,
@@ -22,7 +27,46 @@ import {
   subscribeLibraryCache,
 } from "./libraryCache";
 
-const FOCUS_REFRESH_MIN_MS = 30_000;
+export const FOCUS_REFRESH_MIN_MS = 30_000;
+
+export type FocusRefreshAction = "none" | "index" | "index_and_usage";
+
+/**
+ * Decide whether regaining focus/visibility should refresh `/library/index/` (and usage):
+ * - Hidden tabs never refresh.
+ * - After 30 s since the last fetch, refresh the index as usual.
+ * - Within 30 s, if the Chrome extension reports a `lastMutationAt` newer than `lastFetchedAt`
+ *   (e.g. a paper/article save or folder mutation from another tab), bypass the 30 s throttle
+ *   and refresh both the index and usage immediately.
+ */
+export async function resolveFocusRefreshAction(options: {
+  now: number;
+  lastFetchedAt: number;
+  isDemo: boolean;
+  visibilityState?: DocumentVisibilityState;
+  getMutationAt?: () => number | null;
+  hasExtensionRuntime?: () => boolean;
+  probeExtension?: () => Promise<unknown>;
+}): Promise<FocusRefreshAction> {
+  if (options.visibilityState === "hidden") return "none";
+  if (options.now - options.lastFetchedAt >= FOCUS_REFRESH_MIN_MS) {
+    return "index";
+  }
+  if (options.isDemo) return "none";
+  const getMutation = options.getMutationAt ?? getExtensionLastMutationAt;
+  const hasRuntime = options.hasExtensionRuntime ?? (() => Boolean(getChromeRuntime()));
+  const probe = options.probeExtension ?? refreshExtensionStatus;
+
+  let mutationAt = getMutation();
+  if ((mutationAt === null || mutationAt <= options.lastFetchedAt) && hasRuntime()) {
+    await probe();
+    mutationAt = getMutation();
+  }
+  if (mutationAt !== null && mutationAt > options.lastFetchedAt) {
+    return "index_and_usage";
+  }
+  return "none";
+}
 
 export interface UseLibraryIndexResult {
   index: LibraryIndex | null;
@@ -57,7 +101,7 @@ function isAbortError(err: unknown): boolean {
  * - Routes local patchers (`patchDocument`, `patchFolder`, `removeItemsLocally`) through the cache.
  */
 export function useLibraryIndex(): UseLibraryIndexResult {
-  const { currentUser } = useUser();
+  const { currentUser, isDemo } = useUser();
   const userId = currentUser?.id ?? null;
   const { onReady } = useUploadQueue();
   const { refreshUsage } = useUsage();
@@ -160,23 +204,36 @@ export function useLibraryIndex(): UseLibraryIndexResult {
     [onReady, refresh, refreshUsage],
   );
 
-  // Throttled refresh when the user returns to the tab/window (max once per 30 s).
+  // Throttled refresh when the user returns to the tab/window (max once per 30 s),
+  // bypassed immediately when the Chrome extension reports a newer save/folder mutation.
   useEffect(() => {
-    const maybeRefresh = () => {
-      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
-      if (Date.now() - lastFetchedAtRef.current < FOCUS_REFRESH_MIN_MS) return;
-      void refresh();
+    const maybeRefresh = async () => {
+      const action = await resolveFocusRefreshAction({
+        now: Date.now(),
+        lastFetchedAt: lastFetchedAtRef.current,
+        isDemo,
+        visibilityState: typeof document !== "undefined" ? document.visibilityState : "visible",
+      });
+      if (action === "index_and_usage") {
+        void refreshUsage();
+        void refresh();
+      } else if (action === "index") {
+        void refresh();
+      }
+    };
+    const onFocus = () => {
+      void maybeRefresh();
     };
     const onVisibilityChange = () => {
-      if (document.visibilityState === "visible") maybeRefresh();
+      if (document.visibilityState === "visible") void maybeRefresh();
     };
-    window.addEventListener("focus", maybeRefresh);
+    window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
-      window.removeEventListener("focus", maybeRefresh);
+      window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [refresh]);
+  }, [isDemo, refresh, refreshUsage]);
 
   const patchDocument = useCallback(
     (id: number, patch: Partial<IndexDocument>) => {

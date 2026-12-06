@@ -38,7 +38,8 @@ function formatRelative(iso: string | null): string {
   }
 }
 
-const SHORTCUT_HINT = "Alt+Shift+P opens the side panel and Alt+Shift+S quick-saves a paper or article.";
+const SHORTCUT_HINT =
+  "Click the toolbar icon for quick capture; Alt+Shift+P opens the side panel and Alt+Shift+S quick-saves.";
 
 /**
  * Settings → Extension: this browser's extension (connect, or open its side panel), the one-time
@@ -120,14 +121,14 @@ export function ExtensionSettings() {
           kind: "success",
           text: opened
             ? "Connected. PaperPal is open in Chrome's side panel."
-            : "Connected. Open the side panel from here or with the PaperPal toolbar icon.",
+            : "Connected. Click the PaperPal toolbar icon for quick capture, or press Alt+Shift+P for the side panel.",
         });
       } else {
         void loadTokens();
         setManualToken(result.token);
         setNotice({
           kind: "info",
-          text: "We couldn't reach the PaperPal extension in this browser. Make sure it's installed and enabled, or paste the one-time token below into its side panel.",
+          text: "We couldn't reach the PaperPal extension in this browser. Make sure it's installed and enabled, or paste the one-time token below into its popup or side panel.",
         });
       }
     } catch (err) {
@@ -142,7 +143,7 @@ export function ExtensionSettings() {
       if (!opened) {
         setNotice({
           kind: "info",
-          text: "Chrome didn't open the panel. Click the PaperPal icon next to the address bar instead.",
+          text: "Chrome didn't open the panel. Press Alt+Shift+P or click the PaperPal toolbar icon instead.",
         });
       }
     });

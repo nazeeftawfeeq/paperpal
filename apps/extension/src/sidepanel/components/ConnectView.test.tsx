@@ -194,10 +194,11 @@ describe('ConnectView & SidePanel shell', () => {
     fireEvent.click(screen.getByRole('button', { name: /extension settings/i }));
     expect(screen.getByRole('dialog', { name: /extension settings/i })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByLabelText(/academic papers only/i));
+    expect(screen.getByLabelText(/academic papers only/i)).toBeChecked();
+    fireEvent.click(screen.getByLabelText(/papers & articles/i));
     await waitFor(async () => {
       const stored = await mockChrome.storage.local.get(['inPagePillMode']);
-      expect(stored.inPagePillMode).toBe('academic_only');
+      expect(stored.inPagePillMode).toBe('papers_and_articles');
     });
 
     fireEvent.click(screen.getByRole('button', { name: /unmute https:\/\/example\.com/i }));
@@ -403,5 +404,56 @@ describe('ConnectView & SidePanel shell', () => {
 
     expect(await screen.findByRole('button', { name: /open in paperpal/i })).toBeInTheDocument();
     expect(screen.getByText('In Library')).toBeInTheDocument();
+  });
+
+  it('switches to the requested tab when switch_tab intent arrives from the Popup', async () => {
+    mockChrome.tabs.query.mockResolvedValue([
+      { id: 42, url: MOCK_PAGE.url, title: MOCK_PAGE.title, active: true } as chrome.tabs.Tab,
+    ]);
+    mockChrome.tabs.get.mockResolvedValue({
+      id: 42,
+      url: MOCK_PAGE.url,
+      title: MOCK_PAGE.title,
+      active: true,
+    } as chrome.tabs.Tab);
+
+    mockChrome.runtime.sendMessage.mockImplementation(async (rawMsg: unknown) => {
+      const msg = rawMsg as { action?: string };
+      switch (msg.action) {
+        case 'getAuthStatus':
+          return {
+            success: true,
+            data: {
+              isAuthenticated: true,
+              user: { id: 1, username: 'nazeef', email: 'n@example.com', first_name: 'Nazeef' },
+            },
+          };
+        case 'getLibraryIndex':
+          return { success: true, data: MOCK_INDEX };
+        case 'getUsage':
+          return { success: true, data: MOCK_USAGE };
+        case 'extractTab':
+          return { success: true, data: MOCK_PAGE };
+        case 'consumePendingIntent':
+          return {
+            success: true,
+            data: {
+              type: 'switch_tab',
+              tab: 'library',
+              tabId: 42,
+              createdAt: Date.now(),
+            },
+          };
+        default:
+          return { success: true, data: null };
+      }
+    });
+
+    render(<SidePanel />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('tab', { name: /library/i })).toHaveAttribute('aria-selected', 'true');
+    });
+    expect(screen.getByLabelText(/search your library/i)).toBeInTheDocument();
   });
 });

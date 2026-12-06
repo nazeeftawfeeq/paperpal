@@ -19,8 +19,10 @@ import type {
   ClipFromWebPayload,
   ClipFromWebResponse,
   DocumentProcessingStatusItem,
+  FolderRecord,
   InPagePillMode,
   LibraryIndex,
+  OpenAccessLookupResponse,
   SemanticSearchResponse,
   UploadedDocumentResponse,
   UsageSummary,
@@ -36,6 +38,7 @@ export const STORAGE_KEYS = {
   PILL_MODE: 'inPagePillMode',
   MUTED_ORIGINS: 'mutedOrigins',
   INCLUDE_LIBRARY: 'includeLibrary',
+  LAST_LIBRARY_MUTATION_AT: 'lastLibraryMutationAt',
 } as const;
 
 // Legacy JWT storage keys cleared on install/connect/disconnect so old tokens never linger.
@@ -49,6 +52,7 @@ export type ApiErrorCode =
   | 'throttled'
   | 'file_too_large'
   | 'request_too_large'
+  | 'requires_confirmation'
   | 'network'
   | 'aborted'
   | 'http_error';
@@ -124,7 +128,11 @@ export function parseRetryAfter(headerValue: string | null): number | undefined 
   return undefined;
 }
 
-function classifyErrorCode(status: number, backendCode: unknown): ApiErrorCode {
+function classifyErrorCode(
+  status: number,
+  backendCode: unknown,
+  data?: Record<string, unknown>
+): ApiErrorCode {
   if (typeof backendCode === 'string') {
     switch (backendCode) {
       case 'quota_exceeded':
@@ -133,8 +141,12 @@ function classifyErrorCode(status: number, backendCode: unknown): ApiErrorCode {
       case 'throttled':
       case 'file_too_large':
       case 'request_too_large':
+      case 'requires_confirmation':
         return backendCode;
     }
+  }
+  if (status === 403 && data?.requires_confirmation === true) {
+    return 'requires_confirmation';
   }
   if (status === 401) return 'unauthorized';
   if (status === 413) return 'request_too_large';
@@ -202,10 +214,11 @@ export async function parseErrorResponse(response: Response): Promise<ApiError> 
     // Non-JSON error body (e.g., proxy HTML) — fall back to status defaults
   }
 
-  const code = classifyErrorCode(status, data?.code);
+  const code = classifyErrorCode(status, data?.code, data);
   const rawDetail =
     (typeof data?.detail === 'string' && data.detail.trim()) ||
     (typeof data?.error === 'string' && data.error.trim()) ||
+    (typeof data?.message === 'string' && data.message.trim()) ||
     firstFieldError(data) ||
     defaultMessageForStatus(status, code);
 
@@ -266,7 +279,7 @@ const isPillMode = (value: unknown): value is InPagePillMode =>
 const getPillMode = async (): Promise<InPagePillMode> => {
   const result = await chrome.storage.local.get([STORAGE_KEYS.PILL_MODE]);
   const raw = result[STORAGE_KEYS.PILL_MODE];
-  return isPillMode(raw) ? raw : 'papers_and_articles';
+  return isPillMode(raw) ? raw : 'academic_only';
 };
 
 const setPillMode = async (mode: InPagePillMode): Promise<void> => {
@@ -312,6 +325,17 @@ const setLastFolderId = async (folderId: number | null): Promise<void> => {
   }
 };
 
+const getLastLibraryMutationAt = async (): Promise<number | null> => {
+  const result = await chrome.storage.local.get([STORAGE_KEYS.LAST_LIBRARY_MUTATION_AT]);
+  const raw = result[STORAGE_KEYS.LAST_LIBRARY_MUTATION_AT];
+  return typeof raw === 'number' && Number.isFinite(raw) && raw > 0 ? raw : null;
+};
+
+const touchLastLibraryMutationAt = async (now: number = Date.now()): Promise<number> => {
+  await chrome.storage.local.set({ [STORAGE_KEYS.LAST_LIBRARY_MUTATION_AT]: now });
+  return now;
+};
+
 export const storage = {
   getToken,
   getStoredUser,
@@ -324,6 +348,8 @@ export const storage = {
   removeMutedOrigin,
   getLastFolderId,
   setLastFolderId,
+  getLastLibraryMutationAt,
+  touchLastLibraryMutationAt,
 };
 
 // ---------------------------------------------------------------------------
@@ -608,6 +634,30 @@ export const libraryApi = {
     return apiFetch<WebClip[] | { results: WebClip[] }>(
       `/library/web-clips/?url=${encodeURIComponent(url)}`
     );
+  },
+
+  lookupOpenAccess: async (doi: string): Promise<OpenAccessLookupResponse> => {
+    const params = new URLSearchParams({ doi });
+    return apiFetch<OpenAccessLookupResponse>(`/library/open-access/?${params.toString()}`);
+  },
+
+  createFolder: async (name: string, parent: number | null = null): Promise<FolderRecord> => {
+    return apiFetch<FolderRecord>('/library/folders/', {
+      method: 'POST',
+      body: { name: name.trim(), parent },
+    });
+  },
+
+  moveDocument: async (
+    id: number,
+    folderId: number | null,
+    options?: { confirmUnshare?: boolean }
+  ): Promise<UploadedDocumentResponse> => {
+    const suffix = options?.confirmUnshare ? '?confirm_unshare=true' : '';
+    return apiFetch<UploadedDocumentResponse>(`/library/documents/${id}/${suffix}`, {
+      method: 'PATCH',
+      body: { folder: folderId },
+    });
   },
 };
 

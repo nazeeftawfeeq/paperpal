@@ -127,6 +127,7 @@ REST_FRAMEWORK = {
         "upload": os.getenv("THROTTLE_UPLOAD", "60/hour"),  # documents create, bulk_upload
         "search": os.getenv("THROTTLE_SEARCH", "30/min"),  # semantic_search (embeds the query)
         "clip": os.getenv("THROTTLE_CLIP", "10/min"),  # clip_from_web
+        "open_access": os.getenv("THROTTLE_OPEN_ACCESS", "60/hour"),  # open-access Unpaywall DOI lookup
     },
     # Quota, AI-paused and throttle errors carry a `code` (and limits) the clients can show.
     "EXCEPTION_HANDLER": "library.quotas.api_exception_handler",
@@ -748,6 +749,13 @@ MAX_SEARCH_RESULTS = int(os.getenv('MAX_SEARCH_RESULTS', '20'))
 # Items below this floor are dropped unless they also have an indexed FTS or title/author match.
 # Calibrated on demo + eval papers (off-topic queries max 0.279; relevant queries >= 0.411).
 SEMANTIC_MIN_SIMILARITY = float(os.getenv('SEMANTIC_MIN_SIMILARITY', '0.30'))
+
+# Open Access PDF fallback via Unpaywall API (library/services/open_access.py).
+# Blank UNPAYWALL_EMAIL disables external Unpaywall requests gracefully (returns found=False).
+UNPAYWALL_EMAIL = os.getenv('UNPAYWALL_EMAIL', '').strip()
+UNPAYWALL_TIMEOUT_SECONDS = float(os.getenv('UNPAYWALL_TIMEOUT_SECONDS', '5.0'))
+UNPAYWALL_CACHE_HIT_TTL = max(0, int(os.getenv('UNPAYWALL_CACHE_HIT_TTL', '86400')))
+UNPAYWALL_CACHE_MISS_TTL = max(0, int(os.getenv('UNPAYWALL_CACHE_MISS_TTL', '21600')))
 
 # Tesseract path (for Windows, may need to set explicitly)
 # TESSERACT_CMD = r'C:\Program Files\Tesseract-OCR\tesseract.exe'

@@ -17,10 +17,11 @@ import type { AuthStatusData, MessageResponse } from '../../shared/types/message
 
 interface ConnectViewProps {
   revoked?: boolean;
+  compact?: boolean;
   onConnected: (user: User | null) => void;
 }
 
-export function ConnectView({ revoked = false, onConnected }: ConnectViewProps) {
+export function ConnectView({ revoked = false, compact = false, onConnected }: ConnectViewProps) {
   const [showManual, setShowManual] = useState(false);
   const [token, setToken] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -61,8 +62,12 @@ export function ConnectView({ revoked = false, onConnected }: ConnectViewProps) 
   };
 
   return (
-    <div className="flex h-screen flex-col items-center justify-center overflow-y-auto bg-background px-5 py-6 text-foreground">
-      <div className="flex w-full max-w-[300px] flex-col gap-4">
+    <div
+      className={`flex flex-col items-center justify-center overflow-y-auto bg-background text-foreground ${
+        compact ? 'w-[340px] px-4 py-4' : 'h-screen px-5 py-6'
+      }`}
+    >
+      <div className={`flex w-full flex-col ${compact ? 'gap-3' : 'max-w-[300px] gap-4'}`}>
         {/* Brand header */}
         <div className="flex items-center gap-2">
           <span
@@ -100,21 +105,23 @@ export function ConnectView({ revoked = false, onConnected }: ConnectViewProps) 
           </p>
         </div>
 
-        {/* Capabilities list */}
-        <ul className="space-y-2 rounded-lg border border-border bg-card/60 px-3 py-2.5 text-xs text-muted-foreground">
-          <li className="flex items-center gap-2">
-            <FileText className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
-            <span>1-click PDF &amp; article capture into folders</span>
-          </li>
-          <li className="flex items-center gap-2">
-            <Sparkles className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
-            <span>Streaming Q&amp;A cross-checked with your library</span>
-          </li>
-          <li className="flex items-center gap-2">
-            <Quote className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
-            <span>Instant APA, MLA, Chicago, IEEE, Harvard &amp; BibTeX</span>
-          </li>
-        </ul>
+        {/* Capabilities list (omitted in compact popup to keep height tight) */}
+        {!compact && (
+          <ul className="space-y-2 rounded-lg border border-border bg-card/60 px-3 py-2.5 text-xs text-muted-foreground">
+            <li className="flex items-center gap-2">
+              <FileText className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+              <span>1-click PDF &amp; article capture into folders</span>
+            </li>
+            <li className="flex items-center gap-2">
+              <Sparkles className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+              <span>Streaming Q&amp;A cross-checked with your library</span>
+            </li>
+            <li className="flex items-center gap-2">
+              <Quote className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+              <span>Instant APA, MLA, Chicago, IEEE, Harvard &amp; BibTeX</span>
+            </li>
+          </ul>
+        )}
 
         {/* Primary Connect CTA */}
         <div className="space-y-1.5">

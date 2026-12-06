@@ -2,9 +2,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   EXTENSION_ID,
+  getExtensionLastMutationAt,
   openExtensionSidePanel,
   pingExtension,
   sendMessageToExtension,
+  setExtensionLastMutationAt,
   statusFromPing,
   type ChromeRuntime,
   type ExtensionResponse,
@@ -95,5 +97,13 @@ describe("extension bridge", () => {
     expect(await openExtensionSidePanel(refused)).toBe(false);
     // An answer without ok (never sent by the extension) isn't taken as success either.
     expect(await openExtensionSidePanel(fakeRuntime(() => undefined))).toBe(false);
+  });
+
+  it("records lastMutationAt returned from PAPERPAL_EXTENSION_PING", async () => {
+    setExtensionLastMutationAt(null);
+    const runtime = fakeRuntime(() => ({ ok: true, connected: true, lastMutationAt: 1_765_000_123 }));
+    expect(await pingExtension(runtime)).toBe("connected");
+    expect(getExtensionLastMutationAt()).toBe(1_765_000_123);
+    setExtensionLastMutationAt(null);
   });
 });

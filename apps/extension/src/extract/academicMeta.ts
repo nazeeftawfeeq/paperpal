@@ -381,7 +381,7 @@ export function rewriteKnownWrapperPdfUrl(rawUrl: string): string {
 }
 
 const EMBEDDED_PDF_URL_HINT =
-  /(?:\.pdf(?:$|[?#])|\/pdfdirect\/|\/getPDF|\/stampPDF|\/pdf\/|[?&]download=true|[?&]format=pdf)/i;
+  /(?:\.pdf(?:$|[?#])|\/pdfdirect\/|\/pdfft(?:$|[?#])|\/getPDF|\/stampPDF|\/pdf\/|[?&]download=true|[?&]format=pdf)/i;
 
 const ANTI_BOT_HTML_SIGNAL =
   /(?:cf-turnstile|challenge-platform|cdn-cgi\/challenge|g-recaptcha|h-captcha|just a moment\.\.\.)/i;
@@ -487,7 +487,7 @@ export function extractEmbeddedPdfUrlFromHtml(html: string, baseUrl: string): st
  */
 export function resolveAcademicPdfUrl(
   url: string,
-  doc: Document,
+  doc?: Document | null,
   citationPdfUrl?: string | null
 ): string | null {
   // 1. Direct PDF URL itself
@@ -496,8 +496,10 @@ export function resolveAcademicPdfUrl(
   }
 
   // 2. Already on an HTML PDF viewer wrapper page (e.g. Wiley /doi/pdf/, IEEE stamp.jsp)
-  const fromEmbedded = findEmbeddedPdfUrlInDom(doc, url);
-  if (fromEmbedded) return fromEmbedded;
+  if (doc) {
+    const fromEmbedded = findEmbeddedPdfUrlInDom(doc, url);
+    if (fromEmbedded) return fromEmbedded;
+  }
 
   // 3. Explicit Highwire Press `citation_pdf_url` (rewriting known HTML wrappers like Wiley)
   const fromMeta = resolveHttpUrl(citationPdfUrl, url);
@@ -517,6 +519,27 @@ export function resolveAcademicPdfUrl(
     const match = /^\/doi\/(?:pdfdirect|pdf|epdf|abs|full)\/(10\.[^?#]+)/i.exec(path);
     if (match) {
       return `${parsed.origin}/doi/pdfdirect/${match[1]}?download=true`;
+    }
+  }
+
+  // 3c. IEEE Xplore (`ieeexplore.ieee.org/document/<arnumber>` -> `stamp.jsp`, unwrapped in 1 hop)
+  if (host === 'ieeexplore.ieee.org') {
+    const match = /^\/(?:abstract\/)?document\/(\d+)/i.exec(path);
+    if (match) {
+      return `https://ieeexplore.ieee.org/stamp/stamp.jsp?tp=&arnumber=${match[1]}`;
+    }
+  }
+
+  // 3d. ScienceDirect (`sciencedirect.com/science/article/.../pii/<PII>`)
+  if (host === 'sciencedirect.com') {
+    if (doc) {
+      const domPdf = doc.querySelector<HTMLAnchorElement>('a[href*="/pdfft"], a.PdfLink[href]');
+      const resolved = resolveHttpUrl(domPdf?.getAttribute('href'), url);
+      if (resolved) return resolved;
+    }
+    const piiMatch = /^\/science\/article\/(?:(?:abs|pii)\/)*(?:pii\/)?([A-Z0-9]+)/i.exec(path);
+    if (piiMatch) {
+      return `https://www.sciencedirect.com/science/article/pii/${piiMatch[1]}/pdfft?isDTMRedir=true&download=true`;
     }
   }
 
@@ -581,15 +604,17 @@ export function resolveAcademicPdfUrl(
 
   // 12. PMC (PubMed Central)
   if (host === 'pmc.ncbi.nlm.nih.gov') {
-    const domPdf = doc.querySelector<HTMLAnchorElement>('a[href*="/pdf/"], a[href$=".pdf"]');
-    const resolved = resolveHttpUrl(domPdf?.getAttribute('href'), url);
-    if (resolved) return resolved;
+    if (doc) {
+      const domPdf = doc.querySelector<HTMLAnchorElement>('a[href*="/pdf/"], a[href$=".pdf"]');
+      const resolved = resolveHttpUrl(domPdf?.getAttribute('href'), url);
+      if (resolved) return resolved;
+    }
     const pmcMatch = /^\/articles\/(PMC\d+)/i.exec(path);
     if (pmcMatch) return `${parsed.origin}/articles/${pmcMatch[1]}/pdf/`;
   }
 
   // 13. PubMed — inspect DOM for free PMC full-text link or direct PDF link
-  if (host === 'pubmed.ncbi.nlm.nih.gov') {
+  if (host === 'pubmed.ncbi.nlm.nih.gov' && doc) {
     const pmcLink = doc.querySelector<HTMLAnchorElement>(
       'a[href*="pmc.ncbi.nlm.nih.gov/articles/PMC"], a[href*="ncbi.nlm.nih.gov/pmc/articles/PMC"]'
     );
@@ -603,7 +628,7 @@ export function resolveAcademicPdfUrl(
   }
 
   // 14. Zenodo / Semantic Scholar / generic DOM PDF anchor fallback
-  if (host === 'zenodo.org' || host === 'semanticscholar.org') {
+  if ((host === 'zenodo.org' || host === 'semanticscholar.org') && doc) {
     const selectors =
       host === 'semanticscholar.org'
         ? 'a[data-test-id="paper-link"][href*=".pdf"], a[href*="arxiv.org/pdf/"], a[href$=".pdf"]'
@@ -705,9 +730,16 @@ export function extractPageMetadata(doc: Document, url: string): ExtractedMetaRe
               : []
   );
 
+  const domDoiHref = doc
+    .querySelector<HTMLAnchorElement>(
+      'a.doi[href*="doi.org/"], a[data-testid="doi-link"][href*="doi.org/"], .stats-document-abstract-doi a[href*="doi.org/"]'
+    )
+    ?.getAttribute('href');
+  const domDoi = normalizeDoi(domDoiHref);
+
   const publishedDate = hwDate || jsonLd.publishedDate || dcDate || ogPublished || timeDatetime;
   const publicationYear = extractYearFromDate(publishedDate);
-  const doi = hwDoi || jsonLd.doi || dcDoi;
+  const doi = hwDoi || jsonLd.doi || dcDoi || domDoi;
   const journal = hwJournal || jsonLd.journal;
   const volume = hwVolume || jsonLd.volume;
   const issue = hwIssue || jsonLd.issue;

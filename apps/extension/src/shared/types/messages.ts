@@ -82,6 +82,7 @@ export interface TabClassificationState {
   url: string;
   pageKind: PageKind;
   pdfUrl: string | null;
+  isSaved?: boolean;
   updatedAt: number;
 }
 
@@ -113,6 +114,12 @@ export type PendingSidePanelIntent =
       pageUrl?: string;
       tabId?: number;
       createdAt: number;
+    }
+  | {
+      type: 'switch_tab';
+      tab: 'ask' | 'library' | 'cite';
+      tabId?: number;
+      createdAt: number;
     };
 
 export interface SavePdfRequest {
@@ -139,6 +146,8 @@ export interface SavedItemNotice {
   id: number;
   title: string;
   folder: number | null;
+  folderName?: string | null;
+  oaSource?: string;
   url?: string;
   tabId?: number;
 }
@@ -171,11 +180,22 @@ export type ExtensionMessage =
   | { action: 'saveCurrentTabArticle' }
   | { action: 'savePdf'; data: SavePdfRequest }
   | { action: 'checkDuplicate'; data: DuplicateCheckRequest }
+  | { action: 'checkDuplicates'; items: DuplicateCheckRequest[] }
+  | { action: 'getOwnedFolders' }
+  | {
+      action: 'moveItem';
+      kind: 'document' | 'article';
+      id: number;
+      folderId: number | null;
+      confirmUnshare?: boolean;
+    }
+  | { action: 'createFolder'; name: string; parent?: number | null }
   | { action: 'quickSaveActiveTab'; tabId?: number }
   | { action: 'searchLibrary'; query: string; folderId?: number | null }
   | { action: 'chatWithPage'; query: string; pageData: PageMetadata; includeLibrary?: boolean }
   | { action: 'generateCitation'; data: CitationMetadata }
   | { action: 'openSidePanel'; intent?: PendingSidePanelIntent }
+  | { action: 'setPendingIntent'; intent: PendingSidePanelIntent }
   | { action: 'consumePendingIntent' }
   | { action: 'reportTabClassification'; pageKind: PageKind; pdfUrl?: string | null }
   | { action: 'getTabState'; tabId?: number }
@@ -203,7 +223,7 @@ export type ExternalExtensionMessage =
     };
 
 export type ExternalExtensionResponse =
-  | { ok: true; connected?: boolean }
+  | { ok: true; connected?: boolean; lastMutationAt?: number }
   | { ok: false; error: string };
 
 // Messages sent to the programmatic extraction content script (`src/content/extract.ts`)
@@ -215,4 +235,4 @@ export type ContentScriptMessage =
 // Generic message response envelope
 export type MessageResponse<T = unknown> =
   | { success: true; data: T }
-  | { success: false; error: string; code?: string };
+  | { success: false; error: string; code?: string; oaChecked?: boolean };

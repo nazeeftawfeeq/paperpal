@@ -229,4 +229,59 @@ describe('native fetch apiClient', () => {
     const [, clipClearInit] = fetchMock.mock.calls[2] as [string, RequestInit];
     expect(JSON.parse(String(clipClearInit.body))).toEqual({ web_clip_id: 44 });
   });
+
+  it('defaults inPagePillMode to academic_only and preserves explicit preferences', async () => {
+    expect(await storage.getPillMode()).toBe('academic_only');
+    await storage.setPillMode('papers_and_articles');
+    expect(await storage.getPillMode()).toBe('papers_and_articles');
+    await storage.setPillMode('off');
+    expect(await storage.getPillMode()).toBe('off');
+  });
+
+  it('calls lookupOpenAccess, createFolder, moveDocument, and parses requires_confirmation 403', async () => {
+    await storage.setAuth('pp_ext_oa', null);
+
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({
+        found: true,
+        doi: '10.1038/s41586-021-03819-2',
+        pdf_url: 'https://arxiv.org/pdf/2103.00020.pdf',
+        source: 'arXiv',
+      })
+    );
+    const oa = await libraryApi.lookupOpenAccess('10.1038/s41586-021-03819-2');
+    expect(oa.found).toBe(true);
+    expect(oa.source).toBe('arXiv');
+    expect(String(fetchMock.mock.calls[0][0])).toContain(
+      '/library/open-access/?doi=10.1038%2Fs41586-021-03819-2'
+    );
+
+    fetchMock.mockResolvedValueOnce(jsonResponse({ id: 12, name: 'AI Agents', parent: null }, { status: 201 }));
+    const created = await libraryApi.createFolder('  AI Agents  ');
+    expect(created).toEqual({ id: 12, name: 'AI Agents', parent: null });
+    expect(JSON.parse(String((fetchMock.mock.calls[1][1] as RequestInit).body))).toEqual({
+      name: 'AI Agents',
+      parent: null,
+    });
+
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(
+        {
+          requires_confirmation: true,
+          share_count: 1,
+          message: 'Moving this will unshare it. Add ?confirm_unshare=true to proceed.',
+        },
+        { status: 403 }
+      )
+    );
+    await expect(libraryApi.moveDocument(7, 12)).rejects.toMatchObject({
+      status: 403,
+      code: 'requires_confirmation',
+    });
+
+    fetchMock.mockResolvedValueOnce(jsonResponse({ id: 7, title: 'Paper', folder: 12, processing_status: 'completed' }));
+    const moved = await libraryApi.moveDocument(7, 12, { confirmUnshare: true });
+    expect(moved.folder).toBe(12);
+    expect(String(fetchMock.mock.calls[3][0])).toMatch(/\/library\/documents\/7\/\?confirm_unshare=true$/);
+  });
 });

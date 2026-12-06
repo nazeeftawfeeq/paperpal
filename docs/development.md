@@ -59,7 +59,7 @@ npm run dev                        # http://localhost:5173
 
 ### 3. Chrome Extension (`apps/extension`)
 
-The Side-Panel-First Chrome MV3 companion supports 1-click browser-session PDF capture (arXiv, PubMed, Google Scholar, direct PDFs with preserved academic metadata), a Shadow-DOM save pill for papers & articles, streaming multi-turn/ephemeral page Q&A synced with PaperPal's Editorial Reader View (`/article/:id`), instant + semantic library search, and instant 6-style citations. It is distributed as a zip on [GitHub Releases](https://github.com/nazeeftawfeeq/paperpal/releases) rather than the Chrome Web Store. Its `manifest.json` pins a public RSA `key` so every unpacked install receives the deterministic Extension ID `mmiklkblpnbgbfefbgdlojnmfmnbblip`, which enables strict CORS allowlisting and one-click token handoff from `/connect-extension`.
+The Hybrid Chrome MV3 companion pairs a zero-reflow **Smart Capture Popup** (toolbar click, inline `+ New folder` & post-save move) with Chrome's persistent **Side Panel** (`Alt+Shift+P` or 1-click popup launcher). It supports 1-click browser-session PDF capture (arXiv, PubMed, IEEE Xplore, ScienceDirect, Google Scholar, direct PDFs with preserved academic metadata), automatic Unpaywall Open Access PDF fallback (`GET /api/v1/library/open-access/`), a quiet `academic_only` Shadow-DOM save pill with post-save folder switching, a live `✓` in-library toolbar badge, streaming multi-turn/ephemeral page Q&A synced with PaperPal's Editorial Reader View (`/article/:id`), instant + semantic library search, and instant 6-style citations. It is distributed as a zip on [GitHub Releases](https://github.com/nazeeftawfeeq/paperpal/releases) rather than the Chrome Web Store. Its `manifest.json` pins a public RSA `key` so every unpacked install receives the deterministic Extension ID `mmiklkblpnbgbfefbgdlojnmfmnbblip`, which enables strict CORS allowlisting and one-click token handoff from `/connect-extension`.
 
 **Build from source:**
 
@@ -71,7 +71,7 @@ npm test                           # Run Vitest unit & component suite
 npm run build
 ```
 
-Then open `chrome://extensions/`, enable **Developer mode**, click **Load unpacked**, select `apps/extension/dist`, click the PaperPal toolbar icon (or press `Alt+Shift+P`) to open the Side Panel, and click **Connect PaperPal** (press `Alt+Shift+S` anytime to quick-save the active paper or article).
+Then open `chrome://extensions/`, enable **Developer mode**, click **Load unpacked**, select `apps/extension/dist`, click the PaperPal toolbar icon (or press `Alt+Shift+P` for the Side Panel), and click **Connect PaperPal** (press `Alt+Shift+S` anytime to quick-save the active paper or article).
 
 A plain build talks to a local backend (`http://127.0.0.1:8000`). To use it with the live site instead, put these in `apps/extension/.env.local` before `npm run build`:
 
@@ -124,7 +124,7 @@ paperpal/
 │   │       │   └── viewer/    # EmbedPDF engine, annotations/, commands/, navigation/, panels/, shell/
 │   │       ├── hooks/         # useViewport, usePageTitle, etc.
 │   │       └── styles/        # Unified Tailwind CSS 4 + OKLCH tokens (app.css)
-│   └── extension/             # Side-Panel-First Chrome MV3 companion: sidepanel/, extract/, content/ (savePill + extract), background/, Vitest
+│   └── extension/             # Hybrid Chrome MV3 companion: popup/, sidepanel/, extract/, content/ (savePill + extract), background/, Vitest
 ├── deploy/                    # Production Docker Compose (home/vps), Caddyfile, backup script, runbook
 └── docs/                      # Developer documentation & README visual assets
 ```

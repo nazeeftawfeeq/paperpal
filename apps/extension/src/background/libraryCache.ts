@@ -96,6 +96,16 @@ function isFresh<T>(
   return now - envelope.fetchedAt < CACHE_TTL_MS;
 }
 
+export async function peekCachedLibraryIndex(options?: {
+  now?: number;
+}): Promise<LibraryIndex | null> {
+  const tokenKey = tokenFingerprint(await storage.getToken());
+  if (!tokenKey) return null;
+  const cached = await readSessionEnvelope<LibraryIndex>(SESSION_CACHE_KEYS.LIBRARY_INDEX);
+  const now = options?.now ?? Date.now();
+  return isFresh(cached, tokenKey, now) ? cached.data : null;
+}
+
 export function getCachedLibraryIndex(options?: {
   force?: boolean;
   now?: number;

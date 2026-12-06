@@ -40,14 +40,14 @@ const PILL_MODE_OPTIONS: ReadonlyArray<{
   description: string;
 }> = [
   {
-    value: 'papers_and_articles',
-    label: 'Papers & articles',
-    description: 'Academic papers and long-form articles',
-  },
-  {
     value: 'academic_only',
     label: 'Academic papers only',
-    description: 'Only research paper pages & Google Scholar',
+    description: 'Quiet default — research paper pages & Google Scholar',
+  },
+  {
+    value: 'papers_and_articles',
+    label: 'Papers & articles',
+    description: 'Also show the floating button on blogs & long-form articles',
   },
   {
     value: 'off',
@@ -122,7 +122,7 @@ export function FooterBar({
 }: FooterBarProps) {
   const [openPopover, setOpenPopover] = useState<'none' | 'quota' | 'settings'>('none');
   const [themePref, setThemePref] = useState<ThemePreference>('system');
-  const [pillMode, setPillMode] = useState<InPagePillMode>('papers_and_articles');
+  const [pillMode, setPillMode] = useState<InPagePillMode>('academic_only');
   const [mutedOrigins, setMutedOrigins] = useState<string[]>([]);
   const [disconnecting, setDisconnecting] = useState(false);
 

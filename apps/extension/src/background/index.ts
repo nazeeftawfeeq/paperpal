@@ -2,16 +2,22 @@
  * PaperPal Chrome Extension MV3 Background Service Worker.
  *
  * Responsibilities:
- * - Side-Panel-First action behavior (`openPanelOnActionClick: true`)
- * - 3 right-click context menus with `chrome.storage.session` intent handoff
+ * - Hybrid action behavior (`openPanelOnActionClick: false` -> Smart Capture Popup on toolbar click)
+ * - Persistent Side Panel via Popup launcher, `open-side-panel` (`Alt+Shift+P`), context menus, or web button
+ * - 3 right-click context menus (headless page/link save + selection intents via `chrome.storage.session`)
  * - `quick-save` (`Alt+Shift+S`) keyboard command with toolbar badge feedback (`…` -> `✓` / `!`)
- * - `externally_connectable` token/disconnect/ping handoff from `/connect-extension`
+ * - `externally_connectable` token/disconnect/ping (+ `lastMutationAt`) handoff from PaperPal web app
  * - Session-cached `/library/index/` and `/accounts/usage/` (`libraryCache.ts`)
- * - Dynamic `PDF` toolbar badge (`tabState.ts`)
+ * - Dynamic `✓` / `PDF` toolbar badge (`tabState.ts`)
  * - On-demand programmatic content extraction via CRXJS `?script` asset
  */
 import extractScript from '../content/extract?script';
-import { extractArxivIdFromUrl } from '../extract/academicMeta';
+import {
+  extractArxivIdFromUrl,
+  extractEmbeddedPdfUrlFromHtml,
+  normalizeDoi,
+  resolveAcademicPdfUrl,
+} from '../extract/academicMeta';
 import { findDuplicateInIndex } from '../extract/duplicateMatch';
 import {
   aiApi,
@@ -27,11 +33,17 @@ import {
   base64ToBytes,
   DEFAULT_MAX_UPLOAD_MB,
   fetchPdfBytesWithCredentials,
+  hasPdfMagicHeader,
   PdfCaptureError,
   uploadPdfBytes,
 } from '../shared/api/pdfUpload';
 import { isAllowedWebOrigin } from '../shared/config';
-import type { CitationPayload, ClipFromWebPayload } from '../shared/types/api';
+import type {
+  CitationPayload,
+  ClipFromWebPayload,
+  IndexFolder,
+  OwnedFolderSummary,
+} from '../shared/types/api';
 import type {
   AuthStatusData,
   CitationMetadata,
@@ -50,6 +62,7 @@ import {
   getCachedUsage,
   invalidateAllCaches,
   invalidateLibraryIndex,
+  peekCachedLibraryIndex,
 } from './libraryCache';
 import {
   classifyUrlQuick,
@@ -57,6 +70,7 @@ import {
   getTabState,
   isRestrictedUrl,
   setTabClassification,
+  setTabSaved,
   showActionFeedback,
   updateTabFromUrl,
 } from './tabState';
@@ -79,7 +93,7 @@ const PENDING_INTENT_MAX_AGE_MS = 60_000;
 export async function configureSidePanelBehavior(): Promise<void> {
   if (typeof chrome === 'undefined' || !chrome.sidePanel?.setPanelBehavior) return;
   try {
-    await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
+    await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: false });
   } catch {
     // Ignore on older Chromium builds without setPanelBehavior
   }
@@ -290,8 +304,15 @@ export async function handleExternalMessage(
 
   switch (message.type) {
     case 'PAPERPAL_EXTENSION_PING': {
-      const token = await storage.getToken();
-      return { ok: true, connected: Boolean(token) };
+      const [token, lastMutationAt] = await Promise.all([
+        storage.getToken(),
+        storage.getLastLibraryMutationAt(),
+      ]);
+      return {
+        ok: true,
+        connected: Boolean(token),
+        ...(typeof lastMutationAt === 'number' ? { lastMutationAt } : {}),
+      };
     }
 
     case 'PAPERPAL_EXTENSION_TOKEN': {
@@ -425,7 +446,89 @@ async function handleDisconnect(): Promise<MessageResponse<null>> {
   }
 }
 
+function buildOwnedFolderSummaries(folders: IndexFolder[]): OwnedFolderSummary[] {
+  const owned = folders.filter((f) => f.my_role === 'owner');
+  const childrenByParent = new Map<number | null, IndexFolder[]>();
+  const ownedIds = new Set(owned.map((f) => f.id));
+
+  for (const folder of owned) {
+    const parentKey =
+      folder.parent !== null && ownedIds.has(folder.parent) ? folder.parent : null;
+    const list = childrenByParent.get(parentKey);
+    if (list) {
+      list.push(folder);
+    } else {
+      childrenByParent.set(parentKey, [folder]);
+    }
+  }
+
+  for (const list of childrenByParent.values()) {
+    list.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+  }
+
+  const out: OwnedFolderSummary[] = [];
+  const visit = (parentId: number | null, depth: number, ancestorPath: string[]) => {
+    const children = childrenByParent.get(parentId) ?? [];
+    for (const folder of children) {
+      const nextPath = [...ancestorPath, folder.name];
+      out.push({
+        id: folder.id,
+        name: folder.name,
+        parent: folder.parent,
+        depth,
+        label: depth > 0 ? `${'  '.repeat(depth)}${folder.name}` : folder.name,
+        pathLabel: nextPath.join(' / '),
+      });
+      visit(folder.id, depth + 1, nextPath);
+    }
+  };
+
+  visit(null, 0, []);
+  return out;
+}
+
+async function resolveFolderNameFromCache(folderId: number | null): Promise<string | null> {
+  if (folderId === null) return null;
+  try {
+    const index = await peekCachedLibraryIndex();
+    const match = index?.folders.find((f) => f.id === folderId);
+    return match?.name ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function refreshTabSavedBadge(
+  tabId: number,
+  query: DuplicateCheckRequest
+): Promise<void> {
+  if (!query.url || isRestrictedUrl(query.url)) return;
+  try {
+    const origin = new URL(query.url).origin;
+    if (isAllowedWebOrigin(origin)) return;
+  } catch {
+    return;
+  }
+
+  try {
+    const token = await storage.getToken();
+    if (!token) {
+      await setTabSaved(tabId, false, query.url);
+      return;
+    }
+    const index = await getCachedLibraryIndex();
+    const match = findDuplicateInIndex(query, index);
+    await setTabSaved(tabId, Boolean(match), query.url);
+  } catch {
+    // Non-fatal: keep existing classification badge
+  }
+}
+
 function notifyItemSaved(item: SavedItemNotice): void {
+  void storage.touchLastLibraryMutationAt().catch(() => {});
+  if (typeof item.tabId === 'number') {
+    void setTabSaved(item.tabId, true);
+  }
   const payload = { type: 'PAPERPAL_LIBRARY_UPDATED' as const, item };
   try {
     chrome.runtime.sendMessage(payload, () => {
@@ -454,16 +557,26 @@ async function handleSaveArticle(
 ): Promise<MessageResponse> {
   try {
     const result = await libraryApi.clipFromWeb(payload);
+    const finalFolder = result.folder ?? payload.folder ?? null;
+    const folderName = await resolveFolderNameFromCache(finalFolder);
     await invalidateAllCaches();
     notifyItemSaved({
       kind: 'article',
       id: result.id,
       title: result.title || payload.title,
-      folder: result.folder ?? payload.folder ?? null,
+      folder: finalFolder,
+      folderName,
       url: payload.url,
       tabId,
     });
-    return { success: true, data: result };
+    return {
+      success: true,
+      data: {
+        ...result,
+        folder: finalFolder,
+        folder_name: folderName,
+      },
+    };
   } catch (error) {
     return {
       success: false,
@@ -554,12 +667,73 @@ export async function handleSavePdf(
     const maxUploadMb = await resolveMaxUploadMb();
     const effectiveFolderId =
       request.folderId !== undefined ? request.folderId : await storage.getLastFolderId();
+    const folderName = await resolveFolderNameFromCache(effectiveFolderId);
 
-    const { bytes, filename } = await fetchPdfViaTabOrWorker(
-      request.pdfUrl,
-      maxUploadMb,
-      request.tabId ?? senderTabId
-    );
+    let bytes: Uint8Array;
+    let filename: string | undefined;
+    let oaSource: string | undefined;
+
+    try {
+      const fetched = await fetchPdfViaTabOrWorker(
+        request.pdfUrl,
+        maxUploadMb,
+        request.tabId ?? senderTabId
+      );
+      bytes = fetched.bytes;
+      filename = fetched.filename;
+    } catch (fetchError) {
+      if (
+        !(fetchError instanceof PdfCaptureError) ||
+        (fetchError.code !== 'not_pdf' && fetchError.code !== 'network')
+      ) {
+        throw fetchError;
+      }
+
+      const doi = normalizeDoi(request.academic?.doi);
+      let oaFetched: { bytes: Uint8Array; filename?: string } | null = null;
+
+      if (doi) {
+        try {
+          const oa = await libraryApi.lookupOpenAccess(doi);
+          if (oa.found && oa.pdf_url) {
+            try {
+              oaFetched = await fetchPdfBytesWithCredentials(oa.pdf_url, maxUploadMb);
+              oaSource = oa.source || 'Open Access';
+            } catch (oaDownloadError) {
+              if (
+                oaDownloadError instanceof PdfCaptureError &&
+                oaDownloadError.code === 'file_too_large'
+              ) {
+                throw oaDownloadError;
+              }
+              oaFetched = null;
+            }
+          }
+        } catch (oaLookupError) {
+          if (
+            oaLookupError instanceof PdfCaptureError &&
+            oaLookupError.code === 'file_too_large'
+          ) {
+            throw oaLookupError;
+          }
+          oaFetched = null;
+        }
+      }
+
+      if (!oaFetched) {
+        return {
+          success: false,
+          code: 'not_pdf',
+          error: doi
+            ? 'Publisher PDF is paywalled and no Open Access copy was found.'
+            : fetchError.message,
+          oaChecked: Boolean(doi),
+        };
+      }
+
+      bytes = oaFetched.bytes;
+      filename = oaFetched.filename;
+    }
 
     const uploaded = await uploadPdfBytes(
       bytes,
@@ -575,16 +749,27 @@ export async function handleSavePdf(
       { maxUploadMb }
     );
 
+    const finalFolder = uploaded.folder ?? effectiveFolderId ?? null;
     await invalidateAllCaches();
     notifyItemSaved({
       kind: 'document',
       id: uploaded.id,
       title: uploaded.extracted_title || uploaded.title || request.title,
-      folder: uploaded.folder ?? effectiveFolderId ?? null,
+      folder: finalFolder,
+      folderName,
+      oaSource,
       url: request.pageUrl || request.pdfUrl,
       tabId: request.tabId ?? senderTabId,
     });
-    return { success: true, data: uploaded };
+    return {
+      success: true,
+      data: {
+        ...uploaded,
+        folder: finalFolder,
+        folder_name: folderName,
+        ...(oaSource ? { oa_source: oaSource } : {}),
+      },
+    };
   } catch (error) {
     if (error instanceof PdfCaptureError) {
       return {
@@ -601,7 +786,10 @@ export async function handleSavePdf(
   }
 }
 
-async function handleCheckDuplicate(query: DuplicateCheckRequest): Promise<MessageResponse> {
+async function handleCheckDuplicate(
+  query: DuplicateCheckRequest,
+  senderTabId?: number
+): Promise<MessageResponse> {
   try {
     const token = await storage.getToken();
     if (!token) {
@@ -609,10 +797,352 @@ async function handleCheckDuplicate(query: DuplicateCheckRequest): Promise<Messa
     }
     const index = await getCachedLibraryIndex();
     const match = findDuplicateInIndex(query, index);
+    if (typeof senderTabId === 'number') {
+      void setTabSaved(senderTabId, Boolean(match), query.url);
+    }
     return { success: true, data: match };
   } catch {
     // Non-fatal: pill/strip can still proceed without duplicate badge
     return { success: true, data: null };
+  }
+}
+
+async function handleCheckDuplicates(items: DuplicateCheckRequest[]): Promise<MessageResponse> {
+  try {
+    const token = await storage.getToken();
+    if (!token || items.length === 0) {
+      return { success: true, data: items.map(() => null) };
+    }
+    const index = await getCachedLibraryIndex();
+    return {
+      success: true,
+      data: items.map((item) => findDuplicateInIndex(item, index)),
+    };
+  } catch {
+    return { success: true, data: items.map(() => null) };
+  }
+}
+
+async function handleGetOwnedFolders(): Promise<MessageResponse<OwnedFolderSummary[]>> {
+  try {
+    const index = await getCachedLibraryIndex();
+    return {
+      success: true,
+      data: buildOwnedFolderSummaries(index.folders),
+    };
+  } catch (error) {
+    return {
+      success: false,
+      error: getApiErrorMessage(error, 'Failed to load folders.'),
+      code: isApiError(error) ? error.code : undefined,
+    };
+  }
+}
+
+async function handleMoveItem(
+  kind: 'document' | 'article',
+  id: number,
+  folderId: number | null,
+  confirmUnshare?: boolean,
+  senderTabId?: number
+): Promise<MessageResponse> {
+  try {
+    let title = '';
+    if (kind === 'document') {
+      const updated = await libraryApi.moveDocument(id, folderId, { confirmUnshare });
+      title = updated.extracted_title || updated.title || '';
+    } else {
+      const updated = await libraryApi.updateWebClip(id, { folder: folderId }, { confirmUnshare });
+      title = updated.title || '';
+    }
+    const folderName = await resolveFolderNameFromCache(folderId);
+    await storage.setLastFolderId(folderId);
+    await invalidateAllCaches();
+    notifyItemSaved({
+      kind,
+      id,
+      title,
+      folder: folderId,
+      folderName,
+      tabId: senderTabId,
+    });
+    return {
+      success: true,
+      data: {
+        id,
+        kind,
+        folder: folderId,
+        folder_name: folderName,
+      },
+    };
+  } catch (error) {
+    return {
+      success: false,
+      error: getApiErrorMessage(error, 'Failed to move item.'),
+      code: isApiError(error) ? error.code : undefined,
+    };
+  }
+}
+
+async function handleCreateFolder(
+  name: string,
+  parent: number | null = null
+): Promise<MessageResponse> {
+  const trimmed = name.trim();
+  if (!trimmed) {
+    return { success: false, error: 'Please enter a folder name.' };
+  }
+  try {
+    const created = await libraryApi.createFolder(trimmed, parent);
+    await storage.setLastFolderId(created.id);
+    await storage.touchLastLibraryMutationAt();
+    await invalidateAllCaches();
+    return { success: true, data: created };
+  } catch (error) {
+    return {
+      success: false,
+      error: getApiErrorMessage(error, 'Failed to create folder.'),
+      code: isApiError(error) ? error.code : undefined,
+    };
+  }
+}
+
+function decodeBasicHtmlEntities(raw: string): string {
+  return raw
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&#(\d+);/g, (_m, dec) => {
+      const code = Number.parseInt(dec, 10);
+      return Number.isFinite(code) && code > 0 ? String.fromCharCode(code) : '';
+    });
+}
+
+function deriveTitleFromUrl(url: string): string {
+  try {
+    const parsed = new URL(url);
+    const segment = decodeURIComponent(parsed.pathname.split('/').filter(Boolean).pop() || '');
+    const cleaned = segment
+      .replace(/\.pdf$/i, '')
+      .replace(/[-_]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    return cleaned || parsed.hostname.replace(/^www\./i, '') || 'Untitled';
+  } catch {
+    return 'Untitled';
+  }
+}
+
+function extractDoiFromUrl(url: string): string | undefined {
+  try {
+    const parsed = new URL(url);
+    const decoded = decodeURIComponent(parsed.pathname + parsed.search);
+    const match = /\b(10\.\d{4,9}\/[-._;()/:A-Za-z0-9]+)\b/.exec(decoded);
+    return match ? normalizeDoi(match[1]) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function extractBasicHtmlArticle(html: string): { title?: string; text: string } {
+  const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html);
+  const title = titleMatch
+    ? decodeBasicHtmlEntities(titleMatch[1]).replace(/\s+/g, ' ').trim()
+    : undefined;
+  const cleaned = html
+    .replace(/<(script|style|noscript|svg|template|nav|header|footer)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ');
+  const text = decodeBasicHtmlEntities(cleaned).replace(/\s+/g, ' ').trim();
+  return { title: title || undefined, text };
+}
+
+export async function handleSaveLink(
+  linkUrl: string,
+  selectionText?: string,
+  tabId?: number
+): Promise<MessageResponse> {
+  if (isRestrictedUrl(linkUrl)) {
+    if (typeof tabId === 'number') {
+      await showActionFeedback(tabId, 'error');
+    }
+    return { success: false, error: 'This link cannot be saved to PaperPal.' };
+  }
+
+  const token = await storage.getToken();
+  if (!token) {
+    if (typeof tabId === 'number') {
+      await showActionFeedback(tabId, 'error');
+    }
+    return { success: false, error: 'Connect your PaperPal account first.' };
+  }
+
+  if (typeof tabId === 'number') {
+    await showActionFeedback(tabId, 'saving');
+  }
+
+  try {
+    const folderId = await storage.getLastFolderId();
+    const cleanedSelection = selectionText?.trim();
+    const fallbackTitle =
+      cleanedSelection && !/^https?:\/\//i.test(cleanedSelection)
+        ? cleanedSelection.slice(0, 200)
+        : deriveTitleFromUrl(linkUrl);
+
+    const arxivId = extractArxivIdFromUrl(linkUrl);
+    const doi = extractDoiFromUrl(linkUrl);
+    const resolvedPdfUrl = resolveAcademicPdfUrl(linkUrl, null);
+
+    if (resolvedPdfUrl) {
+      const pdfResult = await handleSavePdf(
+        {
+          pdfUrl: resolvedPdfUrl,
+          title: fallbackTitle,
+          pageUrl: linkUrl,
+          folderId,
+          academic:
+            arxivId || doi
+              ? {
+                  arxivId,
+                  doi,
+                  pdfUrl: resolvedPdfUrl,
+                }
+              : { pdfUrl: resolvedPdfUrl },
+        },
+        undefined
+      );
+      if (typeof tabId === 'number') {
+        await showActionFeedback(tabId, pdfResult.success ? 'saved' : 'error');
+      }
+      return pdfResult;
+    }
+
+    // Generic link: fetch directly in service worker to check if it serves a PDF or HTML article
+    const maxUploadMb = await resolveMaxUploadMb();
+    const maxBytes = Math.max(1, maxUploadMb) * 1024 * 1024;
+    const response = await fetch(linkUrl, {
+      method: 'GET',
+      credentials: 'include',
+    });
+
+    if (!response.ok) {
+      if (typeof tabId === 'number') {
+        await showActionFeedback(tabId, 'error');
+      }
+      return { success: false, error: `Could not fetch linked page (HTTP ${response.status}).` };
+    }
+
+    const declaredLength = Number.parseInt(response.headers.get('content-length') || '', 10);
+    if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+      if (typeof tabId === 'number') {
+        await showActionFeedback(tabId, 'error');
+      }
+      return {
+        success: false,
+        code: 'file_too_large',
+        error: `This file is too large. The limit is ${maxUploadMb} MB.`,
+      };
+    }
+
+    const buffer = await response.arrayBuffer();
+    const bytes = new Uint8Array(buffer);
+    const finalUrl = response.url || linkUrl;
+
+    if (hasPdfMagicHeader(bytes)) {
+      const folderName = await resolveFolderNameFromCache(folderId);
+      const uploaded = await uploadPdfBytes(
+        bytes,
+        {
+          title: fallbackTitle,
+          pageUrl: finalUrl,
+          pdfUrl: finalUrl,
+          folderId,
+          academic: arxivId || doi ? { arxivId, doi, pdfUrl: finalUrl } : { pdfUrl: finalUrl },
+        },
+        { maxUploadMb }
+      );
+      const finalFolder = uploaded.folder ?? folderId ?? null;
+      await invalidateAllCaches();
+      notifyItemSaved({
+        kind: 'document',
+        id: uploaded.id,
+        title: uploaded.extracted_title || uploaded.title || fallbackTitle,
+        folder: finalFolder,
+        folderName,
+        url: finalUrl,
+      });
+      if (typeof tabId === 'number') {
+        await showActionFeedback(tabId, 'saved');
+      }
+      return {
+        success: true,
+        data: { ...uploaded, folder: finalFolder, folder_name: folderName },
+      };
+    }
+
+    const html = new TextDecoder('utf-8', { fatal: false }).decode(bytes.subarray(0, 500_000));
+    const embeddedPdf = extractEmbeddedPdfUrlFromHtml(html, finalUrl);
+    if (embeddedPdf) {
+      const pdfResult = await handleSavePdf(
+        {
+          pdfUrl: embeddedPdf,
+          title: fallbackTitle,
+          pageUrl: finalUrl,
+          folderId,
+          academic: arxivId || doi ? { arxivId, doi, pdfUrl: embeddedPdf } : { pdfUrl: embeddedPdf },
+        },
+        undefined
+      );
+      if (typeof tabId === 'number') {
+        await showActionFeedback(tabId, pdfResult.success ? 'saved' : 'error');
+      }
+      return pdfResult;
+    }
+
+    const { title: htmlTitle, text } = extractBasicHtmlArticle(html);
+    if (text.length < 80) {
+      if (typeof tabId === 'number') {
+        await showActionFeedback(tabId, 'error');
+      }
+      return {
+        success: false,
+        error: 'Could not extract a PDF or readable article from that link.',
+      };
+    }
+
+    const domain = (() => {
+      try {
+        return new URL(finalUrl).hostname;
+      } catch {
+        return '';
+      }
+    })();
+
+    const articleResult = await handleSaveArticle(
+      {
+        url: finalUrl,
+        title: (htmlTitle || fallbackTitle).slice(0, 300),
+        content: text.slice(0, 180_000),
+        folder: folderId,
+        metadata: { domain },
+      },
+      undefined
+    );
+    if (typeof tabId === 'number') {
+      await showActionFeedback(tabId, articleResult.success ? 'saved' : 'error');
+    }
+    return articleResult;
+  } catch (error) {
+    if (typeof tabId === 'number') {
+      await showActionFeedback(tabId, 'error');
+    }
+    return {
+      success: false,
+      error: getApiErrorMessage(error, 'Could not save linked page.'),
+      code: isApiError(error) ? error.code : undefined,
+    };
   }
 }
 
@@ -824,7 +1354,25 @@ export async function handleInternalMessage(
       return handleSavePdf(message.data, sender.tab?.id);
 
     case 'checkDuplicate':
-      return handleCheckDuplicate(message.data);
+      return handleCheckDuplicate(message.data, sender.tab?.id);
+
+    case 'checkDuplicates':
+      return handleCheckDuplicates(message.items);
+
+    case 'getOwnedFolders':
+      return handleGetOwnedFolders();
+
+    case 'moveItem':
+      return handleMoveItem(
+        message.kind,
+        message.id,
+        message.folderId,
+        message.confirmUnshare,
+        sender.tab?.id
+      );
+
+    case 'createFolder':
+      return handleCreateFolder(message.name, message.parent ?? null);
 
     case 'quickSaveActiveTab':
       return handleQuickSaveActiveTab(message.tabId);
@@ -897,6 +1445,11 @@ export async function handleInternalMessage(
         };
       }
 
+    case 'setPendingIntent': {
+      await storePendingIntent(message.intent);
+      return { success: true, data: null };
+    }
+
     case 'consumePendingIntent': {
       const intent = await consumePendingIntent();
       return { success: true, data: intent };
@@ -909,6 +1462,10 @@ export async function handleInternalMessage(
         await setTabClassification(tabId, {
           url,
           pageKind: message.pageKind,
+          pdfUrl: message.pdfUrl ?? null,
+        });
+        void refreshTabSavedBadge(tabId, {
+          url,
           pdfUrl: message.pdfUrl ?? null,
         });
       }
@@ -966,6 +1523,16 @@ export function handleContextMenuClick(
   info: chrome.contextMenus.OnClickData,
   tab?: chrome.tabs.Tab
 ): void {
+  // "Save to PaperPal" saves headlessly with toolbar badge feedback (no forced side-panel reflow)
+  if (info.menuItemId === CONTEXT_MENU_IDS.SAVE_PAGE) {
+    if (info.linkUrl) {
+      void handleSaveLink(info.linkUrl, info.selectionText, tab?.id);
+    } else {
+      void handleQuickSaveActiveTab(tab?.id);
+    }
+    return;
+  }
+
   // Open the side panel immediately inside the user-gesture turn before any await!
   if (typeof tab?.windowId === 'number') {
     void chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {});
@@ -990,13 +1557,6 @@ export function handleContextMenuClick(
       text: info.selectionText.trim(),
       createdAt: now,
     };
-  } else if (info.menuItemId === CONTEXT_MENU_IDS.SAVE_PAGE) {
-    intent = {
-      type: 'save_page',
-      pageUrl: info.linkUrl || info.pageUrl || tab?.url,
-      tabId: tab?.id,
-      createdAt: now,
-    };
   }
 
   if (intent) {
@@ -1005,6 +1565,15 @@ export function handleContextMenuClick(
 }
 
 export function handleCommand(command: string, tab?: chrome.tabs.Tab): void {
+  if (command === 'open-side-panel') {
+    // Must be called synchronously in the command gesture turn before any await!
+    if (typeof tab?.windowId === 'number' && chrome.sidePanel?.open) {
+      void chrome.sidePanel.open({ windowId: tab.windowId }).catch(() => {});
+    } else if (typeof tab?.id === 'number' && chrome.sidePanel?.open) {
+      void chrome.sidePanel.open({ tabId: tab.id }).catch(() => {});
+    }
+    return;
+  }
   if (command === 'quick-save') {
     void handleQuickSaveActiveTab(tab?.id);
   }
@@ -1058,17 +1627,28 @@ export function registerBackgroundListeners(): void {
     }
   );
 
-  // Dynamic toolbar badge updates
+  // Dynamic toolbar badge updates (with non-blocking In-Library ✓ check)
   chrome.tabs?.onActivated?.addListener(({ tabId }) => {
     void chrome.tabs
       .get(tabId)
-      .then((tab) => updateTabFromUrl(tabId, tab.url))
+      .then((tab) =>
+        updateTabFromUrl(tabId, tab.url).then((state) => {
+          if (state.url) {
+            void refreshTabSavedBadge(tabId, { url: state.url, pdfUrl: state.pdfUrl });
+          }
+        })
+      )
       .catch(() => {});
   });
 
   chrome.tabs?.onUpdated?.addListener((tabId, changeInfo, tab) => {
     if (changeInfo.url || changeInfo.status === 'complete') {
-      void updateTabFromUrl(tabId, changeInfo.url || tab.url);
+      const targetUrl = changeInfo.url || tab.url;
+      void updateTabFromUrl(tabId, targetUrl).then((state) => {
+        if (state.url) {
+          void refreshTabSavedBadge(tabId, { url: state.url, pdfUrl: state.pdfUrl });
+        }
+      });
     }
   });
 

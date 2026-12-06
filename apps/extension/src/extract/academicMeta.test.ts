@@ -190,4 +190,54 @@ describe('academicMeta', () => {
       '<html><body><title>Just a moment...</title><div class="cf-turnstile"></div><iframe src="/doi/pdfdirect/10.1049/htl2.12039"></iframe></body></html>';
     expect(extractEmbeddedPdfUrlFromHtml(challengeHtml, wileyUrl)).toBeNull();
   });
+
+  it('resolves IEEE Xplore document URLs and unwraps stamp.jsp iframes (ielx & stampPDF/getPDF.jsp)', () => {
+    const emptyDoc = parseHtml('<html><head></head><body></body></html>');
+
+    expect(resolveAcademicPdfUrl('https://ieeexplore.ieee.org/document/10012345', emptyDoc)).toBe(
+      'https://ieeexplore.ieee.org/stamp/stamp.jsp?tp=&arnumber=10012345'
+    );
+    expect(
+      resolveAcademicPdfUrl('https://ieeexplore.ieee.org/abstract/document/9876543/', null)
+    ).toBe('https://ieeexplore.ieee.org/stamp/stamp.jsp?tp=&arnumber=9876543');
+
+    // stamp.jsp with /stampPDF/getPDF.jsp iframe
+    const stampGetPdfHtml =
+      '<html><body><iframe src="/stampPDF/getPDF.jsp?tp=&amp;arnumber=10012345&amp;ref="></iframe></body></html>';
+    expect(
+      extractEmbeddedPdfUrlFromHtml(
+        stampGetPdfHtml,
+        'https://ieeexplore.ieee.org/stamp/stamp.jsp?tp=&arnumber=10012345'
+      )
+    ).toBe('https://ieeexplore.ieee.org/stampPDF/getPDF.jsp?tp=&arnumber=10012345&ref=');
+  });
+
+  it('resolves ScienceDirect PII URLs (DOM link + fallback) and extracts canonical DOI link', () => {
+    const sdUrl = 'https://www.sciencedirect.com/science/article/abs/pii/S0004370223001234';
+
+    // DOM a[href*="/pdfft"] preferred
+    const domPdfDoc = parseHtml(`<html><body>
+      <a class="PdfLink" href="/science/article/pii/S0004370223001234/pdfft?md5=abc123&amp;pid=1-s2.0.pdf">View PDF</a>
+      <a class="doi" href="https://doi.org/10.1016/j.artint.2023.103999">https://doi.org/10.1016/j.artint.2023.103999</a>
+    </body></html>`);
+    const meta = extractPageMetadata(domPdfDoc, sdUrl);
+    expect(meta.pdfUrl).toBe(
+      'https://www.sciencedirect.com/science/article/pii/S0004370223001234/pdfft?md5=abc123&pid=1-s2.0.pdf'
+    );
+    expect(meta.academic?.doi).toBe('10.1016/j.artint.2023.103999');
+
+    // Fallback URL construction when DOM has no PDF link (or doc is null)
+    const emptyDoc = parseHtml('<html><body></body></html>');
+    expect(resolveAcademicPdfUrl(sdUrl, emptyDoc)).toBe(
+      'https://www.sciencedirect.com/science/article/pii/S0004370223001234/pdfft?isDTMRedir=true&download=true'
+    );
+    expect(
+      resolveAcademicPdfUrl(
+        'https://www.sciencedirect.com/science/article/pii/S0167739X24000012',
+        null
+      )
+    ).toBe(
+      'https://www.sciencedirect.com/science/article/pii/S0167739X24000012/pdfft?isDTMRedir=true&download=true'
+    );
+  });
 });

@@ -24,7 +24,8 @@ const ACADEMIC_PAPER_PATTERNS: RegExp[] = [
   /^https?:\/\/openreview\.net\/forum/i,
   /^https?:\/\/(?:www\.)?semanticscholar\.org\/paper\//i,
   /^https?:\/\/aclanthology\.org\/[A-Za-z0-9][A-Za-z0-9._-]+\/?$/i,
-  /^https?:\/\/ieeexplore\.ieee\.org\/document\/\d+/i,
+  /^https?:\/\/ieeexplore\.ieee\.org\/(?:abstract\/)?document\/\d+/i,
+  /^https?:\/\/ieeexplore\.ieee\.org\/stamp\/stamp\.jsp/i,
   /^https?:\/\/(?:www\.)?nature\.com\/articles\//i,
   /^https?:\/\/(?:www\.)?sciencedirect\.com\/science\/article\//i,
   /^https?:\/\/link\.springer\.com\/(?:article|chapter)\//i,
@@ -86,11 +87,16 @@ async function applyBadge(tabId: number, text: string, color?: string): Promise<
   }
 }
 
-async function syncBadgeForState(tabId: number, pageKind: PageKind): Promise<void> {
+async function syncBadgeForState(
+  tabId: number,
+  state: { pageKind: PageKind; isSaved?: boolean }
+): Promise<void> {
   // Do not clobber active quick-save feedback
   if (feedbackTimers.has(tabId)) return;
 
-  if (pageKind === 'direct_pdf' || pageKind === 'academic_paper') {
+  if (state.isSaved) {
+    await applyBadge(tabId, '✓', BADGE_COLORS.saved);
+  } else if (state.pageKind === 'direct_pdf' || state.pageKind === 'academic_paper') {
     await applyBadge(tabId, 'PDF', BADGE_COLORS.pdf);
   } else {
     await applyBadge(tabId, '');
@@ -99,18 +105,56 @@ async function syncBadgeForState(tabId: number, pageKind: PageKind): Promise<voi
 
 export async function setTabClassification(
   tabId: number,
-  state: { url: string; pageKind: PageKind; pdfUrl?: string | null }
+  state: { url: string; pageKind: PageKind; pdfUrl?: string | null; isSaved?: boolean }
 ): Promise<TabClassificationState> {
+  const prev = tabStates.get(tabId);
+  const sameUrl = Boolean(prev && prev.url === state.url);
+  const resolvedSaved =
+    state.isSaved !== undefined ? state.isSaved : sameUrl ? Boolean(prev?.isSaved) : false;
+
   const entry: TabClassificationState = {
     tabId,
     url: state.url,
     pageKind: state.pageKind,
     pdfUrl: state.pdfUrl ?? null,
+    isSaved: resolvedSaved,
     updatedAt: Date.now(),
   };
   tabStates.set(tabId, entry);
-  await syncBadgeForState(tabId, entry.pageKind);
+  await syncBadgeForState(tabId, entry);
   return entry;
+}
+
+export async function setTabSaved(
+  tabId: number,
+  isSaved: boolean,
+  expectedUrl?: string
+): Promise<void> {
+  const current = tabStates.get(tabId);
+  if (!current) {
+    if (!expectedUrl) return;
+    await setTabClassification(tabId, {
+      url: expectedUrl,
+      pageKind: classifyUrlQuick(expectedUrl),
+      pdfUrl: classifyUrlQuick(expectedUrl) === 'direct_pdf' ? expectedUrl : null,
+      isSaved,
+    });
+    return;
+  }
+  if (expectedUrl && current.url && current.url !== expectedUrl) {
+    // Tab navigated away before async duplicate lookup resolved
+    return;
+  }
+  if (Boolean(current.isSaved) === isSaved) {
+    return;
+  }
+  const updated: TabClassificationState = {
+    ...current,
+    isSaved,
+    updatedAt: Date.now(),
+  };
+  tabStates.set(tabId, updated);
+  await syncBadgeForState(tabId, updated);
 }
 
 export async function updateTabFromUrl(
@@ -158,7 +202,10 @@ export async function showActionFeedback(
     const safetyTimer = setTimeout(() => {
       feedbackTimers.delete(tabId);
       const current = tabStates.get(tabId);
-      void syncBadgeForState(tabId, current?.pageKind ?? 'general_web');
+      void syncBadgeForState(tabId, {
+        pageKind: current?.pageKind ?? 'general_web',
+        isSaved: current?.isSaved,
+      });
     }, 15_000);
     feedbackTimers.set(tabId, safetyTimer);
     return;
@@ -172,7 +219,10 @@ export async function showActionFeedback(
   const restoreTimer = setTimeout(() => {
     feedbackTimers.delete(tabId);
     const current = tabStates.get(tabId);
-    void syncBadgeForState(tabId, current?.pageKind ?? 'general_web');
+    void syncBadgeForState(tabId, {
+      pageKind: current?.pageKind ?? 'general_web',
+      isSaved: current?.isSaved,
+    });
   }, durationMs);
   feedbackTimers.set(tabId, restoreTimer);
 }

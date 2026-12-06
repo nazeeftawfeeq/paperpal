@@ -141,7 +141,7 @@ test.describe('Privacy page, logged out', () => {
 
       await expect(page.getByTestId('processors-table')).toBeHidden()
       await expect(page.getByTestId('processors-cards')).toBeVisible()
-      await expect(page.getByTestId('processors-cards').getByRole('listitem')).toHaveCount(6)
+      await expect(page.getByTestId('processors-cards').getByRole('listitem')).toHaveCount(7)
 
       const toggle = page.getByRole('button', { name: 'On this page' })
       await expect(toggle).toHaveAttribute('aria-expanded', 'false')

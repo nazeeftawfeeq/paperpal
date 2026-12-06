@@ -17,6 +17,7 @@ from .views import (
     CancelExportView,
     GenerateWebCitationView,
     LibraryIndexView,
+    OpenAccessLookupView,
     VoiceQueryView,
     TagViewSet,
     ColorLabelsView,
@@ -42,6 +43,7 @@ urlpatterns = [
     path("exports/<str:task_id>/delete/", DeleteExportView.as_view(), name="delete-export"),
     path("exports/<str:task_id>/cancel/", CancelExportView.as_view(), name="cancel-export"),
     path("citations/generate-web/", GenerateWebCitationView.as_view(), name="generate-web-citation"),
+    path("open-access/", OpenAccessLookupView.as_view(), name="open-access-lookup"),
     path("voice-query/", VoiceQueryView.as_view(), name="voice-query"),
     path("color-labels/", ColorLabelsView.as_view(), name="color-labels"),
 ]

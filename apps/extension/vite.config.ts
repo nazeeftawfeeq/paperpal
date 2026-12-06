@@ -105,6 +105,7 @@ export default defineConfig(({ mode }) => {
       rollupOptions: {
         input: {
           sidepanel: 'sidepanel.html',
+          popup: 'popup.html',
         },
       },
     },

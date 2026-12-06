@@ -16,6 +16,7 @@ export interface ExtensionResponse {
   ok?: boolean;
   error?: string;
   connected?: boolean;
+  lastMutationAt?: number;
 }
 
 export interface ChromeRuntime {
@@ -92,6 +93,13 @@ export async function pingExtension(
     sendMessageToExtension({ type: "PAPERPAL_EXTENSION_PING" }, runtime),
     timeout,
   ]);
+  if (
+    result.delivered &&
+    typeof result.response?.lastMutationAt === "number" &&
+    Number.isFinite(result.response.lastMutationAt)
+  ) {
+    setExtensionLastMutationAt(result.response.lastMutationAt);
+  }
   return statusFromPing(result);
 }
 
@@ -121,11 +129,20 @@ export async function openExtensionSidePanel(
 // ---------------------------------------------------------------------------
 
 let currentStatus: ExtensionStatus = "unknown";
+let lastMutationAt: number | null = null;
 let inFlight: Promise<ExtensionStatus> | null = null;
 const listeners = new Set<() => void>();
 
 export function getExtensionStatus(): ExtensionStatus {
   return currentStatus;
+}
+
+export function getExtensionLastMutationAt(): number | null {
+  return lastMutationAt;
+}
+
+export function setExtensionLastMutationAt(next: number | null): void {
+  lastMutationAt = next;
 }
 
 export function setExtensionStatus(next: ExtensionStatus): void {

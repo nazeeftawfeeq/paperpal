@@ -282,6 +282,7 @@ export interface ClipFromWebResponse {
   processing_status: WebClipProcessingStatus;
   is_duplicate?: boolean;
   folder?: number | null;
+  folder_name?: string | null;
 }
 
 export interface WebClip {
@@ -378,6 +379,36 @@ export interface UploadedDocumentResponse {
   extracted_title?: string;
   processing_status: string;
   folder?: number | null;
+  folder_name?: string | null;
+  oa_source?: string;
+}
+
+export interface OpenAccessLookupResponse {
+  found: boolean;
+  doi: string;
+  pdf_url?: string;
+  landing_url?: string;
+  source?: string;
+  version?: string;
+  license?: string;
+  reason?: string;
+}
+
+export interface FolderRecord {
+  id: number;
+  name: string;
+  parent: number | null;
+  path?: string;
+  created_at?: string;
+}
+
+export interface OwnedFolderSummary {
+  id: number;
+  name: string;
+  parent: number | null;
+  depth: number;
+  label: string;
+  pathLabel: string;
 }
 
 export const isWebClipProcessing = (clip: Pick<WebClip, 'processing_status'>): boolean =>

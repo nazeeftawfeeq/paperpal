@@ -74,7 +74,7 @@ jobs:
           VITE_WEB_URL: ${{ vars.EXTENSION_WEB_URL }}
           VITE_EXTERNALLY_CONNECTABLE_ORIGINS: ${{ vars.EXTENSION_ALLOWED_ORIGINS }}
 
-      - name: Verify manifest (ID, externally_connectable, side panel)
+      - name: Verify manifest (ID, externally_connectable, popup & side panel)
         env:
           VITE_WEB_URL: ${{ vars.EXTENSION_WEB_URL }}
         run: |
@@ -94,8 +94,11 @@ jobs:
             if (!m.side_panel?.default_path) {
               throw new Error("dist/manifest.json is missing side_panel.default_path");
             }
-            if (m.action?.default_popup) {
-              throw new Error("dist/manifest.json must not define action.default_popup (Side-Panel-First)");
+            if (!m.action?.default_popup) {
+              throw new Error("dist/manifest.json is missing action.default_popup (Hybrid Capture Popup)");
+            }
+            if (!m.commands?.["open-side-panel"]) {
+              throw new Error("dist/manifest.json is missing commands.open-side-panel");
             }
             const webUrl = (process.env.VITE_WEB_URL || "").trim();
             if (webUrl && !/localhost|127\.0\.0\.1/.test(webUrl)) {
@@ -107,6 +110,8 @@ jobs:
             console.log(
               "Verified extension ID:",
               id,
+              "popup:",
+              m.action.default_popup,
               "side_panel:",
               m.side_panel.default_path,
               "externally_connectable:",

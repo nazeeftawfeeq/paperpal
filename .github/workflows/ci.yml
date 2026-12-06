@@ -140,7 +140,7 @@ jobs:
       - name: Type-check and build
         run: npm run build
 
-      - name: Verify manifest (ID, externally_connectable, side panel)
+      - name: Verify manifest (ID, externally_connectable, popup & side panel)
         run: |
           node -e '
             const fs = require("fs");
@@ -158,12 +158,17 @@ jobs:
             if (!m.side_panel?.default_path) {
               throw new Error("dist/manifest.json is missing side_panel.default_path");
             }
-            if (m.action?.default_popup) {
-              throw new Error("dist/manifest.json must not define action.default_popup (Side-Panel-First)");
+            if (!m.action?.default_popup) {
+              throw new Error("dist/manifest.json is missing action.default_popup (Hybrid Capture Popup)");
+            }
+            if (!m.commands?.["open-side-panel"]) {
+              throw new Error("dist/manifest.json is missing commands.open-side-panel");
             }
             console.log(
               "Verified extension ID:",
               id,
+              "popup:",
+              m.action.default_popup,
               "side_panel:",
               m.side_panel.default_path,
               "externally_connectable:",

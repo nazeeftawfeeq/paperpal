@@ -204,6 +204,11 @@ export default function SidePanel() {
           void refreshTab(intent.tabId);
         }
         setSaveTriggerSeq((seq) => seq + 1);
+      } else if (intent.type === 'switch_tab') {
+        setActiveTab(intent.tab);
+        if (typeof intent.tabId === 'number') {
+          void refreshTab(intent.tabId);
+        }
       }
     },
     [refreshTab]
@@ -364,6 +369,7 @@ export default function SidePanel() {
         isPaperPalPage={isPaperPalPage}
         extractError={extractError}
         duplicate={duplicate}
+        libraryIndex={libraryIndex}
         folderOptions={folderOptions}
         folderNameById={folderNameById}
         selectedFolderId={selectedFolderId}

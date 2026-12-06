@@ -4,6 +4,7 @@ import { STORAGE_KEYS } from '../shared/api/client';
 import {
   enhanceGoogleScholarResults,
   initSavePill,
+  parseScholarMetaLine,
   PILL_HOST_ID,
   shouldShowPillForKind,
 } from './savePill';
@@ -159,14 +160,83 @@ describe('savePill (Shadow-DOM pill & Google Scholar inline links)', () => {
     handle?.unmount();
   });
 
-  it('injects inline Save PDF links on Google Scholar cards with PDFs and skips corner pill', async () => {
+  it('defaults to academic_only when inPagePillMode is unset (skips blogs, shows on papers)', async () => {
+    await chrome.storage.local.set({ [STORAGE_KEYS.TOKEN]: 'pp_ext_live' });
+    mockChrome.runtime.sendMessage.mockResolvedValue({ success: true, data: null });
+
+    const longBody = Array(420).fill('engineering').join(' ');
+    const blogDoc = makeDoc(`<!DOCTYPE html>
+      <html>
+        <head><meta property="og:type" content="article" /></head>
+        <body><article><h1>Deep Dive</h1><p>${longBody}</p></article></body>
+      </html>`);
+    expect(await initSavePill(blogDoc, 'https://blog.example.org/deep-dive')).toBeNull();
+    expect(blogDoc.getElementById(PILL_HOST_ID)).toBeNull();
+
+    const arxivDoc = makeDoc(`<!DOCTYPE html>
+      <html>
+        <head>
+          <meta name="citation_title" content="Test Paper" />
+          <meta name="citation_pdf_url" content="https://arxiv.org/pdf/2408.14837.pdf" />
+        </head>
+        <body><h1>Test Paper</h1></body>
+      </html>`);
+    const handle = await initSavePill(arxivDoc, 'https://arxiv.org/abs/2408.14837');
+    expect(handle).not.toBeNull();
+    handle?.unmount();
+  });
+
+  it('parses Google Scholar .gs_a metadata lines cleanly', () => {
+    expect(
+      parseScholarMetaLine(
+        'A Vaswani, N Shazeer, N Parmar\u2026 - Advances in neural information processing systems, 2017 - proceedings.neurips.cc'
+      )
+    ).toEqual({
+      authors: ['A Vaswani', 'N Shazeer', 'N Parmar'],
+      author: 'A Vaswani, N Shazeer, N Parmar',
+      publicationYear: 2017,
+      journal: 'Advances in neural information processing systems',
+      publisher: 'proceedings.neurips.cc',
+    });
+
+    expect(parseScholarMetaLine('M Author - 2021 - arxiv.org')).toEqual({
+      authors: ['M Author'],
+      author: 'M Author',
+      publicationYear: 2021,
+      journal: undefined,
+      publisher: 'arxiv.org',
+    });
+  });
+
+  it('injects inline Save PDF links on Google Scholar with .gs_a metadata and batch duplicate badges', async () => {
     await chrome.storage.local.set({
       [STORAGE_KEYS.TOKEN]: 'pp_ext_live',
-      [STORAGE_KEYS.PILL_MODE]: 'papers_and_articles',
+      [STORAGE_KEYS.PILL_MODE]: 'academic_only',
     });
-    mockChrome.runtime.sendMessage.mockResolvedValue({
-      success: true,
-      data: { id: 88, title: 'Attention Is All You Need' },
+    mockChrome.runtime.sendMessage.mockImplementation((rawMsg: unknown) => {
+      const msg = rawMsg as { action?: string } | undefined;
+      if (msg?.action === 'checkDuplicates') {
+        return Promise.resolve({
+          success: true,
+          data: [
+            null,
+            {
+              kind: 'document',
+              id: 501,
+              title: 'GameNGen',
+              folder: null,
+              matchedBy: 'arxiv',
+            },
+          ],
+        });
+      }
+      if (msg?.action === 'savePdf') {
+        return Promise.resolve({
+          success: true,
+          data: { id: 88, title: 'Attention Is All You Need' },
+        });
+      }
+      return Promise.resolve({ success: true, data: null });
     });
 
     const scholarDoc = makeDoc(`<!DOCTYPE html>
@@ -178,6 +248,16 @@ describe('savePill (Shadow-DOM pill & Google Scholar inline links)', () => {
             </div>
             <div class="gs_ri">
               <h3 class="gs_rt"><a href="https://arxiv.org/abs/1706.03762">Attention Is All You Need</a></h3>
+              <div class="gs_a">A Vaswani, N Shazeer - NeurIPS, 2017 - proceedings.neurips.cc</div>
+            </div>
+          </div>
+          <div class="gs_r gs_or gs_scl">
+            <div class="gs_ggs gs_fl">
+              <div class="gs_ggsd"><div class="gs_or_ggsm"><a href="https://arxiv.org/pdf/2408.14837.pdf">[PDF] arxiv.org</a></div></div>
+            </div>
+            <div class="gs_ri">
+              <h3 class="gs_rt"><a href="https://arxiv.org/abs/2408.14837">Diffusion Models Are Real-Time Game Engines</a></h3>
+              <div class="gs_a">D Valevski, Y Leviathan - arXiv preprint, 2024 - arxiv.org</div>
             </div>
           </div>
           <div class="gs_r gs_or gs_scl">
@@ -194,13 +274,35 @@ describe('savePill (Shadow-DOM pill & Google Scholar inline links)', () => {
     expect(scholarDoc.getElementById(PILL_HOST_ID)).toBeNull();
 
     const saveButtons = scholarDoc.querySelectorAll<HTMLButtonElement>('[data-paperpal-scholar-save="1"]');
-    expect(saveButtons).toHaveLength(1);
+    expect(saveButtons).toHaveLength(2);
+
+    // Wait for single batch checkDuplicates to mark card 2 as In PaperPal · Open ↗
+    await vi.waitFor(() => {
+      expect(saveButtons[1].textContent).toBe('In PaperPal · Open ↗');
+    });
     expect(saveButtons[0].textContent).toBe('Save PDF');
+    expect(mockChrome.runtime.sendMessage).toHaveBeenCalledWith({
+      action: 'checkDuplicates',
+      items: [
+        {
+          url: 'https://arxiv.org/abs/1706.03762',
+          pdfUrl: 'https://arxiv.org/pdf/1706.03762.pdf',
+          title: 'Attention Is All You Need',
+          arxivId: '1706.03762',
+        },
+        {
+          url: 'https://arxiv.org/abs/2408.14837',
+          pdfUrl: 'https://arxiv.org/pdf/2408.14837.pdf',
+          title: 'Diffusion Models Are Real-Time Game Engines',
+          arxivId: '2408.14837',
+        },
+      ],
+    });
 
     // Idempotent on second call
     expect(enhanceGoogleScholarResults(scholarDoc)).toBe(0);
 
-    // Clicking saves via background and updates button to Saved · Open ↗
+    // Clicking saves via background with parsed metadata and updates button to Saved · Open ↗
     saveButtons[0].click();
     await vi.waitFor(() => {
       expect(saveButtons[0].textContent).toBe('Saved · Open ↗');
@@ -211,8 +313,99 @@ describe('savePill (Shadow-DOM pill & Google Scholar inline links)', () => {
         pdfUrl: 'https://arxiv.org/pdf/1706.03762.pdf',
         title: 'Attention Is All You Need',
         pageUrl: 'https://arxiv.org/abs/1706.03762',
+        author: 'A Vaswani, N Shazeer',
+        academic: {
+          authors: ['A Vaswani', 'N Shazeer'],
+          publicationYear: 2017,
+          journal: 'NeurIPS',
+          publisher: 'proceedings.neurips.cc',
+          arxivId: '1706.03762',
+          pdfUrl: 'https://arxiv.org/pdf/1706.03762.pdf',
+        },
       },
     });
+  });
+
+  it('renders post-save folder switcher with OA attribution and moves item on folder selection', async () => {
+    await chrome.storage.local.set({
+      [STORAGE_KEYS.TOKEN]: 'pp_ext_live',
+      [STORAGE_KEYS.PILL_MODE]: 'academic_only',
+    });
+
+    mockChrome.runtime.sendMessage.mockImplementation((rawMsg: unknown) => {
+      const msg = rawMsg as { action?: string; folderId?: number | null } | undefined;
+      if (msg?.action === 'checkDuplicate') {
+        return Promise.resolve({ success: true, data: null });
+      }
+      if (msg?.action === 'savePdf') {
+        return Promise.resolve({
+          success: true,
+          data: {
+            id: 77,
+            folder: 1,
+            folder_name: 'Reading List',
+            oa_source: 'PubMed Central',
+          },
+        });
+      }
+      if (msg?.action === 'getOwnedFolders') {
+        return Promise.resolve({
+          success: true,
+          data: [
+            { id: 1, name: 'Reading List', parent: null, depth: 0, label: 'Reading List', pathLabel: 'Reading List' },
+            { id: 2, name: 'Transformers', parent: null, depth: 0, label: 'Transformers', pathLabel: 'Transformers' },
+          ],
+        });
+      }
+      if (msg?.action === 'moveItem') {
+        return Promise.resolve({
+          success: true,
+          data: { id: 77, kind: 'document', folder: msg.folderId ?? null, folder_name: 'Transformers' },
+        });
+      }
+      return Promise.resolve({ success: true, data: null });
+    });
+
+    const arxivDoc = makeDoc(`<!DOCTYPE html>
+      <html>
+        <head>
+          <meta name="citation_title" content="Attention Is All You Need" />
+          <meta name="citation_pdf_url" content="https://arxiv.org/pdf/1706.03762.pdf" />
+        </head>
+        <body><h1>Attention Is All You Need</h1></body>
+      </html>`);
+
+    const handle = await initSavePill(arxivDoc, 'https://arxiv.org/abs/1706.03762');
+    expect(handle).not.toBeNull();
+    const shadow = arxivDoc.getElementById(PILL_HOST_ID)!.shadowRoot!;
+
+    // Click Save PDF
+    shadow.querySelector<HTMLButtonElement>('.pp-main-btn')!.click();
+    await vi.waitFor(() => {
+      expect(shadow.querySelector('.pp-saved-label')?.textContent).toBe('Saved to Reading List');
+    });
+    expect(shadow.querySelector('.pp-oa-note')?.textContent).toBe('Open Access via PubMed Central');
+
+    // Click Change ▾ -> loads folders -> click Transformers -> moves item and updates label
+    shadow.querySelector<HTMLButtonElement>('.pp-change-btn')!.click();
+    await vi.waitFor(() => {
+      expect(shadow.querySelectorAll('.pp-folder-item')).toHaveLength(3);
+    });
+
+    const folderItems = shadow.querySelectorAll<HTMLButtonElement>('.pp-folder-item');
+    folderItems[2].click(); // Transformers
+
+    await vi.waitFor(() => {
+      expect(shadow.querySelector('.pp-saved-label')?.textContent).toBe('Saved to Transformers');
+    });
+    expect(mockChrome.runtime.sendMessage).toHaveBeenCalledWith({
+      action: 'moveItem',
+      kind: 'document',
+      id: 77,
+      folderId: 2,
+      confirmUnshare: false,
+    });
+    handle?.unmount();
   });
 
   it('updates mounted pill live to In PaperPal when PAPERPAL_LIBRARY_UPDATED arrives from Side Panel', async () => {
