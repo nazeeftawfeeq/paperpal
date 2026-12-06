@@ -63,6 +63,8 @@ export interface GuidePauseNotice {
   reason: "auto" | "manual";
   resumeTrack: GuideTrackId;
   resumeStepIndex: number;
+  /** Route pathname where this notice appeared; navigating elsewhere clears it immediately. */
+  originPathname: string;
   /** True when the user jumped straight from Library Beat 1/2 into the Viewer. */
   crossedToViewer?: boolean;
 }

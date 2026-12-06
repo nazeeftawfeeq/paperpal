@@ -3,6 +3,7 @@ import {
   TRACK_STEP_COUNTS,
   type DemoGuideState,
   type GuideEventName,
+  type GuidePauseNotice,
   type GuideScope,
   type GuideTrackId,
   type RealUserGuideState,
@@ -310,4 +311,26 @@ export function nextRealUserStateAfterRestart(
   existing: RealUserGuideState,
 ): RealUserGuideState {
   return existing.dismissed ? { ...existing, dismissed: false } : existing;
+}
+
+/** A pause callout belongs to the route where it appeared; navigating elsewhere clears it. */
+export function shouldKeepPauseNoticeOnRoute(
+  notice: Pick<GuidePauseNotice, "originPathname">,
+  pathname: string,
+): boolean {
+  return notice.originPathname === pathname;
+}
+
+/**
+ * Computes the remaining auto-dismiss delay after a user pauses the callout via hover/focus:
+ * never cuts the original countdown short on a quick hover, and gives at least `graceMs`
+ * when leaving late in the countdown.
+ */
+export function nextPauseCalloutRemainingMs(
+  remainingMs: number,
+  elapsedMs: number,
+  graceMs: number,
+): number {
+  const safeElapsed = Math.max(0, elapsedMs);
+  return Math.max(graceMs, remainingMs - safeElapsed);
 }

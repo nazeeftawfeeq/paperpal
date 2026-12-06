@@ -646,6 +646,77 @@ test.describe('Demo interactive guide — Landing -> Library -> Viewer', () => {
 
     expect(unexpectedErrors(errors)).toEqual([])
   })
+
+  test('clears an existing pause notice when navigating Library -> Viewer and fades out on timeout', async ({ page }) => {
+    const errors = collectErrors(page)
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await stubDemoWorkspace(page)
+
+    await page.goto('/login')
+    await page.getByRole('button', { name: /try the demo/i }).click()
+    await expect(page).toHaveURL(/\/library$/)
+
+    const card = page.getByTestId('guide-card')
+    const pauseNotice = page.getByTestId('guide-pause-notice')
+    await expect(card).toHaveAttribute('data-guide-step', 'demo-1-archive')
+
+    // Dismiss the Library tour manually so the pause notice appears beneath Library's ?
+    await card.getByRole('button', { name: 'Dismiss guide' }).click()
+    await expect(card).toHaveCount(0)
+    await expect(pauseNotice).toBeVisible()
+
+    // Immediately open a paper while the Library pause notice is still showing ->
+    // the stale Library notice must clear on navigation to Viewer (not linger at stale coordinates).
+    await page.locator(`[data-row-key="doc:${DEMO_DOC_REISSUE}"] a`).first().click()
+    await expect(page).toHaveURL(new RegExp(`/doc/${DEMO_DOC_REISSUE}$`))
+    await page.waitForFunction(() => (window as unknown as { __ppPositionRestored?: boolean }).__ppPositionRestored === true)
+    await expect(pauseNotice).toHaveCount(0)
+
+    // Going back to Library should not resurrect the cleared pause notice.
+    await page.goBack()
+    await expect(page).toHaveURL(/\/library$/)
+    await expect(pauseNotice).toHaveCount(0)
+
+    // Restart from ? and dismiss again, then let the 6 s timer run -> fades out and unmounts cleanly.
+    await page.getByRole('button', { name: 'Help and guide' }).click()
+    await page.getByRole('button', { name: 'Interactive guide' }).click()
+    await expect(card).toBeVisible()
+    await card.getByRole('button', { name: 'Dismiss guide' }).click()
+    await expect(pauseNotice).toBeVisible()
+    // Move pointer away from the top-right callout so hover does not pause the timer.
+    await page.mouse.move(10, 10)
+    const sawFadePromise = page.evaluate(
+      () =>
+        new Promise<boolean>((resolve) => {
+          const el = document.querySelector('[data-testid="guide-pause-notice"]')
+          if (!el) return resolve(false)
+          if (el.getAttribute('data-guide-fading') === 'true') return resolve(true)
+          const obs = new MutationObserver(() => {
+            if (el.getAttribute('data-guide-fading') === 'true') {
+              obs.disconnect()
+              resolve(true)
+            } else if (!document.contains(el)) {
+              obs.disconnect()
+              resolve(false)
+            }
+          })
+          obs.observe(document.body, {
+            subtree: true,
+            childList: true,
+            attributes: true,
+            attributeFilter: ['data-guide-fading'],
+          })
+          window.setTimeout(() => {
+            obs.disconnect()
+            resolve(false)
+          }, 8_000)
+        }),
+    )
+    await expect(pauseNotice).toHaveCount(0, { timeout: 8_000 })
+    expect(await sawFadePromise).toBe(true)
+
+    expect(unexpectedErrors(errors)).toEqual([])
+  })
 })
 
 test.describe('New-user interactive guide — empty Library & first Viewer', () => {

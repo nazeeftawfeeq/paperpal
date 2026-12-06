@@ -23,6 +23,7 @@ import {
   subscribeGuideEvents,
   useGuide,
 } from "./GuideContext";
+import { nextPauseCalloutRemainingMs } from "./storage";
 import {
   resolveTrackSteps,
   type GuideChecklistItem,
@@ -52,6 +53,8 @@ const OPEN_OVERLAY_SELECTOR =
   '[role="dialog"]:not([data-state="closed"]), [role="alertdialog"]:not([data-state="closed"]), [role="menu"]:not([data-state="closed"]), [role="listbox"]:not([data-state="closed"]), [data-slot="popover-content"][data-state="open"]';
 
 const PAUSE_CALLOUT_DURATION_MS = 6000;
+const PAUSE_CALLOUT_RESUME_GRACE_MS = 2500;
+const PAUSE_CALLOUT_FADE_MS = 250;
 
 export default function GuideOverlay() {
   const {
@@ -1190,6 +1193,9 @@ function GuidePauseCallout({
   );
   const [ready, setReady] = useState<boolean>(() => Boolean(anchor) || !notice.crossedToViewer);
   const [hoverPaused, setHoverPaused] = useState(false);
+  const [fadingOut, setFadingOut] = useState(false);
+  const remainingMsRef = useRef(PAUSE_CALLOUT_DURATION_MS);
+  const timerStartedAtRef = useRef<number | null>(null);
 
   // Measure the ? help anchor; when transitioning straight into the Viewer, wait briefly for TopBar.
   useEffect(() => {
@@ -1261,12 +1267,43 @@ function GuidePauseCallout({
     };
   }, [anchor, notice.id, ready]);
 
-  // Auto-dismiss calmly after a few seconds (pauses while hovered or focused).
+  // Auto-dismiss calmly after PAUSE_CALLOUT_DURATION_MS (pauses while hovered or focused;
+  // fades out before unmounting unless reduced motion is preferred).
   useEffect(() => {
-    if (!ready || hoverPaused) return;
-    const t = window.setTimeout(onDismiss, PAUSE_CALLOUT_DURATION_MS);
+    if (!ready || hoverPaused || fadingOut) return;
+    const delay = remainingMsRef.current;
+    timerStartedAtRef.current = Date.now();
+    const t = window.setTimeout(() => {
+      timerStartedAtRef.current = null;
+      const prefersReducedMotion = Boolean(
+        window.matchMedia?.("(prefers-reduced-motion: reduce)").matches,
+      );
+      if (prefersReducedMotion) {
+        onDismiss();
+      } else {
+        setFadingOut(true);
+      }
+    }, delay);
+    return () => {
+      window.clearTimeout(t);
+      if (timerStartedAtRef.current !== null) {
+        const elapsed = Date.now() - timerStartedAtRef.current;
+        remainingMsRef.current = nextPauseCalloutRemainingMs(
+          remainingMsRef.current,
+          elapsed,
+          PAUSE_CALLOUT_RESUME_GRACE_MS,
+        );
+        timerStartedAtRef.current = null;
+      }
+    };
+  }, [fadingOut, hoverPaused, notice.id, onDismiss, ready]);
+
+  // Complete unmount once the fade-out transition finishes.
+  useEffect(() => {
+    if (!fadingOut) return;
+    const t = window.setTimeout(onDismiss, PAUSE_CALLOUT_FADE_MS);
     return () => window.clearTimeout(t);
-  }, [hoverPaused, notice.id, onDismiss, ready]);
+  }, [fadingOut, onDismiss]);
 
   if (!ready || !anchor) return null;
 
@@ -1287,13 +1324,21 @@ function GuidePauseCallout({
       data-testid="guide-pause-notice"
       data-guide-pause-reason={notice.reason}
       data-guide-pause-anchor={anchor.kind}
+      data-guide-fading={fadingOut ? "true" : undefined}
       onMouseEnter={() => setHoverPaused(true)}
       onMouseLeave={() => setHoverPaused(false)}
       onFocus={() => setHoverPaused(true)}
-      onBlur={() => setHoverPaused(false)}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setHoverPaused(false);
+        }
+      }}
       className={cn(
-        "fixed z-[1060] w-[304px] max-w-[calc(100vw-1.5rem)] rounded-2xl px-3.5 py-2.5 animate-in fade-in-0 slide-in-from-top-1 duration-150 motion-reduce:animate-none",
+        "fixed z-[1060] w-[304px] max-w-[calc(100vw-1.5rem)] rounded-2xl px-3.5 py-2.5",
         CARD_SURFACE_CLASS,
+        fadingOut
+          ? "pointer-events-none -translate-y-1 opacity-0 transition-[opacity,translate,transform] duration-[250ms] ease-out motion-reduce:transition-none"
+          : "animate-in fade-in-0 slide-in-from-top-1 duration-150 motion-reduce:animate-none",
       )}
       style={{ top: anchor.top, left: anchor.left }}
     >

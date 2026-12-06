@@ -14,6 +14,7 @@ import {
   consumePendingDemoGuide,
   DEMO_GUIDE_STORAGE_KEY,
   GUIDE_PENDING_STORAGE_KEY,
+  nextPauseCalloutRemainingMs,
   nextRealUserStateAfterComplete,
   nextRealUserStateAfterDismiss,
   nextRealUserStateAfterRestart,
@@ -25,6 +26,7 @@ import {
   shouldAutoPauseOnEvent,
   shouldAutoStartNewUserLibrary,
   shouldAutoStartNewUserViewer,
+  shouldKeepPauseNoticeOnRoute,
   shouldResumeSavedDemoOnRoute,
   writeDemoGuideState,
   writeRealUserGuideState,
@@ -740,5 +742,25 @@ describe("guide event bus & action bridge", () => {
 
     unregisterSecond();
     expect(getGuideActions("library")).toBeUndefined();
+  });
+});
+
+describe("pause notice route scoping & hover grace timing", () => {
+  it("keeps a pause notice only on its originating pathname", () => {
+    expect(shouldKeepPauseNoticeOnRoute({ originPathname: "/library" }, "/library")).toBe(true);
+    expect(shouldKeepPauseNoticeOnRoute({ originPathname: "/library" }, "/doc/42")).toBe(false);
+    expect(shouldKeepPauseNoticeOnRoute({ originPathname: "/library" }, "/library/f/3")).toBe(false);
+    expect(shouldKeepPauseNoticeOnRoute({ originPathname: "/doc/42" }, "/doc/42")).toBe(true);
+    expect(shouldKeepPauseNoticeOnRoute({ originPathname: "/doc/42" }, "/doc/99")).toBe(false);
+    expect(shouldKeepPauseNoticeOnRoute({ originPathname: "/doc/42" }, "/library")).toBe(false);
+  });
+
+  it("preserves remaining duration on brief early hovers and enforces a grace floor late in the countdown", () => {
+    // Brief hover 500 ms into a 6000 ms countdown preserves the remaining 5500 ms.
+    expect(nextPauseCalloutRemainingMs(6000, 500, 2500)).toBe(5500);
+    // Late hover 5000 ms into the countdown grants the 2500 ms grace floor.
+    expect(nextPauseCalloutRemainingMs(6000, 5000, 2500)).toBe(2500);
+    // Negative clock drift never increases remaining time above current remaining.
+    expect(nextPauseCalloutRemainingMs(4000, -100, 2500)).toBe(4000);
   });
 });

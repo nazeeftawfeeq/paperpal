@@ -27,6 +27,7 @@ import {
   shouldAutoPauseOnEvent,
   shouldAutoStartNewUserLibrary,
   shouldAutoStartNewUserViewer,
+  shouldKeepPauseNoticeOnRoute,
   shouldResumeSavedDemoOnRoute,
   writeDemoGuideState,
   writeRealUserGuideState,
@@ -246,11 +247,12 @@ export function GuideProvider({ children }: { children: ReactNode }) {
           reason,
           resumeTrack,
           resumeStepIndex,
+          originPathname: pathname,
           crossedToViewer: opts?.crossedToViewer,
         });
       }
     },
-    [activeTrack, currentUser, isDemo, stepIndex],
+    [activeTrack, currentUser, isDemo, pathname, stepIndex],
   );
 
   // Reset guide state whenever the authenticated user changes or logs out.
@@ -274,6 +276,14 @@ export function GuideProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     setOffer(null);
   }, [onLibrary, onViewer]);
+
+  // A pause notice belongs to the exact route where it appeared: navigating elsewhere clears it
+  // immediately without touching a fresh notice created for the new route (e.g. crossedToViewer).
+  useEffect(() => {
+    setPauseNotice((prev) =>
+      prev && !shouldKeepPauseNoticeOnRoute(prev, pathname) ? null : prev,
+    );
+  }, [pathname]);
 
   // Clear viewer runtime fields when navigating away from /doc/*.
   useEffect(() => {
@@ -670,7 +680,13 @@ export function GuideProvider({ children }: { children: ReactNode }) {
   );
 
   const visibleOffer = currentUser && activeTrack === null ? offer : null;
-  const visiblePauseNotice = currentUser && activeTrack === null ? pauseNotice : null;
+  const visiblePauseNotice =
+    currentUser &&
+    activeTrack === null &&
+    pauseNotice &&
+    shouldKeepPauseNoticeOnRoute(pauseNotice, pathname)
+      ? pauseNotice
+      : null;
 
   const value = useMemo<GuideContextValue>(
     () => ({
