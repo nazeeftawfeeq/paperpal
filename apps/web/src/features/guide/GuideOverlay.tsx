@@ -323,6 +323,15 @@ export default function GuideOverlay() {
     });
   }, [overlayVisible, step?.autoPanel, step?.id, stepIndex]);
 
+  // If the reader is already in Sepia mode when entering a Comfort beat, mark the Sepia checklist
+  // item completed immediately so it starts green and stays green even if switched back off.
+  useEffect(() => {
+    if (!overlayVisible || runtime.viewerTheme !== "sepia") return;
+    if (step?.checklist?.some((item) => item.id === "comfort-sepia")) {
+      markTaskCompleted("comfort-sepia");
+    }
+  }, [markTaskCompleted, overlayVisible, runtime.viewerTheme, step]);
+
   // Subscribe to reactive domain events for both single-task steps and multi-item checklists.
   // Completed task IDs persist in GuideContext for the duration of the tour.
   useEffect(() => {
@@ -412,14 +421,15 @@ export default function GuideOverlay() {
           const viewer = getGuideActions("viewer");
           if (!viewer) return;
           runGuideProgrammatic(() => {
-            if (sepiaPreviewedFrom !== null) {
-              const restore = sepiaPreviewedFrom === "sepia" ? "light" : sepiaPreviewedFrom;
+            const current = viewer.getTheme();
+            if (current === "sepia") {
+              const restore =
+                sepiaPreviewedFrom && sepiaPreviewedFrom !== "sepia" ? sepiaPreviewedFrom : "light";
               viewer.setTheme(restore);
               setSepiaPreviewedFrom(null);
             } else {
-              const current = viewer.getTheme();
               setSepiaPreviewedFrom(current);
-              viewer.setTheme(current === "sepia" ? "light" : "sepia");
+              viewer.setTheme("sepia");
             }
           });
           break;
@@ -564,8 +574,7 @@ export default function GuideOverlay() {
     }
   };
 
-  const sepiaActive =
-    sepiaPreviewedFrom !== null || runtime.viewerTheme === "sepia";
+  const sepiaActive = runtime.viewerTheme === "sepia";
   const focusActive = runtime.viewerFocusMode;
   const actionLabel =
     effectiveAction?.id === "toggle-sepia" && sepiaActive
@@ -689,7 +698,9 @@ export default function GuideOverlay() {
         aria-label="Try these features"
       >
         {step.checklist.map((item: GuideChecklistItem) => {
-          const done = completedTasks.has(item.id);
+          const done =
+            completedTasks.has(item.id) ||
+            (item.id === "comfort-sepia" && runtime.viewerTheme === "sepia");
           const isActiveToggle =
             (item.action?.id === "toggle-sepia" && sepiaActive) ||
             (item.action?.id === "toggle-focus" && focusActive);
