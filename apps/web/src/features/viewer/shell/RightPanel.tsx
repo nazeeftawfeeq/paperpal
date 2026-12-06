@@ -13,6 +13,7 @@ import { X } from "lucide-react";
 import { Button } from "../../../components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "../../../components/ui/tabs";
 import { useAnnotationRows } from "../annotations/useAnnotationSync";
+import { emitGuideEvent } from "../../guide/GuideContext";
 import { useViewer, type PanelTab } from "../store";
 import { PanelActionsSlot } from "../panels/shared";
 import { effectiveRightPanelWidth, maxRightPanelWidth, useViewport, useViewportWidth } from "./layout";
@@ -29,7 +30,16 @@ function PanelBody({ phone }: { phone: boolean }) {
       <div className="flex min-h-11 shrink-0 items-center gap-1 border-b border-border py-1 pr-1.5 pl-3">
         <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{current.label}</h2>
         <div ref={setSlot} className="flex items-center" />
-        <Button variant="ghost" size="icon-sm" className={phone ? "pp-sheet-btn" : undefined} aria-label="Close panel" onClick={() => setPanelOpen(false)}>
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className={phone ? "pp-sheet-btn" : undefined}
+          aria-label="Close panel"
+          onClick={() => {
+            emitGuideEvent("panel-closed");
+            setPanelOpen(false);
+          }}
+        >
           <X />
         </Button>
       </div>
@@ -75,7 +85,13 @@ export function RightPanel() {
   if (isPhone) {
     return (
       <>
-        <div className="fixed inset-0 z-[1060] bg-black/30 animate-in fade-in-0" onClick={() => setPanelOpen(false)} />
+        <div
+          className="fixed inset-0 z-[1060] bg-black/30 animate-in fade-in-0"
+          onClick={() => {
+            emitGuideEvent("panel-closed");
+            setPanelOpen(false);
+          }}
+        />
         <section
           aria-label="Side panel"
           className="fixed inset-x-0 bottom-0 z-[1070] flex h-[min(80dvh,calc(100dvh-2.5rem))] flex-col rounded-t-2xl border-t border-border bg-background pb-[env(safe-area-inset-bottom)] shadow-2xl animate-in slide-in-from-bottom"
@@ -102,7 +118,10 @@ export function RightPanel() {
         <div
           data-testid="panel-backdrop"
           className="absolute inset-0 z-20 bg-black/25 animate-in fade-in-0"
-          onClick={() => setPanelOpen(false)}
+          onClick={() => {
+            emitGuideEvent("panel-closed");
+            setPanelOpen(false);
+          }}
         />
         <aside
           aria-label={panelDef(tab).label}

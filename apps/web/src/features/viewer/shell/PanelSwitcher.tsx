@@ -11,6 +11,7 @@ import { cn } from "../../../lib/utils";
 import { shortcutText } from "../commands/keys";
 import { useOptionalAnnotationRows } from "../annotations/useAnnotationSync";
 import { ANNOTATION_DRAG_MIME, hasDraggedAnnotation, parseDragAnnotation } from "../panels/notes/quote";
+import { emitGuideEvent } from "../../guide/GuideContext";
 import { useViewer } from "../store";
 import { PANELS } from "./panels";
 
@@ -62,7 +63,14 @@ export function PanelSwitcher() {
                   : "text-muted-foreground hover:bg-background/60 hover:text-foreground",
                 isNotes && notesDropHover && "bg-primary/15 text-primary ring-2 ring-primary",
               )}
-              onClick={() => (active ? setPanelOpen(false) : openPanel(id))}
+              onClick={() => {
+                if (active) {
+                  emitGuideEvent("panel-closed");
+                  setPanelOpen(false);
+                } else {
+                  openPanel(id);
+                }
+              }}
               onDragOver={
                 isNotes
                   ? (e) => {

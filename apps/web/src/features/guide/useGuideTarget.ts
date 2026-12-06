@@ -23,6 +23,10 @@ export interface CardPositionResult {
   left: number;
   /** Phone dock only: the screen edge the card docks to, away from the spotlighted target. */
   edge?: "top" | "bottom";
+  /** Anchored desktop/tablet cards: which side of the target the card sits on (drives pointer caret). */
+  side?: "top" | "bottom" | "left" | "right";
+  /** Pixel offset along the card edge pointing toward the target center. */
+  caretOffset?: number;
 }
 
 const GAP = 14;
@@ -78,16 +82,19 @@ export function computeCardPosition(params: {
   } = params;
 
   if (viewportWidth < PHONE_BREAKPOINT) {
-    // Dock at the bottom unless the target sits in the lower half of the screen (the reader's
-    // tool pill, a panel sheet): then dock under the top bar so the card never covers it.
-    const targetInLowerHalf = Boolean(
-      targetRect && targetRect.top + targetRect.height / 2 > viewportHeight / 2,
-    );
+    // Dock at whichever edge leaves more unobstructed space around the spotlighted target
+    // (bottom by default; switches to top under the header for lower controls like the tool pill).
+    let dockTop = false;
+    if (targetRect) {
+      const spaceBelow = viewportHeight - safeArea.bottom - targetRect.bottom;
+      const spaceAbove = targetRect.top - safeArea.top;
+      dockTop = spaceAbove > spaceBelow && spaceBelow < cardHeight;
+    }
     return {
       mode: "phone-dock",
-      top: targetInLowerHalf ? safeArea.top : 0,
+      top: dockTop ? safeArea.top : 0,
       left: 0,
-      edge: targetInLowerHalf ? "top" : "bottom",
+      edge: dockTop ? "top" : "bottom",
     };
   }
 
@@ -161,11 +168,45 @@ export function computeCardPosition(params: {
             ? ["left", "right", "bottom", "top"]
             : ["right", "left", "bottom", "top"];
 
+  const anchoredResult = (
+    side: Exclude<GuidePlacement, "auto">,
+    top: number,
+    left: number,
+  ): CardPositionResult => {
+    const caretPad = 24;
+    if (side === "bottom" || side === "top") {
+      const targetCenterX = targetRect.left + targetRect.width / 2;
+      const aligned = targetCenterX >= left - 8 && targetCenterX <= left + cardWidth + 8;
+      return aligned
+        ? {
+            mode: "anchored",
+            top,
+            left,
+            side,
+            caretOffset: clamp(Math.round(targetCenterX - left), caretPad, Math.max(caretPad, cardWidth - caretPad)),
+          }
+        : { mode: "anchored", top, left };
+    }
+    const targetAnchorY = isTallTarget
+      ? Math.min(targetRect.bottom - 36, Math.max(targetRect.top + 48, top + 40))
+      : targetRect.top + targetRect.height / 2;
+    const aligned = targetAnchorY >= top - 8 && targetAnchorY <= top + cardHeight + 8;
+    return aligned
+      ? {
+          mode: "anchored",
+          top,
+          left,
+          side,
+          caretOffset: clamp(Math.round(targetAnchorY - top), caretPad, Math.max(caretPad, cardHeight - caretPad)),
+        }
+      : { mode: "anchored", top, left };
+  };
+
   // Pass 1: natural fit that clears both target and avoidRect.
   for (const side of order) {
     const c = candidateFor(side);
     if (c.fitsNaturally && isClear({ top: c.top, left: c.left, width: cardWidth, height: cardHeight })) {
-      return { mode: "anchored", top: c.top, left: c.left };
+      return anchoredResult(side, c.top, c.left);
     }
   }
 
@@ -199,7 +240,7 @@ export function computeCardPosition(params: {
   for (const side of order) {
     const c = candidateFor(side);
     if (isClear({ top: c.top, left: c.left, width: cardWidth, height: cardHeight })) {
-      return { mode: "anchored", top: c.top, left: c.left };
+      return anchoredResult(side, c.top, c.left);
     }
   }
 

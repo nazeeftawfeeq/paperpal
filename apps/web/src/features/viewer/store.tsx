@@ -132,7 +132,11 @@ export function ViewerProvider({ doc, me, children }: { doc: Document; me: User;
   const { theme: appTheme, setTheme: setAppTheme, setViewerOverride } = useTheme();
   const [sepia, setSepia] = useState<boolean>(() => localStorage.getItem(VIEWER_THEME_STORAGE_KEY) === "sepia");
   const theme: Theme = sepia ? "sepia" : appTheme;
-  const [focusMode, setFocusMode] = useState(false);
+  const [focusMode, setFocusModeState] = useState(false);
+  const setFocusMode = useCallback((on: boolean) => {
+    setFocusModeState(on);
+    if (on) emitGuideEvent("focus-mode-entered");
+  }, []);
   const [barHidden, setBarHidden] = useState(false);
   // Resolve initial open panels from stored desktop state without auto-opening overlays or both panels below 1200 px.
   const [initialPanels] = useState(() =>
@@ -151,8 +155,16 @@ export function ViewerProvider({ doc, me, children }: { doc: Document; me: User;
     const w = Number(localStorage.getItem("pp-viewer-panel-width"));
     return Number.isFinite(w) && w >= PANEL_MIN && w <= PANEL_MAX ? w : 400;
   });
-  const [paletteOpen, setPaletteOpen] = useState(false);
-  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [paletteOpen, setPaletteOpenState] = useState(false);
+  const [shortcutsOpen, setShortcutsOpenState] = useState(false);
+  const setPaletteOpen = useCallback((open: boolean) => {
+    setPaletteOpenState(open);
+    if (open) emitGuideEvent("offscript-action", { source: "palette" });
+  }, []);
+  const setShortcutsOpen = useCallback((open: boolean) => {
+    setShortcutsOpenState(open);
+    if (open) emitGuideEvent("offscript-action", { source: "shortcuts" });
+  }, []);
   const [askRequest, setAskRequest] = useState<AskRequest | null>(null);
   const [flash, setFlash] = useState<Flash>(null);
   const [highlightTool, setHighlightToolState] = useState<HighlightTool>(() =>
@@ -208,9 +220,10 @@ export function ViewerProvider({ doc, me, children }: { doc: Document; me: User;
   const openRail = useCallback(
     (t: RailTab) => {
       localStorage.setItem("pp-viewer-rail-tab", t);
+      emitGuideEvent("offscript-action", { source: "rail" });
       setRailTab(t);
       setRailOpen(true);
-      setFocusMode(false);
+      setFocusModeState(false);
     },
     [setRailOpen],
   );
@@ -233,7 +246,7 @@ export function ViewerProvider({ doc, me, children }: { doc: Document; me: User;
       emitGuideEvent("panel-switched", { tab: t });
       setTab(t);
       setPanelOpen(true);
-      setFocusMode(false);
+      setFocusModeState(false);
     },
     [setPanelOpen],
   );
@@ -319,8 +332,8 @@ export function ViewerProvider({ doc, me, children }: { doc: Document; me: User;
       focusCommentNm, requestFocusComment, clearFocusComment, focusedThreadId, openCommentThread, clearFocusedThread,
     }),
     [
-      doc, me, role, theme, setTheme, focusMode, barHidden, railOpen, setRailOpen, railTab, openRail, searchRequest, focusSearch, panelOpen,
-      setPanelOpen, tab, openPanel, panelWidth, setPanelWidth, paletteOpen, shortcutsOpen, askRequest, askAI, runAIAction, clearAsk, flash,
+      doc, me, role, theme, setTheme, focusMode, setFocusMode, barHidden, railOpen, setRailOpen, railTab, openRail, searchRequest, focusSearch, panelOpen,
+      setPanelOpen, tab, openPanel, panelWidth, setPanelWidth, paletteOpen, setPaletteOpen, shortcutsOpen, setShortcutsOpen, askRequest, askAI, runAIAction, clearAsk, flash,
       highlightTool, setHighlightTool, eraserMode, setEraserMode, eraserSize, setEraserSize, toolOptionsOpen, activeAnnotationId, annotationFilters,
       resetAnnotationFilters, pendingNoteNodes, addToNotebook, addQuoteToNotebook, addNoteNodes, clearNoteInserts,
       focusCommentNm, requestFocusComment, clearFocusComment, focusedThreadId, openCommentThread, clearFocusedThread,

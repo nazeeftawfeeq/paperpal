@@ -12,6 +12,8 @@ export interface GuideStepAction {
     | "open-flagship"
     | "jump-reissue"
     | "toggle-sepia"
+    | "toggle-focus"
+    | "open-export"
     | "sign-in-own"
     | "open-panel-ai"
     | "open-panel-annotations"
@@ -21,11 +23,41 @@ export interface GuideStepAction {
   activeLabel?: string;
 }
 
+export interface GuideReactRule {
+  event: GuideEventName;
+  message: string;
+  match?: <K extends GuideEventName>(payload: GuideEventMap[K]) => boolean;
+}
+
+export interface GuideChecklistItem {
+  /** Stable task id stored in GuideContext.completedTasks so ticks stack and persist for the tour. */
+  id: string;
+  /** Muted/grey label before the user tries this action. */
+  label: string;
+  /** Green label once tried (stays green even after toggling back off or closing a dialog). */
+  doneLabel: string;
+  /** Optional keyboard hint shown on desktop/tablet (e.g. "F"). */
+  shortcutHint?: string;
+  /** Domain event that completes this checklist item (whether triggered via 1-click or manually). */
+  event: GuideEventName;
+  match?: <K extends GuideEventName>(payload: GuideEventMap[K]) => boolean;
+  /** Optional 1-click shortcut action right on the checklist row. */
+  action?: {
+    id: "toggle-sepia" | "toggle-focus" | "open-export";
+    label: string;
+    activeLabel?: string;
+  };
+}
+
 export interface GuideStepDefinition {
   id: string;
   chapter: string;
   title: string;
   body: string;
+  /** Compact inline "Try it" prompt that morphs in place to the green checkmark once triggered. */
+  tryHint?: string;
+  /** Stacked multi-item interactive checklist (each row starts muted and stays green once tried). */
+  checklist?: readonly GuideChecklistItem[];
   /** Ordered priority list of fixed chrome `data-guide="..."` targets to spotlight. Empty = no fixed ring. */
   targets: readonly string[];
   /** Optional scrollable inline `data-guide="..."` target highlighted natively via CSS (zero scroll drift). */
@@ -39,13 +71,47 @@ export interface GuideStepDefinition {
   secondaryAction?: GuideStepAction;
   /** Override label for the primary Next / Done button. */
   nextLabel?: string;
-  /** Reactive domain event that shows a brief celebration checkmark on this step. */
-  reactTo?: {
-    event: GuideEventName;
-    message: string;
-    match?: <K extends GuideEventName>(payload: GuideEventMap[K]) => boolean;
-  };
+  /** Reactive domain event(s) that show a green celebration checkmark on this step. */
+  reactTo?: GuideReactRule | readonly GuideReactRule[];
 }
+
+const COMFORT_CHECKLIST: readonly GuideChecklistItem[] = [
+  {
+    id: "comfort-sepia",
+    label: "Preview warm Sepia mode",
+    doneLabel: "Warm Sepia previewed",
+    event: "theme-changed",
+    match: (payload) =>
+      Boolean(payload && typeof payload === "object" && "theme" in payload && payload.theme === "sepia"),
+    action: {
+      id: "toggle-sepia",
+      label: "Preview",
+      activeLabel: "Switch back",
+    },
+  },
+  {
+    id: "comfort-focus",
+    label: "Try Focus mode",
+    doneLabel: "Focus mode tried",
+    shortcutHint: "F",
+    event: "focus-mode-entered",
+    action: {
+      id: "toggle-focus",
+      label: "Try",
+      activeLabel: "Exit",
+    },
+  },
+  {
+    id: "comfort-export",
+    label: "Preview editable PDF export",
+    doneLabel: "PDF export previewed",
+    event: "export-opened",
+    action: {
+      id: "open-export",
+      label: "Open",
+    },
+  },
+];
 
 const SEEDED_DEMO_FILE_RE =
   /__demo-(video-game-reissue-market|diffusion-game-engines|video-games-well-being)\b/i;
@@ -89,8 +155,9 @@ export function resolveTrackSteps(
         chapter: "Chapter 1 of 2 · The Library",
         title: "Welcome to the Archive",
         body:
-          "Welcome to PaperPal's demo desk — 9 papers and 3 web articles on the history, craft, and future of video games. Papers and articles live together in your folders (filter anytime with All · Papers · Articles). Try clicking any row once (not its title) to preview it in the Inspector.",
-        targets: ["continue-reading", "library-list"],
+          "Explore 9 papers and 3 web articles on the history, craft, and future of video games — filed together in your folders (filter anytime with All · Papers · Articles).",
+        tryHint: "Click any paper row once to preview it in the Inspector",
+        targets: ["library-list", "continue-reading"],
         placement: "bottom",
         reactTo: {
           event: "inspector-opened",
@@ -102,8 +169,8 @@ export function resolveTrackSteps(
         chapter: "Chapter 1 of 2 · The Library",
         title: "Search by Meaning, Not Exact Words",
         body: runtime.aiPaused
-          ? "PaperPal filters titles and metadata instantly, and when AI is active it indexes every page with hybrid vector + full-text search."
-          : "PaperPal indexes every page with hybrid vector + full-text search. Look up a concept even when the exact phrase isn't in the title.",
+          ? "Filter titles and metadata instantly — when AI is active, hybrid vector + full-text search finds passages by concept."
+          : "Hybrid vector + full-text search indexes every page, finding concepts even when the exact words aren't in the title.",
         targets: ["library-search"],
         placement: "bottom",
         action: {
@@ -119,11 +186,12 @@ export function resolveTrackSteps(
         id: "demo-3-open",
         chapter: "Chapter 1 of 2 · The Library",
         title: "Step Inside a Paper",
-        body:
-          "Ready to read? Open Survey of the Video Game Reissue Market (only 13% of classic US games survive!) — or click GameNGen from your search results. The guide will meet you inside.",
+        body: runtime.librarySemanticShowing
+          ? "Found a match by meaning! Click it to read — or open Survey of the Video Game Reissue Market (only 13% of classic US games survive!)."
+          : "Open Survey of the Video Game Reissue Market (only 13% of classic US games survive!) — or click any paper. The guide will meet you inside.",
         targets: ["flagship-paper"],
         placement: "bottom",
-        nextLabel: runtime.flagshipDocId ? "Open Reissue Market →" : "Next",
+        nextLabel: runtime.flagshipDocId ? "Open Reissue Market" : "Next",
       },
 
       // Chapter 2: Inside the Reader (Beats 4–8)
@@ -132,8 +200,9 @@ export function resolveTrackSteps(
         chapter: "Chapter 2 of 2 · Inside the Reader",
         title: "AI Answers with Receipts",
         body: seededAI
-          ? "Here's a grounded answer built directly from this paper. Don't trust AI blindly — click a [1] citation chip to jump straight to the exact sentence and watch it flash. You can also ask by Voice with the mic below."
-          : "Ask PaperPal anything about this paper — pick a suggested question or tap the Voice mic below. Answers cite exact pages as clickable [1] chips that flash the source passage.",
+          ? "Every answer is grounded in this paper — click a [1] citation chip to jump straight to the exact sentence and watch it flash, or ask by Voice below."
+          : "Ask PaperPal anything by text or Voice — pick a suggested question below. Answers cite exact pages as clickable [1] chips that flash the source passage.",
+        tryHint: seededAI ? "Click a [1] citation chip to flash the source passage" : undefined,
         targets: ["panel-ai", "panel-switcher"],
         inlineTarget: seededAI ? "ai-citation" : undefined,
         placement: "left",
@@ -142,7 +211,7 @@ export function resolveTrackSteps(
           !seededAI && !onReissue && runtime.flagshipDocId
             ? {
                 id: "jump-reissue",
-                label: "Open Reissue Market →",
+                label: "Open Reissue Market",
               }
             : undefined,
         reactTo: {
@@ -155,7 +224,8 @@ export function resolveTrackSteps(
         chapter: "Chapter 2 of 2 · Inside the Reader",
         title: "Think in Color & Collaborate",
         body:
-          "Highlight colors carry your own meanings (Yellow = Important, Blue = Definition, Purple = Follow up), synced two-way with the page and margin comment threads. Try highlighting any sentence — or grab the Pen & Precision Eraser in the dock below.",
+          "Highlight colors carry your own meanings (Yellow = Important, Blue = Definition, Purple = Follow up), synced two-way with margin comments and the Pen & Precision Eraser below.",
+        tryHint: "Highlight any sentence or pick a tool in the dock",
         targets: ["viewer-dock", "panel-annotations", "panel-switcher"],
         placement: "top",
         autoPanel: "annotations",
@@ -169,7 +239,8 @@ export function resolveTrackSteps(
         chapter: "Chapter 2 of 2 · Inside the Reader",
         title: "Private Notebook with Live Quotes",
         body:
-          "Every paper gets its own private rich-text notebook. Click the embedded quote card inside to jump straight back to that passage, or drag any highlight in while you read.",
+          "Every paper gets its own private rich-text notebook. Drag highlights in while you read, or click an embedded quote card to jump straight back.",
+        tryHint: "Click the quote card to jump back to its passage",
         targets: ["panel-notes", "panel-switcher"],
         inlineTarget: "note-quote",
         placement: "left",
@@ -184,27 +255,17 @@ export function resolveTrackSteps(
         chapter: "Chapter 2 of 2 · Inside the Reader",
         title: "Reading Comfort & Power Tools",
         body:
-          "Long reading session? Switch to warm Sepia, enter Focus mode (F), open Commands, or export a real editable PDF whose highlights and replies work in Acrobat and Preview.",
+          "Switch to warm Sepia for long reads, press F for Focus mode, or export a real editable PDF whose highlights and replies work in Acrobat and Preview.",
         targets: ["viewer-more"],
         placement: "bottom",
-        action: {
-          id: "toggle-sepia",
-          label: "Preview Sepia mode",
-          activeLabel: "Switch back",
-        },
-        reactTo: {
-          event: "theme-changed",
-          message: "Warm Sepia reading mode active!",
-          match: (payload) =>
-            Boolean(payload && typeof payload === "object" && "theme" in payload && payload.theme === "sepia"),
-        },
+        checklist: COMFORT_CHECKLIST,
       },
       {
         id: "demo-8-done",
         chapter: "Chapter 2 of 2 · Tour Complete",
         title: "You're Ready to Explore",
         body:
-          "That's the tour! Keep exploring all 9 papers and 3 web articles freely — try opening an article to see the Editorial Reader View. Everything resets nightly, and you can replay this guide anytime from the ? button or command palette.",
+          "Keep exploring all 9 papers and 3 web articles freely — try opening an article for the Editorial Reader View. Everything resets nightly, and you can replay anytime from the ? button.",
         targets: [],
         placement: "auto",
         nextLabel: "Keep exploring",
@@ -223,7 +284,7 @@ export function resolveTrackSteps(
         chapter: "Getting started · Your Library",
         title: "Drop your first PDF or folder",
         body:
-          "Upload single PDFs or an entire folder — or drag files straight onto the page. PaperPal runs local OCR on scans, extracts metadata and summaries, and indexes every page for search.",
+          "Upload single PDFs or an entire folder — or drag files straight onto the page. PaperPal runs local OCR on scans, extracts metadata and summaries, and indexes every page.",
         // On phones the sidebar lives in a sheet, so fall back to the ☰ button that opens it.
         targets: ["library-upload", "empty-upload", "library-menu"],
         placement: "right",
@@ -259,7 +320,8 @@ export function resolveTrackSteps(
       chapter: "Quick start · The Reader",
       title: "Highlight & color meanings",
       body:
-        "Select any text to highlight, or switch to the Pen, Precision Eraser, Comment pin, or Area tool below. Customize what each color means from the ⋯ menu.",
+        "Select text to highlight, or grab the Pen, Precision Eraser, Comment pin, or Area tool below. Customize color meanings anytime from the ⋯ menu.",
+      tryHint: "Highlight a sentence or try a tool below",
       targets: ["viewer-dock"],
       placement: "top",
       reactTo: {
@@ -273,7 +335,7 @@ export function resolveTrackSteps(
       title: "Ask AI & Voice with [n] citations",
       body: stillProcessing
         ? "Your paper is still indexing — once ready, ask questions by text or Voice and click any [n] citation chip to jump straight to the exact source passage."
-        : "Ask questions about this paper by text or Voice. Every answer cites exact pages as clickable [n] chips that flash the source passage on the page.",
+        : "Ask questions about this paper by text or Voice. Every answer cites exact pages as clickable [n] chips that flash the source passage.",
       targets: ["panel-ai", "panel-switcher"],
       placement: "left",
       autoPanel: "ai",
@@ -301,14 +363,10 @@ export function resolveTrackSteps(
       chapter: "Quick start · The Reader",
       title: "Sepia, Focus & editable PDF export",
       body:
-        "Try warm Sepia for long reads, press F for Focus mode or open Commands, and export a real editable PDF whose highlights and replies work in Acrobat and Preview.",
+        "Try warm Sepia for long reads, press F for Focus mode, and export a real editable PDF whose highlights and replies work in Acrobat and Preview.",
       targets: ["viewer-more"],
       placement: "bottom",
-      action: {
-        id: "toggle-sepia",
-        label: "Preview Sepia mode",
-        activeLabel: "Switch back",
-      },
+      checklist: COMFORT_CHECKLIST,
       nextLabel: "Start reading",
     },
   ];

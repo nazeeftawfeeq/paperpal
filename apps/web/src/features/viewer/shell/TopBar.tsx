@@ -299,6 +299,7 @@ export function TopBar({
                     size="icon-sm"
                     aria-label="Help and guide"
                     aria-expanded={helpOpen}
+                    data-guide-anchor="help"
                     className="data-[state=open]:bg-accent"
                   >
                     <HelpCircle />
@@ -374,6 +375,7 @@ export function TopBar({
                     variant="ghost"
                     size="icon-sm"
                     data-guide="viewer-more"
+                    data-guide-anchor="help-phone"
                     className="pp-top-btn data-[state=open]:bg-accent"
                     aria-label="More"
                   >

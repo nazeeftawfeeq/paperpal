@@ -2,7 +2,9 @@ import { describe, expect, it, vi } from "vitest";
 import {
   emitGuideEvent,
   getGuideActions,
+  isGuideProgrammatic,
   registerGuideActions,
+  runGuideProgrammatic,
   subscribeGuideEvents,
 } from "./GuideContext";
 import {
@@ -18,10 +20,12 @@ import {
   readDemoGuideState,
   readRealUserGuideState,
   realUserGuideKey,
+  resolveDemoRouteTransition,
   resolveManualGuideStart,
+  shouldAutoPauseOnEvent,
   shouldAutoStartNewUserLibrary,
   shouldAutoStartNewUserViewer,
-  syncDemoStepForRoute,
+  shouldResumeSavedDemoOnRoute,
   writeDemoGuideState,
   writeRealUserGuideState,
 } from "./storage";
@@ -257,6 +261,23 @@ describe("guide track definitions & adaptive copy", () => {
     expect(unseededBeat4.action?.id).toBe("jump-reissue");
   });
 
+  it("defines the 3-item Comfort checklist with 1-click shortcuts on both Demo and New-User tracks", () => {
+    const demoComfort = resolveTrackSteps("demo", INITIAL_RUNTIME_INFO)[6];
+    const newViewerComfort = resolveTrackSteps("new-user-viewer", INITIAL_RUNTIME_INFO)[3];
+    for (const step of [demoComfort, newViewerComfort]) {
+      expect(step.checklist?.map((i) => i.id)).toEqual([
+        "comfort-sepia",
+        "comfort-focus",
+        "comfort-export",
+      ]);
+      expect(step.checklist?.map((i) => i.action?.id)).toEqual([
+        "toggle-sepia",
+        "toggle-focus",
+        "open-export",
+      ]);
+    }
+  });
+
   it("adapts New-User Viewer Beat 2 when a paper is still processing", () => {
     const processingBeat = resolveTrackSteps("new-user-viewer", {
       ...INITIAL_RUNTIME_INFO,
@@ -334,6 +355,8 @@ describe("computeCardPosition viewport clamping", () => {
       safeArea,
     });
     expect(pos.mode).toBe("anchored");
+    expect(pos.side).toBe("left");
+    expect(pos.caretOffset).toBeGreaterThanOrEqual(24);
     expect(pos.left + 344).toBeLessThanOrEqual(rightPanel.left);
     expect(pos.top).toBe(safeArea.top); // clamped to top safeArea, not vertical center
   });
@@ -506,20 +529,121 @@ describe("guide track progression, back/next, dismiss/restart & route sync", () 
     expect(computePrevGuideStep("new-user-viewer", 3, true)).toBe(2);
   });
 
-  it("syncs Demo step index seamlessly across Library <-> Viewer navigation", () => {
-    // Entering Viewer from any Library beat lands on Beat 4 (DEMO_VIEWER_START_STEP)
-    expect(syncDemoStepForRoute(0, "viewer")).toBe(DEMO_VIEWER_START_STEP);
-    expect(syncDemoStepForRoute(2, "viewer")).toBe(DEMO_VIEWER_START_STEP);
-    expect(syncDemoStepForRoute(5, "viewer")).toBe(5);
+  it("only hands off Library -> Viewer from Beat 3, and auto-pauses on early or reverse route jumps", () => {
+    // Jumping to Viewer early from Beat 1 or Beat 2 pauses and offers Viewer Beat 4 on Resume
+    expect(resolveDemoRouteTransition(0, "viewer")).toEqual({
+      kind: "pause",
+      resumeStepIndex: DEMO_VIEWER_START_STEP,
+      crossedToViewer: true,
+    });
+    expect(resolveDemoRouteTransition(1, "viewer")).toEqual({
+      kind: "pause",
+      resumeStepIndex: DEMO_VIEWER_START_STEP,
+      crossedToViewer: true,
+    });
+    // Only Beat 3 (the handoff beat) advances seamlessly into Viewer Beat 4
+    expect(resolveDemoRouteTransition(DEMO_VIEWER_START_STEP - 1, "viewer")).toEqual({
+      kind: "advance",
+      stepIndex: DEMO_VIEWER_START_STEP,
+    });
+    // Already inside Viewer: stays on current Viewer beat (e.g. jump-reissue)
+    expect(resolveDemoRouteTransition(5, "viewer")).toEqual({ kind: "stay", stepIndex: 5 });
 
-    // Returning to Library from any Viewer beat lands back on Beat 3 (open a paper)
-    expect(syncDemoStepForRoute(3, "library")).toBe(DEMO_VIEWER_START_STEP - 1);
-    expect(syncDemoStepForRoute(7, "library")).toBe(DEMO_VIEWER_START_STEP - 1);
-    expect(syncDemoStepForRoute(1, "library")).toBe(1);
+    // Leaving Viewer back to Library mid-Chapter-2 auto-pauses instead of chasing
+    expect(resolveDemoRouteTransition(3, "library")).toEqual({
+      kind: "pause",
+      resumeStepIndex: DEMO_VIEWER_START_STEP - 1,
+      crossedToViewer: false,
+    });
+    expect(resolveDemoRouteTransition(7, "library")).toEqual({
+      kind: "pause",
+      resumeStepIndex: DEMO_VIEWER_START_STEP - 1,
+      crossedToViewer: false,
+    });
+    expect(resolveDemoRouteTransition(1, "library")).toEqual({ kind: "stay", stepIndex: 1 });
+
+    // Opening an Article / other route pauses cleanly
+    expect(resolveDemoRouteTransition(1, "other")).toEqual({
+      kind: "pause",
+      resumeStepIndex: 1,
+      crossedToViewer: false,
+    });
+
+    // Reload resume only fires when saved step belongs to the active route
+    expect(
+      shouldResumeSavedDemoOnRoute({ active: true, stepIndex: 1, completed: false, dismissed: false }, "library"),
+    ).toBe(true);
+    expect(
+      shouldResumeSavedDemoOnRoute({ active: true, stepIndex: 4, completed: false, dismissed: false }, "library"),
+    ).toBe(false);
+    expect(
+      shouldResumeSavedDemoOnRoute({ active: true, stepIndex: 4, completed: false, dismissed: false }, "viewer"),
+    ).toBe(true);
+    expect(
+      shouldResumeSavedDemoOnRoute({ active: true, stepIndex: 1, completed: false, dismissed: false }, "viewer"),
+    ).toBe(false);
 
     expect(clampTrackStep("demo", 99)).toBe(7);
     expect(clampTrackStep("new-user-library", 99)).toBe(2);
     expect(clampTrackStep("new-user-library", -3)).toBe(0);
+  });
+
+  it("identifies intended vs off-script domain events for auto-pause", () => {
+    // Beat 1 expects Inspector; Beat 2 & 3 pause on Inspector
+    expect(shouldAutoPauseOnEvent("demo-1-archive", "inspector-opened")).toBe(false);
+    expect(shouldAutoPauseOnEvent("demo-2-search", "inspector-opened")).toBe(true);
+    expect(shouldAutoPauseOnEvent("demo-3-open", "inspector-opened")).toBe(true);
+
+    // Beat 2 expects search; Beat 1 pauses on search
+    expect(shouldAutoPauseOnEvent("demo-2-search", "search-submitted")).toBe(false);
+    expect(shouldAutoPauseOnEvent("demo-1-archive", "search-submitted")).toBe(true);
+
+    // Viewer panel switches: matching tab stays, switching away pauses
+    expect(shouldAutoPauseOnEvent("demo-4-ai", "panel-switched", { tab: "ai" })).toBe(false);
+    expect(shouldAutoPauseOnEvent("demo-4-ai", "panel-switched", { tab: "notes" })).toBe(true);
+    expect(shouldAutoPauseOnEvent("demo-5-annotate", "panel-switched", { tab: "annotations" })).toBe(false);
+    expect(shouldAutoPauseOnEvent("demo-5-annotate", "panel-switched", { tab: "ai" })).toBe(true);
+    expect(shouldAutoPauseOnEvent("demo-7-comfort", "panel-switched", { tab: "notes" })).toBe(true);
+
+    // Closing the active auto-panel pauses; closing on non-panel beat does not
+    expect(shouldAutoPauseOnEvent("demo-4-ai", "panel-closed")).toBe(true);
+    expect(shouldAutoPauseOnEvent("demo-7-comfort", "panel-closed")).toBe(false);
+
+    // Focus mode & Export PDF pause on earlier beats, but are invited actions on the Comfort beat
+    expect(shouldAutoPauseOnEvent("demo-4-ai", "focus-mode-entered")).toBe(true);
+    expect(shouldAutoPauseOnEvent("demo-4-ai", "export-opened")).toBe(true);
+    expect(shouldAutoPauseOnEvent("demo-7-comfort", "focus-mode-entered")).toBe(false);
+    expect(shouldAutoPauseOnEvent("demo-7-comfort", "export-opened")).toBe(false);
+    expect(shouldAutoPauseOnEvent("new-viewer-4-comfort", "focus-mode-entered")).toBe(false);
+    expect(shouldAutoPauseOnEvent("new-viewer-4-comfort", "export-opened")).toBe(false);
+
+    // Modals and typing in AI or Notes always pause
+    expect(shouldAutoPauseOnEvent("demo-4-ai", "ai-input-engaged")).toBe(true);
+    expect(shouldAutoPauseOnEvent("demo-6-notes", "note-edited")).toBe(true);
+    expect(shouldAutoPauseOnEvent("demo-1-archive", "offscript-action", { source: "settings" })).toBe(true);
+
+    // Benign / intended interactions never auto-pause
+    expect(shouldAutoPauseOnEvent("demo-4-ai", "citation-clicked")).toBe(false);
+    expect(shouldAutoPauseOnEvent("demo-5-annotate", "annotation-created")).toBe(false);
+    expect(shouldAutoPauseOnEvent("demo-6-notes", "quote-jumped")).toBe(false);
+    expect(shouldAutoPauseOnEvent("demo-7-comfort", "theme-changed", { theme: "sepia" })).toBe(false);
+  });
+
+  it("tracks nested runGuideProgrammatic calls cleanly even when a callback throws", () => {
+    expect(isGuideProgrammatic()).toBe(false);
+    const seen = runGuideProgrammatic(() => {
+      expect(isGuideProgrammatic()).toBe(true);
+      return runGuideProgrammatic(() => isGuideProgrammatic());
+    });
+    expect(seen).toBe(true);
+    expect(isGuideProgrammatic()).toBe(false);
+
+    expect(() =>
+      runGuideProgrammatic(() => {
+        throw new Error("inner");
+      }),
+    ).toThrow("inner");
+    expect(isGuideProgrammatic()).toBe(false);
   });
 
   it("handles manual start, dismiss, complete, and restart state transitions for real & demo users", () => {
@@ -583,8 +707,18 @@ describe("guide event bus & action bridge", () => {
   });
 
   it("registers scope actions and prevents stale cleanups from wiping newer registrations", () => {
-    const first = { runDemoSearch: vi.fn(), openFlagshipPaper: vi.fn(() => true) };
-    const second = { runDemoSearch: vi.fn(), openFlagshipPaper: vi.fn(() => false) };
+    const first = {
+      runDemoSearch: vi.fn(),
+      clearSearch: vi.fn(),
+      closeInspector: vi.fn(),
+      openFlagshipPaper: vi.fn(() => true),
+    };
+    const second = {
+      runDemoSearch: vi.fn(),
+      clearSearch: vi.fn(),
+      closeInspector: vi.fn(),
+      openFlagshipPaper: vi.fn(() => false),
+    };
 
     const unregisterFirst = registerGuideActions("library", first);
     expect(getGuideActions("library")).toBe(first);

@@ -2,6 +2,7 @@ import {
   DEMO_VIEWER_START_STEP,
   TRACK_STEP_COUNTS,
   type DemoGuideState,
+  type GuideEventName,
   type GuideScope,
   type GuideTrackId,
   type RealUserGuideState,
@@ -158,17 +159,111 @@ export function computePrevGuideStep(
   return stepIndex - 1;
 }
 
-export function syncDemoStepForRoute(
+export type DemoRouteTransition =
+  | { kind: "stay"; stepIndex: number }
+  | { kind: "advance"; stepIndex: number }
+  | { kind: "pause"; resumeStepIndex: number; crossedToViewer: boolean };
+
+/**
+ * Explicit route-transition rules for the Demo track (no "smart sync" chasing the user):
+ * - Library -> Viewer advances ONLY from the handoff beat (Beat 3, `DEMO_VIEWER_START_STEP - 1`).
+ *   Opening a paper earlier (Beats 1–2) auto-pauses so the Viewer opens cleanly, offering Resume at Beat 4.
+ * - Viewer -> Library mid-Chapter-2 auto-pauses cleanly rather than dragging the user back to Beat 3.
+ * - Leaving Library/Viewer (e.g. opening an Article) auto-pauses cleanly.
+ */
+export function resolveDemoRouteTransition(
   stepIndex: number,
+  route: GuideScope | "other",
+): DemoRouteTransition {
+  if (route === "viewer") {
+    if (stepIndex === DEMO_VIEWER_START_STEP - 1) {
+      return { kind: "advance", stepIndex: DEMO_VIEWER_START_STEP };
+    }
+    if (stepIndex >= DEMO_VIEWER_START_STEP) {
+      return { kind: "stay", stepIndex: clampTrackStep("demo", stepIndex) };
+    }
+    return {
+      kind: "pause",
+      resumeStepIndex: DEMO_VIEWER_START_STEP,
+      crossedToViewer: true,
+    };
+  }
+
+  if (route === "library") {
+    if (stepIndex < DEMO_VIEWER_START_STEP) {
+      return { kind: "stay", stepIndex: clampTrackStep("demo", stepIndex) };
+    }
+    return {
+      kind: "pause",
+      resumeStepIndex: DEMO_VIEWER_START_STEP - 1,
+      crossedToViewer: false,
+    };
+  }
+
+  return {
+    kind: "pause",
+    resumeStepIndex:
+      stepIndex < DEMO_VIEWER_START_STEP
+        ? clampTrackStep("demo", stepIndex)
+        : DEMO_VIEWER_START_STEP - 1,
+    crossedToViewer: false,
+  };
+}
+
+/** True when a saved in-progress demo session belongs to the current route (safe to resume on reload). */
+export function shouldResumeSavedDemoOnRoute(
+  saved: DemoGuideState,
   route: GuideScope,
-): number {
-  if (route === "library" && stepIndex >= DEMO_VIEWER_START_STEP) {
-    return DEMO_VIEWER_START_STEP - 1;
+): boolean {
+  if (!saved.active || saved.dismissed || saved.completed) return false;
+  if (route === "library") return saved.stepIndex < DEMO_VIEWER_START_STEP;
+  return saved.stepIndex >= DEMO_VIEWER_START_STEP;
+}
+
+const EXPECTED_PANEL_BY_STEP: Record<string, string> = {
+  "demo-4-ai": "ai",
+  "demo-5-annotate": "annotations",
+  "demo-6-notes": "notes",
+  "new-viewer-2-ai": "ai",
+  "new-viewer-3-notes": "notes",
+};
+
+const COMFORT_STEPS = new Set(["demo-7-comfort", "new-viewer-4-comfort"]);
+
+/**
+ * Decides whether a user-initiated domain event means the user went off-script for the current beat
+ * and the tour should auto-pause instead of hovering out of sync.
+ */
+export function shouldAutoPauseOnEvent(
+  stepId: string,
+  event: GuideEventName,
+  payload?: unknown,
+): boolean {
+  switch (event) {
+    case "offscript-action":
+    case "ai-input-engaged":
+    case "note-edited":
+      return true;
+    case "focus-mode-entered":
+    case "export-opened":
+      return !COMFORT_STEPS.has(stepId);
+    case "inspector-opened":
+      return stepId !== "demo-1-archive";
+    case "search-submitted":
+      return stepId !== "demo-2-search" && stepId !== "new-lib-3-search";
+    case "panel-switched": {
+      const expected = EXPECTED_PANEL_BY_STEP[stepId];
+      const tab =
+        payload && typeof payload === "object" && "tab" in payload
+          ? (payload as { tab?: unknown }).tab
+          : undefined;
+      return !expected || tab !== expected;
+    }
+    case "panel-closed":
+      return Boolean(EXPECTED_PANEL_BY_STEP[stepId]);
+    default:
+      return false;
   }
-  if (route === "viewer" && stepIndex < DEMO_VIEWER_START_STEP) {
-    return DEMO_VIEWER_START_STEP;
-  }
-  return clampTrackStep("demo", stepIndex);
 }
 
 export function resolveManualGuideStart(

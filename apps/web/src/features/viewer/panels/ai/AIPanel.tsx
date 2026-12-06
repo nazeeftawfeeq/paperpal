@@ -21,7 +21,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { api, askAIStream, getUsage, type UsageSummary } from "../../../../lib/api";
 import { domScrollBehavior } from "../../shell/a11y";
 import { useViewer } from "../../store";
-import { useOptionalGuide } from "../../../guide/GuideContext";
+import { emitGuideEvent, useOptionalGuide } from "../../../guide/GuideContext";
 import { Composer, ConfirmDialog, PanelActions, PanelErrorState } from "../shared";
 import { AIMessage, PaperPalMark } from "./AIMessage";
 import { buildSuggestedQuestions } from "./actions";
@@ -434,8 +434,14 @@ export function AIPanel() {
 
       <Composer
         value={query}
-        onChange={setQuery}
-        onSend={() => void ask(query, quote, null, quotePage)}
+        onChange={(next) => {
+          if (next.trim().length > 0) emitGuideEvent("ai-input-engaged");
+          setQuery(next);
+        }}
+        onSend={() => {
+          emitGuideEvent("ai-input-engaged");
+          void ask(query, quote, null, quotePage);
+        }}
         onStop={stop}
         busy={asking}
         disabled={Boolean(askBlocked)}

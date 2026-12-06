@@ -115,8 +115,16 @@ export default function LibraryPage() {
   const [sidebarOpen, setSidebarOpen] = useState(() => !viewport.isOverlay);
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [exportsOpen, setExportsOpen] = useState(false);
-  const [paletteOpen, setPaletteOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [paletteOpen, setPaletteOpenState] = useState(false);
+  const [settingsOpen, setSettingsOpenState] = useState(false);
+  const setPaletteOpen = useCallback((open: boolean) => {
+    setPaletteOpenState(open);
+    if (open) emitGuideEvent("offscript-action", { source: "palette" });
+  }, []);
+  const setSettingsOpen = useCallback((open: boolean) => {
+    setSettingsOpenState(open);
+    if (open) emitGuideEvent("offscript-action", { source: "settings" });
+  }, []);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("profile");
   const [density, setDensity] = useState<LibraryDensity>(() => readLibraryDensity());
   const [searchActiveIndex, setSearchActiveIndex] = useState(-1);
@@ -125,7 +133,7 @@ export default function LibraryPage() {
   const openSettings = useCallback((tab: SettingsTab = "profile") => {
     setSettingsTab(tab);
     setSettingsOpen(true);
-  }, []);
+  }, [setSettingsOpen]);
 
   // The Chrome extension: its popover hangs off the top bar's puzzle button, which phones don't
   // show, so there it opens Settings → Extension instead.
@@ -781,6 +789,7 @@ export default function LibraryPage() {
       if (viewport.canDockBoth) {
         setInspectorOpen(true);
       }
+      emitGuideEvent("inspector-opened");
     },
     [focusKey, viewport.canDockBoth],
   );
@@ -789,6 +798,7 @@ export default function LibraryPage() {
     (folder: IndexFolder) => {
       focusKey(`folder:${folder.id}`);
       setInspector(true);
+      emitGuideEvent("inspector-opened");
     },
     [focusKey, setInspector],
   );
@@ -797,6 +807,7 @@ export default function LibraryPage() {
     (doc: IndexDocument) => {
       focusKey(`doc:${doc.id}`);
       setInspector(true);
+      emitGuideEvent("inspector-opened");
     },
     [focusKey, setInspector],
   );
@@ -805,6 +816,7 @@ export default function LibraryPage() {
     (clip: IndexWebClip) => {
       focusKey(`webclip:${clip.id}`);
       setInspector(true);
+      emitGuideEvent("inspector-opened");
     },
     [focusKey, setInspector],
   );
@@ -888,6 +900,7 @@ export default function LibraryPage() {
 
   const handleUploadFiles = useCallback(
     async (files: File[]) => {
+      emitGuideEvent("offscript-action", { source: "upload" });
       await uploadFiles(files, uploadTargetFolderId, {
         onAccepted: redirectOnUploadAccepted,
       });
@@ -897,6 +910,7 @@ export default function LibraryPage() {
 
   const handleUploadFolderFiles = useCallback(
     async (files: File[]) => {
+      emitGuideEvent("offscript-action", { source: "upload" });
       await uploadFolderFiles(files, uploadTargetFolderId, {
         onAccepted: redirectOnUploadAccepted,
       });
@@ -906,6 +920,7 @@ export default function LibraryPage() {
 
   // Folder & item action handlers
   const handleNewFolderAtCurrent = useCallback(() => {
+    emitGuideEvent("offscript-action", { source: "new-folder" });
     const ownedCurrent =
       route.kind === "folder" && currentFolder?.my_role === "owner" ? currentFolder : null;
     setCreateFolderTarget({
@@ -1223,6 +1238,9 @@ export default function LibraryPage() {
       libraryFolderCount: libraryIndex.index?.folders.length ?? 0,
       libraryHasContinueReading: Boolean(continueReading && continueReading.items.length > 0),
       librarySemanticShowing: semantic.showing,
+      librarySemanticLoading: semantic.loading,
+      librarySemanticError: semantic.error,
+      librarySemanticSeq: semantic.completedSeq,
       aiPaused,
       flagshipDocId: flagshipDoc?.id ?? null,
       flagshipDocTitle: flagshipDoc ? displayTitle(flagshipDoc) : null,
@@ -1234,16 +1252,11 @@ export default function LibraryPage() {
     guideUpdateRuntime,
     libraryIndex.index,
     libraryIndex.loading,
+    semantic.completedSeq,
+    semantic.error,
+    semantic.loading,
     semantic.showing,
   ]);
-
-  const prevInspectorOpenRef = useRef(inspectorOpen);
-  useEffect(() => {
-    if (inspectorOpen && !prevInspectorOpenRef.current) {
-      emitGuideEvent("inspector-opened");
-    }
-    prevInspectorOpenRef.current = inspectorOpen;
-  }, [inspectorOpen]);
 
   useEffect(() => {
     return registerGuideActions("library", {
@@ -1255,13 +1268,15 @@ export default function LibraryPage() {
           emitGuideEvent("search-submitted", { query: "GameNGen", semantic: false });
         }
       },
+      clearSearch: handleClearSearch,
+      closeInspector: () => setInspectorOpen(false),
       openFlagshipPaper: () => {
         if (!flagshipDoc) return false;
         openDocument(flagshipDoc.id);
         return true;
       },
     });
-  }, [aiPaused, flagshipDoc, handleQueryChange, openDocument, runSemanticForCurrentQuery]);
+  }, [aiPaused, flagshipDoc, handleClearSearch, handleQueryChange, openDocument, runSemanticForCurrentQuery]);
 
   const listLoading = libraryIndex.loading;
   const listError = libraryIndex.error;

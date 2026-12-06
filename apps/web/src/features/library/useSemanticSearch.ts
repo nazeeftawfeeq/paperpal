@@ -11,6 +11,8 @@ export interface UseSemanticSearchResult {
   activeQuery: string;
   activeFolderId: number | null;
   showing: boolean;
+  /** Monotonic counter incremented each time a semantic search resolves. */
+  completedSeq: number;
   run: (query: string, folderId?: number | null) => Promise<void>;
   clear: () => void;
 }
@@ -32,6 +34,7 @@ export function useSemanticSearch(): UseSemanticSearchResult {
   const [activeQuery, setActiveQuery] = useState("");
   const [activeFolderId, setActiveFolderId] = useState<number | null>(null);
   const [showing, setShowing] = useState(false);
+  const [completedSeq, setCompletedSeq] = useState(0);
 
   const abortRef = useRef<AbortController | null>(null);
   const seqRef = useRef(0);
@@ -67,6 +70,7 @@ export function useSemanticSearch(): UseSemanticSearchResult {
       const res = await semanticSearch(q, folderId ?? null, 20, controller.signal);
       if (seq !== seqRef.current) return;
       setResults(res.results);
+      setCompletedSeq((n) => n + 1);
     } catch (err) {
       if (seq !== seqRef.current || isAbortError(err)) return;
       const msg = apiErrorMessage(err, "Semantic search failed. Please try again.");
@@ -92,6 +96,7 @@ export function useSemanticSearch(): UseSemanticSearchResult {
     activeQuery,
     activeFolderId,
     showing,
+    completedSeq,
     run,
     clear,
   };

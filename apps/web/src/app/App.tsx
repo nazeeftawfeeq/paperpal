@@ -17,8 +17,8 @@ import { logout as apiLogout } from "../lib/api";
 const GuideOverlay = lazy(() => import("../features/guide/GuideOverlay"));
 
 function GuideHost() {
-  const { overlayVisible, offer } = useGuide();
-  if (!overlayVisible && !offer) return null;
+  const { overlayVisible, offer, pauseNotice } = useGuide();
+  if (!overlayVisible && !offer && !pauseNotice) return null;
   return (
     <Suspense fallback={null}>
       <GuideOverlay />

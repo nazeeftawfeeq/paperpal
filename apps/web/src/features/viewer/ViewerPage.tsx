@@ -28,7 +28,7 @@ import { patchCachedLibraryDocument, readCachedLibraryIndex } from "../library/l
 import { cacheDocumentDetail, invalidateCachedDocument, readCachedDocument } from "../library/useDocumentDetail";
 import { ExportDialog } from "../export/ExportDialog";
 import { useExports } from "../export/useExports";
-import { registerGuideActions, useOptionalGuide } from "../guide/GuideContext";
+import { emitGuideEvent, registerGuideActions, useOptionalGuide } from "../guide/GuideContext";
 import { canAnnotate } from "./annotations/sync";
 import { effectiveStageDpr } from "./engine/dpr";
 import { engine, PILL_ROOM, plugins, TOP_BAR_HEIGHT } from "./engine/engine";
@@ -335,7 +335,7 @@ function Layout({
   onDocumentUpdated: (updated: Document) => void;
   backUrl: string;
 }) {
-  const { doc, me, role, theme, setTheme, openPanel, panelOpen, setPanelOpen } = useViewer();
+  const { doc, me, role, theme, setTheme, focusMode, setFocusMode, openPanel, panelOpen, setPanelOpen } = useViewer();
   const { isPhone } = useViewport();
   const navigate = useNavigate();
   const location = useLocation();
@@ -359,6 +359,8 @@ function Layout({
   // Interactive guide integration: report current document & theme, and expose 1-click actions.
   const themeRef = useRef(theme);
   themeRef.current = theme;
+  const focusModeRef = useRef(focusMode);
+  focusModeRef.current = focusMode;
   const guideUpdateRuntime = guide?.updateRuntime;
   useEffect(() => {
     if (!guideUpdateRuntime) return;
@@ -373,9 +375,10 @@ function Layout({
       viewerDocFile: doc.file ?? null,
       viewerProcessingStatus: doc.processing_status ?? null,
       viewerTheme: theme,
+      viewerFocusMode: focusMode,
       viewerCanAnnotate: canAnnotate(role),
     });
-  }, [doc.file, doc.id, doc.processing_status, guideUpdateRuntime, role, theme, title]);
+  }, [doc.file, doc.id, doc.processing_status, focusMode, guideUpdateRuntime, role, theme, title]);
 
   // On phones the panel is a sheet over everything: the guide shows a slim bar above it instead.
   const phoneSheetOpen = isPhone && panelOpen;
@@ -392,6 +395,12 @@ function Layout({
       closePanel: () => setPanelOpen(false),
       getTheme: () => themeRef.current,
       setTheme,
+      getFocusMode: () => focusModeRef.current,
+      setFocusMode,
+      openExportDialog: () => {
+        emitGuideEvent("export-opened");
+        setExportOpen(true);
+      },
       openFlagshipDemoPaper: () => {
         const cachedReissue = readCachedLibraryIndex(me.id)?.documents.find((d) =>
           /reissue market/i.test(d.extracted_title || d.title),
@@ -402,12 +411,21 @@ function Layout({
         return true;
       },
     });
-  }, [doc.id, flagshipDocId, location.state, me.id, navigate, openPanel, setPanelOpen, setTheme]);
+  }, [doc.id, flagshipDocId, location.state, me.id, navigate, openPanel, setFocusMode, setPanelOpen, setTheme]);
 
   const topBarProps = {
-    onShare: () => setShareOpen(true),
-    onCite: () => setCiteOpen(true),
-    onExport: () => setExportOpen(true),
+    onShare: () => {
+      emitGuideEvent("offscript-action", { source: "share" });
+      setShareOpen(true);
+    },
+    onCite: () => {
+      emitGuideEvent("offscript-action", { source: "cite" });
+      setCiteOpen(true);
+    },
+    onExport: () => {
+      emitGuideEvent("export-opened");
+      setExportOpen(true);
+    },
     exports,
     exportActions: { onDownload: download, onCancel: (id: string) => void cancel(id), onRemove: (id: string) => void remove(id) },
     exportsOpen,

@@ -10,10 +10,8 @@ import {
   type ReactNode,
 } from "react";
 import { useLocation } from "react-router-dom";
-import { toast } from "sonner";
 
 import { useUser } from "../../contexts/useUser";
-import { shortcutText } from "../viewer/commands/keys";
 import {
   clampTrackStep,
   computeNextGuideStep,
@@ -24,19 +22,24 @@ import {
   nextRealUserStateAfterRestart,
   readDemoGuideState,
   readRealUserGuideState,
+  resolveDemoRouteTransition,
   resolveManualGuideStart,
+  shouldAutoPauseOnEvent,
   shouldAutoStartNewUserLibrary,
   shouldAutoStartNewUserViewer,
-  syncDemoStepForRoute,
+  shouldResumeSavedDemoOnRoute,
   writeDemoGuideState,
   writeRealUserGuideState,
 } from "./storage";
 import {
+  DEMO_VIEWER_START_STEP,
   INITIAL_RUNTIME_INFO,
+  TRACK_STEP_IDS,
   type GuideActionsMap,
   type GuideEventListener,
   type GuideEventMap,
   type GuideEventName,
+  type GuidePauseNotice,
   type GuideRuntimeInfo,
   type GuideScope,
   type GuideTrackId,
@@ -48,6 +51,24 @@ import {
 // ---------------------------------------------------------------------------
 
 const eventListeners = new Set<GuideEventListener>();
+let programmaticDepth = 0;
+
+/**
+ * Runs a guide-initiated UI action (e.g. auto-opening a panel or triggering the demo search)
+ * so synchronous domain events fired inside it never trigger off-script auto-pause.
+ */
+export function runGuideProgrammatic<T>(fn: () => T): T {
+  programmaticDepth += 1;
+  try {
+    return fn();
+  } finally {
+    programmaticDepth = Math.max(0, programmaticDepth - 1);
+  }
+}
+
+export function isGuideProgrammatic(): boolean {
+  return programmaticDepth > 0;
+}
 
 export function emitGuideEvent<K extends GuideEventName>(
   event: K,
@@ -90,7 +111,7 @@ export function getGuideActions<S extends GuideScope>(scope: S): GuideActionsMap
 }
 
 // ---------------------------------------------------------------------------
-// GuideContext — minimal always-mounted provider (~1.5 kB)
+// GuideContext — minimal always-mounted provider (~1.8 kB)
 // Does NOT import tracks.ts or GuideOverlay.tsx so both stay in the lazy chunk.
 // ---------------------------------------------------------------------------
 
@@ -109,6 +130,13 @@ export interface GuideContextValue {
   offer: GuideOffer | null;
   acceptOffer: () => void;
   declineOffer: () => void;
+  /** Short-lived pause notice anchored near the page's ? help button with 1-click Resume. */
+  pauseNotice: GuidePauseNotice | null;
+  resumeFromPause: () => void;
+  clearPauseNotice: () => void;
+  /** Interactive tour tasks completed during the current tour run (persists across Back/Next & Resume). */
+  completedTasks: ReadonlySet<string>;
+  markTaskCompleted: (taskId: string) => void;
   runtime: GuideRuntimeInfo;
   updateRuntime: (patch: Partial<GuideRuntimeInfo>) => void;
   startGuide: (preferredScope?: GuideScope) => void;
@@ -145,10 +173,23 @@ export function GuideProvider({ children }: { children: ReactNode }) {
   const [stepIndex, setStepIndex] = useState(0);
   const [runtime, setRuntime] = useState<GuideRuntimeInfo>(INITIAL_RUNTIME_INFO);
   const [offer, setOffer] = useState<GuideOffer | null>(null);
+  const [pauseNotice, setPauseNotice] = useState<GuidePauseNotice | null>(null);
+  const [completedTasks, setCompletedTasks] = useState<ReadonlySet<string>>(() => new Set());
+
+  const markTaskCompleted = useCallback((taskId: string) => {
+    setCompletedTasks((prev) => {
+      if (prev.has(taskId)) return prev;
+      const next = new Set(prev);
+      next.add(taskId);
+      return next;
+    });
+  }, []);
 
   const prevUserIdRef = useRef<number | null>(null);
   const autoCheckedLibraryRef = useRef<number | null>(null);
   const autoCheckedViewerRef = useRef<number | null>(null);
+  const libraryAnchorPathRef = useRef<string | null>(null);
+  const pauseNoticeSeqRef = useRef(0);
 
   const updateRuntime = useCallback((patch: Partial<GuideRuntimeInfo>) => {
     setRuntime((prev) => {
@@ -163,6 +204,55 @@ export function GuideProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const pauseGuide = useCallback(
+    (
+      reason: "auto" | "manual" = "manual",
+      opts?: {
+        silent?: boolean;
+        resumeTrackOverride?: GuideTrackId;
+        resumeStepOverride?: number;
+        crossedToViewer?: boolean;
+      },
+    ) => {
+      if (!activeTrack) return;
+      const resumeTrack = opts?.resumeTrackOverride ?? activeTrack;
+      const resumeStepIndex = clampTrackStep(
+        resumeTrack,
+        opts?.resumeStepOverride ?? stepIndex,
+      );
+
+      setActiveTrack(null);
+      setStepIndex(0);
+      libraryAnchorPathRef.current = null;
+
+      if (currentUser) {
+        if (isDemo) {
+          writeDemoGuideState({
+            active: false,
+            stepIndex: resumeStepIndex,
+            completed: false,
+            dismissed: true,
+          });
+        } else {
+          const existing = readRealUserGuideState(currentUser.id);
+          writeRealUserGuideState(currentUser.id, nextRealUserStateAfterDismiss(existing));
+        }
+      }
+
+      if (!opts?.silent) {
+        pauseNoticeSeqRef.current += 1;
+        setPauseNotice({
+          id: pauseNoticeSeqRef.current,
+          reason,
+          resumeTrack,
+          resumeStepIndex,
+          crossedToViewer: opts?.crossedToViewer,
+        });
+      }
+    },
+    [activeTrack, currentUser, isDemo, stepIndex],
+  );
+
   // Reset guide state whenever the authenticated user changes or logs out.
   useEffect(() => {
     const uid = currentUser?.id ?? null;
@@ -170,10 +260,13 @@ export function GuideProvider({ children }: { children: ReactNode }) {
       prevUserIdRef.current = uid;
       autoCheckedLibraryRef.current = null;
       autoCheckedViewerRef.current = null;
+      libraryAnchorPathRef.current = null;
       setActiveTrack(null);
       setStepIndex(0);
       setRuntime(INITIAL_RUNTIME_INFO);
       setOffer(null);
+      setPauseNotice(null);
+      setCompletedTasks(new Set());
     }
   }, [currentUser?.id]);
 
@@ -195,87 +288,98 @@ export function GuideProvider({ children }: { children: ReactNode }) {
         viewerNotesLoaded: false,
         viewerPhoneSheetOpen: false,
         viewerTheme: null,
+        viewerFocusMode: false,
       });
     }
   }, [onViewer, updateRuntime]);
 
-  // Demo track auto-start & cross-route progression (Library -> Viewer).
+  // Demo track auto-start & strict route-transition rules (no smart-sync chasing).
   useEffect(() => {
     if (!currentUser || !isDemo) return;
+    const currentRoute: GuideScope | "other" = onViewer
+      ? "viewer"
+      : onLibrary
+        ? "library"
+        : "other";
 
-    if (onLibrary) {
-      if (consumePendingDemoGuide()) {
-        if (isPhoneViewport()) {
-          setOffer({ track: "demo", stepIndex: 0 });
-          return;
-        }
-        setActiveTrack("demo");
-        setStepIndex(0);
-        writeDemoGuideState({ active: true, stepIndex: 0, completed: false, dismissed: false });
+    if (onLibrary && consumePendingDemoGuide()) {
+      setPauseNotice(null);
+      setCompletedTasks(new Set());
+      if (isPhoneViewport()) {
+        setOffer({ track: "demo", stepIndex: 0 });
         return;
       }
+      libraryAnchorPathRef.current = pathname;
+      setActiveTrack("demo");
+      setStepIndex(0);
+      writeDemoGuideState({ active: true, stepIndex: 0, completed: false, dismissed: false });
+      return;
+    }
 
-      if (activeTrack === "demo") {
-        // Returned to Library from Chapter 2 (Viewer): bring the demo tour back to Beat 3 (open a paper).
-        const synced = syncDemoStepForRoute(stepIndex, "library");
-        if (synced !== stepIndex) {
-          setStepIndex(synced);
-          writeDemoGuideState({
-            active: true,
-            stepIndex: synced,
-            completed: false,
-            dismissed: false,
-          });
-        }
+    if (activeTrack === "demo") {
+      const transition = resolveDemoRouteTransition(stepIndex, currentRoute);
+      if (transition.kind === "advance") {
+        libraryAnchorPathRef.current = null;
+        setStepIndex(transition.stepIndex);
+        writeDemoGuideState({
+          active: true,
+          stepIndex: transition.stepIndex,
+          completed: false,
+          dismissed: false,
+        });
         return;
       }
-
-      // Resume an in-progress demo session across a reload if it hasn't been dismissed/completed.
-      if (activeTrack === null) {
-        const saved = readDemoGuideState();
-        if (saved.active && !saved.dismissed && !saved.completed) {
-          setActiveTrack("demo");
-          setStepIndex(syncDemoStepForRoute(saved.stepIndex, "library"));
+      if (transition.kind === "pause") {
+        pauseGuide("auto", {
+          resumeTrackOverride: "demo",
+          resumeStepOverride: transition.resumeStepIndex,
+          crossedToViewer: transition.crossedToViewer,
+        });
+        return;
+      }
+      // Still on Library: navigating into a folder or another view (e.g. /library/f/123) is off-script.
+      if (onLibrary) {
+        if (libraryAnchorPathRef.current === null) {
+          libraryAnchorPathRef.current = pathname;
+        } else if (libraryAnchorPathRef.current !== pathname) {
+          pauseGuide("auto");
         }
       }
       return;
     }
 
-    if (onViewer) {
-      if (activeTrack === "demo") {
-        // Seamless Library -> Viewer chapter transition!
-        const synced = syncDemoStepForRoute(stepIndex, "viewer");
-        if (synced !== stepIndex) {
-          setStepIndex(synced);
-          writeDemoGuideState({
-            active: true,
-            stepIndex: synced,
-            completed: false,
-            dismissed: false,
-          });
-        }
-        return;
-      }
-
-      if (activeTrack === null) {
-        const saved = readDemoGuideState();
-        if (saved.active && !saved.dismissed && !saved.completed) {
-          setActiveTrack("demo");
-          setStepIndex(syncDemoStepForRoute(saved.stepIndex, "viewer"));
-        }
+    // Resume an in-progress demo session across a reload only when its saved step fits this route.
+    if (activeTrack === null && (currentRoute === "library" || currentRoute === "viewer")) {
+      const saved = readDemoGuideState();
+      if (shouldResumeSavedDemoOnRoute(saved, currentRoute)) {
+        if (currentRoute === "library") libraryAnchorPathRef.current = pathname;
+        setActiveTrack("demo");
+        setStepIndex(saved.stepIndex);
       }
     }
-  }, [activeTrack, currentUser, isDemo, onLibrary, onViewer, stepIndex]);
+  }, [activeTrack, currentUser, isDemo, onLibrary, onViewer, pathname, pauseGuide, stepIndex]);
 
-  // Real user Track B auto-start (empty Library & first Paper in Viewer).
+  // Real user Track B auto-start & off-route auto-pause.
   useEffect(() => {
     if (!currentUser || isDemo) return;
     const uid = currentUser.id;
 
     if (onLibrary) {
       if (activeTrack === "new-user-viewer") {
-        setActiveTrack(null);
-        setStepIndex(0);
+        pauseGuide("auto", {
+          resumeTrackOverride: "new-user-library",
+          resumeStepOverride: 0,
+        });
+        return;
+      }
+
+      if (activeTrack === "new-user-library") {
+        if (libraryAnchorPathRef.current === null) {
+          libraryAnchorPathRef.current = pathname;
+        } else if (libraryAnchorPathRef.current !== pathname) {
+          pauseGuide("auto");
+        }
+        return;
       }
 
       // Only auto-start on root /library once the index has loaded with 0 docs & 0 folders.
@@ -291,6 +395,7 @@ export function GuideProvider({ children }: { children: ReactNode }) {
           if (isPhoneViewport()) {
             setOffer({ track: "new-user-library", stepIndex: 0 });
           } else {
+            libraryAnchorPathRef.current = pathname;
             setActiveTrack("new-user-library");
             setStepIndex(0);
           }
@@ -301,6 +406,7 @@ export function GuideProvider({ children }: { children: ReactNode }) {
 
     if (onViewer) {
       if (activeTrack === "new-user-library") {
+        libraryAnchorPathRef.current = null;
         const saved = readRealUserGuideState(uid);
         const nextSaved = { ...saved, libraryDone: true };
         writeRealUserGuideState(uid, nextSaved);
@@ -330,6 +436,12 @@ export function GuideProvider({ children }: { children: ReactNode }) {
           }
         }
       }
+      return;
+    }
+
+    // Left Library and Viewer (e.g. opened an Article / Settings) while a real-user guide was active.
+    if (activeTrack !== null) {
+      pauseGuide("auto");
     }
   }, [
     activeTrack,
@@ -338,11 +450,26 @@ export function GuideProvider({ children }: { children: ReactNode }) {
     onLibrary,
     onViewer,
     pathname,
+    pauseGuide,
     runtime.libraryDocCount,
     runtime.libraryFolderCount,
     runtime.libraryLoaded,
     runtime.viewerDocId,
   ]);
+
+  // Auto-pause whenever the user performs a clear off-script domain action while a guide is active.
+  useEffect(() => {
+    if (!activeTrack) return;
+    const stepId = TRACK_STEP_IDS[activeTrack][stepIndex];
+    if (!stepId) return;
+
+    return subscribeGuideEvents((event, payload) => {
+      if (isGuideProgrammatic()) return;
+      if (shouldAutoPauseOnEvent(stepId, event, payload)) {
+        pauseGuide("auto");
+      }
+    });
+  }, [activeTrack, pauseGuide, stepIndex]);
 
   const startGuide = useCallback(
     (preferredScope?: GuideScope) => {
@@ -350,6 +477,9 @@ export function GuideProvider({ children }: { children: ReactNode }) {
       const scope: GuideScope = preferredScope ?? (onViewer ? "viewer" : "library");
       const next = resolveManualGuideStart(isDemo, scope);
       setOffer(null);
+      setPauseNotice(null);
+      setCompletedTasks(new Set());
+      libraryAnchorPathRef.current = scope === "library" ? pathname : null;
 
       if (isDemo) {
         setActiveTrack(next.track);
@@ -371,13 +501,67 @@ export function GuideProvider({ children }: { children: ReactNode }) {
       setActiveTrack(next.track);
       setStepIndex(next.stepIndex);
     },
-    [currentUser, isDemo, onViewer],
+    [currentUser, isDemo, onViewer, pathname],
   );
+
+  const resumeFromPause = useCallback(() => {
+    if (!pauseNotice || !currentUser) return;
+    const notice = pauseNotice;
+    setPauseNotice(null);
+    setOffer(null);
+
+    if (isDemo) {
+      const targetStep = onViewer
+        ? notice.resumeStepIndex >= DEMO_VIEWER_START_STEP
+          ? notice.resumeStepIndex
+          : DEMO_VIEWER_START_STEP
+        : onLibrary
+          ? notice.resumeStepIndex < DEMO_VIEWER_START_STEP
+            ? notice.resumeStepIndex
+            : DEMO_VIEWER_START_STEP - 1
+          : notice.resumeStepIndex;
+      if (onLibrary) libraryAnchorPathRef.current = pathname;
+      setActiveTrack("demo");
+      setStepIndex(targetStep);
+      writeDemoGuideState({
+        active: true,
+        stepIndex: targetStep,
+        completed: false,
+        dismissed: false,
+      });
+      return;
+    }
+
+    const targetTrack: GuideTrackId = onViewer
+      ? "new-user-viewer"
+      : onLibrary
+        ? "new-user-library"
+        : notice.resumeTrack;
+    const targetStep =
+      targetTrack === notice.resumeTrack
+        ? clampTrackStep(targetTrack, notice.resumeStepIndex)
+        : 0;
+    const existing = readRealUserGuideState(currentUser.id);
+    const updated = nextRealUserStateAfterRestart(existing);
+    if (updated !== existing) {
+      writeRealUserGuideState(currentUser.id, updated);
+    }
+    if (onLibrary) libraryAnchorPathRef.current = pathname;
+    setActiveTrack(targetTrack);
+    setStepIndex(targetStep);
+  }, [currentUser, isDemo, onLibrary, onViewer, pathname, pauseNotice]);
+
+  const clearPauseNotice = useCallback(() => {
+    setPauseNotice(null);
+  }, []);
 
   const completeGuide = useCallback(() => {
     const finishedTrack = activeTrack;
     setActiveTrack(null);
     setStepIndex(0);
+    libraryAnchorPathRef.current = null;
+    setPauseNotice(null);
+    setCompletedTasks(new Set());
 
     if (!currentUser) return;
     if (isDemo) {
@@ -394,29 +578,16 @@ export function GuideProvider({ children }: { children: ReactNode }) {
 
   const dismissGuide = useCallback(
     (silent = false) => {
-      if (!activeTrack) return;
-      setActiveTrack(null);
-      setStepIndex(0);
-
-      if (currentUser) {
-        if (isDemo) {
-          writeDemoGuideState({ active: false, stepIndex: 0, completed: false, dismissed: true });
-        } else {
-          const existing = readRealUserGuideState(currentUser.id);
-          writeRealUserGuideState(currentUser.id, nextRealUserStateAfterDismiss(existing));
-        }
-      }
-
-      if (!silent) {
-        toast(`Guide paused — restart anytime from the ? button or ${shortcutText("Mod+K")}.`);
-      }
+      pauseGuide("manual", { silent });
     },
-    [activeTrack, currentUser, isDemo],
+    [pauseGuide],
   );
 
   const acceptOffer = useCallback(() => {
     if (!offer || !currentUser) return;
     setOffer(null);
+    setPauseNotice(null);
+    if (onLibrary) libraryAnchorPathRef.current = pathname;
     setActiveTrack(offer.track);
     setStepIndex(offer.stepIndex);
     if (isDemo && offer.track === "demo") {
@@ -427,7 +598,7 @@ export function GuideProvider({ children }: { children: ReactNode }) {
         dismissed: false,
       });
     }
-  }, [currentUser, isDemo, offer]);
+  }, [currentUser, isDemo, offer, onLibrary, pathname]);
 
   // Declining counts as dismissing the guide, so it isn't offered again (the ? menu still starts it).
   const declineOffer = useCallback(() => {
@@ -491,6 +662,7 @@ export function GuideProvider({ children }: { children: ReactNode }) {
   );
 
   const visibleOffer = currentUser && activeTrack === null ? offer : null;
+  const visiblePauseNotice = currentUser && activeTrack === null ? pauseNotice : null;
 
   const value = useMemo<GuideContextValue>(
     () => ({
@@ -500,6 +672,11 @@ export function GuideProvider({ children }: { children: ReactNode }) {
       offer: visibleOffer,
       acceptOffer,
       declineOffer,
+      pauseNotice: visiblePauseNotice,
+      resumeFromPause,
+      clearPauseNotice,
+      completedTasks,
+      markTaskCompleted,
       runtime,
       updateRuntime,
       startGuide,
@@ -516,6 +693,11 @@ export function GuideProvider({ children }: { children: ReactNode }) {
       visibleOffer,
       acceptOffer,
       declineOffer,
+      visiblePauseNotice,
+      resumeFromPause,
+      clearPauseNotice,
+      completedTasks,
+      markTaskCompleted,
       runtime,
       updateRuntime,
       startGuide,

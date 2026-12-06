@@ -206,6 +206,7 @@ function HelpGuideMenu() {
               size="icon-sm"
               aria-label="Help and guide"
               aria-expanded={open}
+              data-guide-anchor="help"
               className="pp-top-btn size-8 text-muted-foreground hover:text-foreground"
             >
               <HelpCircle className="size-4" aria-hidden />
@@ -307,6 +308,7 @@ function AccountMenu({
             type="button"
             aria-label="Account menu"
             aria-expanded={open}
+            data-guide-anchor="help-phone"
             className="pp-top-btn relative inline-flex size-8 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-accent"
           >
             <span

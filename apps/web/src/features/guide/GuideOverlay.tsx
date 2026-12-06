@@ -4,10 +4,9 @@ import {
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
-  ChevronUp,
   Compass,
   LogIn,
-  Minus,
+  RotateCcw,
   Search,
   Sparkles,
   SunMedium,
@@ -18,19 +17,41 @@ import { Button } from "../../components/ui/button";
 import { logout as apiLogout } from "../../lib/api";
 import { cn } from "../../lib/utils";
 import { isTypingTarget } from "../viewer/commands/keys";
-import { getGuideActions, subscribeGuideEvents, useGuide } from "./GuideContext";
-import { resolveTrackSteps, type GuideStepAction } from "./tracks";
-import { DEMO_VIEWER_START_STEP, TRACK_STEP_COUNTS, type GuideTrackId } from "./types";
+import {
+  getGuideActions,
+  runGuideProgrammatic,
+  subscribeGuideEvents,
+  useGuide,
+} from "./GuideContext";
+import {
+  resolveTrackSteps,
+  type GuideChecklistItem,
+  type GuideStepAction,
+} from "./tracks";
+import {
+  DEMO_VIEWER_START_STEP,
+  TRACK_STEP_COUNTS,
+  type GuidePauseNotice,
+  type GuideTrackId,
+} from "./types";
 import { computeCardPosition, useGuideTarget } from "./useGuideTarget";
 
-const CARD_FALLBACK_WIDTH = 344;
-const CARD_FALLBACK_HEIGHT = 236;
+const CARD_FALLBACK_WIDTH = 348;
+const CARD_FALLBACK_HEIGHT = 232;
+
+const CARD_SURFACE_CLASS =
+  "border border-border/85 bg-popover text-popover-foreground ring-1 ring-foreground/[0.05] dark:ring-white/[0.08] shadow-[0_16px_40px_-12px_oklch(0_0_0/0.20),0_4px_12px_-4px_oklch(0_0_0/0.08)]";
+
+const PRIMARY_INK_BTN_CLASS =
+  "bg-foreground text-background hover:bg-foreground/90 font-medium";
 
 const ACTION_CHIP_CLASS =
-  "h-8 gap-1.5 border border-primary/25 bg-primary/[0.07] px-2.5 text-xs font-medium text-foreground hover:border-primary/40 hover:bg-primary/[0.12]";
+  "h-8 gap-1.5 rounded-lg border border-primary/25 bg-primary/[0.07] px-2.5 text-xs font-medium text-foreground shadow-2xs transition-colors hover:border-primary/45 hover:bg-primary/[0.12]";
 
 const OPEN_OVERLAY_SELECTOR =
   '[role="dialog"]:not([data-state="closed"]), [role="alertdialog"]:not([data-state="closed"]), [role="menu"]:not([data-state="closed"]), [role="listbox"]:not([data-state="closed"]), [data-slot="popover-content"][data-state="open"]';
+
+const PAUSE_CALLOUT_DURATION_MS = 6000;
 
 export default function GuideOverlay() {
   const {
@@ -40,14 +61,22 @@ export default function GuideOverlay() {
     runtime,
     nextStep,
     prevStep,
+    goToStep,
     dismissGuide,
     completeGuide,
     offer,
     acceptOffer,
     declineOffer,
+    pauseNotice,
+    resumeFromPause,
+    clearPauseNotice,
+    completedTasks,
+    markTaskCompleted,
   } = useGuide();
   const location = useLocation();
   const onViewer = location.pathname.startsWith("/doc/");
+  const onLibrary =
+    location.pathname === "/library" || location.pathname.startsWith("/library/");
 
   const steps = useMemo(
     () => (activeTrack ? resolveTrackSteps(activeTrack, runtime) : []),
@@ -55,13 +84,17 @@ export default function GuideOverlay() {
   );
   const step = steps[stepIndex] ?? null;
 
-  const [celebration, setCelebration] = useState<string | null>(null);
   const [sepiaPreviewedFrom, setSepiaPreviewedFrom] = useState<"light" | "sepia" | "dark" | null>(
     null,
   );
-  const [minimized, setMinimized] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [contentWaitExpired, setContentWaitExpired] = useState(false);
+  const [waitingForSearchAdvance, setWaitingForSearchAdvance] = useState(false);
+  const searchSubmitSeqRef = useRef<number>(0);
+
+  // Smooth position glide only after the card has rendered at least once on the current route.
+  const [glideEnabled, setGlideEnabled] = useState(false);
+
   // Phone dock: the body is clamped to two lines until More is tapped.
   const bodyRef = useRef<HTMLParagraphElement | null>(null);
   const [bodyExpanded, setBodyExpanded] = useState(false);
@@ -88,10 +121,10 @@ export default function GuideOverlay() {
   const phoneSheetOpenRef = useRef(phoneSheetOpen);
   phoneSheetOpenRef.current = phoneSheetOpen;
 
-  // Un-minimize when transitioning between Library and Viewer chapters so Chapter 2 greets the user.
+  // Reset glide whenever overlay hides or route flips between Library and Viewer.
   useEffect(() => {
-    setMinimized(false);
-  }, [activeTrack, onViewer]);
+    setGlideEnabled(false);
+  }, [overlayVisible, onViewer, activeTrack]);
 
   // Safety timeout so an unusually slow AI/Notes network call never hides the guide indefinitely.
   useEffect(() => {
@@ -101,6 +134,66 @@ export default function GuideOverlay() {
     const timer = window.setTimeout(() => setContentWaitExpired(true), 1500);
     return () => window.clearTimeout(timer);
   }, [isPhone, onViewer, overlayVisible, runtime.viewerReady, step?.autoPanel, step?.id, stepIndex]);
+
+  // Beat 2 ("Search by Meaning"): searching hides the Beat 2 card while results load, then
+  // auto-advances straight to Beat 3 ("Step Inside a Paper") once search results have loaded.
+  const semanticSeqRef = useRef(runtime.librarySemanticSeq);
+  semanticSeqRef.current = runtime.librarySemanticSeq;
+
+  useEffect(() => {
+    if (!overlayVisible || step?.id !== "demo-2-search") {
+      setWaitingForSearchAdvance(false);
+      return;
+    }
+    let localTimer: number | null = null;
+    const unsub = subscribeGuideEvents((event, payload) => {
+      if (event !== "search-submitted") return;
+      const isSemantic = Boolean(
+        payload && typeof payload === "object" && "semantic" in payload && payload.semantic,
+      );
+      if (isSemantic) {
+        searchSubmitSeqRef.current = semanticSeqRef.current;
+        setWaitingForSearchAdvance(true);
+      } else {
+        // AI-paused local filter resolves synchronously; advance once the filtered list paints.
+        if (localTimer !== null) window.clearTimeout(localTimer);
+        localTimer = window.setTimeout(() => {
+          localTimer = null;
+          goToStep(DEMO_VIEWER_START_STEP - 1);
+        }, 90);
+      }
+    });
+    return () => {
+      unsub();
+      if (localTimer !== null) window.clearTimeout(localTimer);
+    };
+  }, [goToStep, overlayVisible, step?.id]);
+
+  useEffect(() => {
+    if (!waitingForSearchAdvance) return;
+    if (runtime.librarySemanticError) {
+      setWaitingForSearchAdvance(false);
+      return;
+    }
+    if (
+      runtime.librarySemanticSeq > searchSubmitSeqRef.current &&
+      runtime.librarySemanticShowing &&
+      !runtime.librarySemanticLoading
+    ) {
+      setWaitingForSearchAdvance(false);
+      goToStep(DEMO_VIEWER_START_STEP - 1);
+      return;
+    }
+    const safety = window.setTimeout(() => setWaitingForSearchAdvance(false), 8000);
+    return () => window.clearTimeout(safety);
+  }, [
+    goToStep,
+    runtime.librarySemanticError,
+    runtime.librarySemanticLoading,
+    runtime.librarySemanticSeq,
+    runtime.librarySemanticShowing,
+    waitingForSearchAdvance,
+  ]);
 
   const waitingForAutoPanelContent = Boolean(
     !isPhone &&
@@ -112,7 +205,18 @@ export default function GuideOverlay() {
         (step.autoPanel === "notes" &&
           (target.key !== "panel-notes" || !runtime.viewerNotesLoaded))),
   );
-  const cardPending = !minimized && (!workspaceReady || target.waitingForPrimary || waitingForAutoPanelContent);
+  const cardPending =
+    waitingForSearchAdvance ||
+    !workspaceReady ||
+    target.waitingForPrimary ||
+    waitingForAutoPanelContent;
+
+  // Enable position glide after the first visible paint on a route so the card never flies in from (0,0).
+  useEffect(() => {
+    if (!overlayVisible || cardPending || isPhone) return;
+    const id = window.requestAnimationFrame(() => setGlideEnabled(true));
+    return () => window.cancelAnimationFrame(id);
+  }, [cardPending, isPhone, overlayVisible]);
 
   // Expose the active step's inline target on <html> for scroll-locked inline CSS rings
   // (e.g. [1] citation & quote cards), keyed by target rather than step id so renumbering is safe.
@@ -127,9 +231,8 @@ export default function GuideOverlay() {
     };
   }, [cardPending, overlayVisible, step?.inlineTarget]);
 
-  // Reset per-step celebration & sepia toggle state only when switching steps (not when layout/avoidKey updates).
+  // Reset per-step local UI state only when switching steps (completedTasks persists across the tour).
   useEffect(() => {
-    setCelebration(null);
     setSepiaPreviewedFrom(null);
     setBodyExpanded(false);
   }, [step?.id, stepIndex]);
@@ -139,7 +242,7 @@ export default function GuideOverlay() {
     if (bodyExpanded) return;
     const el = bodyRef.current;
     setBodyClamped(Boolean(el && el.scrollHeight > el.clientHeight + 1));
-  }, [bodyExpanded, step?.body, cardPending, minimized, overlayVisible, phoneSheetOpen, isPhone, target.viewport.width]);
+  }, [bodyExpanded, step?.body, cardPending, overlayVisible, phoneSheetOpen, isPhone, target.viewport.width]);
 
   // Measure actual card height so viewport clamping is exact.
   useLayoutEffect(() => {
@@ -153,12 +256,15 @@ export default function GuideOverlay() {
           : { width: Math.round(rect.width), height: Math.round(rect.height) },
       );
     }
-  }, [stepKey, cardPending, celebration, sepiaPreviewedFrom, isPhone]);
+  }, [stepKey, cardPending, completedTasks.size, sepiaPreviewedFrom, isPhone]);
 
   // Auto-open the matching Viewer right panel once DocumentGate is ready (zero missed races!).
   useEffect(() => {
     if (!overlayVisible || !step?.autoPanel || isPhone || !onViewer || !runtime.viewerReady) return;
-    getGuideActions("viewer")?.openPanel(step.autoPanel);
+    const tab = step.autoPanel;
+    runGuideProgrammatic(() => {
+      getGuideActions("viewer")?.openPanel(tab);
+    });
   }, [overlayVisible, step?.autoPanel, isPhone, onViewer, runtime.viewerReady, step?.id, stepIndex]);
 
   // Phones: stepping on while the panel sheet is open shows the new beat's panel in the sheet, or
@@ -166,20 +272,38 @@ export default function GuideOverlay() {
   useEffect(() => {
     if (!overlayVisible || !phoneSheetOpenRef.current) return;
     const viewer = getGuideActions("viewer");
-    if (step?.autoPanel) viewer?.openPanel(step.autoPanel);
-    else viewer?.closePanel();
+    runGuideProgrammatic(() => {
+      if (step?.autoPanel) viewer?.openPanel(step.autoPanel);
+      else viewer?.closePanel();
+    });
   }, [overlayVisible, step?.autoPanel, step?.id, stepIndex]);
 
-  // Subscribe to reactive domain events for the active step.
+  // Subscribe to reactive domain events for both single-task steps and multi-item checklists.
+  // Completed task IDs persist in GuideContext for the duration of the tour.
   useEffect(() => {
-    if (!overlayVisible || !step?.reactTo) return;
-    const rule = step.reactTo;
+    if (!overlayVisible || !step) return;
+    const reactRules = step.reactTo
+      ? Array.isArray(step.reactTo)
+        ? step.reactTo
+        : [step.reactTo]
+      : [];
+    const checklistItems = step.checklist ?? [];
+    if (reactRules.length === 0 && checklistItems.length === 0) return;
+
     return subscribeGuideEvents((event, payload) => {
-      if (event !== rule.event) return;
-      if (rule.match && !rule.match(payload)) return;
-      setCelebration(rule.message);
+      for (const rule of reactRules) {
+        if (event !== rule.event) continue;
+        if (rule.match && !rule.match(payload)) continue;
+        markTaskCompleted(step.id);
+        break;
+      }
+      for (const item of checklistItems) {
+        if (event !== item.event) continue;
+        if (item.match && !item.match(payload)) continue;
+        markTaskCompleted(item.id);
+      }
     });
-  }, [overlayVisible, step?.reactTo, stepKey]);
+  }, [markTaskCompleted, overlayVisible, step, stepKey]);
 
   // Calm Escape handler: dismisses guide unless a Radix dialog/menu/popover is open or user is typing.
   useEffect(() => {
@@ -196,45 +320,97 @@ export default function GuideOverlay() {
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [dismissGuide, overlayVisible]);
 
+  const handleBack = useCallback(() => {
+    if (!step) return;
+    runGuideProgrammatic(() => {
+      if (step.id === "demo-3-open") {
+        getGuideActions("library")?.clearSearch();
+      } else if (step.id === "demo-2-search") {
+        const lib = getGuideActions("library");
+        lib?.clearSearch();
+        lib?.closeInspector();
+      } else if (step.id === "new-viewer-2-ai") {
+        getGuideActions("viewer")?.closePanel();
+      } else if (
+        (step.id === "demo-7-comfort" || step.id === "new-viewer-4-comfort") &&
+        sepiaPreviewedFrom !== null
+      ) {
+        getGuideActions("viewer")?.setTheme(sepiaPreviewedFrom);
+        setSepiaPreviewedFrom(null);
+      }
+    });
+    prevStep();
+  }, [prevStep, sepiaPreviewedFrom, step]);
+
   const handleAction = useCallback(
     async (action: GuideStepAction) => {
       switch (action.id) {
         case "demo-search": {
-          getGuideActions("library")?.runDemoSearch();
+          runGuideProgrammatic(() => {
+            getGuideActions("library")?.runDemoSearch();
+          });
           break;
         }
         case "open-flagship": {
-          getGuideActions("library")?.openFlagshipPaper();
+          runGuideProgrammatic(() => {
+            getGuideActions("library")?.openFlagshipPaper();
+          });
           break;
         }
         case "jump-reissue": {
-          getGuideActions("viewer")?.openFlagshipDemoPaper?.();
+          runGuideProgrammatic(() => {
+            getGuideActions("viewer")?.openFlagshipDemoPaper?.();
+          });
           break;
         }
         case "toggle-sepia": {
           const viewer = getGuideActions("viewer");
           if (!viewer) return;
-          if (sepiaPreviewedFrom !== null) {
-            const restore = sepiaPreviewedFrom === "sepia" ? "light" : sepiaPreviewedFrom;
-            viewer.setTheme(restore);
-            setSepiaPreviewedFrom(null);
-          } else {
-            const current = viewer.getTheme();
-            setSepiaPreviewedFrom(current);
-            viewer.setTheme(current === "sepia" ? "light" : "sepia");
-          }
+          runGuideProgrammatic(() => {
+            if (sepiaPreviewedFrom !== null) {
+              const restore = sepiaPreviewedFrom === "sepia" ? "light" : sepiaPreviewedFrom;
+              viewer.setTheme(restore);
+              setSepiaPreviewedFrom(null);
+            } else {
+              const current = viewer.getTheme();
+              setSepiaPreviewedFrom(current);
+              viewer.setTheme(current === "sepia" ? "light" : "sepia");
+            }
+          });
+          break;
+        }
+        case "toggle-focus": {
+          const viewer = getGuideActions("viewer");
+          if (!viewer) return;
+          runGuideProgrammatic(() => {
+            viewer.setFocusMode(!viewer.getFocusMode());
+          });
+          break;
+        }
+        case "open-export": {
+          const viewer = getGuideActions("viewer");
+          if (!viewer) return;
+          runGuideProgrammatic(() => {
+            viewer.openExportDialog();
+          });
           break;
         }
         case "open-panel-ai": {
-          getGuideActions("viewer")?.openPanel("ai");
+          runGuideProgrammatic(() => {
+            getGuideActions("viewer")?.openPanel("ai");
+          });
           break;
         }
         case "open-panel-annotations": {
-          getGuideActions("viewer")?.openPanel("annotations");
+          runGuideProgrammatic(() => {
+            getGuideActions("viewer")?.openPanel("annotations");
+          });
           break;
         }
         case "open-panel-notes": {
-          getGuideActions("viewer")?.openPanel("notes");
+          runGuideProgrammatic(() => {
+            getGuideActions("viewer")?.openPanel("notes");
+          });
           break;
         }
         case "sign-in-own": {
@@ -255,14 +431,28 @@ export default function GuideOverlay() {
   );
 
   if (!overlayVisible || !activeTrack || !step) {
-    return offer ? (
-      <GuideOfferPrompt
-        track={offer.track}
-        onViewer={onViewer}
-        onAccept={acceptOffer}
-        onDecline={declineOffer}
-      />
-    ) : null;
+    if (offer) {
+      return (
+        <GuideOfferPrompt
+          track={offer.track}
+          onViewer={onViewer}
+          onAccept={acceptOffer}
+          onDecline={declineOffer}
+        />
+      );
+    }
+    if (pauseNotice) {
+      return (
+        <GuidePauseCallout
+          key={pauseNotice.id}
+          notice={pauseNotice}
+          canResume={onLibrary || onViewer}
+          onResume={resumeFromPause}
+          onDismiss={clearPauseNotice}
+        />
+      );
+    }
+    return null;
   }
 
   // On phone, if a Viewer beat targets a panel that wasn't auto-opened, offer a 1-tap button to open it.
@@ -330,21 +520,32 @@ export default function GuideOverlay() {
   };
 
   const sepiaActive =
-    effectiveAction?.id === "toggle-sepia" &&
-    (sepiaPreviewedFrom !== null || runtime.viewerTheme === "sepia");
+    sepiaPreviewedFrom !== null || runtime.viewerTheme === "sepia";
+  const focusActive = runtime.viewerFocusMode;
   const actionLabel =
     effectiveAction?.id === "toggle-sepia" && sepiaActive
       ? effectiveAction.activeLabel || "Switch back"
       : effectiveAction?.label;
 
-  // Wait cleanly until the underlying workspace & auto-opened panel content are loaded
+  // Resolve persistent single-task celebration message if this beat's task was already completed.
+  const firstReactRule = step.reactTo
+    ? Array.isArray(step.reactTo)
+      ? step.reactTo[0]
+      : step.reactTo
+    : undefined;
+  const celebration =
+    firstReactRule && completedTasks.has(step.id) ? firstReactRule.message : null;
+
+  // Wait cleanly until the underlying workspace, search results, or auto-opened panel content are loaded
   // so the card and spotlight appear once in their final spot instead of jumping while things load.
   if (cardPending) {
     return null;
   }
 
   const stepNumber = stepIndex - chapterSteps.start + 1;
+  const progressPct = Math.round((stepNumber / Math.max(1, chapterSteps.count)) * 100);
   const nextButtonLabel = step.nextLabel ?? (isFinalStep ? "Done" : "Next");
+  const showNextArrow = !isFinalStep;
 
   // Phones with the panel sheet open: the sheet covers the page and its backdrop sits above the
   // card, so the tour shrinks to a slim bar in the strip above the sheet (Next and close only).
@@ -357,7 +558,10 @@ export default function GuideOverlay() {
         data-guide-track={activeTrack}
         data-guide-step={step.id}
         data-guide-dock="sheet"
-        className="fixed inset-x-2 top-[max(0.5rem,env(safe-area-inset-top))] z-[1080] flex items-center gap-2 rounded-full border border-border bg-popover py-1 pr-1 pl-3 text-popover-foreground shadow-lg animate-in fade-in-0 duration-150 motion-reduce:animate-none"
+        className={cn(
+          "fixed inset-x-2 top-[max(0.5rem,env(safe-area-inset-top))] z-[1080] flex items-center gap-2 rounded-full py-1 pr-1 pl-3 animate-in fade-in-0 duration-150 motion-reduce:animate-none",
+          CARD_SURFACE_CLASS,
+        )}
       >
         <Compass className="size-3.5 shrink-0 text-primary" aria-hidden />
         <p className="min-w-0 flex-1 truncate text-[13px]">
@@ -379,10 +583,10 @@ export default function GuideOverlay() {
           size="sm"
           data-testid="guide-next"
           onClick={nextStep}
-          className="h-9 shrink-0 gap-1 rounded-full px-3.5 text-[13px]"
+          className={cn("h-9 shrink-0 gap-1 rounded-full px-3.5 text-[13px]", PRIMARY_INK_BTN_CLASS)}
         >
           <span>{nextButtonLabel}</span>
-          {!step.nextLabel && !isFinalStep && <ArrowRight className="size-3.5" aria-hidden />}
+          {showNextArrow && <ArrowRight className="size-3.5" aria-hidden />}
         </Button>
         <Button
           type="button"
@@ -398,96 +602,129 @@ export default function GuideOverlay() {
     );
   }
 
-  if (minimized) {
-    return (
-      <section
-        role="region"
-        aria-label="Interactive guide"
-        data-testid="guide-card"
-        data-guide-track={activeTrack}
-        data-guide-step={step.id}
-        data-guide-minimized="true"
-        className={cn(
-          "fixed z-[1050] flex items-center gap-2 rounded-full border border-border bg-popover py-1.5 pr-1.5 pl-3 text-popover-foreground shadow-lg animate-in fade-in-0 duration-150 motion-reduce:animate-none",
-          onViewer
-            ? "bottom-[max(4.5rem,env(safe-area-inset-bottom))] left-4"
-            : "right-4 bottom-[max(1rem,env(safe-area-inset-bottom))]",
-        )}
-      >
-        <button
-          type="button"
-          onClick={() => setMinimized(false)}
-          aria-label="Expand guide"
-          className="inline-flex max-w-[220px] items-center gap-2 text-left text-xs font-medium text-foreground transition-colors hover:text-primary"
-        >
-          <Compass className="size-3.5 shrink-0 text-primary" aria-hidden />
-          <span className="truncate">{step.title}</span>
-          <span className="shrink-0 tabular-nums text-muted-foreground">
-            {stepIndex - chapterSteps.start + 1}/{chapterSteps.count}
-          </span>
-          <ChevronUp className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-        </button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          aria-label="Dismiss guide"
-          onClick={() => dismissGuide()}
-          className="size-6 rounded-full text-muted-foreground hover:text-foreground"
-        >
-          <X className="size-3.5" aria-hidden />
-        </Button>
-      </section>
-    );
-  }
-
-  // Non-blocking soft spotlight ring — fades cleanly in place (zero diagonal morphing, zero scroll listeners)
+  // Non-blocking soft breathing spotlight ring (zero dark scrim, zero scroll listeners)
+  const isCompactTarget = Boolean(
+    target.rect && target.rect.width < 560 && target.rect.height < 120,
+  );
   const spotlight = target.rect ? (
     <div
       key={target.key ?? "spotlight"}
       aria-hidden="true"
       data-testid="guide-spotlight"
       data-guide-target={target.key ?? undefined}
-      className="pointer-events-none fixed z-[1040] rounded-lg ring-2 ring-primary/85 shadow-[0_0_0_5px_color-mix(in_oklch,var(--primary)_16%,transparent)] animate-in fade-in-0 duration-150 motion-reduce:animate-none"
+      className="pp-guide-spotlight pointer-events-none fixed z-[1040] rounded-xl ring-2 ring-primary/85 animate-in fade-in-0 duration-150 motion-reduce:animate-none"
       style={{
         top: Math.max(2, target.rect.top - 4),
         left: Math.max(2, target.rect.left - 4),
         width: target.rect.width + 8,
         height: target.rect.height + 8,
       }}
-    />
-  ) : null;
-
-  const progressDots = (
-    <div className="flex items-center gap-1.5" aria-label={`Step ${stepNumber} of ${chapterSteps.count}`}>
-      {Array.from({ length: chapterSteps.count }).map((_, i) => {
-        const absoluteIdx = chapterSteps.start + i;
-        const current = absoluteIdx === stepIndex;
-        const completed = absoluteIdx < stepIndex;
-        return (
-          <span
-            key={absoluteIdx}
-            aria-hidden="true"
-            className={cn(
-              "h-1.5 rounded-full transition-all duration-200",
-              current ? "w-4 bg-primary" : completed ? "w-1.5 bg-primary/45" : "w-1.5 bg-muted-foreground/30",
-            )}
-          />
-        );
-      })}
-    </div>
-  );
-
-  const celebrationBadge = celebration ? (
-    <div
-      role="status"
-      data-testid="guide-celebration"
-      className="mt-2.5 flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-300"
     >
-      <CheckCircle2 className="size-3.5 shrink-0" aria-hidden />
-      <span>{celebration}</span>
+      {isCompactTarget && (
+        <span className="absolute -top-1 -right-1 flex size-2.5">
+          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-primary/60 motion-reduce:hidden" />
+          <span className="relative inline-flex size-2.5 rounded-full bg-primary ring-2 ring-background" />
+        </span>
+      )}
     </div>
   ) : null;
+
+  // Stacked interactive checklist (e.g. Comfort beat: Sepia, Focus mode, Export PDF).
+  // Every row starts calm muted/grey, has a 1-click shortcut, and flips independently to green
+  // once tried — staying green for the rest of the tour even after toggling back off.
+  const checklistBlock =
+    step.checklist && step.checklist.length > 0 ? (
+      <div
+        data-testid="guide-checklist"
+        className="mt-2.5 space-y-1.5"
+        role="group"
+        aria-label="Try these features"
+      >
+        {step.checklist.map((item: GuideChecklistItem) => {
+          const done = completedTasks.has(item.id);
+          const isActiveToggle =
+            (item.action?.id === "toggle-sepia" && sepiaActive) ||
+            (item.action?.id === "toggle-focus" && focusActive);
+          const pillLabel =
+            item.action && isActiveToggle && item.action.activeLabel
+              ? item.action.activeLabel
+              : item.action?.label;
+
+          return (
+            <button
+              key={item.id}
+              type="button"
+              data-testid={item.action ? `guide-action-${item.action.id}` : `guide-task-${item.id}`}
+              data-guide-task={item.id}
+              data-completed={done ? "true" : "false"}
+              onClick={() => {
+                if (item.action) void handleAction(item.action);
+              }}
+              className={cn(
+                "flex w-full items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 text-left text-xs transition-colors",
+                done
+                  ? "border-emerald-500/35 bg-emerald-500/10 font-medium text-emerald-700 hover:bg-emerald-500/15 dark:text-emerald-300"
+                  : "border-border/80 bg-muted/45 text-muted-foreground hover:border-border hover:bg-muted/75 hover:text-foreground",
+              )}
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                {done ? (
+                  <CheckCircle2 className="size-3.5 shrink-0" aria-hidden />
+                ) : (
+                  <span className="relative flex size-2 shrink-0" aria-hidden>
+                    <span className="relative inline-flex size-2 rounded-full bg-muted-foreground/55" />
+                  </span>
+                )}
+                <span className="truncate">{done ? item.doneLabel : item.label}</span>
+                {item.shortcutHint && !done && (
+                  <kbd className="hidden rounded border border-border/80 bg-background/80 px-1 py-px font-mono text-[10px] font-medium text-muted-foreground md:inline-flex">
+                    {item.shortcutHint}
+                  </kbd>
+                )}
+              </span>
+
+              {pillLabel && (
+                <span
+                  className={cn(
+                    "shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-medium transition-colors",
+                    done
+                      ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-200"
+                      : "bg-background/85 text-foreground shadow-2xs ring-1 ring-border/70",
+                  )}
+                >
+                  {pillLabel}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+    ) : null;
+
+  // Unified interactive "Try it" prompt that morphs in place into emerald success feedback (zero layout jump)
+  const interactiveFeedback = checklistBlock
+    ? null
+    : celebration ? (
+      <div
+        role="status"
+        data-testid="guide-celebration"
+        className="mt-2.5 flex items-center gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-medium text-emerald-700 transition-colors dark:text-emerald-300"
+      >
+        <CheckCircle2 className="size-3.5 shrink-0" aria-hidden />
+        <span>{celebration}</span>
+      </div>
+    ) : step.tryHint ? (
+      <div
+        data-testid="guide-try-hint"
+        className="mt-2.5 flex items-center gap-2 rounded-xl border border-border/80 bg-muted/45 px-2.5 py-1.5 text-xs text-muted-foreground"
+      >
+        <span className="relative flex size-2 shrink-0" aria-hidden>
+          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-primary/45 motion-reduce:hidden" />
+          <span className="relative inline-flex size-2 rounded-full bg-primary" />
+        </span>
+        <span>{step.tryHint}</span>
+      </div>
+    ) : null;
 
   const isPhoneDock = position.mode === "phone-dock";
 
@@ -516,7 +753,7 @@ export default function GuideOverlay() {
       disabled={signingOut}
       data-testid={`guide-action-${step.secondaryAction.id}`}
       onClick={() => void handleAction(step.secondaryAction!)}
-      className={cn("w-full justify-center gap-1.5 text-xs", isPhoneDock ? "h-9" : "h-8")}
+      className={cn("w-full justify-center gap-1.5 rounded-lg text-xs", isPhoneDock ? "h-9" : "h-8")}
     >
       {actionIcon(step.secondaryAction.id)}
       <span>{signingOut ? "Signing out…" : step.secondaryAction.label}</span>
@@ -539,7 +776,8 @@ export default function GuideOverlay() {
           data-guide-step={step.id}
           data-guide-dock={dockTop ? "top" : "bottom"}
           className={cn(
-            "fixed inset-x-2 z-[1050] rounded-2xl border border-border bg-popover px-3.5 pt-2.5 pb-2.5 text-popover-foreground shadow-xl animate-in fade-in-0 duration-150 motion-reduce:animate-none",
+            "fixed inset-x-2 z-[1050] overflow-hidden rounded-2xl animate-in fade-in-0 duration-150 motion-reduce:animate-none",
+            CARD_SURFACE_CLASS,
             bodyExpanded && "max-h-[60dvh] overflow-y-auto",
             !dockTop &&
               (onViewer
@@ -548,72 +786,81 @@ export default function GuideOverlay() {
           )}
           style={dockTop ? { top: position.top } : undefined}
         >
-          <div className="flex items-start gap-2">
-            <div className="min-w-0 flex-1 pt-0.5">
-              <p className="flex items-center gap-1 text-[11px] font-medium text-primary">
-                <Compass className="size-3 shrink-0" aria-hidden />
-                <span className="tabular-nums">
-                  Tour · {stepNumber} of {chapterSteps.count}
-                </span>
-              </p>
-              <h3 className="mt-0.5 font-serif text-[15px] font-medium leading-snug tracking-[-0.01em] text-foreground">
-                {step.title}
-              </h3>
-            </div>
-            <div className="-mr-2 -mt-1 flex shrink-0 items-center">
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label="Minimize guide"
-                onClick={() => setMinimized(true)}
-                className="size-9 text-muted-foreground hover:text-foreground"
-              >
-                <Minus className="size-4" aria-hidden />
-              </Button>
+          {/* Edge-to-edge top progress bar */}
+          <div
+            className="h-[2.5px] w-full bg-muted/80"
+            aria-label={`Step ${stepNumber} of ${chapterSteps.count}`}
+          >
+            <div
+              className="h-full bg-primary transition-[width] duration-300 ease-out motion-reduce:transition-none"
+              style={{ width: `${progressPct}%` }}
+            />
+          </div>
+
+          <div className="px-3.5 pt-2.5 pb-2.5">
+            <div className="flex items-start gap-2">
+              <div className="min-w-0 flex-1 pt-0.5">
+                <p className="flex items-center gap-1 text-[11px] font-medium text-primary">
+                  <Compass className="size-3 shrink-0" aria-hidden />
+                  <span className="tabular-nums">
+                    Tour · {stepNumber} of {chapterSteps.count}
+                  </span>
+                </p>
+                <h3 className="mt-0.5 font-serif text-[15px] font-medium leading-snug tracking-[-0.01em] text-foreground">
+                  {step.title}
+                </h3>
+              </div>
               <Button
                 type="button"
                 variant="ghost"
                 size="icon-sm"
                 aria-label="Dismiss guide"
                 onClick={() => dismissGuide()}
-                className="size-9 text-muted-foreground hover:text-foreground"
+                className="-mr-2 -mt-1 size-9 shrink-0 rounded-full text-muted-foreground hover:text-foreground"
               >
                 <X className="size-4" aria-hidden />
               </Button>
             </div>
-          </div>
 
-          <p
-            ref={bodyRef}
-            data-testid="guide-body"
-            className={cn(
-              "mt-1 text-[13px] leading-relaxed text-muted-foreground",
-              !bodyExpanded && "line-clamp-2",
-            )}
-          >
-            {step.body}
-          </p>
-          {bodyClamped && (
-            <button
-              type="button"
-              aria-expanded={bodyExpanded}
-              data-testid="guide-more"
-              onClick={() => setBodyExpanded((v) => !v)}
-              className="-my-1 py-1 text-xs font-medium text-primary"
+            <p
+              ref={bodyRef}
+              data-testid="guide-body"
+              className={cn(
+                "mt-1 text-[13px] leading-relaxed text-muted-foreground",
+                !bodyExpanded && "line-clamp-2",
+              )}
             >
-              {bodyExpanded ? "Less" : "More"}
-            </button>
-          )}
+              {step.body}
+            </p>
+            {bodyClamped && (
+              <button
+                type="button"
+                aria-expanded={bodyExpanded}
+                data-testid="guide-more"
+                onClick={() => setBodyExpanded((v) => !v)}
+                className="-my-1 py-1 text-xs font-medium text-primary"
+              >
+                {bodyExpanded ? "Less" : "More"}
+              </button>
+            )}
 
-          {celebrationBadge}
+            {checklistBlock}
 
-          {actionChip && <div className="mt-2">{actionChip}</div>}
-          {secondaryButton && <div className="mt-2">{secondaryButton}</div>}
+            {!checklistBlock && celebration && (
+              <div
+                role="status"
+                data-testid="guide-celebration"
+                className="mt-2 flex items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-300"
+              >
+                <CheckCircle2 className="size-3.5 shrink-0" aria-hidden />
+                <span>{celebration}</span>
+              </div>
+            )}
 
-          <div className="mt-2.5 flex items-center justify-between gap-2">
-            {progressDots}
-            <div className="flex items-center gap-1.5">
+            {actionChip && <div className="mt-2">{actionChip}</div>}
+            {secondaryButton && <div className="mt-2">{secondaryButton}</div>}
+
+            <div className="mt-2.5 flex items-center justify-end gap-1.5">
               {canGoBack && (
                 <Button
                   type="button"
@@ -621,8 +868,8 @@ export default function GuideOverlay() {
                   size="icon-sm"
                   aria-label="Back"
                   data-testid="guide-back"
-                  onClick={prevStep}
-                  className="size-9"
+                  onClick={handleBack}
+                  className="size-9 rounded-lg"
                 >
                   <ArrowLeft className="size-4" aria-hidden />
                 </Button>
@@ -633,10 +880,10 @@ export default function GuideOverlay() {
                 size="sm"
                 data-testid="guide-next"
                 onClick={nextStep}
-                className="h-9 gap-1 px-3.5 text-[13px]"
+                className={cn("h-9 gap-1 rounded-lg px-3.5 text-[13px]", PRIMARY_INK_BTN_CLASS)}
               >
                 <span>{nextButtonLabel}</span>
-                {!step.nextLabel && !isFinalStep && <ArrowRight className="size-3.5" aria-hidden />}
+                {showNextArrow && <ArrowRight className="size-3.5" aria-hidden />}
               </Button>
             </div>
           </div>
@@ -644,6 +891,11 @@ export default function GuideOverlay() {
       </>
     );
   }
+
+  // Short readable chapter label for desktop/tablet editorial header
+  const chapterLabel = step.chapter.includes("·")
+    ? step.chapter.split("·").slice(1).join("·").trim()
+    : step.chapter;
 
   return (
     <>
@@ -657,28 +909,33 @@ export default function GuideOverlay() {
         data-testid="guide-card"
         data-guide-track={activeTrack}
         data-guide-step={step.id}
-        className="fixed z-[1050] w-[344px] max-w-[calc(100vw-2rem)] rounded-xl border border-border bg-popover p-4 text-popover-foreground shadow-xl animate-in fade-in-0 duration-150 motion-reduce:animate-none"
+        className={cn(
+          "fixed z-[1050] w-[348px] max-w-[calc(100vw-2rem)] rounded-2xl animate-in fade-in-0 duration-150 motion-reduce:animate-none",
+          CARD_SURFACE_CLASS,
+          glideEnabled && "transition-[top,left] duration-200 ease-out motion-reduce:transition-none",
+        )}
         style={{ top: position.top, left: position.left }}
       >
-        {/* Top row: chapter pill + minimize & close buttons */}
-        <div className="flex items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
-            <Compass className="size-3 shrink-0" aria-hidden />
-            <span className="truncate">{step.chapter}</span>
-          </span>
+        {/* Directional pointer caret when anchored to a target */}
+        {position.mode === "anchored" && position.side && position.caretOffset !== undefined && (
+          <GuideCaret side={position.side} offset={position.caretOffset} />
+        )}
 
-          <div className="-mr-1 flex shrink-0 items-center gap-0.5">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label="Minimize guide"
-              title="Minimize"
-              onClick={() => setMinimized(true)}
-              className="size-7 text-muted-foreground hover:text-foreground"
-            >
-              <Minus className="size-3.5" aria-hidden />
-            </Button>
+        {/* Inner wrapper keeps content crisp without colliding with outer directional carets */}
+        <div className="p-4 pt-3.5">
+          {/* Header: quiet editorial kicker + step counter + single close button */}
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-1.5 text-[11px] font-medium tracking-[0.02em] text-muted-foreground">
+              <Compass className="size-3.5 shrink-0 text-primary" aria-hidden />
+              <span className="truncate uppercase">{chapterLabel}</span>
+              <span aria-hidden className="text-border">
+                ·
+              </span>
+              <span className="shrink-0 tabular-nums text-foreground/75">
+                {stepNumber} / {chapterSteps.count}
+              </span>
+            </div>
+
             <Button
               type="button"
               variant="ghost"
@@ -686,69 +943,340 @@ export default function GuideOverlay() {
               aria-label="Dismiss guide"
               title="Dismiss"
               onClick={() => dismissGuide()}
-              className="size-7 text-muted-foreground hover:text-foreground"
+              className="-mr-1.5 size-7 shrink-0 rounded-full text-muted-foreground hover:text-foreground"
             >
               <X className="size-3.5" aria-hidden />
             </Button>
           </div>
-        </div>
 
-        {/* Title & editorial copy */}
-        <h3 className="mt-2 font-serif text-[1.0625rem] font-medium leading-snug tracking-[-0.01em] text-foreground">
-          {step.title}
-        </h3>
-        <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">{step.body}</p>
+          {/* Inset hairline progress bar (keeps all 4 outer borders crisp for directional carets) */}
+          <div
+            className="mt-2 h-[2px] w-full overflow-hidden rounded-full bg-muted/85"
+            aria-label={`Step ${stepNumber} of ${chapterSteps.count}`}
+          >
+            <div
+              className="h-full rounded-full bg-foreground/80 transition-[width] duration-300 ease-out dark:bg-primary motion-reduce:transition-none"
+              style={{ width: `${progressPct}%` }}
+            />
+          </div>
 
-        {celebrationBadge}
-        {actionChip && <div className="mt-3">{actionChip}</div>}
-        {secondaryButton && <div className="mt-3">{secondaryButton}</div>}
+          {/* Step content with subtle per-step micro-transition */}
+          <div
+            key={step.id}
+            className="animate-in fade-in-0 slide-in-from-bottom-1 duration-150 motion-reduce:animate-none"
+          >
+            <h3 className="mt-3 font-serif text-[1.125rem] font-medium leading-[1.25] tracking-[-0.015em] text-foreground">
+              {step.title}
+            </h3>
+            <p className="mt-1.5 text-[13px] leading-[1.55] text-muted-foreground">{step.body}</p>
 
-        {/* Footer: progress dots + Skip / Back / Next */}
-        <div className="mt-3.5 flex items-center justify-between gap-2 border-t border-border/70 pt-3">
-          {progressDots}
+            {checklistBlock}
+            {interactiveFeedback}
+            {actionChip && <div className="mt-3">{actionChip}</div>}
+            {secondaryButton && <div className="mt-3">{secondaryButton}</div>}
+          </div>
 
-          <div className="flex items-center gap-1.5">
-            {!isFinalStep && (
+          {/* Balanced footer: Skip on left, Back + Editorial Ink Next on right */}
+          <div className="mt-4 flex items-center justify-between gap-2 border-t border-border/65 pt-3">
+            <div>
+              {!isFinalStep && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => dismissGuide()}
+                  className="-ml-2 h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+                >
+                  Skip
+                </Button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              {canGoBack && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  data-testid="guide-back"
+                  onClick={handleBack}
+                  className="h-7.5 gap-1 rounded-lg px-2.5 text-xs"
+                >
+                  <ArrowLeft className="size-3" aria-hidden />
+                  Back
+                </Button>
+              )}
+
               <Button
                 type="button"
-                variant="ghost"
+                variant="default"
                 size="sm"
-                onClick={() => dismissGuide()}
-                className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+                data-testid="guide-next"
+                onClick={nextStep}
+                className={cn("h-7.5 gap-1 rounded-lg px-3 text-xs", PRIMARY_INK_BTN_CLASS)}
               >
-                Skip
+                <span>{nextButtonLabel}</span>
+                {showNextArrow && <ArrowRight className="size-3" aria-hidden />}
               </Button>
-            )}
-
-            {canGoBack && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                data-testid="guide-back"
-                onClick={prevStep}
-                className="h-7 gap-1 px-2 text-xs"
-              >
-                <ArrowLeft className="size-3" aria-hidden />
-                Back
-              </Button>
-            )}
-
-            <Button
-              type="button"
-              variant="default"
-              size="sm"
-              data-testid="guide-next"
-              onClick={nextStep}
-              className="h-7 gap-1 px-2.5 text-xs"
-            >
-              <span>{nextButtonLabel}</span>
-              {!step.nextLabel && !isFinalStep && <ArrowRight className="size-3" aria-hidden />}
-            </Button>
+            </div>
           </div>
         </div>
       </section>
     </>
+  );
+}
+
+/** Small rotated square pointer caret connecting an anchored guide card to its spotlighted target. */
+function GuideCaret({
+  side,
+  offset,
+}: {
+  side: "top" | "bottom" | "left" | "right";
+  offset: number;
+}) {
+  if (side === "bottom") {
+    return (
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute -top-[5px] size-2.5 -translate-x-1/2 rotate-45 border-t border-l border-border/85 bg-popover"
+        style={{ left: offset }}
+      />
+    );
+  }
+  if (side === "top") {
+    return (
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute -bottom-[5px] size-2.5 -translate-x-1/2 rotate-45 border-r border-b border-border/85 bg-popover"
+        style={{ left: offset }}
+      />
+    );
+  }
+  if (side === "left") {
+    return (
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute -right-[5px] size-2.5 -translate-y-1/2 rotate-45 border-t border-r border-border/85 bg-popover"
+        style={{ top: offset }}
+      />
+    );
+  }
+  return (
+    <span
+      aria-hidden="true"
+      className="pointer-events-none absolute -left-[5px] size-2.5 -translate-y-1/2 rotate-45 border-b border-l border-border/85 bg-popover"
+      style={{ top: offset }}
+    />
+  );
+}
+
+interface PauseAnchorBox {
+  kind: "help" | "help-phone" | "floating";
+  top: number;
+  left: number;
+  caretLeft?: number;
+}
+
+const PAUSE_CALLOUT_WIDTH = 304;
+
+function measurePauseAnchor(): PauseAnchorBox | null {
+  const candidates: Array<{ selector: string; kind: "help" | "help-phone" }> = [
+    { selector: '[data-guide-anchor="help"]', kind: "help" },
+    { selector: '[data-guide-anchor="help-phone"]', kind: "help-phone" },
+  ];
+  const vw = window.innerWidth;
+  const width = Math.min(PAUSE_CALLOUT_WIDTH, vw - 24);
+  for (const c of candidates) {
+    const el = document.querySelector(c.selector);
+    if (!el) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) continue;
+    const centerX = r.left + r.width / 2;
+    const left = Math.max(12, Math.min(vw - 12 - width, Math.round(r.right - width)));
+    const caretLeft = Math.max(18, Math.min(width - 18, Math.round(centerX - left)));
+    return {
+      kind: c.kind,
+      top: Math.round(r.bottom + 10),
+      left,
+      caretLeft,
+    };
+  }
+  return null;
+}
+
+/**
+ * Compact editorial callout anchored directly beneath the active page's `?` Help button
+ * (or phone menu button) whenever the tour is paused manually or auto-skipped off-script.
+ * Briefly highlights the `?` icon so the user immediately learns where to restart or resume.
+ */
+function GuidePauseCallout({
+  notice,
+  canResume,
+  onResume,
+  onDismiss,
+}: {
+  notice: GuidePauseNotice;
+  canResume: boolean;
+  onResume: () => void;
+  onDismiss: () => void;
+}) {
+  const [anchor, setAnchor] = useState<PauseAnchorBox | null>(() =>
+    typeof window !== "undefined" ? measurePauseAnchor() : null,
+  );
+  const [ready, setReady] = useState<boolean>(() => Boolean(anchor) || !notice.crossedToViewer);
+  const [hoverPaused, setHoverPaused] = useState(false);
+
+  // Measure the ? help anchor; when transitioning straight into the Viewer, wait briefly for TopBar.
+  useEffect(() => {
+    const sync = () => {
+      const measured = measurePauseAnchor();
+      if (measured) {
+        setAnchor(measured);
+        setReady(true);
+        return true;
+      }
+      return false;
+    };
+
+    if (sync()) {
+      const onResize = () => {
+        const next = measurePauseAnchor();
+        if (next) setAnchor(next);
+      };
+      window.addEventListener("resize", onResize);
+      return () => window.removeEventListener("resize", onResize);
+    }
+
+    let observer: MutationObserver | null = null;
+    if (typeof MutationObserver !== "undefined") {
+      observer = new MutationObserver(() => {
+        if (sync()) {
+          observer?.disconnect();
+          observer = null;
+        }
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    }
+    const fallbackTimer = window.setTimeout(() => {
+      observer?.disconnect();
+      observer = null;
+      if (!sync()) {
+        setAnchor({
+          kind: "floating",
+          top: 60,
+          left: Math.max(12, window.innerWidth - 12 - Math.min(PAUSE_CALLOUT_WIDTH, window.innerWidth - 24)),
+        });
+        setReady(true);
+      }
+    }, notice.crossedToViewer ? 1600 : 120);
+
+    const onResize = () => {
+      const next = measurePauseAnchor();
+      if (next) setAnchor(next);
+    };
+    window.addEventListener("resize", onResize);
+
+    return () => {
+      window.removeEventListener("resize", onResize);
+      observer?.disconnect();
+      window.clearTimeout(fallbackTimer);
+    };
+  }, [notice.crossedToViewer, notice.id]);
+
+  // Brief visual pulse on the ? button itself once the anchored callout appears.
+  useEffect(() => {
+    if (!ready || !anchor || anchor.kind === "floating") return;
+    document.documentElement.dataset.guideHelpPulse = "true";
+    const t = window.setTimeout(() => {
+      delete document.documentElement.dataset.guideHelpPulse;
+    }, 1500);
+    return () => {
+      window.clearTimeout(t);
+      delete document.documentElement.dataset.guideHelpPulse;
+    };
+  }, [anchor, notice.id, ready]);
+
+  // Auto-dismiss calmly after a few seconds (pauses while hovered or focused).
+  useEffect(() => {
+    if (!ready || hoverPaused) return;
+    const t = window.setTimeout(onDismiss, PAUSE_CALLOUT_DURATION_MS);
+    return () => window.clearTimeout(t);
+  }, [hoverPaused, notice.id, onDismiss, ready]);
+
+  if (!ready || !anchor) return null;
+
+  const subtitle =
+    anchor.kind === "floating"
+      ? "Restart anytime from ? in the library."
+      : notice.crossedToViewer
+        ? "Continue the reader tour anytime here."
+        : anchor.kind === "help-phone"
+          ? "Resume or restart anytime from this menu."
+          : "Resume or restart anytime here.";
+
+  return (
+    <section
+      role="status"
+      aria-live="polite"
+      aria-label="Guide paused"
+      data-testid="guide-pause-notice"
+      data-guide-pause-reason={notice.reason}
+      data-guide-pause-anchor={anchor.kind}
+      onMouseEnter={() => setHoverPaused(true)}
+      onMouseLeave={() => setHoverPaused(false)}
+      onFocus={() => setHoverPaused(true)}
+      onBlur={() => setHoverPaused(false)}
+      className={cn(
+        "fixed z-[1060] w-[304px] max-w-[calc(100vw-1.5rem)] rounded-2xl px-3.5 py-2.5 animate-in fade-in-0 slide-in-from-top-1 duration-150 motion-reduce:animate-none",
+        CARD_SURFACE_CLASS,
+      )}
+      style={{ top: anchor.top, left: anchor.left }}
+    >
+      {anchor.caretLeft !== undefined && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-[5px] size-2.5 -translate-x-1/2 rotate-45 border-t border-l border-border/85 bg-popover"
+          style={{ left: anchor.caretLeft }}
+        />
+      )}
+      <div className="flex items-center gap-2.5">
+        <span
+          aria-hidden
+          className="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary"
+        >
+          <Compass className="size-3.5" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="text-xs font-semibold leading-tight text-foreground">Tour paused</p>
+          <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">{subtitle}</p>
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          {canResume && (
+            <Button
+              type="button"
+              size="sm"
+              data-testid="guide-pause-resume"
+              onClick={onResume}
+              className={cn("h-7 gap-1 rounded-lg px-2.5 text-xs", PRIMARY_INK_BTN_CLASS)}
+            >
+              <RotateCcw className="size-3" aria-hidden />
+              <span>Resume</span>
+            </Button>
+          )}
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label="Close pause notice"
+            data-testid="guide-pause-close"
+            onClick={onDismiss}
+            className="-mr-1 size-7 rounded-full text-muted-foreground hover:text-foreground"
+          >
+            <X className="size-3.5" aria-hidden />
+          </Button>
+        </div>
+      </div>
+    </section>
   );
 }
 
@@ -781,7 +1309,8 @@ function GuideOfferPrompt({
       data-testid="guide-offer"
       data-guide-track={track}
       className={cn(
-        "fixed inset-x-3 z-[1050] flex items-center gap-2 rounded-full border border-border bg-popover py-1.5 pr-1.5 pl-3.5 text-popover-foreground shadow-lg animate-in fade-in-0 slide-in-from-bottom-2 duration-200 motion-reduce:animate-none",
+        "fixed inset-x-3 z-[1050] flex items-center gap-2 rounded-full py-1.5 pr-1.5 pl-3.5 animate-in fade-in-0 slide-in-from-bottom-2 duration-200 motion-reduce:animate-none",
+        CARD_SURFACE_CLASS,
         onViewer
           ? "bottom-[calc(4.5rem+env(safe-area-inset-bottom))]"
           : "bottom-[max(0.75rem,env(safe-area-inset-bottom))]",
@@ -797,7 +1326,7 @@ function GuideOfferPrompt({
         size="sm"
         data-testid="guide-offer-start"
         onClick={onAccept}
-        className="h-9 shrink-0 rounded-full px-4 text-[13px]"
+        className={cn("h-9 shrink-0 rounded-full px-4 text-[13px]", PRIMARY_INK_BTN_CLASS)}
       >
         Start
       </Button>
@@ -805,7 +1334,7 @@ function GuideOfferPrompt({
         type="button"
         variant="ghost"
         size="icon-sm"
-        aria-label="No thanks"
+        aria-label="Dismiss guide offer"
         data-testid="guide-offer-dismiss"
         onClick={onDecline}
         className="size-9 shrink-0 rounded-full text-muted-foreground hover:text-foreground"

@@ -423,6 +423,7 @@ test.describe('Demo interactive guide — Landing -> Library -> Viewer', () => {
     await expect(card).toBeVisible()
     await expect(card).toHaveAttribute('data-guide-track', 'demo')
     await expect(card).toHaveAttribute('data-guide-step', 'demo-1-archive')
+    await expect(page.getByTestId('guide-spotlight')).toHaveAttribute('data-guide-target', 'library-list')
 
     // Non-blocking: card sits strictly below the top bar so Account menu & controls remain clickable
     const [headerBox, cardBox] = await Promise.all([
@@ -438,10 +439,13 @@ test.describe('Demo interactive guide — Landing -> Library -> Viewer', () => {
     await expect(page.getByRole('complementary', { name: 'Details inspector' })).toBeVisible()
     await expect(page.getByTestId('guide-celebration')).toContainText(/opened the inspector/i)
 
-    // Dismiss via Escape -> hides card, shows toast, reveals Replay tour in demo banner
+    // Dismiss via Escape -> hides card, shows anchored pause callout under ?, reveals Replay tour in demo banner
     await page.keyboard.press('Escape')
     await expect(card).toHaveCount(0)
-    await expect(page.getByText(/guide paused/i)).toBeVisible()
+    const pauseNotice = page.getByTestId('guide-pause-notice')
+    await expect(pauseNotice).toBeVisible()
+    await expect(pauseNotice).toHaveAttribute('data-guide-pause-anchor', 'help')
+    await expect(pauseNotice).toContainText(/tour paused/i)
     await expect(page.getByTestId('demo-banner').getByRole('button', { name: /replay tour/i })).toBeVisible()
 
     // Restart from the ? Help & guide button in Library top bar
@@ -450,28 +454,21 @@ test.describe('Demo interactive guide — Landing -> Library -> Viewer', () => {
     await expect(card).toBeVisible()
     await expect(card).toHaveAttribute('data-guide-step', 'demo-1-archive')
 
-    // Minimize & expand pill
-    await card.getByRole('button', { name: 'Minimize guide' }).click()
-    await expect(card).toHaveAttribute('data-guide-minimized', 'true')
-    await card.getByRole('button', { name: 'Expand guide' }).click()
-    await expect(card).not.toHaveAttribute('data-guide-minimized', 'true')
-
     // Beat 2: Search by Meaning -> click "Try searching: neural DOOM"
+    // Hides Beat 2 while search loads, then auto-advances straight to Beat 3 once results appear!
     await page.getByTestId('guide-next').click()
     await expect(card).toHaveAttribute('data-guide-step', 'demo-2-search')
     await page.getByTestId('guide-action-demo-search').click()
     await expect.poll(() => searchQueries.length).toBe(1)
     expect(searchQueries[0]).toMatchObject({ query: 'neural DOOM' })
-    await expect(page.getByTestId('guide-celebration')).toContainText(/meaning/i)
     await expect(page.getByText(/GameNGen simulates the classic game DOOM/i)).toBeVisible()
-
-    // Beat 3: Step Inside a Paper (no extension beat: the extension lives in the top bar).
-    // Back returns to Beat 2 within the Library chapter, then forward again.
-    await page.getByTestId('guide-next').click()
     await expect(card).toHaveAttribute('data-guide-step', 'demo-3-open')
     await expect(card.getByLabel('Step 3 of 3')).toBeVisible()
+
+    // Back returns to Beat 2 and clears the semantic search results so the app matches the beat.
     await page.getByTestId('guide-back').click()
     await expect(card).toHaveAttribute('data-guide-step', 'demo-2-search')
+    await expect(page.getByText(/GameNGen simulates the classic game DOOM/i)).toHaveCount(0)
     await page.getByTestId('guide-next').click()
     await expect(card).toHaveAttribute('data-guide-step', 'demo-3-open')
 
@@ -517,17 +514,49 @@ test.describe('Demo interactive guide — Landing -> Library -> Viewer', () => {
     await expect(page.getByTestId('guide-celebration')).toContainText(/jumped straight back to the passage/i)
     await expect.poll(() => shownPage(page)).toBe(2)
 
-    // Beat 7: Reading Comfort & Power Tools -> live Sepia preview toggles on and back off
+    // Beat 7: Reading Comfort & Power Tools -> 3-row stacked checklist starts grey, 1-click shortcuts toggle live,
+    // and each row stays green for the tour even after toggling off / closing dialogs / stepping Back & Next.
     await page.getByTestId('guide-next').click()
     await expect(card).toHaveAttribute('data-guide-step', 'demo-7-comfort')
     const sepiaBtn = page.getByTestId('guide-action-toggle-sepia')
-    await expect(sepiaBtn).toContainText(/preview sepia mode/i)
+    const focusBtn = page.getByTestId('guide-action-toggle-focus')
+    const exportBtn = page.getByTestId('guide-action-open-export')
+    await expect(sepiaBtn).toHaveAttribute('data-completed', 'false')
+    await expect(focusBtn).toHaveAttribute('data-completed', 'false')
+    await expect(exportBtn).toHaveAttribute('data-completed', 'false')
+
     await sepiaBtn.click()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'sepia')
-    await expect(page.getByTestId('guide-celebration')).toContainText(/sepia/i)
+    await expect(sepiaBtn).toHaveAttribute('data-completed', 'true')
     await expect(sepiaBtn).toContainText(/switch back/i)
     await sepiaBtn.click()
     await expect(page.locator('html')).not.toHaveAttribute('data-theme', 'sepia')
+    await expect(sepiaBtn).toHaveAttribute('data-completed', 'true')
+
+    await focusBtn.click()
+    await expect(focusBtn).toHaveAttribute('data-completed', 'true')
+    await expect(focusBtn).toContainText(/exit/i)
+    await focusBtn.click()
+    await expect(focusBtn).toHaveAttribute('data-completed', 'true')
+
+    await exportBtn.click()
+    await expect(page.getByRole('dialog')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect(card).toHaveAttribute('data-guide-step', 'demo-7-comfort')
+    await expect(sepiaBtn).toHaveAttribute('data-completed', 'true')
+    await expect(focusBtn).toHaveAttribute('data-completed', 'true')
+    await expect(exportBtn).toHaveAttribute('data-completed', 'true')
+
+    // Stepping Back to Beat 6 and returning preserves green ticks across the tour
+    await page.getByTestId('guide-back').click()
+    await expect(card).toHaveAttribute('data-guide-step', 'demo-6-notes')
+    await expect(page.getByTestId('guide-celebration')).toContainText(/jumped straight back to the passage/i)
+    await page.getByTestId('guide-next').click()
+    await expect(card).toHaveAttribute('data-guide-step', 'demo-7-comfort')
+    await expect(sepiaBtn).toHaveAttribute('data-completed', 'true')
+    await expect(focusBtn).toHaveAttribute('data-completed', 'true')
+    await expect(exportBtn).toHaveAttribute('data-completed', 'true')
 
     // Beat 8: Tour Complete -> "Keep exploring" clears active tour & persists completion
     await page.getByTestId('guide-next').click()
@@ -551,6 +580,69 @@ test.describe('Demo interactive guide — Landing -> Library -> Viewer', () => {
     await expect(page.locator(`[data-row-key="doc:${DEMO_DOC_NUMISMATICS}"]`)).toBeVisible()
     await expect(page.getByTestId('type-filter-pill')).toBeVisible()
     await expect(card).toHaveCount(0)
+
+    expect(unexpectedErrors(errors)).toEqual([])
+  })
+
+  test('auto-pauses on off-script actions and anchors the Resume callout directly beneath ?', async ({ page }) => {
+    const errors = collectErrors(page)
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await stubDemoWorkspace(page)
+
+    await page.goto('/login')
+    await page.getByRole('button', { name: /try the demo/i }).click()
+    await expect(page).toHaveURL(/\/library$/)
+
+    const card = page.getByTestId('guide-card')
+    const pauseNotice = page.getByTestId('guide-pause-notice')
+    await expect(card).toHaveAttribute('data-guide-step', 'demo-1-archive')
+
+    // Move to Beat 2 (Search) and click a row directly instead of searching -> auto-pauses under Library's ?
+    await page.getByTestId('guide-next').click()
+    await expect(card).toHaveAttribute('data-guide-step', 'demo-2-search')
+    await page.locator(`[data-row-key="doc:${DEMO_DOC_REISSUE}"]`).click({ position: { x: 6, y: 6 } })
+
+    await expect(card).toHaveCount(0)
+    await expect(pauseNotice).toBeVisible()
+    await expect(pauseNotice).toHaveAttribute('data-guide-pause-reason', 'auto')
+    await expect(pauseNotice).toHaveAttribute('data-guide-pause-anchor', 'help')
+
+    // Resume picks back up right on Beat 2 (not reset to Beat 1)
+    await page.getByTestId('guide-pause-resume').click()
+    await expect(pauseNotice).toHaveCount(0)
+    await expect(card).toHaveAttribute('data-guide-step', 'demo-2-search')
+
+    // Opening a paper directly from Beat 2 (skipping Beat 3) does NOT hijack the Viewer:
+    // it auto-pauses and anchors the callout right underneath the Viewer's ? button!
+    await page.locator(`[data-row-key="doc:${DEMO_DOC_REISSUE}"] a`).first().click()
+    await expect(page).toHaveURL(new RegExp(`/doc/${DEMO_DOC_REISSUE}$`))
+    await page.waitForFunction(() => (window as unknown as { __ppPositionRestored?: boolean }).__ppPositionRestored === true)
+    await expect(card).toHaveCount(0)
+    await expect(pauseNotice).toBeVisible({ timeout: 10_000 })
+    await expect(pauseNotice).toHaveAttribute('data-guide-pause-reason', 'auto')
+    await expect(pauseNotice).toHaveAttribute('data-guide-pause-anchor', 'help')
+    await expect(pauseNotice).toContainText(/continue the reader tour/i)
+
+    // Verify callout is anchored directly beneath the Viewer top bar's ? button
+    const [helpBox, noticeBox] = await Promise.all([
+      page.locator('[data-topbar]').getByRole('button', { name: 'Help and guide' }).boundingBox(),
+      pauseNotice.boundingBox(),
+    ])
+    expect(helpBox).not.toBeNull()
+    expect(noticeBox).not.toBeNull()
+    expect(noticeBox!.y).toBeGreaterThanOrEqual(helpBox!.y + helpBox!.height)
+    expect(noticeBox!.y - (helpBox!.y + helpBox!.height)).toBeLessThan(24)
+
+    // Clicking Resume starts Chapter 2 (Beat 4: AI)
+    await page.getByTestId('guide-pause-resume').click()
+    await expect(card).toHaveAttribute('data-guide-step', 'demo-4-ai', { timeout: 10_000 })
+
+    // Manually switching away from AI to Notes on Beat 4 auto-pauses cleanly beneath Viewer's ?
+    await page.locator('[data-guide="panel-switcher"]').getByRole('button', { name: 'Notes' }).click()
+    await expect(card).toHaveCount(0)
+    await expect(pauseNotice).toBeVisible()
+    await expect(pauseNotice).toHaveAttribute('data-guide-pause-reason', 'auto')
+    await expect(pauseNotice).toHaveAttribute('data-guide-pause-anchor', 'help')
 
     expect(unexpectedErrors(errors)).toEqual([])
   })
@@ -592,10 +684,10 @@ test.describe('New-user interactive guide — empty Library & first Viewer', () 
     await expect(card).toHaveAttribute('data-guide-track', 'new-user-library')
     await expect(card).toHaveAttribute('data-guide-step', 'new-lib-1-upload')
 
-    // Dismiss via × button -> hides card, shows toast, persists dismissed: true
+    // Dismiss via × button -> hides card, shows anchored pause callout under ?, persists dismissed: true
     await card.getByRole('button', { name: 'Dismiss guide' }).click()
     await expect(card).toHaveCount(0)
-    await expect(page.getByText(/guide paused/i)).toBeVisible()
+    await expect(page.getByTestId('guide-pause-notice')).toContainText(/tour paused/i)
 
     // Reloading does NOT nag the user again, and "Take a quick tour" appears in empty state
     await page.reload()

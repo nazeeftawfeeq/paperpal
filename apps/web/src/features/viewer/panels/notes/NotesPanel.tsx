@@ -292,6 +292,7 @@ export function NotesPanel() {
     },
     onUpdate({ editor: ed }) {
       if (hydratingRef.current) return;
+      emitGuideEvent("note-edited");
       scheduleSave(ed.getJSON());
     },
   });
