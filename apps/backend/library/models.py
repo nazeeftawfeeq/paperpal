@@ -2,6 +2,8 @@ from django.db import models, transaction, IntegrityError
 from django.db.models.functions import Lower
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.contrib.postgres.indexes import GinIndex
+from django.contrib.postgres.search import SearchVector, SearchVectorField
 from django.core.exceptions import ValidationError
 from pathlib import Path
 import mimetypes
@@ -284,6 +286,11 @@ class DocumentChunk(models.Model):
     page_number = models.IntegerField(default=0, help_text="Page number where chunk starts (0-based)")
     text = models.TextField(help_text="Actual chunk text")
     embedding = VectorField(dimensions=EMBEDDING_DIMENSIONS, help_text="settings.EMBED_MODEL vector (unit length)")
+    search_vector = models.GeneratedField(
+        expression=SearchVector("text", config="english"),
+        output_field=SearchVectorField(),
+        db_persist=True,
+    )
     token_count = models.IntegerField(help_text="Number of tokens in this chunk")
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -292,6 +299,7 @@ class DocumentChunk(models.Model):
         indexes = [
             models.Index(fields=["document", "chunk_index"]),
             embedding_index("doc_chunk_embedding_hnsw"),
+            GinIndex(fields=["search_vector"], name="doc_chunk_search_gin"),
         ]
         unique_together = ("document", "chunk_index")
 
@@ -831,6 +839,11 @@ class WebClipChunk(models.Model):
     chunk_index = models.IntegerField(help_text="Order of chunk in content (0-based)")
     text = models.TextField(help_text="Actual chunk text")
     embedding = VectorField(dimensions=EMBEDDING_DIMENSIONS, help_text="settings.EMBED_MODEL vector (unit length)")
+    search_vector = models.GeneratedField(
+        expression=SearchVector("text", config="english"),
+        output_field=SearchVectorField(),
+        db_persist=True,
+    )
     token_count = models.IntegerField(help_text="Number of tokens in this chunk")
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -839,6 +852,7 @@ class WebClipChunk(models.Model):
         indexes = [
             models.Index(fields=["web_clip", "chunk_index"]),
             embedding_index("webclip_chunk_embedding_hnsw"),
+            GinIndex(fields=["search_vector"], name="webclip_chunk_search_gin"),
         ]
         unique_together = ("web_clip", "chunk_index")
 

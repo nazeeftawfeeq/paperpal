@@ -21,9 +21,10 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Iterable, Optional, Sequence
 
-from django.contrib.postgres.search import SearchQuery, SearchRank, SearchVector
+from django.contrib.postgres.search import SearchQuery, SearchRank
 from django.db import DEFAULT_DB_ALIAS, connections, transaction
-from django.db.models import Case, Exists, IntegerField, OuterRef, Q, QuerySet, Value, When
+from django.db.models import Case, Exists, F, IntegerField, OuterRef, Q, QuerySet, Value, When, Window
+from django.db.models.functions import RowNumber
 from pgvector.django import CosineDistance
 
 from ..models import DocumentChunk, DocumentShare, WebClipChunk, WebClipShare
@@ -146,6 +147,14 @@ def library_web_clip_chunks(user) -> QuerySet:
 
 # Standard Reciprocal Rank Fusion constant (Cormack et al.).
 RRF_K = 60
+# Weight for lexical FTS relative to dense vector search (1.0) in single-doc RRF fusion.
+# Empirically calibrated on eval_set.json: dense Qwen3-8B outperforms single-doc OR-FTS
+# (MRR@10 0.76 vs 0.55), so weighting FTS at 0.5 rescues exact-term/acronym hits without
+# letting common query words displace top dense matches.
+RRF_LEX_WEIGHT = 0.5
+# Weights for library-wide hybrid search (across multiple papers, FTS is much more discriminative).
+RRF_LIBRARY_LEX_WEIGHT = 0.65
+RRF_META_WEIGHT = 0.35
 # At most this many exact/regex quote-matching chunks are pinned ahead of RRF results.
 MAX_QUOTE_ANCHORS = 2
 # Boilerplate prompt/question words skipped when building the lexical FTS query.
@@ -274,6 +283,45 @@ def retrieve_chunks(query_embedding: Sequence[float], chunks: QuerySet, *, limit
 
 
 @vector_search()
+def retrieve_related_documents(
+    query_embedding: Sequence[float],
+    chunks: QuerySet,
+    *,
+    limit: int = 5,
+    min_similarity: Optional[float] = None,
+) -> list[RetrievedChunk]:
+    """
+    Best single chunk per distinct document across ``chunks``, ordered by cosine similarity.
+
+    Uses a SQL ``RowNumber()`` window partitioned by ``document_id`` so a single long paper
+    can never crowd out other relevant papers, and drops papers below ``min_similarity``
+    (default ``settings.SEMANTIC_MIN_SIMILARITY``).
+    """
+    from django.conf import settings
+
+    floor = float(settings.SEMANTIC_MIN_SIMILARITY if min_similarity is None else min_similarity)
+    rows = (
+        chunks.annotate(
+            distance=CosineDistance("embedding", query_embedding),
+            doc_rank=Window(
+                expression=RowNumber(),
+                partition_by=[F("document_id")],
+                order_by=F("distance").asc(),
+            ),
+        )
+        .filter(doc_rank=1)
+        .order_by("distance")
+        .select_related("document")
+        .only(*_CHUNK_ONLY_FIELDS)[:limit]
+    )
+    return [
+        chunk
+        for row in rows
+        if (chunk := _row_to_chunk(row)).similarity >= floor
+    ]
+
+
+@vector_search()
 def hybrid_retrieve_chunks(
     query_embedding: Sequence[float],
     chunks: QuerySet,
@@ -311,16 +359,16 @@ def hybrid_retrieve_chunks(
         dense_rank[row.id] = rank
         by_id[row.id] = _row_to_chunk(row)
 
-    # 2. Lexical FTS candidates (PostgreSQL english tsvector, fast on single-doc chunk sets)
+    # 2. Lexical FTS candidates (GIN-indexed stored english tsvector)
     lex_rank: dict[int, int] = {}
     sq = _lexical_search_query(query, quote)
     if sq is not None:
         lex_rows = list(
-            chunks.annotate(
-                rank=SearchRank(SearchVector("text", config="english"), sq),
+            chunks.filter(search_vector=sq)
+            .annotate(
+                rank=SearchRank(F("search_vector"), sq),
                 distance=CosineDistance("embedding", query_embedding),
             )
-            .filter(rank__gt=0)
             .order_by("-rank", "distance")
             .select_related("document")
             .only(*_CHUNK_ONLY_FIELDS)[:candidate_limit]
@@ -375,7 +423,7 @@ def hybrid_retrieve_chunks(
         if cid in dense_rank:
             score += 1.0 / (RRF_K + dense_rank[cid])
         if cid in lex_rank:
-            score += 1.0 / (RRF_K + lex_rank[cid])
+            score += RRF_LEX_WEIGHT / (RRF_K + lex_rank[cid])
         # Higher score first; tie-break by better dense rank, then lexical rank.
         return (score, -(dense_rank.get(cid, 10**6)), -(lex_rank.get(cid, 10**6)))
 
@@ -400,6 +448,422 @@ def best_chunk_per_document(chunks: Iterable[RetrievedChunk]) -> list[RetrievedC
             seen.add(chunk.document_id)
             result.append(chunk)
     return result
+
+
+# ---------------------------------------------------------------------------
+# Hybrid library search (dense vector + GIN FTS + title/author metadata RRF)
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class LibrarySearchHit:
+    """One ranked document or web clip returned by ``hybrid_library_search``."""
+    item_type: str  # "document" | "web_clip"
+    item_id: int
+    similarity_score: float  # calibrated [0, 1] score, monotonic with RRF rank
+    cosine_similarity: float  # exact best-chunk cosine in [0, 1]
+    best_page: Optional[int]  # 0-based page_number for documents; None for web clips
+    matching_chunks: list[dict]  # [{text, page_number}] for docs; [{text}] for clips
+    fts_matched: bool = False
+    meta_matched: bool = False
+
+
+def _metadata_match_score(query: str, q_tokens: set[str], *fields: str) -> float:
+    """
+    Lightweight lexical score in [0, 1.25] for title / extracted_title / author matching.
+    Returns 0.0 when no meaningful query token matches.
+    """
+    if not q_tokens:
+        return 0.0
+    haystack = " ".join(f for f in fields if f).lower()
+    if not haystack:
+        return 0.0
+    meta_tokens = _meaningful_tokens(haystack)
+    matched = sum(
+        1 for tok in q_tokens
+        if tok in meta_tokens or (len(tok) >= 4 and tok in haystack)
+    )
+    if matched == 0:
+        return 0.0
+    coverage = matched / len(q_tokens)
+    norm_q = " ".join(query.lower().split())
+    phrase_bonus = 0.25 if len(norm_q) >= 3 and norm_q in haystack else 0.0
+    return coverage + phrase_bonus
+
+
+def _clamp01(value: float) -> float:
+    return max(0.0, min(1.0, float(value)))
+
+
+# Empirical Qwen3-8B cosine operating range for library search display calibration:
+# off-topic noise peaks <= 0.28, relevant semantic matches span ~[0.30 .. 0.85].
+_COSINE_DISPLAY_CEILING = 0.85
+_DISPLAY_AT_FLOOR = 0.45
+_DISPLAY_AT_CEILING = 0.97
+
+
+def _calibrate_display_score(
+    cosine: float,
+    *,
+    floor: float,
+    fts_rank_pos: Optional[int],
+    meta_score: float,
+) -> float:
+    """
+    Map raw cosine similarity + lexical/metadata confirmation onto an intuitive ``[0, 1]`` scale:
+    - Rescales Qwen3-8B's real ``[floor .. 0.85]`` cosine range onto ``[0.45 .. 0.97]`` so strong
+      semantic matches read high while weak tangential matches sit near 45-60%;
+    - Adds a bounded lift when GIN FTS or title/author metadata confirms the hit (starting from
+      at least ``0.55`` so exact 1-word acronym/author hits read as strong matches).
+    """
+    cos = _clamp01(cosine)
+    if cos >= 0.99:
+        scaled = cos
+    elif cos >= floor:
+        span = max(0.05, _COSINE_DISPLAY_CEILING - floor)
+        t = min(1.0, (cos - floor) / span)
+        scaled = _DISPLAY_AT_FLOOR + t * (_DISPLAY_AT_CEILING - _DISPLAY_AT_FLOOR)
+    else:
+        scaled = cos * (_DISPLAY_AT_FLOOR / max(floor, 0.01))
+
+    has_fts = fts_rank_pos is not None
+    has_meta = meta_score > 0.0
+    if has_fts or has_meta:
+        score = max(scaled, 0.55)
+        if has_fts and fts_rank_pos is not None:
+            score += 0.25 / (1.0 + 0.35 * (fts_rank_pos - 1))
+        if has_meta:
+            score += 0.25 * min(1.0, meta_score)
+        cap = 1.0 if cos >= 0.99 else 0.99
+        return _clamp01(min(cap, score))
+    return _clamp01(scaled)
+
+
+def hybrid_library_search(
+    user,
+    query: str,
+    query_embedding: Sequence[float],
+    *,
+    folder_ids: Optional[Sequence[int]] = None,
+    limit: int = 20,
+    include_web_clips: bool = True,
+    min_similarity: Optional[float] = None,
+) -> list[LibrarySearchHit]:
+    """
+    Hybrid library-wide search over accessible ``DocumentChunk`` and ``WebClipChunk`` rows,
+    fusing three signals via Reciprocal Rank Fusion (``k=60``) inside a single ``vector_search()``
+    transaction with constant SQL query count (zero N+1, never selecting ``full_text`` /
+    ``extracted_text`` / ``content_markdown``):
+
+    1. **Dense vector search** (per-item top 2 chunks via SQL window function, exact cosine);
+    2. **GIN-indexed chunk FTS** (stored ``search_vector`` column, also annotating exact cosine
+       distance so FTS-only hits get a genuine cosine score in the same query);
+    3. **Lightweight metadata boost** on joined title / extracted_title / author fields.
+
+    Drops pure noise matches that fail **both** ``min_similarity`` (default
+    ``settings.SEMANTIC_MIN_SIMILARITY``) and have zero FTS/metadata match, and returns a
+    calibrated ``similarity_score`` in ``[0, 1]`` that preserves hybrid RRF ordering across
+    clients that merge ``documents`` + ``web_clips`` by ``similarity_score``.
+    """
+    from django.conf import settings
+
+    floor = float(settings.SEMANTIC_MIN_SIMILARITY if min_similarity is None else min_similarity)
+    candidate_limit = max(limit * 2, 40)
+
+    accessible_doc_chunks = library_chunks(user)
+    if folder_ids is not None:
+        accessible_doc_chunks = accessible_doc_chunks.filter(document__folder_id__in=folder_ids)
+
+    accessible_clip_chunks = library_web_clip_chunks(user) if include_web_clips else None
+    if accessible_clip_chunks is not None and folder_ids is not None:
+        accessible_clip_chunks = accessible_clip_chunks.filter(web_clip__folder_id__in=folder_ids)
+
+    sq = _lexical_search_query(query, "")
+    q_tokens = _meaningful_tokens(query)
+
+    doc_only = (
+        "id",
+        "document_id",
+        "page_number",
+        "text",
+        "document__id",
+        "document__title",
+        "document__extracted_title",
+        "document__author",
+    )
+    clip_only = (
+        "id",
+        "web_clip_id",
+        "text",
+        "web_clip__id",
+        "web_clip__title",
+        "web_clip__author",
+    )
+
+    with vector_search():
+        dense_doc_rows = list(
+            accessible_doc_chunks
+            .annotate(
+                distance=CosineDistance("embedding", query_embedding),
+                doc_rank=Window(
+                    expression=RowNumber(),
+                    partition_by=[F("document_id")],
+                    order_by=F("distance").asc(),
+                ),
+            )
+            .filter(doc_rank__lte=2)
+            .order_by("distance")
+            .select_related("document")
+            .only(*doc_only)[:candidate_limit]
+        )
+        fts_doc_rows = (
+            list(
+                accessible_doc_chunks
+                .filter(search_vector=sq)
+                .annotate(
+                    fts_rank=SearchRank(F("search_vector"), sq),
+                    distance=CosineDistance("embedding", query_embedding),
+                    doc_fts_rank=Window(
+                        expression=RowNumber(),
+                        partition_by=[F("document_id")],
+                        order_by=[F("fts_rank").desc(), F("distance").asc()],
+                    ),
+                )
+                .filter(doc_fts_rank__lte=2)
+                .order_by("-fts_rank", "distance")
+                .select_related("document")
+                .only(*doc_only)[:candidate_limit]
+            )
+            if sq is not None
+            else []
+        )
+
+        if accessible_clip_chunks is not None:
+            dense_clip_rows = list(
+                accessible_clip_chunks
+                .annotate(
+                    distance=CosineDistance("embedding", query_embedding),
+                    clip_rank=Window(
+                        expression=RowNumber(),
+                        partition_by=[F("web_clip_id")],
+                        order_by=F("distance").asc(),
+                    ),
+                )
+                .filter(clip_rank__lte=2)
+                .order_by("distance")
+                .select_related("web_clip")
+                .only(*clip_only)[:candidate_limit]
+            )
+            fts_clip_rows = (
+                list(
+                    accessible_clip_chunks
+                    .filter(search_vector=sq)
+                    .annotate(
+                        fts_rank=SearchRank(F("search_vector"), sq),
+                        distance=CosineDistance("embedding", query_embedding),
+                        clip_fts_rank=Window(
+                            expression=RowNumber(),
+                            partition_by=[F("web_clip_id")],
+                            order_by=[F("fts_rank").desc(), F("distance").asc()],
+                        ),
+                    )
+                    .filter(clip_fts_rank__lte=2)
+                    .order_by("-fts_rank", "distance")
+                    .select_related("web_clip")
+                    .only(*clip_only)[:candidate_limit]
+                )
+                if sq is not None
+                else []
+            )
+        else:
+            dense_clip_rows = []
+            fts_clip_rows = []
+
+    # Aggregate candidates per (item_type, item_id)
+    # Each entry tracks best cosine, best FTS rank score, metadata match score, and per-chunk signals.
+    items: dict[tuple[str, int], dict[str, Any]] = {}
+
+    def ensure_item(item_type: str, item_id: int, meta_fields: tuple[str, ...]) -> dict[str, Any]:
+        key = (item_type, item_id)
+        entry = items.get(key)
+        if entry is None:
+            entry = {
+                "type": item_type,
+                "id": item_id,
+                "dense_best_cos": None,
+                "best_cos": 0.0,
+                "best_fts": 0.0,
+                "meta_score": _metadata_match_score(query, q_tokens, *meta_fields),
+                "chunks": {},  # chunk_id -> {text, page_number, cos, fts_rank, dense_pos, fts_pos}
+            }
+            items[key] = entry
+        return entry
+
+    def ingest_dense(rows, item_type: str):
+        for pos, row in enumerate(rows, start=1):
+            cos = _clamp01(1.0 - float(row.distance))
+            if item_type == "document":
+                entry = ensure_item(
+                    "document",
+                    row.document_id,
+                    (row.document.extracted_title, row.document.title, row.document.author),
+                )
+                page_no = row.page_number
+            else:
+                entry = ensure_item(
+                    "web_clip",
+                    row.web_clip_id,
+                    (row.web_clip.title, row.web_clip.author),
+                )
+                page_no = None
+            if entry["dense_best_cos"] is None or cos > entry["dense_best_cos"]:
+                entry["dense_best_cos"] = cos
+            if cos > entry["best_cos"]:
+                entry["best_cos"] = cos
+            c = entry["chunks"].setdefault(
+                row.id,
+                {"text": row.text, "page_number": page_no, "cos": cos, "fts_rank": 0.0, "dense_pos": None, "fts_pos": None},
+            )
+            c["cos"] = max(c["cos"], cos)
+            if c["dense_pos"] is None:
+                c["dense_pos"] = pos
+
+    def ingest_fts(rows, item_type: str):
+        for pos, row in enumerate(rows, start=1):
+            cos = _clamp01(1.0 - float(row.distance))
+            fts_val = float(row.fts_rank or 0.0)
+            if item_type == "document":
+                entry = ensure_item(
+                    "document",
+                    row.document_id,
+                    (row.document.extracted_title, row.document.title, row.document.author),
+                )
+                page_no = row.page_number
+            else:
+                entry = ensure_item(
+                    "web_clip",
+                    row.web_clip_id,
+                    (row.web_clip.title, row.web_clip.author),
+                )
+                page_no = None
+            if cos > entry["best_cos"]:
+                entry["best_cos"] = cos
+            if fts_val > entry["best_fts"]:
+                entry["best_fts"] = fts_val
+            c = entry["chunks"].setdefault(
+                row.id,
+                {"text": row.text, "page_number": page_no, "cos": cos, "fts_rank": fts_val, "dense_pos": None, "fts_pos": None},
+            )
+            c["cos"] = max(c["cos"], cos)
+            c["fts_rank"] = max(c["fts_rank"], fts_val)
+            if c["fts_pos"] is None:
+                c["fts_pos"] = pos
+
+    ingest_dense(dense_doc_rows, "document")
+    ingest_dense(dense_clip_rows, "web_clip")
+    ingest_fts(fts_doc_rows, "document")
+    ingest_fts(fts_clip_rows, "web_clip")
+
+    # Filter out pure noise that fails the cosine floor AND has neither FTS nor metadata match.
+    surviving = [
+        entry for entry in items.values()
+        if entry["best_cos"] >= floor or entry["best_fts"] > 0.0 or entry["meta_score"] > 0.0
+    ]
+    if not surviving:
+        return []
+
+    # Joint ranks across documents and web clips so scores compete fairly on one scale.
+    dense_candidates = sorted(
+        (e for e in surviving if e["dense_best_cos"] is not None),
+        key=lambda e: (-e["dense_best_cos"], e["type"], e["id"]),
+    )
+    dense_rank_map = {(e["type"], e["id"]): rank for rank, e in enumerate(dense_candidates, start=1)}
+
+    fts_candidates = sorted(
+        (e for e in surviving if e["best_fts"] > 0.0),
+        key=lambda e: (-e["best_fts"], -e["best_cos"], e["type"], e["id"]),
+    )
+    fts_rank_map = {(e["type"], e["id"]): rank for rank, e in enumerate(fts_candidates, start=1)}
+
+    meta_candidates = sorted(
+        (e for e in surviving if e["meta_score"] > 0.0),
+        key=lambda e: (-e["meta_score"], -e["best_cos"], e["type"], e["id"]),
+    )
+    meta_rank_map = {(e["type"], e["id"]): rank for rank, e in enumerate(meta_candidates, start=1)}
+
+    for entry in surviving:
+        key = (entry["type"], entry["id"])
+        rrf = 0.0
+        d_rank = dense_rank_map.get(key)
+        f_rank = fts_rank_map.get(key)
+        m_rank = meta_rank_map.get(key)
+        if d_rank is not None:
+            rrf += 1.0 / (RRF_K + d_rank)
+        if f_rank is not None:
+            rrf += RRF_LIBRARY_LEX_WEIGHT / (RRF_K + f_rank)
+        if m_rank is not None:
+            rrf += RRF_META_WEIGHT / (RRF_K + m_rank)
+        entry["rrf"] = rrf
+        entry["fts_rank_pos"] = f_rank
+
+    surviving.sort(
+        key=lambda e: (e["rrf"], e["best_cos"], e["best_fts"], e["meta_score"]),
+        reverse=True,
+    )
+    top_entries = surviving[:limit]
+
+    # Calibrate similarity_score in [0, 1] using Qwen3-8B's real operating range plus
+    # FTS/metadata confirmation lift, then enforce monotonicity along RRF rank so clients
+    # (web api.ts & extension LibraryTab.tsx) that merge & sort by similarity_score preserve
+    # our hybrid RRF ranking.
+    calibrated: list[float] = [
+        _calibrate_display_score(
+            entry["best_cos"],
+            floor=floor,
+            fts_rank_pos=entry["fts_rank_pos"],
+            meta_score=entry["meta_score"],
+        )
+        for entry in top_entries
+    ]
+
+    for i in range(len(calibrated) - 2, -1, -1):
+        if calibrated[i] < calibrated[i + 1]:
+            calibrated[i] = min(1.0, calibrated[i + 1] + 0.005)
+
+    hits: list[LibrarySearchHit] = []
+    for entry, display_score in zip(top_entries, calibrated):
+        # Order this item's chunks by chunk-level RRF so the exact FTS-matching passage/page
+        # surfaces first (and becomes best_page), breaking ties by cosine similarity.
+        def chunk_key(c: dict[str, Any]) -> tuple[float, float]:
+            c_rrf = 0.0
+            if c["dense_pos"] is not None:
+                c_rrf += 1.0 / (RRF_K + c["dense_pos"])
+            if c["fts_pos"] is not None:
+                c_rrf += RRF_LIBRARY_LEX_WEIGHT / (RRF_K + c["fts_pos"])
+            return (c_rrf, c["cos"])
+
+        ordered_chunks = sorted(entry["chunks"].values(), key=chunk_key, reverse=True)[:2]
+        matching_chunks = []
+        for c in ordered_chunks:
+            snippet = best_excerpt(c["text"], query=query, limit=SEARCH_EXCERPT_CHARS)
+            if entry["type"] == "document":
+                matching_chunks.append({"text": snippet, "page_number": c["page_number"]})
+            else:
+                matching_chunks.append({"text": snippet})
+
+        best_page = ordered_chunks[0]["page_number"] if (entry["type"] == "document" and ordered_chunks) else None
+        hits.append(
+            LibrarySearchHit(
+                item_type=entry["type"],
+                item_id=entry["id"],
+                similarity_score=round(display_score, 4),
+                cosine_similarity=round(entry["best_cos"], 4),
+                best_page=best_page,
+                matching_chunks=matching_chunks,
+                fts_matched=entry["best_fts"] > 0.0,
+                meta_matched=entry["meta_score"] > 0.0,
+            )
+        )
+    return hits
 
 
 # ---------------------------------------------------------------------------

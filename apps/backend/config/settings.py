@@ -527,7 +527,7 @@ if SENTRY_DSN and not TESTING:
 # CACHE & CELERY CONFIGURATION
 # ============================================================================
 
-REDIS_URL = os.getenv('REDIS_URL', 'redis://localhost:6379/0')
+REDIS_URL = os.getenv('REDIS_URL', 'redis://127.0.0.1:6379/0')
 CELERY_BROKER_URL = REDIS_URL
 # Keep retrying the broker while a worker starts (e.g. Redis still booting); also Celery 6's default.
 CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
@@ -744,6 +744,10 @@ CHUNK_OVERLAP = int(os.getenv('CHUNK_OVERLAP', '50'))  # token overlap between c
 
 # Maximum number of search results to return
 MAX_SEARCH_RESULTS = int(os.getenv('MAX_SEARCH_RESULTS', '20'))
+# Minimum dense cosine similarity for pure-semantic library search hits (0..1).
+# Items below this floor are dropped unless they also have an indexed FTS or title/author match.
+# Calibrated on demo + eval papers (off-topic queries max 0.279; relevant queries >= 0.411).
+SEMANTIC_MIN_SIMILARITY = float(os.getenv('SEMANTIC_MIN_SIMILARITY', '0.30'))
 
 # Tesseract path (for Windows, may need to set explicitly)
 # TESSERACT_CMD = r'C:\Program Files\Tesseract-OCR\tesseract.exe'

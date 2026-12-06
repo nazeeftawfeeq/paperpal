@@ -404,14 +404,21 @@ class AIConversationViewSet(ThrottledActionsMixin, viewsets.ModelViewSet):
                         update_fields.append('excerpt')
                     web_clip.save(update_fields=update_fields)
 
-            # Step 2: Search the user's library for related documents
+            # Step 2: Search the user's library for related documents (papers-only for extension v1.0.1
+            # RelatedDocument compatibility; SQL per-document window prevents one long paper from
+            # crowding out others, with SEMANTIC_MIN_SIMILARITY floor).
             related_chunks = []
             if include_library and settings.ENABLE_EMBEDDINGS:
                 try:
-                    embed_text = f"{query}\n\n{quote}" if quote else query
+                    if quote:
+                        embed_text = f"{query}\n\n{quote}"
+                    elif len(query.strip()) < 60 and (title or "").strip():
+                        embed_text = f"{title.strip()}\n{query}"
+                    else:
+                        embed_text = query
                     query_embedding = generate_embedding(embed_text, user=request.user)
-                    related_chunks = rag.best_chunk_per_document(
-                        rag.retrieve_chunks(query_embedding, rag.library_chunks(request.user), limit=5)
+                    related_chunks = rag.retrieve_related_documents(
+                        query_embedding, rag.library_chunks(request.user), limit=5
                     )
                 except llm.AIUnavailable:
                     raise

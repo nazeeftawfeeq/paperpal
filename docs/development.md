@@ -223,7 +223,8 @@ npm run build
 
 - `python manage.py seed_demo [--reset-only] [--reprocess]` — seed or reset the public demo library (9 papers and 3 web articles).
 - `python manage.py eval_models [--dry-run] [--models a/x,b/y] [--questions N]` — benchmark candidate chat models on the app's own prompts over 3 arXiv papers and write `eval-results/<timestamp>/report.md`.
-- `python manage.py reembed [--dry-run] [--all] [--user-id N]` — rebuild `pgvector` embeddings after changing `EMBED_MODEL`.
+- `python manage.py eval_retrieval [--dry-run] [--compare-bare] [--verbose-misses]` — benchmark dense, Postgres FTS, and hybrid RRF retrieval (`hit@1/3/5/6`, `MRR@10`) over `eval_set.json`'s 24 answerable questions.
+- `python manage.py reembed [--dry-run] [--all] [--user-id N]` — rebuild `pgvector` chunks and embeddings after chunking upgrades or changing `EMBED_MODEL`.
 - `python manage.py cleanup_orphaned_documents --dry-run` — inspect or remove orphaned storage objects.
 
 ---

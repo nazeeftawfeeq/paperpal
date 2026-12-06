@@ -1,4 +1,4 @@
-import type { KeyboardEvent, RefObject } from "react";
+import { useMemo, type KeyboardEvent, type RefObject } from "react";
 import { Link } from "react-router-dom";
 import {
   ArrowLeft,
@@ -18,6 +18,12 @@ import { Button } from "../../components/ui/button";
 import { Skeleton } from "../../components/ui/skeleton";
 import type { CombinedSearchResult } from "../../lib/api";
 import { cn } from "../../lib/utils";
+import { HighlightedText } from "./HighlightedText";
+import {
+  findSemanticHighlightRanges,
+  semanticHighlightTokens,
+  semanticMatchTier,
+} from "./semanticDisplay";
 
 export interface SearchBarProps {
   inputRef: RefObject<HTMLInputElement | null>;
@@ -116,6 +122,8 @@ export function SemanticSearchResults({
   onBack,
   onRetry,
 }: SemanticSearchResultsProps) {
+  const highlightTokens = useMemo(() => semanticHighlightTokens(query), [query]);
+
   return (
     <div className="flex h-full flex-col overflow-hidden">
       {/* Header strip */}
@@ -195,7 +203,7 @@ export function SemanticSearchResults({
           <div data-guide="semantic-results" className="mx-auto max-w-3xl space-y-3">
             {results.map((item, resultIdx) => {
               const title = item.extracted_title || item.title;
-              const pct = Math.round(item.similarity_score * 100);
+              const matchTier = semanticMatchTier(item.similarity_score);
               const bestPageHref =
                 item.type === "document"
                   ? item.best_page !== undefined
@@ -230,7 +238,10 @@ export function SemanticSearchResults({
                               state={{ from: fromPath }}
                               className="transition-colors hover:text-primary"
                             >
-                              {title}
+                              <HighlightedText
+                                text={title}
+                                ranges={findSemanticHighlightRanges(title, highlightTokens)}
+                              />
                             </Link>
                           </h3>
                           {item.type === "web_clip" && (
@@ -240,7 +251,14 @@ export function SemanticSearchResults({
                           )}
                         </div>
                         <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-                          {item.author && <span className="truncate">{item.author}</span>}
+                          {item.author && (
+                            <span className="truncate">
+                              <HighlightedText
+                                text={item.author}
+                                ranges={findSemanticHighlightRanges(item.author, highlightTokens)}
+                              />
+                            </span>
+                          )}
                           {item.publication_year && (
                             <span className="tabular-nums">{item.publication_year}</span>
                           )}
@@ -258,8 +276,20 @@ export function SemanticSearchResults({
                       </div>
                     </div>
 
-                    <Badge variant="secondary" className="shrink-0 tabular-nums">
-                      {pct}% match
+                    <Badge
+                      variant={
+                        matchTier.tier === "good"
+                          ? "secondary"
+                          : "outline"
+                      }
+                      className={cn(
+                        "shrink-0",
+                        matchTier.tier === "strong" &&
+                          "border-primary/30 bg-primary/10 text-primary",
+                        matchTier.tier === "related" && "text-muted-foreground",
+                      )}
+                    >
+                      {matchTier.label}
                     </Badge>
                   </div>
 
@@ -291,7 +321,12 @@ export function SemanticSearchResults({
                                   />
                                 </div>
                               )}
-                              <span>{chunk.text}</span>
+                              <span>
+                                <HighlightedText
+                                  text={chunk.text}
+                                  ranges={findSemanticHighlightRanges(chunk.text, highlightTokens)}
+                                />
+                              </span>
                             </Link>
                           );
                         }
@@ -301,7 +336,12 @@ export function SemanticSearchResults({
                             key={idx}
                             className="rounded-md border border-border/70 bg-muted/35 px-3 py-2 text-xs leading-relaxed text-foreground/90"
                           >
-                            <span>{chunk.text}</span>
+                            <span>
+                              <HighlightedText
+                                text={chunk.text}
+                                ranges={findSemanticHighlightRanges(chunk.text, highlightTokens)}
+                              />
+                            </span>
                           </div>
                         );
                       })}

@@ -569,7 +569,7 @@ test.describe('Library (owner, seeded index)', () => {
     await expect(page.getByRole('heading', { name: /semantic results for/i })).toBeVisible()
     expect(searches).toHaveLength(1)
     expect(searches[0]).toMatchObject({ query: 'e2e', folder_id: s.folders.lab })
-    await expect(page.getByText('87% match')).toBeVisible()
+    await expect(page.getByText('Strong match')).toBeVisible()
 
     // Back returns to the text results, and the passage opens the viewer at its page.
     await page.getByRole('button', { name: 'Back', exact: true }).click()
