@@ -18,7 +18,7 @@ import { useStageState } from "@embedpdf/react/stage";
 
 import { Button } from "../../../../components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../../../../components/ui/dropdown-menu";
-import { api, askAIStream, getUsage, type UsageSummary } from "../../../../lib/api";
+import { api, askAIStream, clearAIConversation, getUsage, type UsageSummary } from "../../../../lib/api";
 import { domScrollBehavior } from "../../shell/a11y";
 import { useViewer } from "../../store";
 import { emitGuideEvent, useOptionalGuide } from "../../../guide/GuideContext";
@@ -26,13 +26,24 @@ import { Composer, ConfirmDialog, PanelActions, PanelErrorState } from "../share
 import { AIMessage, PaperPalMark } from "./AIMessage";
 import { buildSuggestedQuestions } from "./actions";
 import { MAX_QUOTE_CHARS } from "./citations";
+import { LibraryToggle } from "./LibraryToggle";
 import { VoiceButton } from "./VoiceButton";
 import type { AIConversationData } from "./types";
 import { askBlockedReason, msUntilReset, questionsLeftText, voiceBlockedReason } from "./usage";
 
 const PRIVACY_HINT = "Answers come from this paper. Only you see them.";
+const PRIVACY_HINT_LIBRARY = "Answers come from this paper & your library. Only you see them.";
+const INCLUDE_LIBRARY_STORAGE_KEY = "pp.viewer.includeLibrary";
 /** Longest wait before the usage is fetched again for a reset (setTimeout's own limit is ~24.8 days). */
 const MAX_RESET_WAIT_MS = 24 * 60 * 60 * 1000;
+
+function readIncludeLibraryPreference(): boolean {
+  try {
+    return localStorage.getItem(INCLUDE_LIBRARY_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
 
 /** The user's usage and limits, fetched now, on `refresh()`, and again when daily quotas reset. */
 function useUsage() {
@@ -148,6 +159,7 @@ export function AIPanel() {
   const [query, setQuery] = useState("");
   const [quote, setQuote] = useState<string | null>(null);
   const [quotePage, setQuotePage] = useState<number | null>(null);
+  const [includeLibrary, setIncludeLibrary] = useState<boolean>(readIncludeLibraryPreference);
   const [focusKey, setFocusKey] = useState(0);
   const [loading, setLoading] = useState(false);
   const [asking, setAsking] = useState(false);
@@ -237,6 +249,7 @@ export function AIPanel() {
           page_reference: pageNumber,
           cited_text: quoted ?? "",
           sources: [],
+          related_documents: [],
           ai_model: "",
           token_count: null,
           created_at: new Date().toISOString(),
@@ -253,11 +266,22 @@ export function AIPanel() {
             ...(quotedPage ? { quote_page: quotedPage } : {}),
             ...(pageNumber ? { page_number: pageNumber } : {}),
             include_history: true,
+            include_library: includeLibrary,
           },
           {
-            onSources(sources) {
+            onSources(sources, relatedDocuments) {
               if (!mountedRef.current) return;
-              setConversations((prev) => prev.map((c) => (c.id === PENDING_ID ? { ...c, sources } : c)));
+              setConversations((prev) =>
+                prev.map((c) =>
+                  c.id === PENDING_ID
+                    ? {
+                        ...c,
+                        sources,
+                        ...(relatedDocuments ? { related_documents: relatedDocuments } : {}),
+                      }
+                    : c,
+                ),
+              );
             },
             onDelta(delta) {
               streamedText += delta;
@@ -305,7 +329,7 @@ export function AIPanel() {
         }
       }
     },
-    [doc.id, me.first_name, me.id, me.last_name, me.username, refreshUsage],
+    [doc.id, includeLibrary, me.first_name, me.id, me.last_name, me.username, refreshUsage],
   );
 
   const stop = useCallback(() => {
@@ -340,10 +364,19 @@ export function AIPanel() {
     clearAsk();
   }, [askRequest, clearAsk, ask]);
 
+  const toggleIncludeLibrary = useCallback((next: boolean) => {
+    setIncludeLibrary(next);
+    try {
+      localStorage.setItem(INCLUDE_LIBRARY_STORAGE_KEY, next ? "1" : "0");
+    } catch {
+      /* ignore storage errors */
+    }
+  }, []);
+
   const clear = async () => {
     setLoading(true);
     try {
-      await Promise.all(conversations.filter((c) => c.id > 0).map((c) => api.delete(`/library/ai-conversations/${c.id}/`)));
+      await clearAIConversation({ document_id: doc.id });
       sessionIdsRef.current.clear();
       setConversations([]);
       localStorage.removeItem(cacheKey(doc.id));
@@ -452,7 +485,20 @@ export function AIPanel() {
           setQuote(null);
           setQuotePage(null);
         }}
-        hint={questionsLeft ? `${PRIVACY_HINT} ${questionsLeft}.` : PRIVACY_HINT}
+        toolbar={
+          <LibraryToggle
+            checked={includeLibrary}
+            onChange={toggleIncludeLibrary}
+            disabled={asking}
+          />
+        }
+        hint={
+          questionsLeft
+            ? `${includeLibrary ? PRIVACY_HINT_LIBRARY : PRIVACY_HINT} ${questionsLeft}.`
+            : includeLibrary
+              ? PRIVACY_HINT_LIBRARY
+              : PRIVACY_HINT
+        }
         extra={
           <VoiceButton
             documentId={doc.id}

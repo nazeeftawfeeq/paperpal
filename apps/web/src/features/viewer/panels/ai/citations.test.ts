@@ -69,6 +69,13 @@ describe("answerAsMarkdown", () => {
     expect(answerAsMarkdown("It works [2].", sources)).toBe("It works [2].\n\nSources:\n[2] p. 5: “second excerpt”");
   });
 
+  it("omits page number for saved-article sources (page: null)", () => {
+    const articleSources = [{ index: 1, page: null, text: "article passage" }];
+    expect(answerAsMarkdown("Grounded claim [1].", articleSources)).toBe(
+      "Grounded claim [1].\n\nSources:\n[1]: “article passage”",
+    );
+  });
+
   it("adds nothing when nothing is cited", () => {
     expect(answerAsMarkdown("No citations.", sources)).toBe("No citations.");
   });

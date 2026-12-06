@@ -338,7 +338,7 @@ export function aiAnswerToNoteNodes(conversation: AIConversationData): JSONConte
       nodes.push(
         annotationQuoteNodeJSON({
           annotationId: "",
-          pageIndex: Math.max(0, source.page - 1),
+          pageIndex: Math.max(0, (source.page ?? 1) - 1),
           rect: null,
           kind: "quote",
           color: "",

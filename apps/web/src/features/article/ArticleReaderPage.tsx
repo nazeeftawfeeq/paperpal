@@ -37,6 +37,7 @@ import { patchCachedLibraryClip, readCachedLibraryIndex } from "../library/libra
 import { cacheWebClipDetail, readCachedWebClip } from "../library/useDocumentDetail";
 import { MAX_QUOTE_CHARS } from "../viewer/panels/ai/citations";
 import { fallbackTextToMarkdown } from "./articleCitations";
+import { highlightArticlePassage } from "./articlePassage";
 import { ArticleMarkdown } from "./ArticleMarkdown";
 import { ArticleRightRail, type ArticleRailTab } from "./ArticleRightRail";
 
@@ -270,6 +271,19 @@ export default function ArticleReaderPage() {
     window.getSelection()?.removeAllRanges();
   }, [selectionPrompt]);
 
+  const handleHighlightPassage = useCallback(
+    (sourceText: string) => {
+      const container = articleBodyRef.current;
+      if (!container) return;
+      if (!isDesktop) setRailOpen(false);
+      const found = highlightArticlePassage(container, sourceText);
+      if (!found) {
+        toast.info("Couldn't locate that exact passage in the article.");
+      }
+    },
+    [isDesktop],
+  );
+
   if (loading) {
     return (
       <div className="flex h-dvh flex-col items-center justify-center gap-3 bg-background text-sm text-muted-foreground">
@@ -496,6 +510,7 @@ export default function ArticleReaderPage() {
               quote={quote}
               onClearQuote={() => setQuote(null)}
               backUrl={backUrl}
+              onHighlightPassage={handleHighlightPassage}
             />
           </aside>
         )}
@@ -513,6 +528,7 @@ export default function ArticleReaderPage() {
                 quote={quote}
                 onClearQuote={() => setQuote(null)}
                 backUrl={backUrl}
+                onHighlightPassage={handleHighlightPassage}
               />
             </SheetContent>
           </Sheet>

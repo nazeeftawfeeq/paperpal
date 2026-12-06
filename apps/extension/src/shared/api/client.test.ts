@@ -4,6 +4,7 @@ import {
   apiFetch,
   authApi,
   isApiError,
+  libraryApi,
   parseRetryAfter,
   storage,
   STORAGE_KEYS,
@@ -187,5 +188,45 @@ describe('native fetch apiClient', () => {
     expect(parsed).toBeDefined();
     expect(parsed!).toBeGreaterThanOrEqual(55);
     expect(parsed!).toBeLessThanOrEqual(65);
+  });
+
+  it('fetches document chat history (plain array or paginated) and clears conversations', async () => {
+    await storage.setAuth('pp_ext_doc_token', null);
+
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse([
+        {
+          id: 5,
+          user_question: 'What is the loss function?',
+          ai_response: 'Cross-entropy [1].',
+          cited_text: '',
+          sources: [{ index: 1, page: 3, text: 'We minimize cross-entropy loss.' }],
+          related_documents: [],
+          ai_model: 'deepseek',
+          token_count: 42,
+          created_at: '2026-12-06T10:00:00Z',
+        },
+      ])
+    );
+
+    const rows = await libraryApi.getDocumentChatHistory(19);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].sources).toEqual([{ index: 1, page: 3, text: 'We minimize cross-entropy loss.' }]);
+    const [histUrl] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(histUrl).toMatch(/\/api\/v1\/library\/ai-conversations\/\?document=19$/);
+
+    fetchMock.mockResolvedValueOnce(jsonResponse({ deleted: 3 }));
+    const cleared = await libraryApi.clearConversation({ document_id: 19 });
+    expect(cleared).toEqual({ deleted: 3 });
+    const [clearUrl, clearInit] = fetchMock.mock.calls[1] as [string, RequestInit];
+    expect(clearUrl).toMatch(/\/api\/v1\/library\/ai-conversations\/clear\/$/);
+    expect(clearInit.method).toBe('POST');
+    expect(JSON.parse(String(clearInit.body))).toEqual({ document_id: 19 });
+
+    fetchMock.mockResolvedValueOnce(jsonResponse({ deleted: 2 }));
+    const clearedClip = await libraryApi.clearConversation({ web_clip_id: 44 });
+    expect(clearedClip).toEqual({ deleted: 2 });
+    const [, clipClearInit] = fetchMock.mock.calls[2] as [string, RequestInit];
+    expect(JSON.parse(String(clipClearInit.body))).toEqual({ web_clip_id: 44 });
   });
 });

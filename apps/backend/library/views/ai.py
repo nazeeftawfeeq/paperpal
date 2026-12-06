@@ -10,12 +10,13 @@ from rest_framework.renderers import BaseRenderer, JSONRenderer
 from rest_framework.response import Response
 
 from .. import quotas
-from ..models import AIConversation, Document, WebClip
+from ..models import AIConversation, Document, WebClip, WebClipChunk
 from ..permissions import effective_role_for_document
 from ..serializers import (
     AIConversationSerializer,
     AskAISerializer,
     ChatWithContentSerializer,
+    ClearAIConversationSerializer,
     first_error_message,
 )
 from ..services import llm, rag
@@ -101,6 +102,26 @@ class AIConversationViewSet(ThrottledActionsMixin, viewsets.ModelViewSet):
             raise PermissionDenied("You can only delete your own AI conversations")
         instance.delete()
 
+    @action(detail=False, methods=['post'], url_path='clear')
+    def clear(self, request):
+        """
+        Bulk-delete the current user's own AI conversation turns for one document or article.
+        """
+        input_serializer = ClearAIConversationSerializer(data=request.data)
+        if not input_serializer.is_valid():
+            return Response(
+                {'error': first_error_message(input_serializer.errors), 'errors': input_serializer.errors},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        data = input_serializer.validated_data
+        qs = AIConversation.objects.filter(user=request.user)
+        if data['document_id'] is not None:
+            qs = qs.filter(document_id=data['document_id'])
+        else:
+            qs = qs.filter(web_clip_id=data['web_clip_id'])
+        deleted, _ = qs.delete()
+        return Response({'deleted': deleted}, status=status.HTTP_200_OK)
+
     @action(
         detail=False,
         methods=['post'],
@@ -143,6 +164,7 @@ class AIConversationViewSet(ThrottledActionsMixin, viewsets.ModelViewSet):
         quote_page = data['quote_page']
         page_number = data['page_number']
         include_history, history_limit = data['include_history'], data['history_limit']
+        include_library = data['include_library']
         want_stream = data['stream'] or request.accepted_media_type == EventStreamRenderer.media_type
 
         # Check user has access to document (defer full_text so it isn't pulled over the WAN)
@@ -167,8 +189,12 @@ class AIConversationViewSet(ThrottledActionsMixin, viewsets.ModelViewSet):
         quotas.ensure_ai_available()
         quotas.check_quota(request.user, quotas.AI_QUESTIONS)
 
-        # Step 1 & 2: Retrieve relevant chunks (page-scoped when page_number is specified, else semantic search)
+        # Step 1 & 2: Retrieve relevant chunks (page-scoped when page_number is specified, else hybrid RAG)
+        # and optionally cross-check against other papers in the user's library.
         relevant_chunks = []
+        related_chunks = []
+        query_embedding = None
+
         if page_number is not None:
             try:
                 relevant_chunks = rag.page_chunks(document, page_number, limit=8)
@@ -192,26 +218,55 @@ class AIConversationViewSet(ThrottledActionsMixin, viewsets.ModelViewSet):
                 )
 
             try:
-                relevant_chunks = rag.hybrid_retrieve_chunks(
-                    query_embedding,
-                    rag.document_chunks(document),
-                    query=query,
-                    quote=quote,
-                    quote_page=quote_page,
-                    limit=6,
-                )
+                with rag.vector_search():
+                    relevant_chunks = rag.hybrid_retrieve_chunks(
+                        query_embedding,
+                        rag.document_chunks(document),
+                        query=query,
+                        quote=quote,
+                        quote_page=quote_page,
+                        limit=6,
+                    )
+                    if relevant_chunks and include_library and settings.ENABLE_EMBEDDINGS:
+                        try:
+                            related_chunks = rag.retrieve_related_documents(
+                                query_embedding,
+                                rag.library_chunks(request.user),
+                                limit=4,
+                                exclude_document_id=document.id,
+                            )
+                        except Exception:
+                            logger.warning("ask_ai: cross-library lookup failed for document %s", document_id, exc_info=True)
             except Exception:
                 logger.exception("ask_ai: chunk search failed for document %s", document_id)
                 return Response(
                     {'error': 'Failed to search the document. Please try again.'},
                     status=status.HTTP_500_INTERNAL_SERVER_ERROR
                 )
+        elif include_library and settings.ENABLE_EMBEDDINGS:
+            # Page-scoped question with cross-library check enabled: embed title + query once.
+            try:
+                doc_title = (document.extracted_title or document.title or "").strip()
+                embed_text = f"{doc_title}\n{query}" if doc_title else query
+                query_embedding = generate_embedding(embed_text, user=request.user)
+                related_chunks = rag.retrieve_related_documents(
+                    query_embedding,
+                    rag.library_chunks(request.user),
+                    limit=4,
+                    exclude_document_id=document.id,
+                )
+            except llm.AIUnavailable:
+                raise
+            except Exception:
+                logger.warning("ask_ai: cross-library lookup failed for document %s", document_id, exc_info=True)
 
         if not relevant_chunks:
             return Response(
                 {'error': 'Document has no embeddings. Please wait for processing to complete.'},
                 status=status.HTTP_400_BAD_REQUEST
             )
+
+        related_documents = rag.serialize_related_documents(related_chunks, query=query, quote=quote)
 
         # Step 3: The user's own AI conversation history (PRIVACY: never other users' or human chat)
         history = ""
@@ -229,15 +284,16 @@ class AIConversationViewSet(ThrottledActionsMixin, viewsets.ModelViewSet):
         terms = rag.prioritize_terms(get_document_terms(document), quote, query, limit=30)
         messages = rag.build_document_messages(
             document, relevant_chunks, query,
-            history=history, terms=terms, quote=quote,
+            history=history, terms=terms, quote=quote, related=related_chunks,
         )
+        max_tokens = 750 if include_library else 500
 
         if want_stream:
             def event_stream():
-                yield _sse_event("sources", {"sources": sources})
+                yield _sse_event("sources", {"sources": sources, "related_documents": related_documents})
                 llm_stream = None
                 try:
-                    llm_stream = rag.answer_stream(messages, purpose="rag", user=request.user, max_tokens=500)
+                    llm_stream = rag.answer_stream(messages, purpose="rag", user=request.user, max_tokens=max_tokens)
                     for delta in llm_stream:
                         yield _sse_event("delta", {"text": delta})
                     result = llm_stream.result
@@ -248,6 +304,7 @@ class AIConversationViewSet(ThrottledActionsMixin, viewsets.ModelViewSet):
                         page_reference=page_number,
                         cited_text=quote,
                         sources=sources,
+                        related_documents=related_documents,
                         ai_response=result.text if result else "",
                         ai_model=(result.model if result else "")[:50],
                         token_count=result.total_tokens if result else 0,
@@ -268,7 +325,7 @@ class AIConversationViewSet(ThrottledActionsMixin, viewsets.ModelViewSet):
             return resp
 
         try:
-            response = rag.answer(messages, purpose="rag", user=request.user, max_tokens=500)
+            response = rag.answer(messages, purpose="rag", user=request.user, max_tokens=max_tokens)
             ai_message = response.text
             token_usage = response.total_tokens
         except llm.AIUnavailable:
@@ -289,6 +346,7 @@ class AIConversationViewSet(ThrottledActionsMixin, viewsets.ModelViewSet):
             page_reference=page_number,
             cited_text=quote,
             sources=sources,
+            related_documents=related_documents,
             ai_response=ai_message,
             ai_model=response.model[:50],
             token_count=token_usage
@@ -404,38 +462,52 @@ class AIConversationViewSet(ThrottledActionsMixin, viewsets.ModelViewSet):
                         update_fields.append('excerpt')
                     web_clip.save(update_fields=update_fields)
 
-            # Step 2: Search the user's library for related documents (papers-only for extension v1.0.1
-            # RelatedDocument compatibility; SQL per-document window prevents one long paper from
-            # crowding out others, with SEMANTIC_MIN_SIMILARITY floor).
+            # Step 2: Single query embedding reused for both saved-article hybrid RAG
+            # (WebClipChunk pgvector + GIN FTS) and cross-library related papers lookup.
+            clip_chunks = []
+            sources = []
             related_chunks = []
-            if include_library and settings.ENABLE_EMBEDDINGS:
+            has_clip_chunks = (
+                web_clip is not None
+                and settings.ENABLE_EMBEDDINGS
+                and WebClipChunk.objects.filter(web_clip_id=web_clip.id).exists()
+            )
+            if settings.ENABLE_EMBEDDINGS and (has_clip_chunks or include_library):
                 try:
                     if quote:
                         embed_text = f"{query}\n\n{quote}"
-                    elif len(query.strip()) < 60 and (title or "").strip():
+                    elif include_library and len(query.strip()) < 60 and (title or "").strip():
                         embed_text = f"{title.strip()}\n{query}"
                     else:
                         embed_text = query
                     query_embedding = generate_embedding(embed_text, user=request.user)
-                    related_chunks = rag.retrieve_related_documents(
-                        query_embedding, rag.library_chunks(request.user), limit=5
-                    )
+                    with rag.vector_search():
+                        if has_clip_chunks and web_clip is not None:
+                            try:
+                                clip_chunks = rag.hybrid_retrieve_web_clip_chunks(
+                                    query_embedding,
+                                    rag.web_clip_chunks(web_clip),
+                                    query=query,
+                                    quote=quote,
+                                    limit=6,
+                                )
+                            except Exception:
+                                logger.warning("chat_with_content: article chunk retrieval failed", exc_info=True)
+                        if include_library:
+                            try:
+                                related_chunks = rag.retrieve_related_documents(
+                                    query_embedding, rag.library_chunks(request.user), limit=5
+                                )
+                            except Exception:
+                                logger.warning("chat_with_content: library search failed", exc_info=True)
                 except llm.AIUnavailable:
                     raise
                 except Exception:
-                    logger.warning("chat_with_content: library search failed", exc_info=True)
-            related_documents = [
-                {
-                    'id': chunk.document_id,
-                    'title': chunk.document_title,
-                    'extracted_title': chunk.document_extracted_title,
-                    'type': 'document',
-                    'similarity_score': chunk.similarity,
-                    'best_page': chunk.page_number,
-                    'excerpt': rag.best_excerpt(chunk.text, query=query, quote=quote, limit=rag.EXCERPT_CHARS),
-                }
-                for chunk in related_chunks
-            ]
+                    logger.warning("chat_with_content: embedding/retrieval failed", exc_info=True)
+
+            if clip_chunks:
+                sources = rag.clip_sources_for(clip_chunks, query=query, quote=quote)
+            related_documents = rag.serialize_related_documents(related_chunks, query=query, quote=quote)
 
             # Step 3: Load conversation history (persisted for saved articles, inline for ephemeral)
             history = ""
@@ -459,6 +531,7 @@ class AIConversationViewSet(ThrottledActionsMixin, viewsets.ModelViewSet):
                 related=related_chunks,
                 history=history,
                 quote=quote,
+                chunks=clip_chunks,
             )
 
             if want_stream:
@@ -469,6 +542,7 @@ class AIConversationViewSet(ThrottledActionsMixin, viewsets.ModelViewSet):
                         "related",
                         {
                             "related_documents": related_documents,
+                            "sources": sources,
                             "web_clip_id": clip_ref.id if clip_ref else None,
                             "is_new_clip": is_new,
                         },
@@ -489,6 +563,7 @@ class AIConversationViewSet(ThrottledActionsMixin, viewsets.ModelViewSet):
                                 user=request.user,
                                 user_question=query,
                                 cited_text=quote,
+                                sources=sources,
                                 ai_response=ai_text,
                                 related_documents=related_documents,
                                 ai_model=(result.model if result else "")[:50],
@@ -500,6 +575,7 @@ class AIConversationViewSet(ThrottledActionsMixin, viewsets.ModelViewSet):
                                 "conversation_id": conversation.id if conversation else None,
                                 "web_clip_id": clip_ref.id if clip_ref else None,
                                 "related_documents": related_documents,
+                                "sources": sources,
                                 "is_new_clip": is_new,
                                 "ai_response": ai_text,
                             },
@@ -530,6 +606,7 @@ class AIConversationViewSet(ThrottledActionsMixin, viewsets.ModelViewSet):
                     user=request.user,
                     user_question=query,
                     cited_text=quote,
+                    sources=sources,
                     ai_response=ai_response,
                     related_documents=related_documents,
                     ai_model=response.model[:50],
@@ -541,6 +618,7 @@ class AIConversationViewSet(ThrottledActionsMixin, viewsets.ModelViewSet):
                 'web_clip_id': web_clip.id if web_clip else None,
                 'conversation_id': conversation.id if conversation else None,
                 'related_documents': related_documents,
+                'sources': sources,
                 'is_new_clip': is_new,
             })
 

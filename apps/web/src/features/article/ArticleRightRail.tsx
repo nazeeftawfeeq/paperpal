@@ -9,27 +9,32 @@
  *   and `.bib` file download.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { formatDistanceToNow } from "date-fns";
 import {
   AlertCircle,
+  ArrowUp,
   BookOpen,
   Check,
   Copy,
   Download,
   ExternalLink,
-  FileText,
   Loader2,
   Quote,
-  Send,
+  RotateCcw,
   Sparkles,
   Square,
+  Trash2,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "../../components/ui/button";
+import { ConfirmDialog } from "../../components/ui/confirm-dialog";
+import { HoverCard, HoverCardContent, HoverCardTrigger } from "../../components/ui/hover-card";
+import { Tip } from "../../components/ui/tooltip";
 import {
   askWebClipStream,
+  clearAIConversation,
   getWebClipChatHistory,
   type CitationStyle,
   type WebClip,
@@ -40,13 +45,19 @@ import { apiErrorMessage } from "../../lib/errors";
 import { cn } from "../../lib/utils";
 import { useUsage } from "../../contexts/UsageContext";
 import { formatRelativeDate } from "../library/libraryUtils";
+import { PaperPalMark, Thinking } from "../viewer/panels/ai/AIMessage";
+import { answerAsMarkdown, citesSources, type Source } from "../viewer/panels/ai/citations";
+import { LibraryToggle } from "../viewer/panels/ai/LibraryToggle";
 import { MarkdownView } from "../viewer/panels/ai/Markdown";
+import { RelatedLibraryCards } from "../viewer/panels/ai/RelatedLibraryCards";
 import { askBlockedReason, questionsLeftText } from "../viewer/panels/ai/usage";
+import { UserBubble } from "../viewer/panels/shared";
 import {
   ARTICLE_CITATION_STYLES,
   downloadBibtexFile,
   formatAllArticleCitations,
 } from "./articleCitations";
+import { sortConversationsChronologically } from "./articlePassage";
 
 export type ArticleRailTab = "summary" | "ai" | "cite";
 
@@ -55,8 +66,11 @@ interface ChatEntry {
   query: string;
   quote?: string;
   response: string;
+  sources: Source[];
   relatedDocuments: WebClipRelatedDocument[];
+  createdAt: string;
   streaming?: boolean;
+  stopped?: boolean;
   error?: string;
 }
 
@@ -191,18 +205,56 @@ function SummaryTab({ clip }: { clip: WebClip }) {
   );
 }
 
+function ArticleCitationChip({
+  source,
+  onHighlightPassage,
+}: {
+  source: Source;
+  onHighlightPassage?: (sourceText: string) => void;
+}) {
+  return (
+    <HoverCard>
+      <HoverCardTrigger asChild>
+        <button
+          type="button"
+          data-citation={source.index}
+          aria-label={`Source ${source.index}`}
+          onClick={() => onHighlightPassage?.(source.text)}
+          className="pp-citation mx-px inline-flex h-[1.15rem] min-w-[1.15rem] translate-y-[-0.1em] items-center justify-center rounded-full bg-primary/12 px-1 align-middle text-[10.5px] leading-none font-semibold text-primary tabular-nums transition-colors hover:bg-primary hover:text-primary-foreground focus-visible:bg-primary focus-visible:text-primary-foreground"
+        >
+          {source.index}
+        </button>
+      </HoverCardTrigger>
+      <HoverCardContent side="top" className="w-80 space-y-1.5" data-testid="citation-card">
+        <div className="flex items-center justify-between text-xs font-medium text-muted-foreground">
+          <span>Source {source.index}</span>
+          {onHighlightPassage && <span className="text-primary">Click to show →</span>}
+        </div>
+        <p
+          className="text-sm leading-relaxed"
+          style={{ display: "-webkit-box", WebkitLineClamp: 8, WebkitBoxOrient: "vertical", overflow: "hidden" }}
+        >
+          “{source.text}”
+        </p>
+      </HoverCardContent>
+    </HoverCard>
+  );
+}
+
 function AskAITab({
   clip,
   isOwner,
   quote,
   onClearQuote,
   backUrl,
+  onHighlightPassage,
 }: {
   clip: WebClip;
   isOwner: boolean;
   quote: string | null;
   onClearQuote: () => void;
   backUrl: string;
+  onHighlightPassage?: (sourceText: string) => void;
 }) {
   const { usage, refreshUsage } = useUsage();
   const [entries, setEntries] = useState<ChatEntry[]>([]);
@@ -211,14 +263,24 @@ function AskAITab({
   const [input, setInput] = useState("");
   const [includeLibrary, setIncludeLibrary] = useState(true);
   const [streaming, setStreaming] = useState(false);
+  const [clearing, setClearing] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const mountedRef = useRef(true);
 
   const blockedReason = askBlockedReason(usage);
   const remainingLabel = questionsLeftText(usage);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!isOwner) {
@@ -232,13 +294,16 @@ function AskAITab({
     getWebClipChatHistory(clip.id, ac.signal)
       .then((rows: WebClipConversation[]) => {
         if (ac.signal.aborted) return;
+        const chronological = sortConversationsChronologically(rows);
         setEntries(
-          rows.map((r) => ({
+          chronological.map((r) => ({
             id: String(r.id),
             query: r.user_question,
             quote: r.cited_text || undefined,
             response: r.ai_response,
+            sources: r.sources ?? [],
             relatedDocuments: r.related_documents ?? [],
+            createdAt: r.created_at,
           })),
         );
       })
@@ -264,30 +329,37 @@ function AskAITab({
     if (quote) textareaRef.current?.focus();
   }, [quote]);
 
+  // Auto-grow the composer textarea smoothly as lines are typed.
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 144)}px`;
+  }, [input]);
+
   // Keep the latest message visible while streaming.
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    bottomRef.current?.scrollIntoView({ behavior: streaming ? "auto" : "smooth", block: "end" });
   }, [entries.length, streaming]);
 
   const stopGenerating = useCallback(() => {
     abortRef.current?.abort();
-    abortRef.current = null;
-    setStreaming(false);
-    setEntries((prev) =>
-      prev.map((e) => (e.streaming ? { ...e, streaming: false } : e)),
-    );
   }, []);
 
   const submitQuery = useCallback(
-    async (rawQuery: string) => {
+    async (rawQuery: string, explicitQuote?: string) => {
       const trimmed = rawQuery.trim();
       if (!trimmed || streaming || blockedReason || !isOwner) return;
 
-      const activeQuote = quote?.trim() || undefined;
+      const isRetry = explicitQuote !== undefined;
+      const activeQuote = (isRetry ? explicitQuote : quote)?.trim() || undefined;
       const entryId = `pending-${Date.now()}`;
-      setInput("");
-      if (activeQuote) onClearQuote();
+      if (!isRetry) {
+        setInput("");
+        if (activeQuote) onClearQuote();
+      }
 
+      const createdAt = new Date().toISOString();
       setEntries((prev) => [
         ...prev,
         {
@@ -295,7 +367,9 @@ function AskAITab({
           query: trimmed,
           quote: activeQuote,
           response: "",
+          sources: [],
           relatedDocuments: [],
+          createdAt,
           streaming: true,
         },
       ]);
@@ -303,6 +377,7 @@ function AskAITab({
 
       const controller = new AbortController();
       abortRef.current = controller;
+      let streamedText = "";
 
       try {
         await askWebClipStream(
@@ -314,12 +389,23 @@ function AskAITab({
             include_history: true,
           },
           {
-            onRelated: (related) => {
+            onRelated: (related, sources) => {
+              if (!mountedRef.current) return;
               setEntries((prev) =>
-                prev.map((e) => (e.id === entryId ? { ...e, relatedDocuments: related } : e)),
+                prev.map((e) =>
+                  e.id === entryId
+                    ? {
+                        ...e,
+                        relatedDocuments: related,
+                        ...(sources ? { sources } : {}),
+                      }
+                    : e,
+                ),
               );
             },
             onDelta: (text) => {
+              streamedText += text;
+              if (!mountedRef.current) return;
               setEntries((prev) =>
                 prev.map((e) =>
                   e.id === entryId ? { ...e, response: e.response + text } : e,
@@ -327,6 +413,7 @@ function AskAITab({
               );
             },
             onDone: (payload) => {
+              if (!mountedRef.current) return;
               setEntries((prev) =>
                 prev.map((e) =>
                   e.id === entryId
@@ -334,6 +421,7 @@ function AskAITab({
                         ...e,
                         id: payload.conversation_id ? String(payload.conversation_id) : e.id,
                         response: payload.ai_response || e.response,
+                        sources: payload.sources ?? e.sources,
                         relatedDocuments: payload.related_documents ?? e.relatedDocuments,
                         streaming: false,
                       }
@@ -342,6 +430,7 @@ function AskAITab({
               );
             },
             onError: (message) => {
+              if (!mountedRef.current) return;
               setEntries((prev) =>
                 prev.map((e) =>
                   e.id === entryId
@@ -354,7 +443,19 @@ function AskAITab({
           controller.signal,
         );
       } catch (err) {
-        if (!controller.signal.aborted) {
+        if (!mountedRef.current) return;
+        if (controller.signal.aborted) {
+          if (streamedText.trim()) {
+            setEntries((prev) =>
+              prev.map((e) =>
+                e.id === entryId ? { ...e, streaming: false, stopped: true } : e,
+              ),
+            );
+          } else {
+            setEntries((prev) => prev.filter((e) => e.id !== entryId));
+            if (!isRetry) setInput(rawQuery);
+          }
+        } else {
           const message = err instanceof Error ? err.message : apiErrorMessage(err, "Couldn't reach AI.");
           setEntries((prev) =>
             prev.map((e) =>
@@ -368,23 +469,40 @@ function AskAITab({
         if (abortRef.current === controller) {
           abortRef.current = null;
         }
-        setStreaming(false);
-        setEntries((prev) => prev.map((e) => (e.streaming ? { ...e, streaming: false } : e)));
-        void refreshUsage();
+        if (mountedRef.current) {
+          setStreaming(false);
+          setEntries((prev) => prev.map((e) => (e.streaming ? { ...e, streaming: false } : e)));
+          void refreshUsage();
+        }
       }
     },
     [blockedReason, clip.id, includeLibrary, isOwner, onClearQuote, quote, refreshUsage, streaming],
   );
 
-  const handleCopyAnswer = useCallback(async (id: string, text: string) => {
+  const handleCopyAnswer = useCallback(async (entry: ChatEntry) => {
     try {
-      await navigator.clipboard.writeText(text);
-      setCopiedId(id);
-      setTimeout(() => setCopiedId((curr) => (curr === id ? null : curr)), 1600);
+      await navigator.clipboard.writeText(answerAsMarkdown(entry.response, entry.sources));
+      setCopiedId(entry.id);
+      setTimeout(() => setCopiedId((curr) => (curr === entry.id ? null : curr)), 1600);
     } catch {
       toast.error("Couldn't copy to clipboard");
     }
   }, []);
+
+  const handleClearConversation = useCallback(async () => {
+    setClearing(true);
+    try {
+      await clearAIConversation({ web_clip_id: clip.id });
+      if (mountedRef.current) {
+        setEntries([]);
+        toast.success("Conversation cleared");
+      }
+    } catch (err) {
+      toast.error(apiErrorMessage(err, "Couldn't clear the conversation."));
+    } finally {
+      if (mountedRef.current) setClearing(false);
+    }
+  }, [clip.id]);
 
   if (!isOwner) {
     return (
@@ -398,9 +516,11 @@ function AskAITab({
     );
   }
 
+  const latestId = entries[entries.length - 1]?.id;
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex-1 space-y-4 overflow-y-auto p-4">
+      <div className="flex-1 space-y-6 overflow-y-auto px-4 pt-4 pb-2" aria-live="polite">
         {loadingHistory ? (
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             <Loader2 className="size-3.5 animate-spin" />
@@ -411,10 +531,16 @@ function AskAITab({
             {historyError}
           </div>
         ) : entries.length === 0 ? (
-          <div className="space-y-3 pt-2">
-            <p className="text-xs leading-relaxed text-muted-foreground">
-              Ask about this article, highlight a passage to quote it, or cross-check claims against papers in your library.
-            </p>
+          <div className="flex h-full flex-col justify-end gap-4 pb-2">
+            <div className="space-y-1.5 px-1">
+              <div className="flex items-center gap-2">
+                <PaperPalMark />
+                <h3 className="text-sm font-semibold">Ask PaperPal about this article</h3>
+              </div>
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                Answers are grounded in this article with numbered passage links, and can cross-check claims against papers in your library.
+              </p>
+            </div>
             <div className="flex flex-col gap-1.5">
               {STARTER_PROMPTS.map((prompt) => (
                 <button
@@ -422,136 +548,164 @@ function AskAITab({
                   type="button"
                   disabled={Boolean(blockedReason)}
                   onClick={() => void submitQuery(prompt)}
-                  className="rounded-lg border border-border bg-card/60 px-3 py-2 text-left text-xs text-foreground transition-colors hover:bg-accent disabled:opacity-50"
+                  className="flex w-full items-center gap-2 rounded-xl border border-border bg-card px-3 py-2 text-left text-sm transition-colors hover:border-primary/40 hover:bg-accent disabled:opacity-50"
                 >
+                  <Sparkles className="size-3.5 shrink-0 text-primary" aria-hidden />
                   {prompt}
                 </button>
               ))}
             </div>
           </div>
         ) : (
-          entries.map((entry) => (
-            <div key={entry.id} className="space-y-2.5">
-              {/* User message */}
-              <div className="ml-6 rounded-xl bg-secondary px-3 py-2 text-[13px] text-secondary-foreground">
-                {entry.quote && (
-                  <div className="mb-1.5 border-l-2 border-primary/50 pl-2 text-[11.5px] italic text-muted-foreground line-clamp-3">
-                    “{entry.quote}”
-                  </div>
-                )}
-                <p className="whitespace-pre-wrap">{entry.query}</p>
-              </div>
+          entries.map((entry) => {
+            const isPending = Boolean(entry.streaming && !entry.response);
+            const isWriting = Boolean(entry.streaming && entry.response);
+            const isLatest = entry.id === latestId;
+            const sources = entry.sources ?? [];
+            const byIndex = new Map(sources.map((s) => [s.index, s]));
+            const inline = citesSources(entry.response, sources.length);
 
-              {/* AI answer */}
-              <div className="space-y-2 rounded-xl border border-border bg-card/70 p-3 text-[13.5px] leading-relaxed text-foreground">
-                {entry.streaming && !entry.response ? (
-                  <div className="space-y-2 py-1" aria-label="Generating answer">
-                    <div className="pp-shimmer h-3 w-4/5 rounded" />
-                    <div className="pp-shimmer h-3 w-3/5 rounded" />
-                  </div>
-                ) : entry.response ? (
-                  <div>
-                    <MarkdownView text={entry.response} />
-                    {entry.streaming && <span className="pp-stream-cursor" aria-hidden />}
-                  </div>
-                ) : null}
+            return (
+              <article key={entry.id} className="space-y-3" aria-label="Question and answer">
+                <UserBubble quote={entry.quote}>{entry.query}</UserBubble>
 
-                {entry.error && (
-                  <p className="flex items-start gap-1.5 text-xs text-destructive">
-                    <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
-                    <span>{entry.error}</span>
-                  </p>
-                )}
+                <div className="group/answer">
+                  <div className="mb-1.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <PaperPalMark />
+                    <span className="font-medium text-foreground/80">PaperPal</span>
+                    {isWriting ? (
+                      <span data-testid="ai-streaming-status">· Writing…</span>
+                    ) : entry.stopped ? (
+                      <span data-testid="ai-stopped-status">· Stopped</span>
+                    ) : (
+                      !isPending &&
+                      entry.createdAt && (
+                        <span>· {formatDistanceToNow(new Date(entry.createdAt), { addSuffix: true })}</span>
+                      )
+                    )}
+                  </div>
 
-                {entry.relatedDocuments.length > 0 && (
-                  <div className="space-y-1.5 border-t border-border pt-2.5">
-                    <p className="text-[11px] font-medium tracking-wider text-muted-foreground uppercase">
-                      From your library
-                    </p>
-                    <div className="flex flex-col gap-1">
-                      {entry.relatedDocuments.map((doc) => (
-                        <Link
-                          key={`${entry.id}-rel-${doc.id}`}
-                          to={doc.best_page ? `/doc/${doc.id}?page=${doc.best_page}` : `/doc/${doc.id}`}
-                          state={{ from: backUrl }}
-                          className="group flex items-center justify-between gap-2 rounded-md border border-border bg-background/70 px-2.5 py-1.5 text-xs transition-colors hover:border-primary/40 hover:bg-accent"
+                  {isPending ? (
+                    <Thinking />
+                  ) : (
+                    <>
+                      {entry.response && (
+                        <div
+                          data-testid="ai-answer"
+                          data-streaming={isWriting ? "true" : undefined}
+                          className="text-sm leading-relaxed text-foreground"
                         >
-                          <span className="flex min-w-0 items-center gap-1.5">
-                            <FileText className="size-3.5 shrink-0 text-muted-foreground group-hover:text-primary" />
-                            <span className="truncate font-medium text-foreground">{doc.title}</span>
-                          </span>
-                          {doc.best_page != null && (
-                            <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground">
-                              p. {doc.best_page}
-                            </span>
-                          )}
-                        </Link>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {!entry.streaming && entry.response && (
-                  <div className="flex justify-end pt-0.5">
-                    <button
-                      type="button"
-                      onClick={() => void handleCopyAnswer(entry.id, entry.response)}
-                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-                    >
-                      {copiedId === entry.id ? (
-                        <>
-                          <Check className="size-3" />
-                          <span>Copied</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="size-3" />
-                          <span>Copy</span>
-                        </>
+                          <MarkdownView
+                            text={entry.response}
+                            sourceCount={sources.length}
+                            renderCitation={(numbers) =>
+                              numbers.map((n) => {
+                                const source = byIndex.get(n);
+                                return source ? (
+                                  <ArticleCitationChip
+                                    key={n}
+                                    source={source}
+                                    onHighlightPassage={onHighlightPassage}
+                                  />
+                                ) : null;
+                              })
+                            }
+                          />
+                          {isWriting && <span className="pp-stream-cursor" aria-hidden />}
+                        </div>
                       )}
-                    </button>
-                  </div>
-                )}
-              </div>
-            </div>
-          ))
+
+                      {entry.error && (
+                        <p className="mt-2 flex items-start gap-1.5 rounded-lg border border-destructive/30 bg-destructive/10 p-2.5 text-xs text-destructive">
+                          <AlertCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                          <span>{entry.error}</span>
+                        </p>
+                      )}
+
+                      {/* Model didn't cite inline: offer its retrieved article excerpts underneath. */}
+                      {!entry.streaming && !inline && sources.length > 0 && (
+                        <div
+                          className="mt-2 flex flex-wrap items-center gap-1 text-xs text-muted-foreground"
+                          data-testid="answer-sources"
+                        >
+                          <span className="mr-0.5">Sources</span>
+                          {sources.map((s) => (
+                            <ArticleCitationChip
+                              key={s.index}
+                              source={s}
+                              onHighlightPassage={onHighlightPassage}
+                            />
+                          ))}
+                        </div>
+                      )}
+
+                      {entry.relatedDocuments.length > 0 && (
+                        <RelatedLibraryCards documents={entry.relatedDocuments} backUrl={backUrl} />
+                      )}
+
+                      {!entry.streaming && (entry.response || entry.error) && (
+                        <div
+                          className={cn(
+                            "mt-1 -ml-1.5 flex gap-0.5 transition-opacity duration-150",
+                            !isLatest &&
+                              "opacity-0 group-hover/answer:opacity-100 group-focus-within/answer:opacity-100 [@media(hover:none)]:opacity-100",
+                          )}
+                        >
+                          {entry.response && (
+                            <Tip label={copiedId === entry.id ? "Copied" : "Copy as Markdown"}>
+                              <Button
+                                variant="ghost"
+                                size="icon-sm"
+                                className="size-7 text-muted-foreground"
+                                aria-label="Copy answer"
+                                onClick={() => void handleCopyAnswer(entry)}
+                              >
+                                {copiedId === entry.id ? <Check /> : <Copy />}
+                              </Button>
+                            </Tip>
+                          )}
+                          <Tip label="Ask again">
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              className="size-7 text-muted-foreground"
+                              aria-label="Retry"
+                              disabled={streaming || Boolean(blockedReason)}
+                              onClick={() => void submitQuery(entry.query, entry.quote ?? "")}
+                            >
+                              <RotateCcw />
+                            </Button>
+                          </Tip>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              </article>
+            );
+          })
         )}
         <div ref={bottomRef} />
       </div>
 
       {/* Composer */}
-      <div className="shrink-0 border-t border-border bg-background p-3 space-y-2">
-        {quote && (
-          <div
-            className="flex items-start gap-2 rounded-lg border border-primary/25 bg-accent/50 px-2.5 py-2 text-xs"
-            data-testid="article-quote-chip"
-          >
-            <Quote className="mt-0.5 size-3.5 shrink-0 text-primary" />
-            <p className="min-w-0 flex-1 line-clamp-3 text-foreground">“{quote}”</p>
-            <button
-              type="button"
-              onClick={onClearQuote}
-              aria-label="Remove quoted passage"
-              className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-            >
-              <X className="size-3.5" />
-            </button>
-          </div>
-        )}
-
-        <label className="flex items-center gap-2 text-xs text-muted-foreground select-none cursor-pointer">
-          <input
-            type="checkbox"
-            checked={includeLibrary}
-            onChange={(e) => setIncludeLibrary(e.target.checked)}
-            className="size-3.5 rounded border-input accent-primary"
-          />
-          <span>Cross-check with My Library</span>
-        </label>
-
+      <div className="shrink-0 bg-background px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
         {blockedReason ? (
-          <div className="rounded-lg border border-border bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
-            {blockedReason}
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-border bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
+            <span>{blockedReason}</span>
+            {entries.length > 0 && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                disabled={streaming || clearing}
+                onClick={() => setConfirmClear(true)}
+                aria-label="Clear conversation"
+                className="size-7 shrink-0 rounded-full text-muted-foreground hover:text-destructive"
+              >
+                <Trash2 className="size-3.5" aria-hidden />
+              </Button>
+            )}
           </div>
         ) : (
           <form
@@ -559,54 +713,114 @@ function AskAITab({
               e.preventDefault();
               void submitQuery(input);
             }}
-            className="flex items-end gap-1.5"
+            className="rounded-2xl border border-input bg-card shadow-xs transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/25"
           >
-            <textarea
-              ref={textareaRef}
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  void submitQuery(input);
-                }
-              }}
-              placeholder="Ask about this article…"
-              rows={2}
-              disabled={streaming}
-              className="max-h-32 min-h-[42px] flex-1 resize-none rounded-lg border border-input bg-background px-3 py-2 text-[13px] text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
-            />
-            {streaming ? (
-              <Button
-                type="button"
-                variant="outline"
-                size="icon"
-                onClick={stopGenerating}
-                title="Stop generating"
-                aria-label="Stop generating"
-                className="size-9 shrink-0"
+            {quote && (
+              <div
+                className="mx-2 mt-2 flex items-start gap-2 rounded-xl bg-muted py-1.5 pr-1 pl-2.5 text-xs"
+                data-testid="article-quote-chip"
               >
-                <Square className="size-3.5 fill-current" />
-              </Button>
-            ) : (
-              <Button
-                type="submit"
-                size="icon"
-                disabled={!input.trim()}
-                title="Send question"
-                aria-label="Send question"
-                className="size-9 shrink-0"
-              >
-                <Send className="size-3.5" />
-              </Button>
+                <Quote className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                <p className="min-w-0 flex-1 line-clamp-2 text-muted-foreground italic">“{quote}”</p>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  className="size-6 rounded-full"
+                  onClick={onClearQuote}
+                  aria-label="Remove quoted passage"
+                >
+                  <X className="size-3.5" />
+                </Button>
+              </div>
             )}
+
+            <div className="px-3.5 pt-2.5 pb-1">
+              <textarea
+                ref={textareaRef}
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    void submitQuery(input);
+                  }
+                }}
+                placeholder={quote ? "Ask about this passage…" : "Ask about this article…"}
+                aria-label="Ask about this article"
+                rows={1}
+                disabled={streaming}
+                className="block max-h-36 min-h-7 w-full resize-none bg-transparent text-sm leading-relaxed text-foreground outline-none focus:outline-none focus-visible:outline-none placeholder:text-muted-foreground disabled:opacity-60"
+              />
+            </div>
+
+            <div className="flex items-center justify-between gap-2 px-2 pb-2 pt-1">
+              <div className="flex min-w-0 items-center gap-1">
+                <LibraryToggle
+                  checked={includeLibrary}
+                  onChange={setIncludeLibrary}
+                  disabled={streaming}
+                />
+                {entries.length > 0 && (
+                  <Tip label="Clear conversation">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      disabled={streaming || clearing}
+                      onClick={() => setConfirmClear(true)}
+                      aria-label="Clear conversation"
+                      className="size-7 rounded-full text-muted-foreground hover:text-destructive"
+                    >
+                      <Trash2 className="size-3.5" aria-hidden />
+                    </Button>
+                  </Tip>
+                )}
+              </div>
+
+              {streaming ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="icon-sm"
+                  onClick={stopGenerating}
+                  title="Stop generating"
+                  aria-label="Stop generating"
+                  className="rounded-full"
+                >
+                  <Square className="size-3 fill-current" />
+                </Button>
+              ) : (
+                <Button
+                  type="submit"
+                  size="icon-sm"
+                  disabled={!input.trim()}
+                  title="Send question"
+                  aria-label="Send question"
+                  className="rounded-full"
+                >
+                  <ArrowUp className="size-4" />
+                </Button>
+              )}
+            </div>
           </form>
         )}
 
         {remainingLabel && !blockedReason && (
-          <p className="text-[11px] text-muted-foreground">{remainingLabel}</p>
+          <p className="mt-1.5 px-2 text-center text-[11px] leading-tight text-muted-foreground">
+            {remainingLabel}
+          </p>
         )}
       </div>
+
+      <ConfirmDialog
+        open={confirmClear}
+        onOpenChange={setConfirmClear}
+        title="Clear this conversation?"
+        description="Your questions and PaperPal's answers about this article will be deleted. This can't be undone."
+        confirmLabel="Clear conversation"
+        onConfirm={() => void handleClearConversation()}
+      />
     </div>
   );
 }
@@ -697,6 +911,7 @@ export function ArticleRightRail({
   quote,
   onClearQuote,
   backUrl,
+  onHighlightPassage,
 }: {
   clip: WebClip;
   isOwner: boolean;
@@ -705,6 +920,7 @@ export function ArticleRightRail({
   quote: string | null;
   onClearQuote: () => void;
   backUrl: string;
+  onHighlightPassage?: (sourceText: string) => void;
 }) {
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
@@ -747,6 +963,7 @@ export function ArticleRightRail({
           quote={quote}
           onClearQuote={onClearQuote}
           backUrl={backUrl}
+          onHighlightPassage={onHighlightPassage}
         />
       )}
       {activeTab === "cite" && <CiteTab clip={clip} />}

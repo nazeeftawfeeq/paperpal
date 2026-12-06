@@ -139,16 +139,61 @@ export interface RelatedDocument {
   excerpt: string;
 }
 
+export interface AIConversationSource {
+  index: number;
+  page: number | null;
+  text: string;
+}
+
 export interface AIConversation {
   id: number;
   user_question: string;
   ai_response: string;
   page_reference?: number | null;
   cited_text: string;
+  sources?: AIConversationSource[];
   related_documents: RelatedDocument[];
   ai_model: string;
   token_count: number;
   created_at: string;
+}
+
+export interface AskDocumentPayload {
+  document_id: number;
+  query: string;
+  quote?: string;
+  quote_page?: number;
+  page_number?: number;
+  include_history?: boolean;
+  history_limit?: number;
+  include_library?: boolean;
+  stream?: boolean;
+}
+
+export type AskDocumentSseEvent =
+  | {
+      type: 'sources';
+      sources: AIConversationSource[];
+      related_documents: RelatedDocument[];
+    }
+  | {
+      type: 'delta';
+      text: string;
+    }
+  | {
+      type: 'done';
+      conversation: AIConversation;
+    }
+  | {
+      type: 'error';
+      error: string;
+      code?: string;
+    };
+
+export type ClearConversationTarget = { document_id: number } | { web_clip_id: number };
+
+export interface ClearConversationResponse {
+  deleted: number;
 }
 
 export interface ChatHistoryTurn {
@@ -181,6 +226,7 @@ export interface ChatWithContentResponse {
   ai_response: string;
   web_clip_id: number | null;
   conversation_id: number | null;
+  sources?: AIConversationSource[];
   related_documents: RelatedDocument[];
   is_new_clip: boolean;
 }
@@ -189,6 +235,7 @@ export type ChatSseEvent =
   | {
       type: 'related';
       related_documents: RelatedDocument[];
+      sources?: AIConversationSource[];
       web_clip_id: number | null;
       is_new_clip: boolean;
     }
@@ -201,6 +248,7 @@ export type ChatSseEvent =
       conversation_id: number | null;
       web_clip_id: number | null;
       related_documents: RelatedDocument[];
+      sources?: AIConversationSource[];
       is_new_clip: boolean;
       ai_response: string;
     }

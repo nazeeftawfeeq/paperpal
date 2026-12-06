@@ -443,6 +443,26 @@
   font-weight: 600;
 }
 
+/* Citation jump flash inside the Editorial Article Reader (articlePassage.ts). */
+@keyframes pp-article-passage-pulse {
+  0% {
+    background-color: color-mix(in oklch, var(--primary) 24%, transparent);
+    box-shadow: 0 0 0 6px color-mix(in oklch, var(--primary) 24%, transparent);
+  }
+  70% {
+    background-color: color-mix(in oklch, var(--primary) 14%, transparent);
+    box-shadow: 0 0 0 6px color-mix(in oklch, var(--primary) 14%, transparent);
+  }
+  100% {
+    background-color: transparent;
+    box-shadow: 0 0 0 6px transparent;
+  }
+}
+.pp-article-passage-flash {
+  border-radius: 0.25rem;
+  animation: pp-article-passage-pulse 2.4s ease-out forwards;
+}
+
 /* Private per-document Tiptap notebook (panels/notes/NotesPanel.tsx). */
 .pp-notes {
   flex: 1;
@@ -602,6 +622,11 @@ button.pp-citation::after {
   .pp-flash {
     animation: none !important;
     opacity: 1 !important;
+  }
+  .pp-article-passage-flash {
+    animation: none !important;
+    background-color: color-mix(in oklch, var(--primary) 18%, transparent);
+    box-shadow: 0 0 0 4px color-mix(in oklch, var(--primary) 18%, transparent);
   }
 }
 

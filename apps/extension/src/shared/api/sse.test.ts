@@ -1,12 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   consumeChatSseStream,
+  decodeAskDocumentSseEvent,
   decodeChatSseEvent,
   parseSseBuffer,
+  streamAskDocument,
   streamChatWithContent,
 } from './sse';
 import { isApiError, storage } from './client';
-import type { ChatSseEvent } from '../types/api';
+import type { AskDocumentSseEvent, ChatSseEvent } from '../types/api';
 import { installChromeMock } from '../../test/chromeMock';
 
 function makeStream(chunks: Uint8Array[]): ReadableStream<Uint8Array> {
@@ -187,5 +189,111 @@ describe('SSE parser and streaming chat client', () => {
     expect(new Headers(init.headers).get('Authorization')).toBe('Token pp_ext_stream');
     expect(JSON.parse(String(init.body))).toMatchObject({ stream: true, save_clip: false });
     expect(events.map((e) => e.type)).toEqual(['related', 'delta', 'done']);
+  });
+
+  it('forwards sources on chat_with_content related and done SSE events', () => {
+    const sources = [{ index: 1, page: null, text: 'Article excerpt from final section.' }];
+
+    expect(
+      decodeChatSseEvent({
+        event: 'related',
+        data: JSON.stringify({
+          related_documents: [],
+          sources,
+          web_clip_id: 15,
+          is_new_clip: false,
+        }),
+      })
+    ).toEqual({
+      type: 'related',
+      related_documents: [],
+      sources,
+      web_clip_id: 15,
+      is_new_clip: false,
+    });
+
+    expect(
+      decodeChatSseEvent({
+        event: 'done',
+        data: JSON.stringify({
+          conversation_id: 88,
+          web_clip_id: 15,
+          related_documents: [],
+          sources,
+          is_new_clip: false,
+          ai_response: 'Cited answer [1].',
+        }),
+      })
+    ).toEqual({
+      type: 'done',
+      conversation_id: 88,
+      web_clip_id: 15,
+      related_documents: [],
+      sources,
+      is_new_clip: false,
+      ai_response: 'Cited answer [1].',
+    });
+  });
+
+  it('decodes ask_ai SSE events and streams via streamAskDocument', async () => {
+    await storage.setAuth('pp_ext_ask_doc', null);
+
+    expect(
+      decodeAskDocumentSseEvent({
+        event: 'sources',
+        data: JSON.stringify({
+          sources: [{ index: 1, page: 4, text: 'GameNGen runs at 20 FPS.' }],
+          related_documents: [
+            { id: 9, title: 'World Models', similarity_score: 0.84, best_page: 2, excerpt: 'Latent rollout.' },
+          ],
+        }),
+      })
+    ).toEqual({
+      type: 'sources',
+      sources: [{ index: 1, page: 4, text: 'GameNGen runs at 20 FPS.' }],
+      related_documents: [
+        { id: 9, title: 'World Models', similarity_score: 0.84, best_page: 2, excerpt: 'Latent rollout.' },
+      ],
+    });
+
+    expect(decodeAskDocumentSseEvent({ event: 'done', data: '{"conversation":null}' })).toBeNull();
+
+    const encoder = new TextEncoder();
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      new Response(
+        makeStream([
+          encoder.encode(
+            'event: sources\ndata: {"sources":[{"index":1,"page":4,"text":"20 FPS"}],"related_documents":[]}\n\n'
+          ),
+          encoder.encode('event: delta\ndata: {"text":"Runs at 20 FPS [1]."}\n\n'),
+          encoder.encode(
+            'event: done\ndata: {"conversation":{"id":301,"user_question":"FPS?","ai_response":"Runs at 20 FPS [1].","cited_text":"","sources":[{"index":1,"page":4,"text":"20 FPS"}],"related_documents":[],"ai_model":"deepseek","token_count":30,"created_at":"2026-12-06T12:00:00Z"}}\n\n'
+          ),
+        ]),
+        { status: 200, headers: { 'Content-Type': 'text/event-stream' } }
+      )
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const events: AskDocumentSseEvent[] = [];
+    await streamAskDocument(
+      { document_id: 77, query: 'FPS?', include_history: true, include_library: true },
+      { onEvent: (ev) => events.push(ev) }
+    );
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toMatch(/\/api\/v1\/library\/ai-conversations\/ask_ai\/$/);
+    expect(new Headers(init.headers).get('Accept')).toBe('text/event-stream');
+    expect(JSON.parse(String(init.body))).toMatchObject({
+      document_id: 77,
+      query: 'FPS?',
+      include_library: true,
+      stream: true,
+    });
+    expect(events.map((e) => e.type)).toEqual(['sources', 'delta', 'done']);
+    expect(events[2]).toMatchObject({
+      type: 'done',
+      conversation: { id: 301, ai_response: 'Runs at 20 FPS [1].' },
+    });
   });
 });

@@ -26,7 +26,7 @@ When you share a paper or folder (including any articles inside it), the people 
 
 ## Cookies and browser storage {#cookies}
 
-PaperPal sets two cookies: one keeps you signed in, the other protects your requests from forgery. It also remembers a few preferences in your browser (theme, panel sizes, how you sort your library, its row density and which folders you keep open, your upload list, and whether you’ve seen the interactive guide). There are no analytics, advertising or third-party cookies. {{turnstile}}
+PaperPal sets two cookies: one keeps you signed in, the other protects your requests from forgery. It also remembers a few preferences in your browser (theme, panel sizes, how you sort your library, its row density and which folders you keep open, your AI library cross-check toggle, your upload list, and whether you’ve seen the interactive guide). There are no analytics, advertising or third-party cookies. {{turnstile}}
 
 ## The Chrome extension {#chrome-extension}
 

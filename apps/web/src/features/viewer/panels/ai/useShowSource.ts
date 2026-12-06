@@ -33,6 +33,7 @@ function union(a: Rect, b: Rect): Rect {
  * doesn't have it (a scan without OCR, or words spelled differently).
  */
 async function findPassage(search: Search, source: Source, signal: AbortSignal): Promise<Rect | null> {
+  if (source.page == null) return null;
   const pageIndex = source.page - 1;
   for (const query of passageQueries(source.text)) {
     const start = await find(search, query, pageIndex, signal);
@@ -56,6 +57,7 @@ export function useShowSource() {
 
   return useCallback(
     async (source: Source) => {
+      if (source.page == null) return;
       const pageIndex = source.page - 1;
       if (!Number.isInteger(pageIndex) || pageIndex < 0 || pageIndex >= stage.getPageCount()) return;
       if (window.matchMedia(OVERLAY_QUERY).matches) setPanelOpen(false);

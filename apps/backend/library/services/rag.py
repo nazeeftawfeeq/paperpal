@@ -32,8 +32,8 @@ from . import llm
 
 logger = logging.getLogger(__name__)
 
-# How much of the posted page text goes into the page-chat prompt.
-PAGE_CONTEXT_CHARS = 5000
+# How much of the posted page text goes into the page-chat prompt (for unsaved/unembedded pages).
+PAGE_CONTEXT_CHARS = 14_000
 # Length of the library excerpts shown in page chat (prompt and API response).
 EXCERPT_CHARS = 240
 # Length of matching chunk snippets returned by library semantic_search.
@@ -55,6 +55,14 @@ class RetrievedChunk:
     similarity: float  # 1 - cosine distance
 
 
+@dataclass(frozen=True)
+class RetrievedClipChunk:
+    chunk_id: int
+    chunk_index: int
+    text: str
+    similarity: float  # 1 - cosine distance
+
+
 # ---------------------------------------------------------------------------
 # Retrieval
 # ---------------------------------------------------------------------------
@@ -62,6 +70,11 @@ class RetrievedChunk:
 def document_chunks(document) -> QuerySet:
     """Chunks of a single document (the caller has already checked access)."""
     return DocumentChunk.objects.filter(document_id=document.id)
+
+
+def web_clip_chunks(web_clip) -> QuerySet:
+    """Chunks of a single web clip (the caller has already checked access)."""
+    return WebClipChunk.objects.filter(web_clip_id=web_clip.id)
 
 
 # Only columns needed to construct a RetrievedChunk (avoids loading Document.full_text / embedding).
@@ -74,6 +87,14 @@ _CHUNK_ONLY_FIELDS = (
     "document__id",
     "document__title",
     "document__extracted_title",
+)
+
+# Only columns needed to construct a RetrievedClipChunk (avoids loading embedding / search_vector).
+_CLIP_CHUNK_ONLY_FIELDS = (
+    "id",
+    "web_clip_id",
+    "chunk_index",
+    "text",
 )
 
 
@@ -177,6 +198,17 @@ def _row_to_chunk(row, *, similarity: Optional[float] = None) -> RetrievedChunk:
         document_title=row.document.title,
         document_extracted_title=row.document.extracted_title,
         page_number=row.page_number + 1,
+        text=row.text,
+        similarity=sim,
+    )
+
+
+def _row_to_clip_chunk(row, *, similarity: Optional[float] = None) -> RetrievedClipChunk:
+    dist = getattr(row, "distance", None)
+    sim = similarity if similarity is not None else (float(1 - dist) if dist is not None else 0.0)
+    return RetrievedClipChunk(
+        chunk_id=row.id,
+        chunk_index=row.chunk_index,
         text=row.text,
         similarity=sim,
     )
@@ -289,17 +321,21 @@ def retrieve_related_documents(
     *,
     limit: int = 5,
     min_similarity: Optional[float] = None,
+    exclude_document_id: Optional[int] = None,
 ) -> list[RetrievedChunk]:
     """
     Best single chunk per distinct document across ``chunks``, ordered by cosine similarity.
 
     Uses a SQL ``RowNumber()`` window partitioned by ``document_id`` so a single long paper
-    can never crowd out other relevant papers, and drops papers below ``min_similarity``
+    can never crowd out other relevant papers, optionally excludes ``exclude_document_id``
+    (e.g. the paper currently open in ``ask_ai``), and drops papers below ``min_similarity``
     (default ``settings.SEMANTIC_MIN_SIMILARITY``).
     """
     from django.conf import settings
 
     floor = float(settings.SEMANTIC_MIN_SIMILARITY if min_similarity is None else min_similarity)
+    if exclude_document_id is not None:
+        chunks = chunks.exclude(document_id=exclude_document_id)
     rows = (
         chunks.annotate(
             distance=CosineDistance("embedding", query_embedding),
@@ -439,6 +475,93 @@ def hybrid_retrieve_chunks(
     return [by_id[cid] for cid in selected_ids]
 
 
+@vector_search()
+def hybrid_retrieve_web_clip_chunks(
+    query_embedding: Sequence[float],
+    chunks: QuerySet,
+    *,
+    query: str = "",
+    quote: str = "",
+    limit: int = 6,
+) -> list[RetrievedClipChunk]:
+    """
+    Hybrid single-article retrieval over ``WebClipChunk`` combining:
+    1. Exact/hyphen-flexible regex anchors for ``quote``;
+    2. Dense semantic search (pgvector cosine distance);
+    3. Lexical PostgreSQL full-text search on the stored GIN-indexed ``search_vector``;
+    fused with Reciprocal Rank Fusion (RRF).
+    """
+    candidate_limit = max(limit * 4, 24)
+    by_id: dict[int, RetrievedClipChunk] = {}
+
+    # 1. Dense semantic candidates
+    dense_rows = list(
+        chunks.annotate(distance=CosineDistance("embedding", query_embedding))
+        .order_by("distance")
+        .only(*_CLIP_CHUNK_ONLY_FIELDS)[:candidate_limit]
+    )
+    if not dense_rows:
+        return []
+    dense_rank: dict[int, int] = {}
+    for rank, row in enumerate(dense_rows, start=1):
+        dense_rank[row.id] = rank
+        by_id[row.id] = _row_to_clip_chunk(row)
+
+    # 2. Lexical FTS candidates (GIN-indexed stored english tsvector)
+    lex_rank: dict[int, int] = {}
+    sq = _lexical_search_query(query, quote)
+    if sq is not None:
+        lex_rows = list(
+            chunks.filter(search_vector=sq)
+            .annotate(
+                rank=SearchRank(F("search_vector"), sq),
+                distance=CosineDistance("embedding", query_embedding),
+            )
+            .order_by("-rank", "distance")
+            .only(*_CLIP_CHUNK_ONLY_FIELDS)[:candidate_limit]
+        )
+        for rank, row in enumerate(lex_rows, start=1):
+            lex_rank[row.id] = rank
+            if row.id not in by_id:
+                by_id[row.id] = _row_to_clip_chunk(row)
+
+    # 3. Quote anchor candidates (direct substring/hyphen match)
+    anchor_ids: list[int] = []
+    if quote.strip():
+        pattern = _quote_regex(quote)
+        if pattern:
+            anchor_qs = (
+                chunks.filter(text__iregex=pattern)
+                .annotate(distance=CosineDistance("embedding", query_embedding))
+                .order_by("distance")
+                .only(*_CLIP_CHUNK_ONLY_FIELDS)[:MAX_QUOTE_ANCHORS]
+            )
+            for row in anchor_qs:
+                anchor_ids.append(row.id)
+                if row.id not in by_id:
+                    by_id[row.id] = _row_to_clip_chunk(row)
+
+    # 4. Fuse remaining candidates with Reciprocal Rank Fusion
+    def rrf_score(cid: int) -> tuple[float, int, int]:
+        score = 0.0
+        if cid in dense_rank:
+            score += 1.0 / (RRF_K + dense_rank[cid])
+        if cid in lex_rank:
+            score += RRF_LEX_WEIGHT / (RRF_K + lex_rank[cid])
+        return (score, -(dense_rank.get(cid, 10**6)), -(lex_rank.get(cid, 10**6)))
+
+    selected_ids: list[int] = list(anchor_ids[:limit])
+    seen = set(selected_ids)
+    remaining = [cid for cid in by_id if cid not in seen]
+    remaining.sort(key=rrf_score, reverse=True)
+    for cid in remaining:
+        if len(selected_ids) >= limit:
+            break
+        selected_ids.append(cid)
+
+    return [by_id[cid] for cid in selected_ids]
+
+
 def best_chunk_per_document(chunks: Iterable[RetrievedChunk]) -> list[RetrievedChunk]:
     """Keep the first (best) chunk of each document, preserving order."""
     seen: set[int] = set()
@@ -536,6 +659,42 @@ def _calibrate_display_score(
         cap = 1.0 if cos >= 0.99 else 0.99
         return _clamp01(min(cap, score))
     return _clamp01(scaled)
+
+
+def calibrate_related_score(cosine: float, floor: Optional[float] = None) -> float:
+    """
+    Calibrate a related-paper raw cosine similarity onto the same ``[0, 1]`` display scale
+    used by ``hybrid_library_search`` so UI match tiers (Strong / Good / Related) match.
+    """
+    from django.conf import settings
+
+    resolved_floor = float(settings.SEMANTIC_MIN_SIMILARITY if floor is None else floor)
+    return round(
+        _calibrate_display_score(cosine, floor=resolved_floor, fts_rank_pos=None, meta_score=0.0),
+        4,
+    )
+
+
+def serialize_related_documents(
+    chunks: Sequence[RetrievedChunk],
+    *,
+    query: str = "",
+    quote: str = "",
+    min_similarity: Optional[float] = None,
+) -> list[dict]:
+    """Serialize retrieved related library chunks into the API ``related_documents`` shape."""
+    return [
+        {
+            "id": chunk.document_id,
+            "title": chunk.document_title,
+            "extracted_title": chunk.document_extracted_title,
+            "type": "document",
+            "similarity_score": calibrate_related_score(chunk.similarity, floor=min_similarity),
+            "best_page": chunk.page_number,
+            "excerpt": best_excerpt(chunk.text, query=query, quote=quote, limit=EXCERPT_CHARS),
+        }
+        for chunk in chunks
+    ]
 
 
 def hybrid_library_search(
@@ -988,6 +1147,187 @@ def sources_for(
     ]
 
 
+def clip_sources_for(
+    chunks: Sequence[RetrievedClipChunk],
+    *,
+    query: str = "",
+    quote: str = "",
+) -> list[dict]:
+    """The retrieved saved-article chunks as numbered sources, in prompt order (``page`` is None)."""
+    return [
+        {
+            "index": i,
+            "page": None,
+            "text": best_excerpt(chunk.text, query=query, quote=quote, limit=SOURCE_EXCERPT_CHARS),
+        }
+        for i, chunk in enumerate(chunks, start=1)
+    ]
+
+
+def _split_page_paragraphs(content: str, *, max_block_chars: int = 1200) -> list[str]:
+    """
+    Split ``content`` into paragraphs, subdividing giant single blocks (e.g. scraped pages
+    without blank lines) into sentence groups so paragraph selection can pinpoint deep passages.
+    """
+    from ..embedding_utils import split_sentences
+
+    raw_blocks = [b.strip() for b in re.split(r"\n\s*\n+", content.strip()) if b.strip()]
+    paragraphs: list[str] = []
+
+    def emit_sentence_groups(block: str) -> None:
+        sentences = split_sentences(block)
+        if len(sentences) <= 1:
+            # No sentence boundaries found: slice into fixed windows at word boundaries.
+            rest = block
+            while len(rest) > max_block_chars:
+                cut = rest.rfind(" ", max_block_chars // 2, max_block_chars)
+                split_at = cut if cut > 0 else max_block_chars
+                paragraphs.append(rest[:split_at].strip())
+                rest = rest[split_at:].strip()
+            if rest:
+                paragraphs.append(rest)
+            return
+
+        buf: list[str] = []
+        buf_len = 0
+        for sent in sentences:
+            add_len = len(sent) + (1 if buf else 0)
+            if buf and buf_len + add_len > max_block_chars:
+                paragraphs.append(" ".join(buf))
+                buf = [sent]
+                buf_len = len(sent)
+            else:
+                buf.append(sent)
+                buf_len += add_len
+        if buf:
+            paragraphs.append(" ".join(buf))
+
+    for block in raw_blocks:
+        if len(block) <= max_block_chars:
+            paragraphs.append(block)
+            continue
+        lines = [ln.strip() for ln in block.splitlines() if ln.strip()]
+        if len(lines) > 1:
+            # Group short single-newline lines into medium paragraphs; sub-split oversized lines.
+            buf: list[str] = []
+            buf_len = 0
+            for ln in lines:
+                if len(ln) > max_block_chars:
+                    if buf:
+                        paragraphs.append("\n".join(buf))
+                        buf, buf_len = [], 0
+                    emit_sentence_groups(ln)
+                    continue
+                add_len = len(ln) + (1 if buf else 0)
+                if buf and buf_len + add_len > max_block_chars:
+                    paragraphs.append("\n".join(buf))
+                    buf = [ln]
+                    buf_len = len(ln)
+                else:
+                    buf.append(ln)
+                    buf_len += add_len
+            if buf:
+                paragraphs.append("\n".join(buf))
+        else:
+            emit_sentence_groups(block)
+
+    return paragraphs
+
+
+def select_page_context(
+    content: str,
+    *,
+    query: str = "",
+    quote: str = "",
+    max_chars: int = PAGE_CONTEXT_CHARS,
+) -> str:
+    """
+    Choose up to ``max_chars`` of ``content`` for unsaved or unembedded page chat:
+    - Returns ``content`` verbatim when it already fits within ``max_chars``.
+    - Otherwise keeps opening paragraphs up to ~25% of the budget (title/intro/thesis),
+      scores the remaining paragraphs by meaningful token overlap with ``quote`` (2× + verbatim
+      substring bonus) and ``query`` (1×), greedily selects the top-scoring paragraphs up to
+      ``max_chars``, and re-sorts them into original reading order with ``[…]`` markers between
+      non-contiguous gaps.
+    """
+    if not content:
+        return ""
+    if len(content) <= max_chars:
+        return content
+
+    max_block_chars = max(400, min(1200, max_chars // 4))
+    paragraphs = _split_page_paragraphs(content, max_block_chars=max_block_chars)
+    if not paragraphs:
+        return content[:max_chars]
+
+    gap_sep = "\n\n[…]\n\n"
+    adj_sep = "\n\n"
+    opening_budget = max(250, max_chars // 4)
+
+    selected_indices: list[int] = []
+    used = 0
+
+    # 1. Always reserve opening context (up to ~25% of budget)
+    for idx, para in enumerate(paragraphs):
+        sep_cost = len(adj_sep) if selected_indices else 0
+        if selected_indices and used + sep_cost + len(para) > opening_budget:
+            break
+        if not selected_indices and len(para) > max_chars:
+            return para[:max_chars]
+        selected_indices.append(idx)
+        used += sep_cost + len(para)
+
+    selected_set = set(selected_indices)
+
+    # 2. Score remaining paragraphs against quote (2x + substring bonus) and query (1x)
+    quote_tokens = _meaningful_tokens(quote)
+    query_tokens = _meaningful_tokens(query)
+    norm_quote = " ".join((quote or "").lower().split())
+    norm_query = " ".join((query or "").lower().split())
+
+    scored: list[tuple[float, int]] = []
+    for idx in range(len(paragraphs)):
+        if idx in selected_set:
+            continue
+        para = paragraphs[idx]
+        p_tokens = _meaningful_tokens(para)
+        score = 2.0 * len(p_tokens & quote_tokens) + 1.0 * len(p_tokens & query_tokens)
+        if len(norm_quote) >= 4 or len(norm_query) >= 4:
+            p_norm = " ".join(para.lower().split())
+            if len(norm_quote) >= 4 and norm_quote in p_norm:
+                score += 5.0
+            if len(norm_query) >= 4 and norm_query in p_norm:
+                score += 1.5
+        scored.append((score, idx))
+
+    # Higher score first; ties keep earlier reading order.
+    scored.sort(key=lambda pair: (-pair[0], pair[1]))
+
+    # 3. Greedily add highest-scoring paragraphs while staying strictly within max_chars
+    # Reserve len(gap_sep) per added paragraph as a safe upper bound for non-contiguous joins.
+    for _score, idx in scored:
+        para = paragraphs[idx]
+        added_cost = len(gap_sep) + len(para)
+        if used + added_cost <= max_chars:
+            selected_indices.append(idx)
+            used += added_cost
+
+    # 4. Re-sort into original reading order and join with [...] between gaps
+    selected_indices.sort()
+    pieces: list[str] = []
+    prev_idx: Optional[int] = None
+    for idx in selected_indices:
+        if prev_idx is not None:
+            pieces.append(adj_sep if idx == prev_idx + 1 else gap_sep)
+        pieces.append(paragraphs[idx])
+        prev_idx = idx
+
+    result = "".join(pieces)
+    if len(result) > max_chars:
+        result = result[:max_chars]
+    return result
+
+
 def strip_citations(text: str) -> str:
     """``text`` without its inline citation marks (``[1]``, ``[2, 3]``)."""
     return CITATION_MARK.sub("", text)
@@ -1016,12 +1356,15 @@ def build_document_messages(
     history: str = "",
     terms: Sequence[str] = (),
     quote: str = "",
+    related: Sequence[RetrievedChunk] = (),
 ) -> list[dict]:
     """
     Messages for answering ``question`` about ``document`` from its retrieved ``chunks``.
 
     The chunks are numbered ``[1]``…``[n]`` in order (``sources_for`` gives the same numbers)
     and the model is asked to cite them inline. ``quote`` is a passage the reader selected.
+    When ``related`` library papers are supplied, they are appended in a clearly separated
+    section and referenced by title only (never with ``[n]`` numbers).
     """
     technical_terms_section = ""
     if terms:
@@ -1030,6 +1373,13 @@ def build_document_messages(
             "Please use these exact terms when they appear in the document "
             "(e.g., use 'SLIDESPEECH' not 'slide speech').\n"
         )
+
+    grounding_guideline = (
+        "- Answer primarily from the current paper's excerpts (citing them as [1], [2], …), "
+        "and note relevant connections or contrasts from the related library papers when helpful"
+        if related
+        else "- Answer based ONLY on the information in the provided excerpts"
+    )
 
     system_prompt = f"""You are an AI assistant helping users understand a research document.
 
@@ -1049,7 +1399,7 @@ clicks these numbers to see the passage, so an answer without them is incomplete
 Use only the numbers of the excerpts you were given, and don't end with a list of sources.
 
 Guidelines:
-- Answer based ONLY on the information in the provided excerpts
+{grounding_guideline}
 - If the answer cannot be found in the excerpts, say so clearly
 - Be concise but thorough
 - Use a helpful, academic tone
@@ -1060,6 +1410,19 @@ Guidelines:
     context = "\n\n".join(
         f"[{i}] (page {chunk.page_number}): {chunk.text}" for i, chunk in enumerate(chunks, start=1)
     )
+    related_section = ""
+    if related:
+        related_lines = [
+            f"- {chunk.document_extracted_title or chunk.document_title}: "
+            f"{best_excerpt(chunk.text, query=question, quote=quote, limit=EXCERPT_CHARS)}"
+            for chunk in related
+        ]
+        related_section = (
+            "Related papers from the user's library (for cross-checking; mention by title when "
+            "relevant, and reserve [1], [2], … strictly for excerpts from the current paper):\n"
+            + "\n".join(related_lines)
+            + "\n\n"
+        )
     history_section = f"Previous conversation with this user:\n{history}\n" if history else ""
     quote_section = (
         f'The reader selected this passage in the document and is asking about it:\n"""\n{quote}\n"""\n\n'
@@ -1069,7 +1432,7 @@ Guidelines:
 
 {context}
 
-{history_section}
+{related_section}{history_section}
 {quote_section}Current question: {question}
 
 Answer from the excerpts above. Cite them as [1], [2] and so on after each sentence or list item that uses them."""
@@ -1089,8 +1452,66 @@ def build_page_messages(
     related: Sequence[RetrievedChunk] = (),
     history: str = "",
     quote: str = "",
+    chunks: Sequence[RetrievedClipChunk] = (),
 ) -> list[dict]:
-    """Messages for answering ``question`` about a web article/page, with related library documents."""
+    """
+    Messages for answering ``question`` about a web article/page, with optional saved-article
+    hybrid RAG ``chunks`` (cited inline as ``[1]``, ``[2]``, …) and related library documents.
+    """
+    if chunks:
+        related_guideline = (
+            "- Answer primarily from the article's excerpts (citing them as [1], [2], …), "
+            "and note relevant connections or contrasts from the related library papers by title "
+            "(never use [n] numbers for library papers).\n"
+            if related
+            else "- Answer based on the provided excerpts from this article.\n"
+        )
+        system_prompt = (
+            "You are a helpful research assistant helping the user understand a saved web article.\n\n"
+            f'Article: "{title}" ({url})\n\n'
+            "Citations are required. The excerpts from this article are numbered [1], [2] and so on. "
+            "After every sentence or list item that uses an excerpt, write that excerpt's number in "
+            "square brackets so the reader can jump straight to the passage. Example:\n\n"
+            "- **Archival risk**: 87% of classic titles are no longer commercially available [2].\n"
+            "- The author contrasts museum lending with digital storefronts [1][3].\n\n"
+            "Use only the numbers of the article excerpts you were given, and don't end with a list of sources.\n\n"
+            "Guidelines:\n"
+            f"{related_guideline}"
+            "- Be concise, accurate, and grounded in the provided text.\n"
+            "- If the answer cannot be found in the excerpts, say so clearly.\n"
+            "- Format the answer in Markdown: short paragraphs, lists where they help, **bold** for key terms, "
+            "a table only for comparisons, and no headings in a short answer."
+        )
+        context = "\n\n".join(
+            f"[{i}]: {chunk.text}" for i, chunk in enumerate(chunks, start=1)
+        )
+        parts = [f"Relevant excerpts from {title} ({url}):\n\n{context}"]
+        if related:
+            lines = [
+                f"- {chunk.document_extracted_title or chunk.document_title}: "
+                f"{best_excerpt(chunk.text, query=question, quote=quote, limit=EXCERPT_CHARS)}"
+                for chunk in related
+            ]
+            parts.append(
+                "Related papers from the user's library (for cross-checking; mention by title when "
+                "relevant, and reserve [1], [2], … strictly for excerpts from this article):\n"
+                + "\n".join(lines)
+            )
+        if history:
+            parts.append(f"Previous conversation with this user:\n{history}")
+        if quote:
+            parts.append(
+                f'The reader selected this passage and is asking about it:\n"""\n{quote}\n"""'
+            )
+        parts.append(
+            f"Question: {question}\n\n"
+            "Answer from the excerpts above. Cite them as [1], [2] and so on after each sentence or list item that uses them."
+        )
+        return [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": "\n\n".join(parts)},
+        ]
+
     system_prompt = (
         "You are a helpful research assistant. "
         "Answer the user's question based on the provided content and any related papers from their library.\n"
@@ -1099,7 +1520,10 @@ def build_page_messages(
         "- Format the answer in Markdown: short paragraphs, lists where they help, **bold** for key terms, "
         "a table only for comparisons, and no headings in a short answer."
     )
-    parts = [f"Content from {title} ({url}):\n{content[:PAGE_CONTEXT_CHARS]}"]
+    selected_content = select_page_context(
+        content, query=question, quote=quote, max_chars=PAGE_CONTEXT_CHARS
+    )
+    parts = [f"Content from {title} ({url}):\n{selected_content}"]
     if related:
         lines = [
             f"- {chunk.document_title}: {best_excerpt(chunk.text, query=question, quote=quote, limit=EXCERPT_CHARS)}"

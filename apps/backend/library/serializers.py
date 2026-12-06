@@ -1268,11 +1268,25 @@ class AskAISerializer(serializers.Serializer):
     page_number = serializers.IntegerField(required=False, allow_null=True, default=None, min_value=1)
     include_history = serializers.BooleanField(required=False, default=True)
     history_limit = serializers.IntegerField(required=False, default=5, min_value=0)
+    include_library = serializers.BooleanField(required=False, default=False)
     stream = serializers.BooleanField(required=False, default=False)
 
     def validate_history_limit(self, value: int) -> int:
         # Larger values are capped rather than rejected, as before.
         return min(value, MAX_HISTORY_LIMIT)
+
+
+class ClearAIConversationSerializer(serializers.Serializer):
+    """Body of POST ai-conversations/clear/ — clears the requester's own turns for one item."""
+    document_id = serializers.IntegerField(required=False, allow_null=True, default=None, min_value=1)
+    web_clip_id = serializers.IntegerField(required=False, allow_null=True, default=None, min_value=1)
+
+    def validate(self, attrs):
+        doc_id = attrs.get("document_id")
+        clip_id = attrs.get("web_clip_id")
+        if bool(doc_id) == bool(clip_id):
+            raise serializers.ValidationError("Provide either document_id or web_clip_id (not both).")
+        return attrs
 
 
 class SemanticSearchSerializer(serializers.Serializer):

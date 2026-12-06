@@ -1,3 +1,4 @@
+import type { WebClipRelatedDocument } from "../../../../lib/api";
 import type { Source } from "./citations";
 
 /** One AI Q&A pair (`/library/ai-conversations/`). */
@@ -12,6 +13,8 @@ export interface AIConversationData {
   cited_text: string;
   /** The excerpts the answer cites as [n]; empty on answers from before inline citations. */
   sources?: Source[];
+  /** Related library papers surfaced when cross-checking with My Library. */
+  related_documents?: WebClipRelatedDocument[];
   ai_model: string;
   token_count: number | null;
   created_at: string;

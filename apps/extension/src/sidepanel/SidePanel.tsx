@@ -39,6 +39,7 @@ export default function SidePanel() {
 
   const [selectedFolderId, setSelectedFolderId] = useState<number | null>(null);
   const [savedClipOverride, setSavedClipOverride] = useState<WebClip | null>(null);
+  const [savedDocIdOverride, setSavedDocIdOverride] = useState<number | null>(null);
   const [quote, setQuote] = useState<string | null>(null);
   const [externalSearch, setExternalSearch] = useState<{ query: string; seq: number } | null>(null);
   const [saveTriggerSeq, setSaveTriggerSeq] = useState(0);
@@ -93,13 +94,14 @@ export default function SidePanel() {
     }
   }, [folderOptions, libraryIndex, selectedFolderId]);
 
-  // Clear savedClipOverride & stale quote when switching to a different page URL
+  // Clear saved overrides when switching to a different page URL
   const currentUrl = pageData?.url || tabUrl;
   const prevUrlRef = useRef(currentUrl);
   useEffect(() => {
     if (prevUrlRef.current !== currentUrl) {
       prevUrlRef.current = currentUrl;
       setSavedClipOverride(null);
+      setSavedDocIdOverride(null);
     }
   }, [currentUrl]);
 
@@ -167,6 +169,7 @@ export default function SidePanel() {
         } else {
           setUser(null);
           setSavedClipOverride(null);
+          setSavedDocIdOverride(null);
           setQuote(null);
           if (!manualDisconnectRef.current) {
             setRevoked(true);
@@ -262,6 +265,7 @@ export default function SidePanel() {
       setRevoked(false);
       setOffline(false);
       setSavedClipOverride(null);
+      setSavedDocIdOverride(null);
       setQuote(null);
     }
   }, []);
@@ -366,6 +370,7 @@ export default function SidePanel() {
         onFolderChange={handleFolderChange}
         usage={usage}
         saveTriggerSeq={saveTriggerSeq}
+        onSavedDocument={(docId) => setSavedDocIdOverride(docId)}
         onSavedArticle={(clip) => setSavedClipOverride(clip)}
         onRefreshTab={() => void refreshTab()}
         onRefreshLibraryAndUsage={handleRefreshLibraryAndUsage}
@@ -418,11 +423,13 @@ export default function SidePanel() {
             duplicate={duplicate}
             libraryIndex={libraryIndex}
             savedClipOverride={savedClipOverride}
+            savedDocIdOverride={savedDocIdOverride}
             quote={quote}
             onSetQuote={setQuote}
             fetchCurrentSelection={fetchCurrentSelection}
             usage={usage}
             onRefreshUsage={() => refreshUsage(true)}
+            onRefreshLibrary={() => refreshLibraryIndex(true)}
             onSwitchToLibrary={() => setActiveTab('library')}
             onRequestSave={() => setSaveTriggerSeq((seq) => seq + 1)}
           />

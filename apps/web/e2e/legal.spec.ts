@@ -31,8 +31,8 @@ test.describe('Privacy page, logged out', () => {
     expect(response?.status()).toBe(200)
     await expect(page).toHaveURL(/\/privacy$/)
     await expect(page.getByRole('heading', { level: 1, name: 'Privacy' })).toBeVisible()
-    await expect(page.getByText(/Last updated/)).toContainText('5 December 2026')
-    await expect(page.locator('time')).toHaveAttribute('datetime', '2026-12-05')
+    await expect(page.getByText(/Last updated/)).toContainText('6 December 2026')
+    await expect(page.locator('time')).toHaveAttribute('datetime', '2026-12-06')
     await expect(page).toHaveTitle('Privacy · PaperPal')
     await expect(page.locator('meta[name="description"]')).toHaveAttribute(
       'content',

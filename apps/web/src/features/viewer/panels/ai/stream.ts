@@ -2,6 +2,7 @@
  * Pure SSE (Server-Sent Events) framing parser and event decoder for streaming `ask_ai`
  * answers (specs/viewer.md Phase 6). Unit-tested in stream.test.ts.
  */
+import type { WebClipRelatedDocument } from "../../../../lib/api";
 import type { Source } from "./citations";
 import type { AIConversationData } from "./types";
 
@@ -11,7 +12,7 @@ export interface RawSseEvent {
 }
 
 export type AskAIStreamEvent =
-  | { type: "sources"; sources: Source[] }
+  | { type: "sources"; sources: Source[]; related_documents?: WebClipRelatedDocument[] }
   | { type: "delta"; text: string }
   | { type: "done"; conversation: AIConversationData }
   | { type: "error"; error: string };
@@ -54,7 +55,13 @@ export function decodeAskAIEvent(raw: RawSseEvent): AskAIStreamEvent | null {
     if (!payload || typeof payload !== "object") return null;
 
     if (raw.event === "sources" && Array.isArray(payload.sources)) {
-      return { type: "sources", sources: payload.sources as Source[] };
+      return {
+        type: "sources",
+        sources: payload.sources as Source[],
+        ...(Array.isArray(payload.related_documents)
+          ? { related_documents: payload.related_documents as WebClipRelatedDocument[] }
+          : {}),
+      };
     }
     if (raw.event === "delta" && typeof payload.text === "string") {
       return { type: "delta", text: payload.text };

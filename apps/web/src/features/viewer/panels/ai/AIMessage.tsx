@@ -6,6 +6,7 @@
  * and focus, and always on the latest answer and on touch screens.
  */
 import { useState } from "react";
+import { useLocation } from "react-router-dom";
 import { formatDistanceToNow } from "date-fns";
 import { Check, Copy, NotebookPen, RotateCcw, Sparkles } from "lucide-react";
 import { toast } from "sonner";
@@ -14,12 +15,14 @@ import { Button } from "../../../../components/ui/button";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "../../../../components/ui/hover-card";
 import { Tip } from "../../../../components/ui/tooltip";
 import { cn } from "../../../../lib/utils";
+import { resolveViewerBackUrl } from "../../navigation/viewerRoute";
 import { useViewer } from "../../store";
 import { emitGuideEvent } from "../../../guide/GuideContext";
 import { aiAnswerToNoteNodes } from "../notes/aiToNote";
 import { PageChips, UserBubble, pageReferences } from "../shared";
 import { answerAsMarkdown, citesSources, type Source } from "./citations";
 import { MarkdownView } from "./Markdown";
+import { RelatedLibraryCards } from "./RelatedLibraryCards";
 import { useShowSource } from "./useShowSource";
 import type { AIConversationData } from "./types";
 
@@ -41,9 +44,9 @@ function CitationChip({ source }: { source: Source }) {
           type="button"
           data-citation={source.index}
           data-guide={source.index === 1 ? "ai-citation" : undefined}
-          aria-label={`Source ${source.index}, page ${source.page}`}
+          aria-label={source.page != null ? `Source ${source.index}, page ${source.page}` : `Source ${source.index}`}
           onClick={() => {
-            emitGuideEvent("citation-clicked", { index: source.index, page: source.page });
+            emitGuideEvent("citation-clicked", { index: source.index, page: source.page ?? undefined });
             void showSource(source);
           }}
           className="pp-citation mx-px inline-flex h-[1.15rem] min-w-[1.15rem] translate-y-[-0.1em] items-center justify-center rounded-full bg-primary/12 px-1 align-middle text-[10.5px] leading-none font-semibold text-primary tabular-nums transition-colors hover:bg-primary hover:text-primary-foreground focus-visible:bg-primary focus-visible:text-primary-foreground"
@@ -98,9 +101,12 @@ export function AIMessage({
   onRetry: () => void;
   retryDisabled?: boolean;
 }) {
-  const { addNoteNodes } = useViewer();
+  const { doc, addNoteNodes } = useViewer();
+  const location = useLocation();
+  const backUrl = resolveViewerBackUrl(doc, location.state);
   const [copied, setCopied] = useState(false);
   const sources = c.sources ?? [];
+  const relatedDocuments = c.related_documents ?? [];
   const inline = citesSources(c.ai_response, sources.length);
   const byIndex = new Map(sources.map((s) => [s.index, s]));
 
@@ -170,6 +176,9 @@ export function AIMessage({
               ) : (
                 <PageChips pages={pageReferences(c.ai_response, c.page_reference)} />
               ))}
+            {relatedDocuments.length > 0 && (
+              <RelatedLibraryCards documents={relatedDocuments} backUrl={backUrl} />
+            )}
             {!streaming && (
               <div
                 className={cn(

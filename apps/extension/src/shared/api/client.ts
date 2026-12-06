@@ -14,6 +14,8 @@ import type {
   CitationPayload,
   CitationResponse,
   CitationStyle,
+  ClearConversationResponse,
+  ClearConversationTarget,
   ClipFromWebPayload,
   ClipFromWebResponse,
   DocumentProcessingStatusItem,
@@ -577,8 +579,29 @@ export const libraryApi = {
     await apiFetch<void>(`/library/web-clips/${id}/`, { method: 'DELETE' });
   },
 
-  getWebClipChatHistory: async (id: number): Promise<AIConversation[]> => {
-    return apiFetch<AIConversation[]>(`/library/web-clips/${id}/chat_history/`);
+  getWebClipChatHistory: async (id: number, signal?: AbortSignal): Promise<AIConversation[]> => {
+    return apiFetch<AIConversation[]>(`/library/web-clips/${id}/chat_history/`, { signal });
+  },
+
+  getDocumentChatHistory: async (
+    documentId: number,
+    signal?: AbortSignal
+  ): Promise<AIConversation[]> => {
+    const params = new URLSearchParams({ document: String(documentId) });
+    const result = await apiFetch<AIConversation[] | { results?: AIConversation[] }>(
+      `/library/ai-conversations/?${params.toString()}`,
+      { signal }
+    );
+    return Array.isArray(result) ? result : (result.results ?? []);
+  },
+
+  clearConversation: async (
+    target: ClearConversationTarget
+  ): Promise<ClearConversationResponse> => {
+    return apiFetch<ClearConversationResponse>('/library/ai-conversations/clear/', {
+      method: 'POST',
+      body: target,
+    });
   },
 
   getWebClipByUrl: async (url: string): Promise<WebClip[] | { results: WebClip[] }> => {

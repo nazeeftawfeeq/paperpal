@@ -10,8 +10,8 @@
 export interface Source {
   /** 1-based, as the answer cites it. */
   index: number;
-  /** 1-based page. */
-  page: number;
+  /** 1-based page for PDF documents; null for saved web articles. */
+  page: number | null;
   /** The excerpt, at most 650 characters. */
   text: string;
 }
@@ -82,7 +82,10 @@ export function answerAsMarkdown(markdown: string, sources: Source[]): string {
   for (const p of splitCitations(markdown, (n) => n <= sources.length)) if (typeof p !== "string") p.cite.forEach((n) => cited.add(n));
   const list = sources
     .filter((s) => cited.has(s.index))
-    .map((s) => `[${s.index}] p. ${s.page}: “${s.text.length > 160 ? `${s.text.slice(0, 159).trimEnd()}…` : s.text}”`);
+    .map((s) => {
+      const body = s.text.length > 160 ? `${s.text.slice(0, 159).trimEnd()}…` : s.text;
+      return s.page != null ? `[${s.index}] p. ${s.page}: “${body}”` : `[${s.index}]: “${body}”`;
+    });
   return list.length ? `${markdown.trimEnd()}\n\nSources:\n${list.join("\n")}` : markdown;
 }
 

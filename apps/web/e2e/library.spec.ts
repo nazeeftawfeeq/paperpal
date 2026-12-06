@@ -1737,49 +1737,72 @@ test.describe('Articles & Editorial Reader View', () => {
       })
     })
 
+    const chatRequests: Array<{ query: string; web_clip_id?: number; include_library?: boolean }> = []
+    const clearRequests: Array<{ web_clip_id?: number; document_id?: number }> = []
+
     await page.route(`**/api/v1/library/web-clips/${clipId}/chat_history/`, async (route) => {
+      // Backend returns newest-first (-created_at); UI must display chronologically oldest -> newest.
       await route.fulfill({
         json: [
+          {
+            id: 902,
+            user_question: 'Second synced follow-up',
+            ai_response: 'Follow-up answer from extension.',
+            sources: [],
+            related_documents: [],
+            created_at: '2026-12-06T10:05:00Z',
+          },
           {
             id: 901,
             user_question: 'Synced question from extension',
             ai_response: 'Previously answered in the Chrome extension.',
+            sources: [],
             related_documents: [],
-            created_at: new Date().toISOString(),
+            created_at: '2026-12-06T10:00:00Z',
           },
         ],
       })
     })
 
+    await page.route('**/api/v1/library/ai-conversations/clear/', async (route) => {
+      clearRequests.push(route.request().postDataJSON() as { web_clip_id?: number; document_id?: number })
+      await route.fulfill({ json: { deleted: 3 } })
+    })
+
     await page.route('**/api/v1/library/ai-conversations/chat_with_content/', async (route) => {
+      const body = route.request().postDataJSON() as { query: string; web_clip_id?: number; include_library?: boolean }
+      chatRequests.push(body)
+      const articleSources = [
+        {
+          index: 1,
+          page: null,
+          text: 'Polysemantic neurons arise naturally when models represent more features than dimensions.',
+        },
+      ]
+      const relatedDocs = [
+        {
+          id: s.documents.nested_shared,
+          title: 'Related Lab Paper',
+          type: 'document',
+          similarity_score: 0.91,
+          best_page: 2,
+          excerpt: 'Corroborating findings on sparse feature geometry.',
+        },
+      ]
       const sse = [
         `event: related\ndata: ${JSON.stringify({
-          related_documents: [
-            {
-              id: s.documents.nested_shared,
-              title: 'Related Lab Paper',
-              type: 'document',
-              similarity_score: 0.91,
-              best_page: 2,
-            },
-          ],
+          related_documents: relatedDocs,
+          sources: articleSources,
         })}\n\n`,
         `event: delta\ndata: ${JSON.stringify({ text: 'Superposition packs sparse features ' })}\n\n`,
-        `event: delta\ndata: ${JSON.stringify({ text: 'into shared directions.' })}\n\n`,
+        `event: delta\ndata: ${JSON.stringify({ text: 'into shared directions [1].' })}\n\n`,
         `event: done\ndata: ${JSON.stringify({
-          conversation_id: 902,
+          conversation_id: 902 + chatRequests.length,
           web_clip_id: clipId,
           is_new_clip: false,
-          ai_response: 'Superposition packs sparse features into shared directions.',
-          related_documents: [
-            {
-              id: s.documents.nested_shared,
-              title: 'Related Lab Paper',
-              type: 'document',
-              similarity_score: 0.91,
-              best_page: 2,
-            },
-          ],
+          ai_response: 'Superposition packs sparse features into shared directions [1].',
+          sources: articleSources,
+          related_documents: relatedDocs,
         })}\n\n`,
       ].join('')
       await route.fulfill({
@@ -1812,16 +1835,42 @@ test.describe('Articles & Editorial Reader View', () => {
     await themeGroup.getByRole('radio', { name: 'Sepia theme' }).click()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'sepia')
 
-    // Ask AI tab shows extension-synced history and streams a new answer with clickable library link.
+    // Ask AI tab shows extension-synced history in chronological order (oldest -> newest).
     await page.getByRole('tab', { name: 'Ask AI' }).click()
-    await expect(page.getByText('Synced question from extension')).toBeVisible()
-    await expect(page.getByText('Previously answered in the Chrome extension.')).toBeVisible()
+    const qaArticles = page.locator('aside article[aria-label="Question and answer"]')
+    await expect(qaArticles).toHaveCount(2)
+    await expect(qaArticles.nth(0)).toContainText('Synced question from extension')
+    await expect(qaArticles.nth(1)).toContainText('Second synced follow-up')
+
+    // Streaming a new answer renders inline [1] citation chip + qualitative related pill + passage flash on click.
     await page.getByPlaceholder('Ask about this article…').fill('Why does superposition happen?')
     await page.getByRole('button', { name: 'Send question' }).click()
-    await expect(page.getByText('Superposition packs sparse features into shared directions.')).toBeVisible()
-    const relLink = page.getByRole('link', { name: /Related Lab Paper.*p\. 2/i })
+    await expect(qaArticles).toHaveCount(3)
+    const latestAnswer = qaArticles.nth(2)
+    await expect(latestAnswer).toContainText('Superposition packs sparse features into shared directions')
+    const citationChip = latestAnswer.locator('[data-citation="1"]')
+    await expect(citationChip).toBeVisible()
+    await citationChip.click()
+    await expect(prose.locator('[data-passage-flash="true"]')).toContainText('Polysemantic neurons arise naturally')
+
+    const relCards = latestAnswer.getByTestId('related-library-cards')
+    await expect(relCards).toContainText('Strong match')
+    await expect(relCards).toContainText('Corroborating findings')
+    const relLink = relCards.getByRole('link', { name: /Related Lab Paper.*p\. 2/i })
     await expect(relLink).toBeVisible()
     await expect(relLink).toHaveAttribute('href', `/doc/${s.documents.nested_shared}?page=2`)
+
+    // Retry re-submits the question
+    await latestAnswer.getByRole('button', { name: 'Retry' }).click()
+    await expect.poll(() => chatRequests.length).toBe(2)
+    expect(chatRequests[1].query).toBe('Why does superposition happen?')
+
+    // Clear conversation confirms and posts { web_clip_id } to bulk clear endpoint
+    await page.getByRole('button', { name: 'Clear conversation' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Clear conversation' }).click()
+    await expect.poll(() => clearRequests.length).toBe(1)
+    expect(clearRequests[0]).toEqual({ web_clip_id: clipId })
+    await expect(page.getByText('Ask PaperPal about this article')).toBeVisible()
 
     // Cite tab switches styles instantaneously.
     await page.getByRole('tab', { name: 'Cite' }).click()

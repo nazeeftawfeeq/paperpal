@@ -47,6 +47,22 @@ describe("decodeAskAIEvent", () => {
     });
   });
 
+  it("decodes related_documents when included on a sources event", () => {
+    const related = [
+      { id: 42, title: "Related Paper", type: "document", similarity_score: 0.88, best_page: 3, excerpt: "snippet" },
+    ];
+    expect(
+      decodeAskAIEvent({
+        event: "sources",
+        data: JSON.stringify({ sources: [{ index: 1, page: 2, text: "hi" }], related_documents: related }),
+      }),
+    ).toEqual({
+      type: "sources",
+      sources: [{ index: 1, page: 2, text: "hi" }],
+      related_documents: related,
+    });
+  });
+
   it("ignores malformed JSON and unknown events", () => {
     expect(decodeAskAIEvent({ event: "delta", data: "{not json" })).toBeNull();
     expect(decodeAskAIEvent({ event: "ping", data: "{}" })).toBeNull();

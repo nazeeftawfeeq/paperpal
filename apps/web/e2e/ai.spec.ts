@@ -29,6 +29,7 @@ interface AskBody {
   quote?: string
   quote_page?: number
   page_number?: number
+  include_library?: boolean
   stream?: boolean
 }
 
@@ -295,6 +296,94 @@ test.describe('Phase 6 — AI in the viewer', () => {
     const box = aiPanel(page).getByRole('textbox')
     await expect(box).toHaveValue('What is the zebrafish baseline?')
     await expect(box).toBeFocused()
+    expect(errors).toEqual([])
+  })
+
+  test('cross-check with My Library toggle persists, renders clickable related cards, and bulk-clears conversation', async ({ page }) => {
+    const errors = collectErrors(page)
+    const id = seed().documents.reading
+    const relatedId = seed().documents.text
+    const asked: AskBody[] = []
+    const cleared: Array<{ document_id?: number; web_clip_id?: number }> = []
+    const relatedDocs = [
+      {
+        id: relatedId,
+        title: 'Sibling Benchmark Study',
+        extracted_title: 'Sibling Benchmark Study',
+        type: 'document' as const,
+        similarity_score: 0.88,
+        best_page: 2,
+        excerpt: 'Sibling study corroborates the zebrafish baseline under noisy conditions.',
+      },
+    ]
+
+    const savedHistory: Array<Record<string, unknown>> = []
+    await page.route('**/library/ai-conversations/?document=*', (route: Route) => route.fulfill({ json: savedHistory }))
+    await page.route('**/library/ai-conversations/clear/', async (route: Route) => {
+      cleared.push(route.request().postDataJSON() as { document_id?: number; web_clip_id?: number })
+      savedHistory.length = 0
+      await route.fulfill({ json: { deleted: 1 } })
+    })
+    await page.route('**/library/ai-conversations/ask_ai/', async (route: Route) => {
+      const body = route.request().postDataJSON() as AskBody
+      asked.push(body)
+      const rel = body.include_library ? relatedDocs : []
+      const conversation = {
+        id: 2500 + asked.length,
+        user: { id: 1, username: 'e2e_owner', first_name: 'Owner', last_name: '' },
+        document: body.document_id,
+        user_question: body.query,
+        ai_response: 'This paper complements Sibling Benchmark Study [1].',
+        page_reference: null,
+        cited_text: '',
+        sources: SOURCES,
+        related_documents: rel,
+        ai_model: 'stub-stream',
+        token_count: 30,
+        created_at: new Date().toISOString(),
+      }
+      savedHistory.push(conversation)
+      const payload = sseBody([
+        { event: 'sources', data: { sources: SOURCES, related_documents: rel } },
+        { event: 'delta', data: { text: conversation.ai_response } },
+        { event: 'done', data: { conversation } },
+      ])
+      await route.fulfill({ status: 200, contentType: 'text/event-stream; charset=utf-8', body: payload })
+    })
+
+    await open(page)
+    await page.evaluate(() => localStorage.removeItem('pp.viewer.includeLibrary'))
+    await rail(page).getByRole('button', { name: 'Ask PaperPal' }).click()
+
+    const toggle = aiPanel(page).getByRole('switch', { name: 'Cross-check with My Library' })
+    await expect(toggle).not.toBeChecked()
+    await toggle.click()
+    await expect(toggle).toBeChecked()
+
+    await aiPanel(page).getByRole('button', { name: 'What are the key findings?' }).click()
+    await expect.poll(() => asked.length).toBe(1)
+    expect(asked[0].include_library).toBe(true)
+
+    const cards = aiPanel(page).getByTestId('related-library-cards')
+    await expect(cards).toBeVisible()
+    await expect(cards).toContainText('Strong match')
+    await expect(cards).toContainText('Sibling study corroborates')
+    const relLink = cards.getByRole('link', { name: /Sibling Benchmark Study.*p\. 2/i })
+    await expect(relLink).toHaveAttribute('href', `/doc/${relatedId}?page=2`)
+
+    // Reload confirms preference persisted in localStorage AND related cards survive reload from history
+    await page.reload()
+    await page.waitForFunction(() => (window as unknown as { __ppPositionRestored?: boolean }).__ppPositionRestored === true)
+    await expect(aiPanel(page).getByRole('switch', { name: 'Cross-check with My Library' })).toBeChecked()
+    await expect(aiPanel(page).getByTestId('related-library-cards')).toContainText('Sibling Benchmark Study')
+
+    // Clear conversation uses bulk POST /library/ai-conversations/clear/
+    await aiPanel(page).getByRole('button', { name: 'Conversation options' }).click()
+    await page.getByRole('menuitem', { name: 'Clear conversation' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Clear conversation' }).click()
+    await expect.poll(() => cleared.length).toBe(1)
+    expect(cleared[0]).toEqual({ document_id: id })
+    await expect(aiPanel(page).getByText('Ask PaperPal about this paper')).toBeVisible()
     expect(errors).toEqual([])
   })
 })

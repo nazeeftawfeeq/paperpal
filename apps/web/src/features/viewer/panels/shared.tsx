@@ -117,6 +117,7 @@ export function Composer({
   busy,
   placeholder,
   autoFocusKey,
+  toolbar,
   extra,
   hint,
   quote,
@@ -133,6 +134,8 @@ export function Composer({
   placeholder: string;
   /** Focus the box whenever this changes (a passage handed over from a selection). */
   autoFocusKey?: unknown;
+  /** Optional left-side controls tucked into the bottom action row of the composer card. */
+  toolbar?: ReactNode;
   extra?: ReactNode;
   /** A line under the box (who sees the messages). */
   hint?: string;
@@ -154,11 +157,38 @@ export function Composer({
     if (autoFocusKey) ref.current?.focus();
   }, [autoFocusKey]);
 
+  const actions = (
+    <div className="flex shrink-0 items-center gap-1">
+      {extra}
+      {busy && onStop ? (
+        <Button
+          type="button"
+          variant="secondary"
+          size="icon-sm"
+          className="rounded-full"
+          aria-label="Stop generating"
+          onClick={onStop}
+        >
+          <Square className="size-3 fill-current" />
+        </Button>
+      ) : (
+        <Button size="icon-sm" className="rounded-full" aria-label="Send" disabled={!canSend} onClick={onSend}>
+          {busy ? <Loader2 className="animate-spin" /> : <ArrowUp />}
+        </Button>
+      )}
+    </div>
+  );
+
   return (
     <div className="bg-background px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
-      <div className="rounded-3xl border border-input bg-card shadow-xs transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/25">
+      <div
+        className={cn(
+          "border border-input bg-card shadow-xs transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/25",
+          toolbar ? "rounded-2xl" : "rounded-3xl",
+        )}
+      >
         {quote && (
-          <div className="mx-2 mt-2 flex items-start gap-2 rounded-2xl bg-muted py-1.5 pr-1 pl-2.5" data-testid="quote-chip">
+          <div className="mx-2 mt-2 flex items-start gap-2 rounded-xl bg-muted py-1.5 pr-1 pl-2.5" data-testid="quote-chip">
             <Quote className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
             <QuoteBlock text={quote} lines={2} className="min-w-0 flex-1 border-0 pl-0 text-xs" />
             <Button variant="ghost" size="icon-sm" className="size-6 rounded-full" aria-label="Remove the quoted passage" onClick={onRemoveQuote}>
@@ -166,42 +196,54 @@ export function Composer({
             </Button>
           </div>
         )}
-        <div className="flex items-end gap-1 p-1.5 pl-3">
-          <textarea
-            ref={ref}
-            rows={1}
-            value={value}
-            maxLength={maxLength}
-            aria-label={placeholder}
-            placeholder={placeholder}
-            disabled={busy || disabled}
-            onChange={(e) => onChange(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                if (canSend) onSend();
-              }
-            }}
-            className="max-h-40 min-h-9 flex-1 resize-none bg-transparent py-2 text-sm outline-none focus:outline-none focus-visible:outline-none placeholder:text-muted-foreground"
-          />
-          {extra}
-          {busy && onStop ? (
-            <Button
-              type="button"
-              variant="secondary"
-              size="icon-sm"
-              className="rounded-full"
-              aria-label="Stop generating"
-              onClick={onStop}
-            >
-              <Square className="size-3 fill-current" />
-            </Button>
-          ) : (
-            <Button size="icon-sm" className="rounded-full" aria-label="Send" disabled={!canSend} onClick={onSend}>
-              {busy ? <Loader2 className="animate-spin" /> : <ArrowUp />}
-            </Button>
-          )}
-        </div>
+        {toolbar ? (
+          <>
+            <div className="px-3.5 pt-2.5 pb-1">
+              <textarea
+                ref={ref}
+                rows={1}
+                value={value}
+                maxLength={maxLength}
+                aria-label={placeholder}
+                placeholder={placeholder}
+                disabled={busy || disabled}
+                onChange={(e) => onChange(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    if (canSend) onSend();
+                  }
+                }}
+                className="block max-h-40 min-h-7 w-full resize-none bg-transparent text-sm leading-relaxed outline-none focus:outline-none focus-visible:outline-none placeholder:text-muted-foreground"
+              />
+            </div>
+            <div className="flex items-center justify-between gap-2 px-2 pb-2 pt-1">
+              <div className="flex min-w-0 items-center gap-1.5">{toolbar}</div>
+              {actions}
+            </div>
+          </>
+        ) : (
+          <div className="flex items-end gap-1 p-1.5 pl-3">
+            <textarea
+              ref={ref}
+              rows={1}
+              value={value}
+              maxLength={maxLength}
+              aria-label={placeholder}
+              placeholder={placeholder}
+              disabled={busy || disabled}
+              onChange={(e) => onChange(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  if (canSend) onSend();
+                }
+              }}
+              className="max-h-40 min-h-9 flex-1 resize-none bg-transparent py-2 text-sm outline-none focus:outline-none focus-visible:outline-none placeholder:text-muted-foreground"
+            />
+            {actions}
+          </div>
+        )}
       </div>
       {hint && <p className="mt-1.5 px-2 text-center text-[11px] leading-tight text-muted-foreground">{hint}</p>}
     </div>

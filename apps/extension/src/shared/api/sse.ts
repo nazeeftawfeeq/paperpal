@@ -1,13 +1,22 @@
 /**
- * ReadableStream line-buffered SSE (Server-Sent Events) parser & streaming client
- * for `POST /api/v1/library/ai-conversations/chat_with_content/`.
+ * ReadableStream line-buffered SSE (Server-Sent Events) parser & streaming clients
+ * for:
+ * - `POST /api/v1/library/ai-conversations/chat_with_content/` (`streamChatWithContent`)
+ * - `POST /api/v1/library/ai-conversations/ask_ai/` (`streamAskDocument`)
  *
- * Emits typed `related`, `delta`, `done`, and `error` events and supports clean
- * cancellation via `AbortSignal` (which closes the stream so the backend records
- * partial usage accurately).
+ * Emits typed SSE events and supports clean cancellation via `AbortSignal`
+ * (which closes the stream so the backend records partial usage accurately).
  */
 import { ApiError, apiFetchRaw } from './client';
-import type { ChatSseEvent, ChatWithContentPayload, RelatedDocument } from '../types/api';
+import type {
+  AIConversation,
+  AIConversationSource,
+  AskDocumentPayload,
+  AskDocumentSseEvent,
+  ChatSseEvent,
+  ChatWithContentPayload,
+  RelatedDocument,
+} from '../types/api';
 
 export interface RawSseEvent {
   event: string;
@@ -50,6 +59,19 @@ export function parseSseBuffer(buffer: string): { events: RawSseEvent[]; remaind
   return { events, remainder };
 }
 
+function parseSources(raw: unknown): AIConversationSource[] {
+  if (!Array.isArray(raw)) return [];
+  const out: AIConversationSource[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const obj = item as Record<string, unknown>;
+    if (typeof obj.index !== 'number' || typeof obj.text !== 'string') continue;
+    const page = typeof obj.page === 'number' ? obj.page : null;
+    out.push({ index: obj.index, page, text: obj.text });
+  }
+  return out;
+}
+
 /**
  * Decode a raw SSE event from `chat_with_content` into a strongly typed `ChatSseEvent`.
  * Returns `null` for malformed JSON or unrecognized events.
@@ -68,9 +90,11 @@ export function decodeChatSseEvent(raw: RawSseEvent): ChatSseEvent | null {
       const webClipId =
         typeof payload.web_clip_id === 'number' ? payload.web_clip_id : null;
       const isNewClip = Boolean(payload.is_new_clip);
+      const hasSources = Array.isArray(payload.sources);
       return {
         type: 'related',
         related_documents: related,
+        ...(hasSources ? { sources: parseSources(payload.sources) } : {}),
         web_clip_id: webClipId,
         is_new_clip: isNewClip,
       };
@@ -94,11 +118,13 @@ export function decodeChatSseEvent(raw: RawSseEvent): ChatSseEvent | null {
       const isNewClip = Boolean(payload.is_new_clip);
       const aiResponse =
         typeof payload.ai_response === 'string' ? payload.ai_response : '';
+      const hasSources = Array.isArray(payload.sources);
       return {
         type: 'done',
         conversation_id: conversationId,
         web_clip_id: webClipId,
         related_documents: related,
+        ...(hasSources ? { sources: parseSources(payload.sources) } : {}),
         is_new_clip: isNewClip,
         ai_response: aiResponse,
       };
@@ -119,12 +145,65 @@ export function decodeChatSseEvent(raw: RawSseEvent): ChatSseEvent | null {
 }
 
 /**
- * Consume a `ReadableStream<Uint8Array>` of SSE bytes, emitting decoded `ChatSseEvent`s
- * in order. Handles chunk-split UTF-8 code points and clean `AbortSignal` cancellation.
+ * Decode a raw SSE event from `ask_ai` into a strongly typed `AskDocumentSseEvent`.
+ * Returns `null` for malformed JSON or unrecognized events.
  */
-export async function consumeChatSseStream(
+export function decodeAskDocumentSseEvent(raw: RawSseEvent): AskDocumentSseEvent | null {
+  try {
+    const payload = JSON.parse(raw.data) as Record<string, unknown>;
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      return null;
+    }
+
+    if (raw.event === 'sources') {
+      const sources = parseSources(payload.sources);
+      const related = Array.isArray(payload.related_documents)
+        ? (payload.related_documents as RelatedDocument[])
+        : [];
+      return {
+        type: 'sources',
+        sources,
+        related_documents: related,
+      };
+    }
+
+    if (raw.event === 'delta' && typeof payload.text === 'string') {
+      return {
+        type: 'delta',
+        text: payload.text,
+      };
+    }
+
+    if (
+      raw.event === 'done' &&
+      payload.conversation &&
+      typeof payload.conversation === 'object' &&
+      !Array.isArray(payload.conversation)
+    ) {
+      return {
+        type: 'done',
+        conversation: payload.conversation as AIConversation,
+      };
+    }
+
+    if (raw.event === 'error' && typeof payload.error === 'string') {
+      return {
+        type: 'error',
+        error: payload.error,
+        code: typeof payload.code === 'string' ? payload.code : undefined,
+      };
+    }
+
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+async function consumeSseStream<TEvent>(
   body: ReadableStream<Uint8Array>,
-  onEvent: (event: ChatSseEvent) => void,
+  decode: (raw: RawSseEvent) => TEvent | null,
+  onEvent: (event: TEvent) => void,
   signal?: AbortSignal
 ): Promise<void> {
   const reader = body.getReader();
@@ -157,7 +236,7 @@ export async function consumeChatSseStream(
         const { events, remainder } = parseSseBuffer(buffer);
         buffer = remainder;
         for (const raw of events) {
-          const decoded = decodeChatSseEvent(raw);
+          const decoded = decode(raw);
           if (decoded) {
             onEvent(decoded);
           }
@@ -170,7 +249,7 @@ export async function consumeChatSseStream(
     if (buffer.trim()) {
       const { events } = parseSseBuffer(`${buffer}\n\n`);
       for (const raw of events) {
-        const decoded = decodeChatSseEvent(raw);
+        const decoded = decode(raw);
         if (decoded) {
           onEvent(decoded);
         }
@@ -192,8 +271,37 @@ export async function consumeChatSseStream(
   }
 }
 
+/**
+ * Consume a `ReadableStream<Uint8Array>` of SSE bytes from `chat_with_content`,
+ * emitting decoded `ChatSseEvent`s in order.
+ */
+export async function consumeChatSseStream(
+  body: ReadableStream<Uint8Array>,
+  onEvent: (event: ChatSseEvent) => void,
+  signal?: AbortSignal
+): Promise<void> {
+  return consumeSseStream(body, decodeChatSseEvent, onEvent, signal);
+}
+
+/**
+ * Consume a `ReadableStream<Uint8Array>` of SSE bytes from `ask_ai`,
+ * emitting decoded `AskDocumentSseEvent`s in order.
+ */
+export async function consumeAskDocumentSseStream(
+  body: ReadableStream<Uint8Array>,
+  onEvent: (event: AskDocumentSseEvent) => void,
+  signal?: AbortSignal
+): Promise<void> {
+  return consumeSseStream(body, decodeAskDocumentSseEvent, onEvent, signal);
+}
+
 export interface StreamChatOptions {
   onEvent: (event: ChatSseEvent) => void;
+  signal?: AbortSignal;
+}
+
+export interface StreamAskDocumentOptions {
+  onEvent: (event: AskDocumentSseEvent) => void;
   signal?: AbortSignal;
 }
 
@@ -225,4 +333,49 @@ export async function streamChatWithContent(
   }
 
   await consumeChatSseStream(response.body, options.onEvent, options.signal);
+}
+
+/**
+ * Stream an answer from `POST /api/v1/library/ai-conversations/ask_ai/` for a saved library PDF.
+ */
+export async function streamAskDocument(
+  payload: AskDocumentPayload,
+  options: StreamAskDocumentOptions
+): Promise<void> {
+  const response = await apiFetchRaw('/library/ai-conversations/ask_ai/', {
+    method: 'POST',
+    headers: {
+      Accept: 'text/event-stream',
+    },
+    body: {
+      ...payload,
+      stream: true,
+    },
+    signal: options.signal,
+  });
+
+  const contentType = response.headers.get('content-type') || '';
+  if (contentType.includes('application/json')) {
+    const conversation = (await response.json()) as AIConversation;
+    options.onEvent({
+      type: 'sources',
+      sources: parseSources(conversation.sources),
+      related_documents: conversation.related_documents ?? [],
+    });
+    options.onEvent({
+      type: 'done',
+      conversation,
+    });
+    return;
+  }
+
+  if (!response.body) {
+    throw new ApiError({
+      status: response.status,
+      code: 'http_error',
+      detail: 'Streaming response body was unavailable.',
+    });
+  }
+
+  await consumeAskDocumentSseStream(response.body, options.onEvent, options.signal);
 }

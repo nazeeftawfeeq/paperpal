@@ -245,6 +245,7 @@ export interface WebClipConversation {
   user_question: string;
   ai_response: string;
   cited_text?: string;
+  sources?: Source[];
   related_documents?: WebClipRelatedDocument[];
   ai_model?: string;
   token_count?: number | null;
@@ -1234,12 +1235,13 @@ export interface AskWebClipStreamDone {
   conversation_id: number | null;
   web_clip_id: number | null;
   related_documents: WebClipRelatedDocument[];
+  sources?: Source[];
   is_new_clip: boolean;
   ai_response: string;
 }
 
 export interface AskWebClipStreamCallbacks {
-  onRelated?: (related: WebClipRelatedDocument[]) => void;
+  onRelated?: (related: WebClipRelatedDocument[], sources?: Source[]) => void;
   onDelta?: (text: string) => void;
   onDone?: (payload: AskWebClipStreamDone) => void;
   onError?: (message: string) => void;
@@ -1286,7 +1288,10 @@ export async function askWebClipStream(
   const contentType = res.headers.get("content-type") ?? "";
   if (!contentType.includes("text/event-stream") || !res.body) {
     const data = (await res.json()) as AskWebClipStreamDone;
-    if (data.related_documents?.length) callbacks.onRelated?.(data.related_documents);
+    const sources = Array.isArray(data.sources) ? data.sources : undefined;
+    if (data.related_documents?.length || sources?.length) {
+      callbacks.onRelated?.(data.related_documents ?? [], sources);
+    }
     callbacks.onDone?.(data);
     return;
   }
@@ -1302,8 +1307,11 @@ export async function askWebClipStream(
       try {
         const payload = JSON.parse(raw.data) as Record<string, unknown>;
         if (!payload || typeof payload !== "object") continue;
-        if (raw.event === "related" && Array.isArray(payload.related_documents)) {
-          callbacks.onRelated?.(payload.related_documents as WebClipRelatedDocument[]);
+        if (raw.event === "related" && (Array.isArray(payload.related_documents) || Array.isArray(payload.sources))) {
+          callbacks.onRelated?.(
+            Array.isArray(payload.related_documents) ? (payload.related_documents as WebClipRelatedDocument[]) : [],
+            Array.isArray(payload.sources) ? (payload.sources as Source[]) : undefined,
+          );
         } else if (raw.event === "delta" && typeof payload.text === "string") {
           callbacks.onDelta?.(payload.text);
         } else if (raw.event === "done") {
@@ -1314,6 +1322,7 @@ export async function askWebClipStream(
             related_documents: Array.isArray(payload.related_documents)
               ? (payload.related_documents as WebClipRelatedDocument[])
               : [],
+            sources: Array.isArray(payload.sources) ? (payload.sources as Source[]) : undefined,
             is_new_clip: Boolean(payload.is_new_clip),
             ai_response: typeof payload.ai_response === "string" ? payload.ai_response : "",
           });
@@ -1390,13 +1399,22 @@ export interface AskAIStreamParams {
   quote_page?: number;
   page_number?: number;
   include_history?: boolean;
+  include_library?: boolean;
 }
 
 export interface AskAIStreamCallbacks {
-  onSources?: (sources: Source[]) => void;
+  onSources?: (sources: Source[], relatedDocuments?: WebClipRelatedDocument[]) => void;
   onDelta?: (text: string) => void;
   onDone?: (conversation: AIConversationData) => void;
   onError?: (message: string) => void;
+}
+
+/** Bulk-delete the current user's own AI conversation turns for one document or saved article. */
+export async function clearAIConversation(
+  target: { document_id: number } | { web_clip_id: number },
+): Promise<{ deleted: number }> {
+  const r = await api.post<{ deleted: number }>("/library/ai-conversations/clear/", target);
+  return r.data;
 }
 
 /**
@@ -1441,7 +1459,9 @@ export async function askAIStream(
   const contentType = res.headers.get("content-type") ?? "";
   if (!contentType.includes("text/event-stream") || !res.body) {
     const data = (await res.json()) as AIConversationData;
-    if (data.sources?.length) callbacks.onSources?.(data.sources);
+    if (data.sources?.length || data.related_documents?.length) {
+      callbacks.onSources?.(data.sources ?? [], data.related_documents);
+    }
     callbacks.onDone?.(data);
     return;
   }
@@ -1457,7 +1477,7 @@ export async function askAIStream(
       const ev = decodeAskAIEvent(raw);
       if (!ev) continue;
       if (ev.type === "sources") {
-        callbacks.onSources?.(ev.sources);
+        callbacks.onSources?.(ev.sources, ev.related_documents);
       } else if (ev.type === "delta") {
         callbacks.onDelta?.(ev.text);
       } else if (ev.type === "done") {

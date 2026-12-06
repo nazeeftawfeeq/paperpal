@@ -2366,6 +2366,7 @@ class AIRequestValidationTestCase(TestCase):
                 "page_number": None,
                 "include_history": True,
                 "history_limit": 5,
+                "include_library": False,
                 "stream": False,
             },
         )
