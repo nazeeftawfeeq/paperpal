@@ -99,13 +99,108 @@ const LIGATURES: Record<string, string> = {
   "\ufb06": "st",
 };
 
-function cleanExcerptForSearch(excerpt: string): string {
+export function cleanExcerptForSearch(excerpt: string): string {
   return excerpt
     .replace(/^(?:…|\.\.\.)\s*/, "")
     .replace(/\s*(?:…|\.\.\.)$/, "")
     .replace(/[\ufb00-\ufb06]/g, (ch) => LIGATURES[ch] ?? ch)
     .replace(/[\u00ad\ufffe]/g, "")
-    .replaceAll("\u0002", "");
+    .replaceAll("\u0002", "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Escape regex metacharacters for EmbedPDF's `u`-mode portable regex engine. */
+function escapeSearchRegex(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** Hyphen- and line-break-tolerant separator between anchor words (valid in `u`-mode and RE2). */
+const ANCHOR_SEP = "[\\s\\u00ad\\u0002\\u2010-\\u2014-]+";
+/** EmbedPDF's `validateSearchRegex` hard limit is 512 characters. */
+const MAX_SEARCH_REGEX_LEN = 512;
+
+function anchorRegex(words: readonly string[]): string {
+  return words.map(escapeSearchRegex).join(ANCHOR_SEP);
+}
+
+/**
+ * Build compact EmbedPDF `regex: true` bridge patterns (`startAnchor[\s\S]{0,maxSpan}?endAnchor`)
+ * so a single search call spans the entire cited passage across line-end hyphens, footnote marks,
+ * inline equations, and two-column wraps, returning exact per-line `SearchHit.segments`.
+ *
+ * Uses disjoint 3-word start/end anchors so a single hyphenated or OCR-noisy word near either
+ * boundary can never defeat all anchor pairs.
+ */
+export function passageBridgePatterns(excerpt: string, anchorWords = 3): string[] {
+  const trimmed = excerpt.trimEnd();
+  const truncated = trimmed.endsWith("…") || trimmed.endsWith("...");
+  const cleaned = cleanExcerptForSearch(trimmed);
+  const all = cleaned.split(" ").filter(Boolean);
+  const endBound = truncated ? all.length - 1 : all.length;
+  if (endBound < anchorWords * 2 + 2) return [];
+
+  const maxSpan = Math.min(1200, Math.max(160, Math.round(cleaned.length * 1.45)));
+  const secondStart = Math.min(anchorWords, Math.max(0, endBound - anchorWords * 2));
+  const secondEnd = Math.max(anchorWords, endBound - anchorWords * 2);
+  const startOffsets = [0, secondStart];
+  const endOffsets = [endBound - anchorWords, secondEnd];
+
+  const starts = [...new Set(startOffsets)].map((s) => all.slice(s, s + anchorWords));
+  const ends = [...new Set(endOffsets)].map((e) => all.slice(e, e + anchorWords));
+
+  const patterns: string[] = [];
+  const seen = new Set<string>();
+  for (const sWords of starts) {
+    if (sWords.length < anchorWords) continue;
+    const sPat = anchorRegex(sWords);
+    for (const eWords of ends) {
+      if (eWords.length < anchorWords) continue;
+      const ePat = anchorRegex(eWords);
+      const pattern = `${sPat}[\\s\\S]{0,${maxSpan}}?${ePat}`;
+      if (pattern.length <= MAX_SEARCH_REGEX_LEN && !seen.has(pattern)) {
+        seen.add(pattern);
+        patterns.push(pattern);
+      }
+    }
+  }
+  return patterns;
+}
+
+const SENTENCE_ABBR = new Set([
+  "al", "fig", "figs", "eq", "eqs", "sec", "secs", "tab", "tabs", "ref", "refs",
+  "dr", "prof", "mr", "mrs", "ms", "vs", "etc", "cf", "no", "vol", "pp", "ed", "eds",
+  "e.g", "i.e", "u.s", "u.k",
+]);
+
+/**
+ * Split a cleaned excerpt into complete sentences (>= 4 words each) for sentence-by-sentence
+ * segment fallback when a full-passage match or start→end bridge is disrupted mid-chunk.
+ */
+export function passageSentences(excerpt: string): string[] {
+  const cleaned = cleanExcerptForSearch(excerpt);
+  if (!cleaned) return [];
+
+  const out: string[] = [];
+  const re = /([.!?])(["'\u201d\u2019)\]]*(?:\[\d+(?:\s*[,–-]\s*\d+)*\])?)\s+(?=[A-Z0-9"'\u201c\u2018([$])/g;
+  let start = 0;
+  for (const m of cleaned.matchAll(re)) {
+    const punct = m[1];
+    const punctIdx = m.index ?? 0;
+    if (punct === ".") {
+      const prevTokens = cleaned.slice(start, punctIdx).trim().split(/\s+/);
+      const last = (prevTokens[prevTokens.length - 1] ?? "").replace(/^["'(\u201c\u2018[]+/, "").toLowerCase();
+      if (!last || SENTENCE_ABBR.has(last) || (last.length === 1 && /[a-z]/i.test(last))) {
+        continue;
+      }
+    }
+    const piece = cleaned.slice(start, punctIdx + 1 + m[2].length).trim();
+    if (piece.split(/\s+/).length >= 4) out.push(piece);
+    start = punctIdx + m[0].length;
+  }
+  const tail = cleaned.slice(start).trim();
+  if (tail && tail.split(/\s+/).length >= 4) out.push(tail);
+  return out;
 }
 
 /**
@@ -162,6 +257,65 @@ export function isSamePassageColumn(start: PassageRect, end: PassageRect): boole
   const overlap = Math.min(start.x + start.width, end.x + end.width) - Math.max(start.x, end.x);
   const minWidth = Math.min(start.width, end.width);
   return minWidth > 0 && overlap >= MIN_COLUMN_OVERLAP_RATIO * minWidth;
+}
+
+/**
+ * Merge adjacent or overlapping text segments on the same visual line (e.g. font/italic switches)
+ * into clean, continuous per-line strips without merging across separate columns.
+ */
+export function mergeLineRects(rects: readonly PassageRect[]): PassageRect[] {
+  const valid = rects.filter((r) => Number.isFinite(r.x) && Number.isFinite(r.y) && r.width > 0.5 && r.height > 0.5);
+  if (valid.length <= 1) return valid.map((r) => ({ ...r }));
+
+  // Sort by vertical center bucket then left-to-right so adjacent pieces on the same line meet.
+  const sorted = [...valid].sort((a, b) => {
+    const aMid = a.y + a.height / 2;
+    const bMid = b.y + b.height / 2;
+    const tol = Math.min(a.height, b.height) * 0.55;
+    if (Math.abs(aMid - bMid) > tol) return aMid - bMid;
+    return a.x - b.x;
+  });
+
+  const merged: PassageRect[] = [];
+  for (const r of sorted) {
+    const prev = merged[merged.length - 1];
+    if (prev) {
+      const prevMid = prev.y + prev.height / 2;
+      const rMid = r.y + r.height / 2;
+      const sameLine = Math.abs(prevMid - rMid) <= Math.min(prev.height, r.height) * 0.55;
+      const gap = r.x - (prev.x + prev.width);
+      // Only merge if adjacent/overlapping on the same line (gap <= 10pt keeps 2-column gaps separate).
+      if (sameLine && gap <= 10 && gap >= -Math.max(prev.width, r.width)) {
+        const x = Math.min(prev.x, r.x);
+        const y = Math.min(prev.y, r.y);
+        const right = Math.max(prev.x + prev.width, r.x + r.width);
+        const bottom = Math.max(prev.y + prev.height, r.y + r.height);
+        prev.x = x;
+        prev.y = y;
+        prev.width = right - x;
+        prev.height = bottom - y;
+        continue;
+      }
+    }
+    merged.push({ ...r });
+  }
+  return merged;
+}
+
+/** Union bounding box of a list of rects (used for scrolling the camera to the passage). */
+export function boundsOfRects(rects: readonly PassageRect[]): PassageRect | null {
+  if (!rects.length) return null;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const r of rects) {
+    if (r.x < minX) minX = r.x;
+    if (r.y < minY) minY = r.y;
+    if (r.x + r.width > maxX) maxX = r.x + r.width;
+    if (r.y + r.height > maxY) maxY = r.y + r.height;
+  }
+  return Number.isFinite(minX) ? { x: minX, y: minY, width: maxX - minX, height: maxY - minY } : null;
 }
 
 // --- The remark plugin -------------------------------------------------------------------------

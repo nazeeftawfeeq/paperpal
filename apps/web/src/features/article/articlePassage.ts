@@ -119,52 +119,137 @@ export function findBestPassageBlockIndex(
   return bestIndex;
 }
 
+const MAX_HIGHLIGHT_BLOCKS = 4;
+
+/** True when a neighboring article block is clearly covered by the retrieved `normSource` passage. */
+function blockBelongsToPassage(
+  normBlock: string,
+  normSource: string,
+  sourceTokens: ReadonlySet<string>,
+): boolean {
+  if (normBlock.length < 16) return false;
+  if (normSource.includes(normBlock)) return true;
+
+  // Check 5-word windows from the start and end of the block against the retrieved excerpt.
+  const words = normBlock.split(" ");
+  if (words.length >= 5) {
+    const head = words.slice(0, 5).join(" ");
+    const tail = words.slice(-5).join(" ");
+    if ((head.length >= 18 && normSource.includes(head)) || (tail.length >= 18 && normSource.includes(tail))) {
+      return true;
+    }
+  }
+
+  // Meaningful-token overlap guard (requires high coverage of the smaller side).
+  const blockTokens = meaningfulTokens(normBlock);
+  if (blockTokens.size < 3 || sourceTokens.size < 3) return false;
+  let matched = 0;
+  for (const tok of blockTokens) {
+    if (sourceTokens.has(tok)) matched += 1;
+  }
+  const denom = Math.min(blockTokens.size, sourceTokens.size);
+  return matched >= 4 && matched / denom >= 0.55;
+}
+
+export interface ArticlePassageMatch {
+  /** Primary highest-scoring block index (scroll target and `[data-passage-flash="true"]`). */
+  anchor: number;
+  /** Contiguous block indices covered by the passage, in document order (1..MAX_HIGHLIGHT_BLOCKS). */
+  indices: number[];
+}
+
+/**
+ * Find the primary block and any contiguous neighboring paragraphs that belong to the same
+ * retrieved multi-paragraph article excerpt (common in web articles with short paragraphs).
+ */
+export function findMatchingPassageBlockIndices(
+  blockTexts: readonly string[],
+  sourceText: string,
+): ArticlePassageMatch | null {
+  const anchor = findBestPassageBlockIndex(blockTexts, sourceText);
+  if (anchor < 0) return null;
+
+  const normSource = normalizeForPassageMatch(sourceText);
+  const normAnchor = normalizeForPassageMatch(blockTexts[anchor] ?? "");
+  // If the anchor paragraph already contains the whole excerpt, keep the highlight tightly on it.
+  if (!normSource || normAnchor.includes(normSource)) {
+    return { anchor, indices: [anchor] };
+  }
+
+  const sourceTokens = meaningfulTokens(normSource);
+  let lo = anchor;
+  let hi = anchor;
+
+  // Expand forward first (passages usually start at or near the anchor), then backward.
+  while (hi - lo + 1 < MAX_HIGHLIGHT_BLOCKS && hi + 1 < blockTexts.length) {
+    const nextNorm = normalizeForPassageMatch(blockTexts[hi + 1] ?? "");
+    if (!blockBelongsToPassage(nextNorm, normSource, sourceTokens)) break;
+    hi += 1;
+  }
+  while (hi - lo + 1 < MAX_HIGHLIGHT_BLOCKS && lo - 1 >= 0) {
+    const prevNorm = normalizeForPassageMatch(blockTexts[lo - 1] ?? "");
+    if (!blockBelongsToPassage(prevNorm, normSource, sourceTokens)) break;
+    lo -= 1;
+  }
+
+  const indices: number[] = [];
+  for (let i = lo; i <= hi; i += 1) indices.push(i);
+  return { anchor, indices };
+}
+
 const FLASH_CLASS = "pp-article-passage-flash";
 const FLASH_ATTR = "data-passage-flash";
-const FLASH_DURATION_MS = 2400;
+/** Matches `.pp-article-passage-flash` animation duration in `src/styles/app.css`. */
+const FLASH_DURATION_MS = 3200;
 const BLOCK_SELECTOR = "p, li, blockquote, h1, h2, h3, h4, h5, h6, td, th, pre";
 
 let activeFlashTimer: number | null = null;
-let activeFlashEl: HTMLElement | null = null;
+let activeFlashEls: HTMLElement[] = [];
 
 function clearActiveFlash() {
   if (activeFlashTimer !== null) {
     window.clearTimeout(activeFlashTimer);
     activeFlashTimer = null;
   }
-  if (activeFlashEl) {
-    activeFlashEl.classList.remove(FLASH_CLASS);
-    activeFlashEl.removeAttribute(FLASH_ATTR);
-    activeFlashEl = null;
+  for (const el of activeFlashEls) {
+    el.classList.remove(FLASH_CLASS);
+    el.removeAttribute(FLASH_ATTR);
   }
+  activeFlashEls = [];
 }
 
 /**
- * Scroll to and briefly flash the rendered block inside `container` matching `sourceText`.
- * Returns `true` if a matching block was located and highlighted.
+ * Scroll to and softly highlight the rendered block(s) inside `container` matching `sourceText`.
+ * The anchor block carries `data-passage-flash="true"` and contiguous continuation paragraphs
+ * carry `data-passage-flash="continuation"`. Returns `true` if a match was found.
  */
 export function highlightArticlePassage(container: HTMLElement, sourceText: string): boolean {
   const allBlocks = Array.from(container.querySelectorAll<HTMLElement>(BLOCK_SELECTOR));
-  // Prefer leaf blocks (e.g. a `<p>` inside a `<blockquote>` or `<li>`) so we flash tightly.
+  // Prefer leaf blocks (e.g. a `<p>` inside a `<blockquote>` or `<li>`) so we highlight tightly.
   const leafBlocks = allBlocks.filter(
     (el) => !el.querySelector(BLOCK_SELECTOR) && (el.textContent?.trim().length ?? 0) > 0,
   );
   const candidates = leafBlocks.length > 0 ? leafBlocks : allBlocks;
-  const idx = findBestPassageBlockIndex(
+  const match = findMatchingPassageBlockIndices(
     candidates.map((el) => el.textContent ?? ""),
     sourceText,
   );
-  if (idx < 0) return false;
+  if (!match) return false;
 
-  const target = candidates[idx];
+  const targets = match.indices.map((i) => candidates[i]).filter((el): el is HTMLElement => Boolean(el));
+  const anchorEl = candidates[match.anchor] ?? targets[0];
+  if (!anchorEl || targets.length === 0) return false;
+
   clearActiveFlash();
 
-  target.scrollIntoView({ behavior: domScrollBehavior(), block: "center" });
-  // Force reflow if re-flashing the exact same element consecutively.
-  void target.offsetWidth;
-  target.classList.add(FLASH_CLASS);
-  target.setAttribute(FLASH_ATTR, "true");
-  activeFlashEl = target;
+  anchorEl.scrollIntoView({ behavior: domScrollBehavior(), block: "center" });
+  // Force reflow if re-flashing the exact same element(s) consecutively.
+  void anchorEl.offsetWidth;
+  for (const el of targets) {
+    el.classList.add(FLASH_CLASS);
+    el.setAttribute(FLASH_ATTR, el === anchorEl ? "true" : "continuation");
+  }
+  activeFlashEls = targets;
   activeFlashTimer = window.setTimeout(() => {
     clearActiveFlash();
   }, FLASH_DURATION_MS);

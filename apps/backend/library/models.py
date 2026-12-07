@@ -292,12 +292,18 @@ class DocumentChunk(models.Model):
         db_persist=True,
     )
     token_count = models.IntegerField(help_text="Number of tokens in this chunk")
+    is_reference = models.BooleanField(
+        default=False,
+        db_index=True,
+        help_text="True when this chunk comes from the document's References / Bibliography section.",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         ordering = ["document", "chunk_index"]
         indexes = [
             models.Index(fields=["document", "chunk_index"]),
+            models.Index(fields=["document", "is_reference"]),
             embedding_index("doc_chunk_embedding_hnsw"),
             GinIndex(fields=["search_vector"], name="doc_chunk_search_gin"),
         ]

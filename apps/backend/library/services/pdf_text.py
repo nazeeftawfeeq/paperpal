@@ -16,7 +16,7 @@ import re
 import statistics
 from collections import Counter
 from pathlib import Path
-from typing import BinaryIO, Union
+from typing import BinaryIO, Sequence, Union
 
 import pypdf
 import pypdfium2 as pdfium
@@ -344,3 +344,228 @@ def extract_pdf_pages(source: PdfSource) -> tuple[str, int, list[str]]:
     cleaned_pages = clean_page_texts(raw_pages)
     full_text = "\n\n".join(cleaned_pages)
     return full_text, page_count, cleaned_pages
+
+
+# ---------------------------------------------------------------------------
+# Reference / bibliography chunk classification (zero-LLM, deterministic)
+# ---------------------------------------------------------------------------
+
+_TOC_LEADER_RE = re.compile(r"(?:\.\s*){3,}|[·…]{2,}")
+_REF_HEADING_RE = re.compile(
+    r"^(?:(?:\d+(?:\.\d+)*\.?|[IVXLCDM]+\.)\s+)?"
+    r"(?:references|reference\s+list|bibliography|selected\s+bibliography|"
+    r"works\s+cited|literature\s+cited|references\s+and\s+notes|notes\s+and\s+references)"
+    r"\s*[:.]?$",
+    re.IGNORECASE,
+)
+_REF_INLINE_PREFIX_RE = re.compile(
+    r"^(?:(?:\d+(?:\.\d+)*\.?|[IVXLCDM]+\.)\s+)?"
+    r"(?:references|bibliography|works\s+cited|literature\s+cited)\s+"
+    r"(?=(?:\[\d{1,3}\]|\d{1,3}\.\s+[A-Z]|[A-Z][a-zA-Z'\-]+,\s+[A-Z]\.))",
+    re.IGNORECASE,
+)
+_POST_REF_HEADING_RE = re.compile(
+    r"^(?:(?:[A-Z](?:\.\d+)?\.?|\d+(?:\.\d+)*\.?|[IVXLCDM]+\.)\s+)?"
+    r"(?:appendix(?:\s+[A-Z0-9]+)?|appendices|"
+    r"supplementary\s+(?:material|materials|information|data|figures?|tables?|methods?|notes?|text)|"
+    r"supplemental\s+(?:material|materials|information|data|methods?|text)|"
+    r"supporting\s+information|online\s+appendix|"
+    r"extended\s+data(?:\s+(?:figures?|tables?))?|"
+    r"broader\s+impact|ethics\s+statement|reproducibility\s+statement)\b",
+    re.IGNORECASE,
+)
+_LETTERED_APPENDIX_RE = re.compile(
+    r"^[A-G](?:\.\d+)?\.?\s+[A-Z][A-Za-z0-9\-\s,:()/&]{3,65}$"
+)
+
+_REF_YEAR_RE = re.compile(r"\b(?:19|20)\d{2}[a-z]?\b")
+_REF_YEAR_PAREN_DOT_RE = re.compile(r"\(\s*(?:19|20)\d{2}[a-z]?\s*\)\.")
+_REF_AUTHOR_INITIAL_RE = re.compile(
+    r"(?:\b[A-Z][a-zA-Z'\-]{1,22},\s*(?:[A-Z]\.\s*){1,3}|"
+    r"\b(?:[A-Z]\.\s*){1,3}[A-Z][a-zA-Z'\-]{2,22})"
+)
+_REF_BIB_MARKER_RE = re.compile(
+    r"(?i:\b(?:doi|arxiv|pp\.|vol\.|no\.|isbn|issn|eds?\.|et al\.|"
+    r"proceedings of|in proc\.|journal of|transactions on|university press|"
+    r"retrieved from|available at|preprint)\b|"
+    r"10\.\d{4,9}/\S+|"
+    r"\b\d{1,4}\(\d{1,4}\)\s*[:,]\s*\d+|"
+    r"\b\d{1,4}[–-]\d{1,4}\.)"
+)
+_REF_NUMBERED_ENTRY_RE = re.compile(
+    r"(?:\[\d{1,3}\]\s+[A-Z]|(?:^|\n)\s*\d{1,3}\.\s+[A-Z][a-zA-Z'\-]+,\s+[A-Z]\.)"
+)
+
+
+def is_reference_heading(line: str) -> bool:
+    """True when ``line`` is a standalone References / Bibliography section heading."""
+    stripped = " ".join((line or "").split()).strip()
+    if not stripped or len(stripped) > 70 or _TOC_LEADER_RE.search(stripped):
+        return False
+    return bool(_REF_HEADING_RE.match(stripped))
+
+
+def is_post_reference_heading(line: str) -> bool:
+    """
+    True when ``line`` opens a substantive post-bibliography section (Appendix,
+    Supplementary Material, Extended Data, or lettered appendix heading like
+    ``A. Experimental Details``).
+    """
+    stripped = " ".join((line or "").split()).strip()
+    if not stripped or len(stripped) > 90 or _TOC_LEADER_RE.search(stripped):
+        return False
+    # Never confuse a bibliography entry mentioning "Appendix" or a paper year with a heading.
+    if _REF_YEAR_RE.search(stripped) or "et al." in stripped.lower() or "doi" in stripped.lower():
+        return False
+    if _POST_REF_HEADING_RE.match(stripped) and not stripped.endswith((".", ",", ";")):
+        return True
+    # Allow short "Appendix A." / "Appendix." style titles
+    if re.match(r"^(?:appendix(?:\s+[A-Z0-9]+)?|appendices)\.?$", stripped, re.IGNORECASE):
+        return True
+    # Lettered appendix heading ("A. Experimental Details", "B Hyperparameters")
+    if _LETTERED_APPENDIX_RE.match(stripped) and not re.search(r",\s*[A-Z]\.", stripped):
+        # Guard against short author/city lines: require at least 2 words after the letter prefix
+        rest = stripped.split(None, 1)[1] if " " in stripped else ""
+        if len(rest.split()) >= 2 and not stripped.endswith("."):
+            return True
+    return False
+
+
+def _bib_signal_counts(text: str) -> tuple[int, int, int, int, int]:
+    years = len(_REF_YEAR_RE.findall(text))
+    year_parens_dot = len(_REF_YEAR_PAREN_DOT_RE.findall(text))
+    author_initials = len(_REF_AUTHOR_INITIAL_RE.findall(text))
+    bib_markers = len(_REF_BIB_MARKER_RE.findall(text))
+    numbered_entries = len(_REF_NUMBERED_ENTRY_RE.findall(text))
+    return years, year_parens_dot, author_initials, bib_markers, numbered_entries
+
+
+def looks_like_reference_chunk(text: str) -> bool:
+    """
+    High-precision bibliography-density check for a single chunk.
+
+    Designed to catch reference-list chunks (APA, IEEE, Frontiers, PLOS, arXiv, Nature, etc.)
+    without false-positiving on Related Work prose that cites multiple papers inline.
+    """
+    if not text or len(text.strip()) < 60:
+        return False
+    years, year_parens_dot, author_initials, bib_markers, numbered_entries = _bib_signal_counts(text)
+    if numbered_entries >= 3 and years >= 2:
+        return True
+    if years >= 3 and year_parens_dot >= 2 and author_initials >= 3:
+        return True
+    if years >= 3 and author_initials >= 4 and bib_markers >= 2:
+        return True
+    if years >= 3 and bib_markers >= 4:
+        return True
+    return False
+
+
+def _has_any_bib_signal(text: str) -> bool:
+    years, year_parens_dot, author_initials, bib_markers, numbered_entries = _bib_signal_counts(text)
+    return (
+        years >= 2
+        or year_parens_dot >= 1
+        or author_initials >= 2
+        or bib_markers >= 2
+        or numbered_entries >= 2
+    )
+
+
+def classify_reference_chunks(
+    chunks: Sequence[tuple[str, int]],
+    *,
+    total_pages: int | None = None,
+) -> list[bool]:
+    """
+    Classify ordered ``(chunk_text, page_number)`` pairs (0-based ``page_number``) as
+    reference/bibliography chunks (``True``) or substantive body/appendix chunks (``False``).
+
+    Combines document-level heading tracking (``References`` -> ``True``, post-reference
+    ``Appendix``/``Supplementary`` -> ``False``) with a high-precision back-half density
+    fallback for papers whose References heading was stripped or OCR-corrupted.
+    """
+    if not chunks:
+        return []
+
+    max_page = max((p for _, p in chunks), default=0)
+    effective_pages = max(total_pages or 0, max_page + 1)
+
+    flags: list[bool] = []
+    in_references = False
+    prose_streak = 0
+
+    for text, page_num in chunks:
+        paragraphs = [p.strip() for p in re.split(r"\n\s*\n+", text or "") if p.strip()]
+        if not paragraphs:
+            flags.append(in_references)
+            continue
+
+        # Never trigger a References heading on page 1 of a multi-page doc (TOC guard).
+        # On long docs (>= 6 pages), require either >= 25% into the paper or reference-like tail.
+        allow_heading_start = effective_pages == 1 or page_num >= 1
+        early_page = effective_pages >= 6 and page_num < max(1, int(effective_pages * 0.25))
+
+        ref_start_idx: int | None = None
+        post_ref_idx: int | None = None
+
+        for idx, para in enumerate(paragraphs):
+            lines = [ln.strip() for ln in para.splitlines() if ln.strip()]
+            first_line = lines[0] if lines else para
+            if (
+                not in_references
+                and ref_start_idx is None
+                and allow_heading_start
+                and (is_reference_heading(para) or is_reference_heading(first_line) or bool(_REF_INLINE_PREFIX_RE.match(para)))
+            ):
+                tail = "\n\n".join(paragraphs[idx:])
+                if not early_page or looks_like_reference_chunk(tail):
+                    ref_start_idx = idx
+            elif (in_references or ref_start_idx is not None) and (
+                is_post_reference_heading(para) or is_post_reference_heading(first_line)
+            ):
+                if ref_start_idx is None or idx > ref_start_idx:
+                    post_ref_idx = idx
+
+        if ref_start_idx is not None and post_ref_idx is None:
+            before_chars = sum(len(p) for p in paragraphs[:ref_start_idx])
+            after_chars = sum(len(p) for p in paragraphs[ref_start_idx + 1:])
+            # If substantial body prose precedes the heading in this chunk, keep this chunk as body
+            # and flip subsequent chunks to reference.
+            chunk_is_ref = not (before_chars >= 180 and before_chars >= after_chars)
+            in_references = True
+            prose_streak = 0
+            flags.append(chunk_is_ref)
+            continue
+
+        if post_ref_idx is not None:
+            before_chars = sum(len(p) for p in paragraphs[:post_ref_idx])
+            after_chars = sum(len(p) for p in paragraphs[post_ref_idx + 1:])
+            in_references = False
+            prose_streak = 0
+            # Keep the boundary chunk as body if the appendix dominates it, else reference.
+            chunk_is_ref = ref_start_idx is None and before_chars >= 200 and before_chars > after_chars
+            flags.append(chunk_is_ref)
+            continue
+
+        if in_references:
+            if _has_any_bib_signal(text):
+                prose_streak = 0
+                flags.append(True)
+            else:
+                prose_streak += 1
+                if prose_streak >= 2 and len(text.strip()) >= 200:
+                    in_references = False
+                    flags.append(False)
+                else:
+                    flags.append(True)
+            continue
+
+        # Not yet in references: high-precision density fallback for back-half pages.
+        in_back_half = effective_pages == 1 or page_num >= int(effective_pages * 0.4)
+        if in_back_half and looks_like_reference_chunk(text):
+            flags.append(True)
+        else:
+            flags.append(False)
+
+    return flags

@@ -47,7 +47,14 @@ export type Theme = (typeof THEMES)[number];
 export type HighlightTool = "highlight" | "ink-highlight";
 /** The eraser's two modes: remove whole annotations, or cut the part of a stroke it passes over. */
 export type EraserMode = "whole" | "part";
-export type Flash = { pageIndex: number; rect?: { x: number; y: number; width: number; height: number } } | null;
+export type FlashRect = { x: number; y: number; width: number; height: number };
+export type Flash = {
+  pageIndex: number;
+  /** Single bounding rect in PDF page space (annotations, areas, or fallback). */
+  rect?: FlashRect;
+  /** Per-visual-line highlight strips in PDF page space (preferred for AI citation jumps). */
+  rects?: readonly FlashRect[];
+} | null;
 
 interface ViewerState {
   doc: Document;

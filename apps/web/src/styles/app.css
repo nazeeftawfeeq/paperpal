@@ -443,24 +443,68 @@
   font-weight: 600;
 }
 
-/* Citation jump flash inside the Editorial Article Reader (articlePassage.ts). */
-@keyframes pp-article-passage-pulse {
+/* Citation passage highlight in the PDF Viewer (FlashLayer.tsx): fade-in -> hold (~1.7 s) -> ease-out. */
+@keyframes pp-citation-wash {
   0% {
-    background-color: color-mix(in oklch, var(--primary) 24%, transparent);
-    box-shadow: 0 0 0 6px color-mix(in oklch, var(--primary) 24%, transparent);
+    opacity: 0;
   }
-  70% {
-    background-color: color-mix(in oklch, var(--primary) 14%, transparent);
-    box-shadow: 0 0 0 6px color-mix(in oklch, var(--primary) 14%, transparent);
+  10% {
+    opacity: 1;
+  }
+  62% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+.pp-flash {
+  animation: pp-citation-wash 3.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.pp-flash-strip {
+  background-color: color-mix(in oklch, var(--primary) 24%, transparent);
+}
+
+/* Citation passage highlight in the Editorial Article Reader (articlePassage.ts):
+   quiet left accent bar + soft background wash, matching the PDF viewer's hold -> ease-out curve. */
+@keyframes pp-article-passage-wash {
+  0% {
+    background-color: transparent;
+    box-shadow: -0.4rem 0 0 0 transparent, 0.4rem 0 0 0 transparent;
+  }
+  10% {
+    background-color: color-mix(in oklch, var(--primary) 13%, transparent);
+    box-shadow:
+      -0.4rem 0 0 0 color-mix(in oklch, var(--primary) 13%, transparent),
+      0.4rem 0 0 0 color-mix(in oklch, var(--primary) 13%, transparent);
+  }
+  62% {
+    background-color: color-mix(in oklch, var(--primary) 11%, transparent);
+    box-shadow:
+      -0.4rem 0 0 0 color-mix(in oklch, var(--primary) 11%, transparent),
+      0.4rem 0 0 0 color-mix(in oklch, var(--primary) 11%, transparent);
   }
   100% {
     background-color: transparent;
-    box-shadow: 0 0 0 6px transparent;
+    box-shadow: -0.4rem 0 0 0 transparent, 0.4rem 0 0 0 transparent;
   }
 }
 .pp-article-passage-flash {
+  position: relative;
   border-radius: 0.25rem;
-  animation: pp-article-passage-pulse 2.4s ease-out forwards;
+  animation: pp-article-passage-wash 3.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.pp-article-passage-flash::before {
+  content: "";
+  position: absolute;
+  left: -0.75rem;
+  top: 0.125rem;
+  bottom: 0.125rem;
+  width: 2.5px;
+  border-radius: 9999px;
+  background-color: color-mix(in oklch, var(--primary) 82%, transparent);
+  pointer-events: none;
+  animation: pp-citation-wash 3.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 /* Private per-document Tiptap notebook (panels/notes/NotesPanel.tsx). */
@@ -618,15 +662,21 @@ button.pp-citation::after {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
-  /* Keep citation/annotation flash boxes statically visible for their 2 s timeout without motion. */
+  /* Keep citation/annotation highlights statically visible for their timeout without motion. */
   .pp-flash {
     animation: none !important;
     opacity: 1 !important;
   }
   .pp-article-passage-flash {
     animation: none !important;
-    background-color: color-mix(in oklch, var(--primary) 18%, transparent);
-    box-shadow: 0 0 0 4px color-mix(in oklch, var(--primary) 18%, transparent);
+    background-color: color-mix(in oklch, var(--primary) 13%, transparent);
+    box-shadow:
+      -0.4rem 0 0 0 color-mix(in oklch, var(--primary) 13%, transparent),
+      0.4rem 0 0 0 color-mix(in oklch, var(--primary) 13%, transparent);
+  }
+  .pp-article-passage-flash::before {
+    animation: none !important;
+    opacity: 1 !important;
   }
 }
 

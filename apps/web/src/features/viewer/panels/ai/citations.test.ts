@@ -4,11 +4,16 @@ import { describe, expect, it } from "vitest";
 
 import {
   answerAsMarkdown,
+  boundsOfRects,
   citationNumbers,
   citesSources,
+  cleanExcerptForSearch,
   isSamePassageColumn,
+  mergeLineRects,
+  passageBridgePatterns,
   passageEnd,
   passageQueries,
+  passageSentences,
   safeUrl,
   splitCitations,
 } from "./citations";
@@ -120,6 +125,57 @@ describe("passage search words", () => {
     expect(isSamePassageColumn(start, { x: 280, y: 180, width: 200, height: 12 })).toBe(false);
     // Oversized vertical span (> 360pt) -> rejected
     expect(isSamePassageColumn(start, { x: 72, y: 520, width: 220, height: 12 })).toBe(false);
+  });
+
+  it("builds valid u-mode EmbedPDF bridge regexes under 512 chars that span hyphenated wraps", () => {
+    const longExcerpt =
+      "… In our experiments, diffusion models generate real-time frames at 20 fps. " +
+      "Noise augmentation stabilizes autoregressive rollouts over long horizons across complex environments…";
+    const patterns = passageBridgePatterns(longExcerpt);
+    expect(patterns.length).toBeGreaterThanOrEqual(2);
+    for (const pat of patterns) {
+      expect(pat.length).toBeLessThanOrEqual(512);
+      expect(() => new RegExp(pat, "gimu")).not.toThrow();
+    }
+    // Simulate PDFium raw page text with line breaks and a split hyphenated word in the middle
+    const rawPdfPage =
+      "Header text. In our experiments, dif-\nfusion models generate real-time frames at 20 fps.\n" +
+      "Noise aug-\nmentation stabilizes auto-\nregressive rollouts over long horizons across complex environments. Trailing.";
+    const re = new RegExp(patterns[0], "gimu");
+    const match = re.exec(rawPdfPage);
+    expect(match).not.toBeNull();
+    expect(match?.[0]).toContain("In our experiments");
+    expect(match?.[0]).toContain("across complex");
+  });
+
+  it("splits excerpts into sentences without breaking academic abbreviations", () => {
+    const text =
+      "As shown by Smith et al. (2020), e.g. in Fig. 2, diffusion models work well. " +
+      "Furthermore, Eq. 3 bounds the variance cleanly! Does this generalize to 3D worlds?";
+    expect(passageSentences(text)).toEqual([
+      "As shown by Smith et al. (2020), e.g. in Fig. 2, diffusion models work well.",
+      "Furthermore, Eq. 3 bounds the variance cleanly!",
+      "Does this generalize to 3D worlds?",
+    ]);
+  });
+
+  it("merges adjacent segments on the same visual line while keeping columns separate", () => {
+    const raw = [
+      // Line 1 left column split across regular + italic font runs
+      { x: 72, y: 100, width: 90, height: 11 },
+      { x: 165, y: 100.5, width: 85, height: 11 },
+      // Line 2 left column
+      { x: 72, y: 116, width: 178, height: 11 },
+      // Line 1 right column (big horizontal gap -> must NOT merge with left column)
+      { x: 320, y: 100, width: 180, height: 11 },
+    ];
+    const merged = mergeLineRects(raw);
+    expect(merged).toHaveLength(3);
+    expect(merged[0]).toEqual({ x: 72, y: 100, width: 178, height: 11.5 });
+    expect(merged[1]).toEqual({ x: 320, y: 100, width: 180, height: 11 });
+    expect(merged[2]).toEqual({ x: 72, y: 116, width: 178, height: 11 });
+    expect(boundsOfRects(merged)).toEqual({ x: 72, y: 100, width: 428, height: 27 });
+    expect(cleanExcerptForSearch("… ﬁrst\u00adtest …")).toBe("firsttest");
   });
 });
 

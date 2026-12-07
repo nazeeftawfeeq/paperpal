@@ -218,15 +218,27 @@ class AIConversationViewSet(ThrottledActionsMixin, viewsets.ModelViewSet):
                 )
 
             try:
+                want_refs = rag.query_asks_about_references(query, quote)
                 with rag.vector_search():
                     relevant_chunks = rag.hybrid_retrieve_chunks(
                         query_embedding,
-                        rag.document_chunks(document),
+                        rag.document_chunks(document, include_references=want_refs),
                         query=query,
                         quote=quote,
                         quote_page=quote_page,
                         limit=6,
                     )
+                    # Safety fallback: if a PDF consists solely of reference chunks (e.g. a
+                    # standalone bibliography), search all chunks so it never looks unembedded.
+                    if not relevant_chunks and not want_refs:
+                        relevant_chunks = rag.hybrid_retrieve_chunks(
+                            query_embedding,
+                            rag.document_chunks(document, include_references=True),
+                            query=query,
+                            quote=quote,
+                            quote_page=quote_page,
+                            limit=6,
+                        )
                     if relevant_chunks and include_library and settings.ENABLE_EMBEDDINGS:
                         try:
                             related_chunks = rag.retrieve_related_documents(

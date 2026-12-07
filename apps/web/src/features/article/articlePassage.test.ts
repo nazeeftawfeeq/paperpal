@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { WebClipConversation } from "../../lib/api";
 import {
   findBestPassageBlockIndex,
+  findMatchingPassageBlockIndices,
   normalizeForPassageMatch,
   sortConversationsChronologically,
 } from "./articlePassage";
@@ -79,5 +80,38 @@ describe("findBestPassageBlockIndex", () => {
     expect(
       findBestPassageBlockIndex(blocks, "Sourdough fermentation kinetics depend on ambient temperature."),
     ).toBe(-1);
+  });
+});
+
+describe("findMatchingPassageBlockIndices", () => {
+  const blocks = [
+    "Classic video game preservation faces mounting legal and technical challenges.",
+    "Early cartridge ROMs degrade over decades as mask ROMs and battery-backed SRAM fail.",
+    "In its 2024 study, the Video Game History Foundation found that 87% of classic US games are critically endangered.",
+    "Digital storefronts regularly delist older titles whenever music or engine licenses expire.",
+    "Museums are lobbying for updated archival exemptions under copyright law.",
+  ];
+
+  it("keeps a single block when the anchor already contains the entire excerpt", () => {
+    const match = findMatchingPassageBlockIndices(
+      blocks,
+      "the Video Game History Foundation found that 87% of classic US games are critically endangered",
+    );
+    expect(match).toEqual({ anchor: 2, indices: [2] });
+  });
+
+  it("expands across contiguous paragraphs covered by a multi-paragraph chunk", () => {
+    const multiChunk =
+      "In its 2024 study, the Video Game History Foundation found that 87% of classic US games are critically endangered. " +
+      "Digital storefronts regularly delist older titles whenever music or engine licenses expire.";
+    const match = findMatchingPassageBlockIndices(blocks, multiChunk);
+    expect(match).not.toBeNull();
+    expect(match?.indices).toEqual([2, 3]);
+    expect(match?.anchor).toBeGreaterThanOrEqual(2);
+    expect(match?.anchor).toBeLessThanOrEqual(3);
+  });
+
+  it("returns null when no block matches", () => {
+    expect(findMatchingPassageBlockIndices(blocks, "Unrelated quantum chromodynamics lattice calculations.")).toBeNull();
   });
 });

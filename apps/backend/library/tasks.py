@@ -505,6 +505,10 @@ def generate_embeddings_for_document(document: Document, full_text: str, page_te
 
         # Step 3 & 4: Atomically replace chunks and update document metadata
         logger.info(f"Document {document.id}: Replacing chunks and updating metadata")
+        ref_flags = pdf_text.classify_reference_chunks(
+            [(text, page_number) for text, _, page_number in chunks],
+            total_pages=len(page_texts) if page_texts else (document.page_count or None),
+        )
         chunk_objects = [
             DocumentChunk(
                 document=document,
@@ -513,8 +517,11 @@ def generate_embeddings_for_document(document: Document, full_text: str, page_te
                 text=text,
                 embedding=embedding,
                 token_count=token_count,
+                is_reference=is_ref,
             )
-            for idx, ((text, token_count, page_number), embedding) in enumerate(zip(chunks, embeddings))
+            for idx, ((text, token_count, page_number), embedding, is_ref) in enumerate(
+                zip(chunks, embeddings, ref_flags)
+            )
         ]
         with transaction.atomic():
             document.chunks.all().delete()

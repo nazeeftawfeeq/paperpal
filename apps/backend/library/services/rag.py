@@ -67,9 +67,27 @@ class RetrievedClipChunk:
 # Retrieval
 # ---------------------------------------------------------------------------
 
-def document_chunks(document) -> QuerySet:
+def document_chunks(document, *, include_references: bool = True) -> QuerySet:
     """Chunks of a single document (the caller has already checked access)."""
-    return DocumentChunk.objects.filter(document_id=document.id)
+    qs = DocumentChunk.objects.filter(document_id=document.id)
+    if not include_references:
+        qs = qs.filter(is_reference=False)
+    return qs
+
+
+# Lightweight intent check for single-document Q&A: when the reader explicitly asks
+# about citations/references (e.g. "What is [14]?", "Who did they cite for X?"), include
+# reference-section chunks; otherwise keep them out of normal topical answers.
+_REFERENCE_INTENT_RE = re.compile(
+    r"(?i:\b(?:references?|bibliography|works\s+cited|citations?|cit(?:e|ed|es|ing)|"
+    r"et\s+al\.?|ref\.?\s*\d+)\b|\[\d{1,3}(?:\s*[,–-]\s*\d{1,3})*\])"
+)
+
+
+def query_asks_about_references(query: str, quote: str = "") -> bool:
+    """True when a reader's question explicitly asks about references, citations, or ``[n]`` entries."""
+    combined = f"{query or ''} {quote or ''}".strip()
+    return bool(combined and _REFERENCE_INTENT_RE.search(combined))
 
 
 def web_clip_chunks(web_clip) -> QuerySet:
@@ -148,13 +166,21 @@ def prioritize_terms(terms: Sequence[str], *texts: str, limit: int = 30) -> list
     return (matched + rest)[:limit]
 
 
-def library_chunks(user) -> QuerySet:
-    """Embedded chunks of every document the user owns or that is shared with them directly."""
+def library_chunks(user, *, include_references: bool = False) -> QuerySet:
+    """
+    Embedded chunks of every document the user owns or that is shared with them directly.
+
+    Excludes ``is_reference=True`` bibliography chunks by default so cross-library related
+    papers and semantic library search surface substantive body/appendix passages.
+    """
     shared = DocumentShare.objects.filter(user=user, document_id=OuterRef("document_id"))
-    return DocumentChunk.objects.filter(
+    qs = DocumentChunk.objects.filter(
         Q(document__owner=user) | Exists(shared),
         document__has_embeddings=True,
     )
+    if not include_references:
+        qs = qs.filter(is_reference=False)
+    return qs
 
 
 def library_web_clip_chunks(user) -> QuerySet:
@@ -322,18 +348,22 @@ def retrieve_related_documents(
     limit: int = 5,
     min_similarity: Optional[float] = None,
     exclude_document_id: Optional[int] = None,
+    include_references: bool = False,
 ) -> list[RetrievedChunk]:
     """
     Best single chunk per distinct document across ``chunks``, ordered by cosine similarity.
 
     Uses a SQL ``RowNumber()`` window partitioned by ``document_id`` so a single long paper
-    can never crowd out other relevant papers, optionally excludes ``exclude_document_id``
-    (e.g. the paper currently open in ``ask_ai``), and drops papers below ``min_similarity``
-    (default ``settings.SEMANTIC_MIN_SIMILARITY``).
+    can never crowd out other relevant papers, excludes bibliography chunks by default
+    (``is_reference=False``), optionally excludes ``exclude_document_id`` (e.g. the paper
+    currently open in ``ask_ai``), and drops papers below ``min_similarity`` (default
+    ``settings.SEMANTIC_MIN_SIMILARITY``).
     """
     from django.conf import settings
 
     floor = float(settings.SEMANTIC_MIN_SIMILARITY if min_similarity is None else min_similarity)
+    if not include_references and chunks.model is DocumentChunk:
+        chunks = chunks.filter(is_reference=False)
     if exclude_document_id is not None:
         chunks = chunks.exclude(document_id=exclude_document_id)
     rows = (
