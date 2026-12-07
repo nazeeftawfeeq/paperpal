@@ -7,9 +7,10 @@ import io
 from unittest import mock
 
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
 from .models import Document, DocumentChunk, ProcessingStatus
@@ -142,10 +143,13 @@ class ReferenceClassifierUnitTestCase(TestCase):
         self.assertFalse(rag.query_asks_about_references("Summarize the main findings"))
 
 
+@override_settings(ENABLE_EMBEDDINGS=True, LLM_API_KEY="test-key")
 class ReferenceFilteringIntegrationTestCase(MockLLMMixin, TestCase):
     """Integration tests: related papers, library search, ask_ai, ingestion, and backfill."""
 
     def setUp(self):
+        super().setUp()
+        cache.clear()
         self.owner = User.objects.create_user(username="ref_owner", password="pw")
         self.client = APIClient()
         self.client.force_authenticate(user=self.owner)
@@ -267,10 +271,8 @@ class ReferenceFilteringIntegrationTestCase(MockLLMMixin, TestCase):
 
     def test_ask_ai_excludes_references_by_default_and_includes_on_citation_query(self):
         q_vec = unit_vector(1.0, 0.0)
-        with (
-            mock.patch("library.embedding_utils.generate_embedding", return_value=q_vec),
-            self.mock_chat("Grounded answer [1]."),
-        ):
+        self.llm.set_chat("Grounded answer [1].")
+        with mock.patch("library.embedding_utils.generate_embedding", return_value=q_vec):
             # Normal topical question -> should NOT pull page 10 (References)
             res_normal = self.client.post(
                 ASK_AI_URL,
@@ -310,10 +312,8 @@ class ReferenceFilteringIntegrationTestCase(MockLLMMixin, TestCase):
             token_count=12,
             is_reference=True,
         )
-        with (
-            mock.patch("library.embedding_utils.generate_embedding", return_value=unit_vector(1.0, 0.0)),
-            self.mock_chat("Reading list item [1]."),
-        ):
+        self.llm.set_chat("Reading list item [1].")
+        with mock.patch("library.embedding_utils.generate_embedding", return_value=unit_vector(1.0, 0.0)):
             res = self.client.post(
                 ASK_AI_URL,
                 {"document_id": bib_only.id, "query": "What topics are covered?"},
@@ -337,11 +337,8 @@ class ReferenceFilteringIntegrationTestCase(MockLLMMixin, TestCase):
             "References\n\n[1] Smith, A. (2020). Archival games. Journal of Preservation, 5(1), 10-20.",
             "Appendix A: Dataset Schema\n\nTable A.1 defines all database columns and data types.",
         ]
-        with mock.patch(
-            "library.embedding_utils.generate_embeddings_batch",
-            side_effect=lambda texts, **kw: [unit_vector(1.0, 0.0) for _ in texts],
-        ):
-            count = generate_embeddings_for_document(doc, "\n\n".join(pages), pages)
+        self.llm.set_embeddings(default_vector=unit_vector(1.0, 0.0))
+        count = generate_embeddings_for_document(doc, "\n\n".join(pages), pages)
 
         self.assertEqual(count, 3)
         flags = list(doc.chunks.order_by("chunk_index").values_list("is_reference", flat=True))
